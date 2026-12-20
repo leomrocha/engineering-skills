@@ -91,6 +91,21 @@ class Work(unittest.TestCase):
         with self.store.transaction() as state:
             self.assertEqual(digest(state), before)
 
+    def test_decisions_require_operator_entry_and_trusted_stage_policy(self):
+        before = self.cli("inspect")
+        record = dict(event_id="unsafe", disposition="choose", project="fixture")
+        declined = self.cli("decide", data=record, expected=2)
+        self.assertIn("stage control unavailable", declined["reason"])
+        hook = self.cli(
+            "hook",
+            data=dict(
+                hook_event_name="UserPromptSubmit",
+                prompt="/eng_sk_decide " + json.dumps(record),
+            ),
+        )
+        self.assertIn("unknown control", hook["reason"])
+        self.assertEqual(self.cli("inspect"), before)
+
     def test_controls(self):
         for name, (natural, actions) in policy.ORDERS.items():
             for action in actions:

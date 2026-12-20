@@ -48,6 +48,12 @@ def plan_request(store, value):
 
 def invoke(store, args):
     action = args.action
+    if action in ("decide", "stage-check", "stage-result"):
+        return {
+            "decide": operations.decide,
+            "stage-check": operations.stage_check,
+            "stage-result": operations.stage_result,
+        }[action](store, read())
     if action == "control":
         return control(store, args.command, read() if args.record else None)
     if action == "plan":
@@ -172,7 +178,17 @@ def main(argv=None):
     cmd.add_argument(
         "--record", action="store_true", help="read a catalogue registration on stdin"
     )
-    for action in ("hook", "budget", "reconcile", "inspect", "stage", "mcp"):
+    for action in (
+        "hook",
+        "budget",
+        "reconcile",
+        "inspect",
+        "stage",
+        "mcp",
+        "decide",
+        "stage-check",
+        "stage-result",
+    ):
         commands.add_parser(action)
     commands.add_parser("report", help="check and render supplied evidence on stdin")
     commands.add_parser(
@@ -212,7 +228,10 @@ def main(argv=None):
         if args.action == "evaluate":
             return 0 if value["applicable"] else 1
         return (
-            1 if value.get("status") in ("FAILED", "BLOCKED", "UNKNOWN", "HELD") else 0
+            1
+            if value.get("status")
+            in ("FAILED", "BLOCKED", "UNKNOWN", "HELD", "QUARANTINED")
+            else 0
         )
     except (
         ValueError,

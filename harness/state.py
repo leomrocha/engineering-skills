@@ -65,6 +65,15 @@ def save(path, data):
             tmp.unlink(missing_ok=True)
 
 
+STAGE_JOURNAL = (
+    "decision_routes",
+    "decision_active",
+    "decision_events",
+    "stage_handoffs",
+    "stage_results",
+)
+
+
 class Store:
     def __init__(self, project=None, session=None):
         binding = os.environ.get("ENGINEERING_SKILLS_BINDING")
@@ -110,6 +119,8 @@ class Store:
             state = json.loads(path.read_bytes()) if path.exists() else self.empty()
             require(state["version"] == 1, "unsupported journal version")
             before = digest(state)
+            for key in STAGE_JOURNAL:
+                state.setdefault(key, {})
             yield state
             if digest(state) != before:
                 save(path, encode(state))

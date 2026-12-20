@@ -1,6 +1,7 @@
 """Parse complete direct operator orders and evaluate effective policy at each effect."""
 
 import json
+import os
 from pathlib import Path
 import re
 from .state import digest, require, text
@@ -55,6 +56,7 @@ def resolve(store, state):
     restrictions = []
     pins = {}
     locations = {"local", "host", "lan", "external"}
+    stage_control = None
     for path in (
         Path("/etc/engineering-skills/policy.json"),
         store.project / ".engineering-skills/policy.json",
@@ -79,9 +81,38 @@ def resolve(store, state):
             require(
                 type(rules) is dict
                 and not rules.keys()
-                - {"require_vpn", "deny_llm", "require_harness", "locations"},
+                - {
+                    "require_vpn",
+                    "deny_llm",
+                    "require_harness",
+                    "locations",
+                    "stage_control",
+                },
                 "invalid policy",
             )
+            if "stage_control" in rules:
+                info = path.stat()
+                require(
+                    path.resolve() == path
+                    and info.st_uid in (0, os.getuid())
+                    and not info.st_mode & 0o022,
+                    "untrusted stage policy",
+                )
+                require(stage_control is None, "choose one trusted stage policy")
+                stage_control = rules["stage_control"]
+                require(
+                    type(stage_control) is dict
+                    and type(stage_control.get("operator_uid")) is int
+                    and isinstance(stage_control.get("project"), str)
+                    and isinstance(stage_control.get("journal"), str)
+                    and Path(stage_control["journal"]).is_absolute()
+                    and type(stage_control.get("governed_operations")) is dict
+                    and all(
+                        mode in {"local", "cad", "model"}
+                        for mode in stage_control["governed_operations"].values()
+                    ),
+                    "invalid stage policy",
+                )
             if "locations" in rules:
                 require(type(rules["locations"]) is list, "invalid locations")
                 locations.intersection_update(rules["locations"])
@@ -108,6 +139,8 @@ def resolve(store, state):
         enforcement="launcher only",
         rule_files=pins,
     )
+    if stage_control is not None:
+        settings["stage_control"] = stage_control
     settings["revision"] = digest(settings)
     return settings
 

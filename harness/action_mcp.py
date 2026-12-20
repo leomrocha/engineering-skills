@@ -14,7 +14,7 @@ def serve(store):
         tools.append(
             dict(
                 name="eng_sk_" + action,
-                description="Engineering job " + action,
+                description="Engineering job " + action + " in the operator journal.",
                 inputSchema=dict(
                     type="object",
                     properties=args,
@@ -74,6 +74,7 @@ def serve(store):
                 result = dict(
                     content=[dict(type="text", text=json.dumps(value))],
                     structuredContent=value,
+                    isError=value.get("status") in {"FAILED", "BLOCKED", "QUARANTINED"},
                 )
             else:
                 raise ValueError("unknown method")

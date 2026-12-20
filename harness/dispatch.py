@@ -4,7 +4,7 @@ from collections import defaultdict
 import json
 import sys
 import time
-from . import providers
+from . import operations, providers
 from .policy import resolve, require_research
 from .state import digest, text, require
 
@@ -129,16 +129,48 @@ def disclose(record):
     print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
 
 
+def dispatch_stage(store, state, policy, request):
+    operation = request["task"]
+    ref = request.get("stage_ref")
+    authority = operations.stage_eligibility(
+        store,
+        state,
+        policy,
+        operation,
+        request["request_id"],
+        digest(request["input"]),
+        ref,
+        mode="model",
+    )
+    if authority:
+        job = state["jobs"].get(request["request_id"])
+        require(
+            job
+            and job.get("runner") == "model"
+            and job["operation"] == operation
+            and not job.get("cancel_requested")
+            and job["stage_ref"] == ref
+            and job["input_digest"] == digest(request["input"])
+            and job["session"] == store.session
+            and job["status"] in {"PENDING", "HANDED_OFF", "VERIFIED"}
+            and job["policy_revision"] == operations.operation_policy(policy),
+            "prepared model job required",
+        )
+    return authority
+
+
 def reserve(store, request, resume=False):
     with store.transaction() as state:
         fingerprint = digest(request)
         attempt_id = digest([store.key, store.session, request["request_id"]])
         old = state["attempts"].get(attempt_id)
+        policy = resolve(store, state)
+        authority = dispatch_stage(store, state, policy, request)
         if old is not None:
             require(old["fingerprint"] == fingerprint, "request ID conflict")
             if old["status"] != "HELD" or not resume:
                 return old, False
-        policy = resolve(store, state)
+            require(not old.get("effect_handoff"), "model effect already handed off")
         route = select(state, policy, request)
         model, service = route["model"], route["service"]
         if model.get("rate_version") is not None:
@@ -172,6 +204,12 @@ def reserve(store, request, resume=False):
             reservation=check_limit(state, model),
             actual_model="UNKNOWN",
         )
+        if authority:
+            row.update(
+                operation=request["task"],
+                stage_ref=request["stage_ref"],
+                runner="model",
+            )
         state["attempts"][attempt_id] = row
         return row, True
 
@@ -199,6 +237,12 @@ def dispatch(store, request, resume=False, notify=disclose):
             )
             if request.get("research_scope"):
                 require_research(store, state, request["research_scope"])
+            authority = dispatch_stage(store, state, policy, request)
+            if authority:
+                state["jobs"][request["request_id"]]["status"] = "HANDED_OFF"
+                active["effect_handoff"] = digest(
+                    [store.key, key, active["input_digest"]]
+                )
             active.update(status="SENT")
     except Exception:
         with store.transaction() as state:
@@ -249,11 +293,77 @@ def dispatch(store, request, resume=False, notify=disclose):
     with store.transaction() as state:
         active = state["attempts"][key]
         if active["status"] == "SENT":
+            try:
+                dispatch_stage(store, state, resolve(store, state), request)
+                require(
+                    not active.get("cancel_requested") or not active.get("stage_ref"),
+                    "model result arrived after withdrawal",
+                )
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                state["quarantine"].append(
+                    dict(attempt_id=key, result=changes.get("result"), reason=str(exc))
+                )
+                changes.pop("result", None)
+                changes.update(status="QUARANTINED", error=str(exc))
+                state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
             active.update(changes, elapsed_s=time.monotonic() - start)
             if active["status"] == "UNKNOWN":
                 state["models"][row["deployment"]]["enabled"] = False
                 state["generation"] += 1
         return active
+
+
+def receipt_kind(evidence):
+    return (
+        "charge" in evidence,
+        "verified" in evidence,
+        evidence.get("no_effect") is True,
+    )
+
+
+def reconcile_stage_result(store, state, row, evidence):
+    job = state["jobs"][row["request_id"]]
+    try:
+        policy = resolve(store, state)
+        require(
+            job["status"] == "HANDED_OFF"
+            and not job.get("cancel_requested")
+            and not row.get("cancel_requested"),
+            "model result arrived after cancellation or withdrawal",
+        )
+        require(
+            row["policy_revision"] == policy["revision"]
+            and job["policy_revision"] == operations.operation_policy(policy),
+            "stale model job policy",
+        )
+        operations.stage_eligibility(
+            store,
+            state,
+            policy,
+            row["operation"],
+            row["request_id"],
+            row["input_digest"],
+            row["stage_ref"],
+            mode="model",
+        )
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        state["quarantine"].append(
+            dict(
+                attempt_id=row["attempt_id"], result=row.pop("result"), reason=str(exc)
+            )
+        )
+        row.update(status="QUARANTINED", error=str(exc))
+        job.update(status="QUARANTINED", gap=str(exc))
+        return
+    row["status"] = "VERIFIED" if evidence["verified"] else "FAILED"
+    if evidence["verified"]:
+        job.update(status="VERIFIED", output_digest=evidence["result_digest"])
+        operations.record_stage_result(
+            state,
+            row["stage_ref"],
+            evidence["result_digest"],
+            evidence.get("engineering_verdict"),
+        )
 
 
 def reconcile(store, evidence):
@@ -262,8 +372,18 @@ def reconcile(store, evidence):
         row = state["attempts"][evidence["attempt_id"]]
         require(row["session"] == store.session, "different session")
         text(evidence["receipt"])
-        if evidence in row.get("receipts", []):
+        receipts = row.setdefault("receipts", [])
+        if evidence in receipts:
             return row
+        for existing in receipts:
+            if existing["receipt"] != evidence["receipt"]:
+                continue
+            kinds = {receipt_kind(existing), receipt_kind(evidence)}
+            require(
+                not row.get("stage_ref")
+                and kinds == {(True, False, False), (False, True, False)},
+                "receipt ID conflict",
+            )
         before = row["status"]
         if evidence.get("no_effect") is True or before == "CLAIMED":
             require(
@@ -275,7 +395,8 @@ def reconcile(store, evidence):
             row.update(status="HELD", reservation=0)
         else:
             require(
-                before in ("UNKNOWN", "SENT", "RESULT", "VERIFIED", "FAILED"),
+                before
+                in ("UNKNOWN", "SENT", "RESULT", "VERIFIED", "FAILED", "QUARANTINED"),
                 "no outstanding attempt",
             )
             require(
@@ -302,6 +423,19 @@ def reconcile(store, evidence):
                 )
                 outcome = "VERIFIED" if evidence["verified"] else "FAILED"
                 require(before in ("RESULT", outcome), "conflicting verification")
-                row["status"] = outcome
-        row.setdefault("receipts", []).append(evidence)
+                if row.get("stage_ref") and before == "RESULT":
+                    reconcile_stage_result(store, state, row, evidence)
+                else:
+                    if row.get("stage_ref"):
+                        require(
+                            all(
+                                prior.get("engineering_verdict")
+                                == evidence.get("engineering_verdict")
+                                for prior in receipts
+                                if "verified" in prior
+                            ),
+                            "conflicting engineering verdict",
+                        )
+                    row["status"] = outcome
+        receipts.append(evidence)
         return row

@@ -562,10 +562,806 @@ def operation_policy(policy):
     )
 
 
+STAGE_FIELDS = {
+    "project",
+    "route_id",
+    "route_revision",
+    "stage_id",
+    "artifact_revision",
+}
+EFFECT_FIELDS = {"effect_id", "target", "payload_digest", "parent_effect_id"}
+
+
+def sha256(value):
+    require(
+        isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value),
+        "expected a SHA-256 digest",
+    )
+    return value
+
+
+def stage_operator(store, policy):
+    control = policy.get("stage_control")
+    require(control and policy["harness"], "project stage control unavailable")
+    require(
+        str(control["operator_uid"]) == store.actor
+        and control["journal"] == str(store.base),
+        "different operator journal",
+    )
+    return control
+
+
+def project_file(store, name):
+    rel = Path(text(name))
+    path = store.project / rel
+    require(
+        not rel.is_absolute()
+        and ".." not in rel.parts
+        and path.resolve() == path
+        and path.is_file(),
+        "expected a direct project record",
+    )
+    return path
+
+
+def project_record(store, name):
+    import json
+
+    path = project_file(store, name)
+    info = path.stat()
+    require(
+        str(info.st_uid) in ("0", store.actor) and not info.st_mode & 0o022,
+        "project record requires a trusted owner and write permissions",
+    )
+    return json.loads(path.read_bytes())
+
+
+def identity(record):
+    return {key: record[key] for key in STAGE_FIELDS}
+
+
+def route_record(state, control, ref):
+    require(ref["project"] == control["project"], "different project")
+    require(
+        type(ref["route_revision"]) is int and ref["route_revision"] > 0,
+        "invalid route revision",
+    )
+    route = state["decision_routes"].get(
+        digest([ref["route_id"], ref["route_revision"]])
+    )
+    require(route is not None, "route choice unavailable")
+    require(
+        state["decision_active"].get(route["family"]) == route["key"],
+        "route superseded",
+    )
+    require(
+        ref["artifact_revision"] == route["route"]["artifact_revision"],
+        "different artifact revision",
+    )
+    return route
+
+
+def stage_for(state, control, ref):
+    route = route_record(state, control, ref)
+    stage = next(
+        (row for row in route["route"]["stages"] if row["id"] == ref["stage_id"]), None
+    )
+    require(stage is not None, "stage is outside the chosen route")
+    return route, stage
+
+
+def stage_events(state, ref):
+    return sorted(
+        (
+            event
+            for event in state["decision_events"].values()
+            if all(event["record"].get(k) == v for k, v in ref.items())
+        ),
+        key=lambda event: event["sequence"],
+    )
+
+
+def reviewer_attestation(store, control, record):
+    role = text(record["role"])
+    reviewer = control.get("reviewer_records", {}).get(role)
+    require(type(reviewer) is dict, f"missing authorized record for {role}")
+    source = project_record(store, reviewer["path"])
+    items = source if type(source) is list else [source]
+    matches = [item for item in items if item.get("id") == record["review_record_id"]]
+    require(len(matches) == 1, f"review record unavailable for {role}")
+    matching = matches[0]
+    reviewer_scope = dict(
+        identity(record), role=role, scope=record["scope"], actor=reviewer["actor"]
+    )
+    applicable = [
+        item
+        for item in items
+        if all(item.get(key) == value for key, value in reviewer_scope.items())
+    ]
+    require(
+        applicable
+        and matching == applicable[-1]
+        and matching.get("disposition") == record["disposition"],
+        f"review record is not current for this scope and revision for {role}",
+    )
+    return dict(actor=reviewer["actor"], digest=digest(matching))
+
+
+def check_stage_inputs(store, control, route, stage):
+    versions = route["route"].get("input_versions", {})
+    # A route-wide dependency applies to every stage unless a stage owns that dependency.
+    assigned = {
+        key for row in route["route"]["stages"] for key in row.get("input_versions", {})
+    }
+    pins = {k: v for k, v in versions.items() if k not in assigned}
+    pins.update(stage.get("input_versions", {}))
+    if pins:
+        require(
+            control.get("versions_path"), "current input revision record unavailable"
+        )
+        current = project_record(store, control["versions_path"])
+        require(
+            type(current) is dict and all(current.get(k) == v for k, v in pins.items()),
+            "stage input revision changed",
+        )
+    for ident in set(stage.get("required_observations", [])) | (
+        set(route["route"].get("source_refs", [])) - set(route["stage_sources"])
+    ):
+        pin = route["evidence"][ident]
+        if pin.get("path"):
+            require(
+                digest(project_file(store, pin["path"]).read_bytes())
+                == sha256(pin["sha256"]),
+                f"evidence changed: {ident}",
+            )
+
+
+def check_stage(
+    store, state, control, route, stage, scope, *, prerequisite=False, checked=None
+):
+    if checked is None:
+        checked = {}
+    if stage["id"] in checked:
+        return checked[stage["id"]]
+    ref = dict(
+        project=control["project"],
+        route_id=route["route"]["id"],
+        route_revision=route["route"]["revision"],
+        stage_id=stage["id"],
+        artifact_revision=route["route"]["artifact_revision"],
+    )
+    events = stage_events(state, ref)
+    check_stage_inputs(store, control, route, stage)
+    require(
+        not any(event["record"]["disposition"] == "stop" for event in events),
+        "stage stopped",
+    )
+    reviewers = {}
+    for event in events:
+        row = event["record"]
+        if row.get("role"):
+            reviewers[row["role"]] = event
+    actors = set()
+    for role in stage.get("reviewer_roles", []):
+        event = reviewers.get(role, {})
+        record = event.get("record", {})
+        require(
+            record.get("disposition") == "approve", f"approval required from {role}"
+        )
+        require(record["scope"] == scope, f"approval scope differs for {role}")
+        evidence = reviewer_attestation(store, control, record)
+        require(
+            evidence == event["attestation"] and evidence["actor"] not in actors,
+            f"current independent approval required from {role}",
+        )
+        actors.add(evidence["actor"])
+    dependencies = {}
+    stages = {row["id"]: row for row in route["route"]["stages"]}
+    for key in stage["prerequisites"]:
+        dependencies.update(
+            check_stage(
+                store,
+                state,
+                control,
+                route,
+                stages[key],
+                scope,
+                prerequisite=True,
+                checked=checked,
+            )
+        )
+    if not prerequisite:
+        return dependencies
+
+    complete = state["stage_results"].get(digest(ref))
+    if complete:
+        require(
+            not stage.get("engineering_verdict_required")
+            or complete.get("engineering_verdict") == "PASS",
+            f"prerequisite engineering verdict required: {stage['id']}",
+        )
+        decision = state["decision_events"].get(complete["authorization"])
+        require(
+            decision
+            and decision in events
+            and authorization_is_current(events, decision),
+            f"prerequisite result authority changed: {stage['id']}",
+        )
+    else:
+        decision = next(
+            (
+                event
+                for event in reversed(events)
+                if event["record"]["disposition"] == "ready"
+            ),
+            None,
+        )
+        require(
+            not stage.get("operation")
+            and decision
+            and authorization_is_current(events, decision),
+            f"prerequisite incomplete: {stage['id']}",
+        )
+    require(
+        decision.get("dependency_pins") == dependencies,
+        f"prerequisite dependency versions changed: {stage['id']}",
+    )
+    dependencies[stage["id"]] = dict(
+        decision=decision["record"]["event_id"],
+        result=complete,
+    )
+    checked[stage["id"]] = dependencies
+    return dependencies
+
+
+def authorization_is_current(events, authorization):
+    record = authorization["record"]
+    for event in events:
+        if event["sequence"] <= authorization["sequence"]:
+            continue
+        row = event["record"]
+        if (
+            row["disposition"] == "stop"
+            or row.get("role")
+            or (
+                row["disposition"] == "withdraw"
+                and row.get("authorization_event_id") == record["event_id"]
+            )
+            or (
+                row["disposition"] == "authorize"
+                and row["request_id"] == record.get("request_id")
+            )
+        ):
+            return False
+    return True
+
+
+def check_current_case(store, control, route, artifact_revision):
+    request = project_record(store, route["case"])
+    require(
+        request.get("project") == control["project"]
+        and request.get("request_id") == route.get("case_request_id"),
+        "current project case identity changed",
+    )
+    require(
+        request.get("revision") == artifact_revision,
+        "current project artifact revision changed",
+    )
+    require(digest(request) == route.get("case_digest"), "current project case changed")
+
+
+def stage_eligibility(
+    store, state, policy, operation, request_id, input_digest, ref, *, mode
+):
+    control = policy.get("stage_control")
+    configured = (control or {}).get("governed_operations", {}).get(operation)
+    if ref is None and configured is None:
+        return None
+    control = stage_operator(store, policy)
+    require(configured == mode, "operation scope is unavailable in this launcher")
+    require(
+        type(ref) is dict and ref.keys() == STAGE_FIELDS | {"authorization_event_id"},
+        "complete stage_ref required",
+    )
+    core = identity(ref)
+    route, stage = stage_for(state, control, core)
+    require(
+        stage.get("operation", stage["method"]) == operation,
+        "operation differs from stage",
+    )
+    check_current_case(store, control, route, core["artifact_revision"])
+    events = stage_events(state, core)
+    auth = next(
+        (
+            event
+            for event in events
+            if event["record"]["event_id"] == ref["authorization_event_id"]
+        ),
+        None,
+    )
+    require(
+        auth
+        and auth["record"]["disposition"] == "authorize"
+        and authorization_is_current(events, auth),
+        "execution authorization unavailable or withdrawn",
+    )
+    authority = auth["record"]
+    require(
+        authority["operation"] == operation
+        and authority["request_id"] == request_id
+        and authority["input_digest"] == input_digest
+        and authority["scope"] == route["route"]["scope"],
+        "execution authorization scope differs",
+    )
+    current_result = state["stage_results"].get(digest(core))
+    if (
+        current_result
+        and current_result["authorization"] != ref["authorization_event_id"]
+    ):
+        published = state["decision_events"][current_result["authorization"]]
+        require(auth["sequence"] > published["sequence"], "a newer stage result exists")
+    dependencies = check_stage(store, state, control, route, stage, authority["scope"])
+    require(
+        dependencies == auth.get("dependency_pins"), "stage dependency versions changed"
+    )
+    return authority
+
+
+def decide(store, record):
+    from .planning import plan
+
+    require(type(record) is dict, "expected a decision record")
+    key = text(record["event_id"])
+    disposition = text(record["disposition"])
+    require(
+        disposition
+        in {"choose", "approve", "object", "withdraw", "ready", "authorize", "stop"},
+        "unsupported decision disposition",
+    )
+    fingerprint = digest(record)
+    with store.transaction() as state:
+        policy = resolve(store, state)
+        control = stage_operator(store, policy)
+        previous = state["decision_events"].get(key)
+        if previous:
+            require(previous["fingerprint"] == fingerprint, "decision ID conflict")
+            return previous
+        require(record["project"] == control["project"], "different project")
+        attestation = None
+        dependency_pins = None
+        if disposition == "choose":
+            request = project_record(store, record["case"])
+            require(request["project"] == control["project"], "different project case")
+            proposal = plan(request)
+            require(
+                proposal["digest"] == record["plan_digest"]
+                and not proposal["revision_conflict"],
+                "planning result changed",
+            )
+            chosen = next(
+                (
+                    row
+                    for row in proposal["alternatives"]
+                    if row["id"] == record["route_id"]
+                ),
+                None,
+            )
+            require(
+                chosen
+                and chosen["digest"] == record["route_digest"]
+                and type(record["route_revision"]) is int
+                and chosen["revision"] == record["route_revision"]
+                and chosen["artifact_revision"] == record["artifact_revision"]
+                and chosen["scope"] == record["scope"],
+                "chosen route differs from the planning result",
+            )
+            route_key = digest([chosen["id"], chosen["revision"]])
+            require(
+                route_key not in state["decision_routes"],
+                "stale or already chosen route revision",
+            )
+            family = digest([record["case"], request["request_id"]])
+            revisions = [
+                item["route"]["revision"]
+                for item in state["decision_routes"].values()
+                if item["route"]["id"] == chosen["id"]
+            ]
+            require(
+                not revisions or chosen["revision"] > max(revisions),
+                "stale route revision",
+            )
+            evidence = {row["id"]: row for row in request.get("evidence", [])}
+            route = dict(
+                key=route_key,
+                family=family,
+                route=chosen,
+                evidence=evidence,
+                stage_sources=sorted(
+                    {
+                        pin
+                        for stage in chosen["stages"]
+                        for pin in stage["required_observations"]
+                    }
+                ),
+                plan_digest=proposal["digest"],
+                case=record["case"],
+                case_digest=digest(request),
+                case_request_id=request["request_id"],
+            )
+            for stage in chosen["stages"]:
+                check_stage_inputs(store, control, route, stage)
+            state["decision_routes"][route_key] = route
+            state["decision_active"][family] = route_key
+        else:
+            ref = identity(record)
+            route, stage = stage_for(state, control, ref)
+            check_current_case(store, control, route, ref["artifact_revision"])
+            require(
+                record["scope"] == route["route"]["scope"], "decision scope differs"
+            )
+            if disposition in {"approve", "object"} or (
+                disposition == "withdraw" and "role" in record
+            ):
+                require(
+                    record["role"] in stage["reviewer_roles"],
+                    "review role is outside the stage",
+                )
+                attestation = reviewer_attestation(store, control, record)
+                require(
+                    not any(
+                        prior["record"].get("role") == record["role"]
+                        and prior["record"].get("scope") == record["scope"]
+                        and prior["record"].get("review_record_id")
+                        == record["review_record_id"]
+                        for prior in stage_events(state, ref)
+                    ),
+                    "review evidence already recorded",
+                )
+            if disposition == "withdraw" and "role" not in record:
+                chosen = state["decision_events"].get(
+                    record.get("authorization_event_id")
+                )
+                require(
+                    chosen
+                    and chosen["record"]["disposition"] == "authorize"
+                    and identity(chosen["record"]) == ref,
+                    "withdrawal targets a different authorization",
+                )
+            if disposition == "ready":
+                require(
+                    not stage.get("operation"),
+                    "execution result required for this stage",
+                )
+                dependency_pins = check_stage(
+                    store, state, control, route, stage, record["scope"]
+                )
+            if disposition == "authorize":
+                operation = text(record["operation"])
+                text(record["request_id"])
+                sha256(record["input_digest"])
+                require(
+                    operation in control["governed_operations"]
+                    and stage.get("operation", stage["method"]) == operation,
+                    "operation differs from stage",
+                )
+                dependency_pins = check_stage(
+                    store, state, control, route, stage, record["scope"]
+                )
+                mode = control["governed_operations"][operation]
+                declared = record.get("effects", [])
+                require(
+                    type(declared) is list and (bool(declared) == (mode == "cad")),
+                    "CAD authorization requires its declared effects",
+                )
+                effects = {}
+                for effect in declared:
+                    require(
+                        type(effect) is dict and effect.keys() <= EFFECT_FIELDS,
+                        "invalid CAD effect scope",
+                    )
+                    effect_id = text(effect["effect_id"])
+                    require(effect_id not in effects, "duplicate declared effect ID")
+                    if "parent_effect_id" in effect:
+                        require(
+                            effect["parent_effect_id"] in effects,
+                            "declare the parent effect first",
+                        )
+                    validate_target(effect["target"])
+                    sha256(effect["payload_digest"])
+                    effects[effect_id] = effect
+        event = dict(
+            record=record,
+            fingerprint=fingerprint,
+            actor=store.actor,
+            authority=control["journal"],
+            attestation=attestation,
+            dependency_pins=dependency_pins,
+            sequence=len(state["decision_events"]) + 1,
+            time=time.time(),
+        )
+        state["decision_events"][key] = event
+        if disposition in {"withdraw", "stop", "object", "choose"}:
+            mark_stale_effects(store, state, policy)
+        return event
+
+
+def mark_stale_effects(store, state, policy):
+    for row in [
+        *state["jobs"].values(),
+        *state["attempts"].values(),
+        *state["stage_handoffs"].values(),
+    ]:
+        if row.get("status") not in {
+            "CLAIMED",
+            "SENT",
+            "HANDED_OFF",
+            "RESULT",
+        } or not row.get("stage_ref"):
+            continue
+        try:
+            stage_eligibility(
+                store,
+                state,
+                policy,
+                row["operation"],
+                row["request_id"],
+                row["input_digest"],
+                row["stage_ref"],
+                mode=row["runner"],
+            )
+        except (ValueError, KeyError, TypeError, OSError):
+            row["cancel_requested"] = True
+
+
+def validate_target(target):
+    require(type(target) is dict, "expected an effect target")
+    require(
+        target.keys()
+        in ({"document_id", "revision"}, {"source_digest", "output_target"}),
+        "expected an editor document revision or batch source/output",
+    )
+    if "document_id" in target:
+        text(target["document_id"])
+        revision = target["revision"]
+        require(
+            type(revision) is int
+            and revision >= 0
+            or isinstance(revision, str)
+            and text(revision),
+            "invalid document revision",
+        )
+    else:
+        sha256(target["source_digest"])
+        text(target["output_target"])
+
+
+def stage_check(store, request):
+    require(
+        type(request) is dict
+        and request.keys()
+        in (
+            {
+                "request_id",
+                "operation",
+                "stage_ref",
+                "target",
+                "payload_digest",
+                "effect_id",
+            },
+            {
+                "request_id",
+                "operation",
+                "stage_ref",
+                "target",
+                "payload_digest",
+                "effect_id",
+                "parent_handoff_id",
+            },
+        ),
+        "invalid CAD handoff request",
+    )
+    effect_id = text(request["effect_id"])
+    validate_target(request["target"])
+    sha256(request["payload_digest"])
+    with store.transaction() as state:
+        policy = resolve(store, state)
+        job = state["jobs"].get(request["request_id"])
+        require(
+            job
+            and job["operation"] == request["operation"]
+            and job["session"] == store.session
+            and job.get("runner") == "cad"
+            and job["status"] in {"PENDING", "HANDED_OFF"},
+            "prepared CAD job required",
+        )
+        require(
+            job["stage_ref"] == request["stage_ref"],
+            "handoff stage differs from prepared job",
+        )
+        require(
+            job["policy_revision"] == operation_policy(policy), "stale CAD job policy"
+        )
+        authority = stage_eligibility(
+            store,
+            state,
+            policy,
+            request["operation"],
+            request["request_id"],
+            job["input_digest"],
+            request["stage_ref"],
+            mode="cad",
+        )
+        require(not job.get("cancel_requested"), "job cancellation requested")
+        declared = next(
+            (x for x in authority["effects"] if x["effect_id"] == effect_id), None
+        )
+        require(
+            declared
+            and declared["target"] == request["target"]
+            and declared["payload_digest"] == request["payload_digest"],
+            "effect outside the authorized target or payload",
+        )
+        parent_id = request.get("parent_handoff_id")
+        if "parent_effect_id" in declared:
+            parent = state["stage_handoffs"].get(parent_id)
+            require(
+                parent
+                and parent["status"] == "HANDED_OFF"
+                and not parent.get("cancel_requested")
+                and parent["effect_id"] == declared["parent_effect_id"]
+                and parent["request_id"] == job["request_id"]
+                and parent["stage_ref"] == job["stage_ref"],
+                "original parent handoff required",
+            )
+        else:
+            require(parent_id is None, "unexpected parent handoff")
+        handoff_id = digest([store.key, job["request_id"], effect_id])
+        require(handoff_id not in state["stage_handoffs"], "effect already handed off")
+        state["stage_handoffs"][handoff_id] = dict(
+            request,
+            status="HANDED_OFF",
+            session=store.session,
+            runner="cad",
+            handoff_id=handoff_id,
+            input_digest=job["input_digest"],
+            handed_off=time.time(),
+        )
+        job["status"] = "HANDED_OFF"
+        return dict(status="AUTHORIZED", handoff_id=handoff_id, effect_id=effect_id)
+
+
+def record_stage_result(state, ref, result_digest, verdict=None):
+    if ref and (verdict is None or verdict in ("PASS", "NOT_REQUIRED")):
+        state["stage_results"][digest(identity(ref))] = dict(
+            authorization=ref["authorization_event_id"],
+            result_digest=result_digest,
+            engineering_verdict=verdict,
+        )
+
+
+def stage_result(store, request):
+    require(
+        type(request) is dict
+        and {"request_id", "handoff_id", "result_digest", "software_status"}
+        <= request.keys()
+        and request.keys()
+        <= {
+            "request_id",
+            "handoff_id",
+            "result_digest",
+            "software_status",
+            "engineering_verdict",
+        },
+        "invalid CAD result request",
+    )
+    sha256(request["result_digest"])
+    require(
+        request["software_status"]
+        in {"PASS", "VERIFIED", "FAILED", "NO_EFFECT", "UNKNOWN"},
+        "invalid software status",
+    )
+    with store.transaction() as state:
+        policy = resolve(store, state)
+        stage_operator(store, policy)
+        row = state["stage_handoffs"][request["handoff_id"]]
+        require(
+            row["request_id"] == request["request_id"]
+            and row["session"] == store.session,
+            "result belongs to a different job",
+        )
+        if "receipt" in row:
+            require(row["receipt"] == request, "result receipt conflict")
+            return dict(status=row["status"], handoff_id=row["handoff_id"])
+        job = state["jobs"][row["request_id"]]
+        try:
+            require(
+                job["policy_revision"] == operation_policy(policy),
+                "stale CAD job policy",
+            )
+            authority = stage_eligibility(
+                store,
+                state,
+                policy,
+                row["operation"],
+                row["request_id"],
+                row["input_digest"],
+                row["stage_ref"],
+                mode="cad",
+            )
+            require(
+                not row.get("cancel_requested")
+                and not job.get("cancel_requested")
+                and job["status"] == "HANDED_OFF",
+                "CAD effect withdrawn",
+            )
+            related = {
+                r["effect_id"]: r
+                for r in state["stage_handoffs"].values()
+                if r["request_id"] == row["request_id"]
+                and r["stage_ref"] == row["stage_ref"]
+            }
+            children = [
+                r
+                for r in authority["effects"]
+                if r.get("parent_effect_id") == row["effect_id"]
+            ]
+            if request["software_status"] in {"PASS", "VERIFIED"}:
+                require(
+                    all(
+                        related.get(child["effect_id"], {}).get("status") == "RECORDED"
+                        for child in children
+                    ),
+                    "delegated effects are unresolved",
+                )
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            if str(exc) == "delegated effects are unresolved":
+                raise
+            row.update(status="QUARANTINED", receipt=request, gap=str(exc))
+            state["quarantine"].append(
+                dict(handoff_id=row["handoff_id"], receipt=request, reason=str(exc))
+            )
+            job.update(status="QUARANTINED", gap=str(exc))
+        else:
+            row.update(status="RECORDED", receipt=request)
+            if request["software_status"] in {"FAILED", "UNKNOWN", "NO_EFFECT"}:
+                job.update(status="FAILED", gap=request["software_status"])
+            elif all(
+                related.get(item["effect_id"], {}).get("status") == "RECORDED"
+                for item in authority["effects"]
+            ):
+                job.update(status="VERIFIED", output_digest=request["result_digest"])
+                record_stage_result(
+                    state,
+                    row["stage_ref"],
+                    request["result_digest"],
+                    request.get("engineering_verdict"),
+                )
+        return dict(status=row["status"], handoff_id=row["handoff_id"])
+
+
+def require_local_stage(contract, policy, operation, ref):
+    if contract.get("require_stage"):
+        require(
+            policy.get("stage_control", {})
+            .get("governed_operations", {})
+            .get(operation)
+            == "local"
+            and ref is not None,
+            "operation contract requires a governed stage",
+        )
+
+
 def prepare(store, op, request):
     require(
         not request.keys()
-        - {"input", "request_id", "conditions", "output_path", "previous_digest"},
+        - {
+            "input",
+            "request_id",
+            "conditions",
+            "output_path",
+            "previous_digest",
+            "stage_ref",
+        },
         "unexpected operation input",
     )
     ident = text(request["request_id"])
@@ -574,6 +1370,23 @@ def prepare(store, op, request):
     with store.transaction() as state:
         policy = resolve(store, state)
         require(policy["harness"], "harness off")
+        runner = (
+            policy.get("stage_control", {})
+            .get("governed_operations", {})
+            .get(op, "local")
+        )
+        active = state["stages"].get(state["active"].get(op), {}).get("contract", {})
+        require_local_stage(active, policy, op, request.get("stage_ref"))
+        authority = stage_eligibility(
+            store,
+            state,
+            policy,
+            op,
+            ident,
+            digest(data),
+            request.get("stage_ref"),
+            mode=runner,
+        )
         fingerprint = digest([store.key, store.session, op, request])
         if ident in state["jobs"]:
             previous = state["jobs"][ident]
@@ -592,6 +1405,15 @@ def prepare(store, op, request):
             request=request,
             status="BLOCKED",
         )
+        if authority:
+            job.update(stage_ref=request["stage_ref"], runner=runner)
+        if runner in {"cad", "model"}:
+            require(
+                "output_path" not in request, "external jobs publish by handoff receipt"
+            )
+            job["status"] = "PENDING"
+            state["jobs"][ident] = job
+            return job
         revision = state["active"].get(op)
         if revision is None:
             contract = dict(
@@ -706,6 +1528,16 @@ def prepare(store, op, request):
             operation_policy(policy) == operation_policy(resolve(store, state)),
             "policy changed during preparation",
         )
+        stage_eligibility(
+            store,
+            state,
+            policy,
+            op,
+            ident,
+            job["input_digest"],
+            job.get("stage_ref"),
+            mode="local",
+        )
         old = state["jobs"].get(ident)
         if old is not None:
             require(old["fingerprint"] == fingerprint, "request ID conflict")
@@ -721,7 +1553,25 @@ def check(store, state, job):
         job["policy_revision"] == operation_policy(resolve(store, state)),
         "stale authorization",
     )
+    require(job.get("runner", "local") == "local", "use the authorized external runner")
+    require(not job.get("cancel_requested"), "job cancellation requested")
+    stage_eligibility(
+        store,
+        state,
+        resolve(store, state),
+        job["operation"],
+        job["request_id"],
+        job["input_digest"],
+        job.get("stage_ref"),
+        mode="local",
+    )
     _, snapshot = registry.snapshot_for(state, job["operation"], job["revision"])
+    require_local_stage(
+        snapshot["contract"],
+        resolve(store, state),
+        job["operation"],
+        job.get("stage_ref"),
+    )
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
     require(
         job["route"] == route(snapshot["contract"]["role"], "local-retrieval"),
@@ -735,6 +1585,16 @@ def run(store, ident, resume=False):
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")
         if job["status"] == "VERIFIED":
+            stage_eligibility(
+                store,
+                state,
+                resolve(store, state),
+                job["operation"],
+                job["request_id"],
+                job["input_digest"],
+                job.get("stage_ref"),
+                mode=job.get("runner", "local"),
+            )
             return job
         require(
             job["status"] == "PENDING"
@@ -742,6 +1602,10 @@ def run(store, ident, resume=False):
             "job cannot run in current state",
         )
         snapshot = check(store, state, job)
+        require(
+            not job.get("effect_handoff"),
+            "effect already handed off; reconcile the original request",
+        )
         job.update(
             status="CLAIMED", started=time.time(), claim=digest([ident, time.time_ns()])
         )
@@ -755,6 +1619,10 @@ def run(store, ident, resume=False):
                 "job cancelled",
             )
             check(store, state, active)
+            if active.get("stage_ref"):
+                active["effect_handoff"] = digest(
+                    [store.key, ident, active["input_digest"]]
+                )
         output = registry.invoke(snapshot, request["input"])
         checks = registry.check_output(snapshot["contract"], output)
         if "output_path" in request:
@@ -783,12 +1651,29 @@ def run(store, ident, resume=False):
                 elapsed_s=time.time() - active["started"],
             )
             active.pop("gap", None)
+            record_stage_result(
+                state,
+                active.get("stage_ref"),
+                active["output_digest"],
+                output.get("engineering_verdict"),
+            )
             return active
     except Exception as exc:
         with store.transaction() as state:
             active = state["jobs"][ident]
             if active["status"] == "CLAIMED" and active["claim"] == job["claim"]:
-                active.update(status="FAILED", gap=str(exc))
+                if active.get("effect_handoff") and "output" in locals():
+                    state["quarantine"].append(
+                        dict(
+                            request_id=ident,
+                            result_digest=digest(output),
+                            result=output,
+                            reason=str(exc),
+                        )
+                    )
+                    active.update(status="QUARANTINED", gap=str(exc))
+                else:
+                    active.update(status="FAILED", gap=str(exc))
             return active
 
 
@@ -798,10 +1683,26 @@ def job_action(store, action, ident):
         require(job["session"] == store.session, "different session")
         if action == "cancel":
             require(
-                job["status"] in ("PENDING", "CLAIMED", "FAILED", "BLOCKED"),
+                job["status"]
+                in ("PENDING", "CLAIMED", "FAILED", "BLOCKED", "HANDED_OFF"),
                 "job already terminal",
             )
-            job["status"] = "CANCELLED"
+            if job.get("effect_handoff") or job["status"] == "HANDED_OFF":
+                job["cancel_requested"] = True
+                for effect in state["stage_handoffs"].values():
+                    if (
+                        effect["request_id"] == ident
+                        and effect["status"] == "HANDED_OFF"
+                    ):
+                        effect["cancel_requested"] = True
+                for attempt in state["attempts"].values():
+                    if attempt["request_id"] == ident and attempt["status"] in {
+                        "SENT",
+                        "RESULT",
+                    }:
+                        attempt["cancel_requested"] = True
+            else:
+                job["status"] = "CANCELLED"
         if action == "recover":
             require(job["status"] == "CLAIMED", "no active claim")
             job["status"] = "INTERRUPTED"

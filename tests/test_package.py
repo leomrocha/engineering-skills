@@ -43,6 +43,27 @@ class InstallerRecordTests(unittest.TestCase):
         self.assertIn("skills/knowledge-search/SKILL.md", manifest["files"])
         self.assertTrue(all(not name.endswith((".sqlite", ".sqlite3", ".db")) for name in manifest["files"]))
 
+    def test_review_case_propagates_only_changed_dependencies(self):
+        import runpy
+        review = runpy.run_path(str(ROOT / "scripts/package.py"))["review_case"]
+        record = dict(case="layout", stage="review", owner="project", decision="Check entrance",
+                      inputs=dict(entrance="B", fixing="A"), resources=[], prior_decisions=[
+                          dict(id="entrance", revision=1, input_versions=dict(entrance="A")),
+                          dict(id="layout", revision=1, input_versions={}, dependencies=dict(entrance=1)),
+                          dict(id="detail", revision=1, input_versions={}, dependencies=dict(layout=1)),
+                          dict(id="fixing", revision=1, input_versions=dict(fixing="A")),
+                          dict(id="missing", revision=1, input_versions={}, dependencies=dict(previous=1)),
+                      ])
+        result = {row["id"]: row for row in review(record)["prior_decisions"]}
+        self.assertEqual(result["entrance"]["changed_inputs"], ["entrance"])
+        self.assertEqual(result["layout"]["changed_decisions"], ["entrance"])
+        self.assertEqual(result["detail"]["changed_decisions"], ["layout"])
+        self.assertEqual(result["fixing"]["disposition"], "carry")
+        self.assertEqual(result["missing"]["disposition"], "reopen")
+        record["prior_decisions"][0]["dependencies"] = {"detail": 2}
+        with self.assertRaisesRegex(ValueError, "dependency cycle"):
+            review(record)
+
     def test_records_state_no_database_checksum(self):
         for folder in sorted((ROOT / 'installers').iterdir()):
             candidate = folder / 'CANDIDATE.json'

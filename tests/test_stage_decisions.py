@@ -1,0 +1,723 @@
+"""Offline qualification of the decision journal and effect boundary."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from harness import dispatch, operations, registry
+from harness.planning import plan
+from harness.state import Store, digest
+from test_planning import case, route, stage
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class StageDecisions(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.project = self.root / "project"
+        self.project.mkdir()
+        (self.project / ".engineering-skills").mkdir()
+        environment = patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state"))
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.store = Store(self.project)
+        self.scope = "nominal position"
+        self.route_revision = 1
+        self.sample = {"intent": "verify fixture"}
+        self.output = "Site layout and fixtures"
+        phases = [
+            stage(
+                "layout",
+                "Review general model",
+                "Reviewed model",
+                reviewers=["architect", "occupants"],
+            ),
+            dict(
+                stage(
+                    "entrance",
+                    "Check existing opening",
+                    "Entrance receipt",
+                    prerequisites=["layout"],
+                ),
+                operation="cad-entrance",
+                input_versions={"layout": "A"},
+            ),
+            dict(
+                stage("fixing", "Check fixing", "Fixing receipt"),
+                operation="cad-fixing",
+                input_versions={"fixing": "A"},
+            ),
+            dict(
+                stage("model", "Review response", "Model response"), operation="review"
+            ),
+            dict(
+                stage("local", "Measure fixture", "Measure"),
+                operation="measure",
+                input_versions={"fixing": "A"},
+            ),
+            stage(
+                "end",
+                "Compile receipts",
+                self.output,
+                prerequisites=["entrance", "fixing", "model", "local"],
+            ),
+        ]
+        self.request = case(
+            [route("decision-route", "procedure", self.output, phases)],
+            outcome=self.output,
+        )
+        self.case_path = "case.json"
+        self.write(self.case_path, self.request)
+        self.control = dict(
+            project="fixture",
+            operator_uid=os.getuid(),
+            journal=str(self.store.base),
+            governed_operations={
+                "cad-entrance": "cad",
+                "cad-fixing": "cad",
+                "review": "model",
+                "measure": "local",
+            },
+            versions_path="versions.json",
+            reviewer_records={
+                "architect": dict(actor="Designer A", path="architect.json"),
+                "occupants": dict(actor="Occupant B", path="occupants.json"),
+            },
+        )
+        self.write(".engineering-skills/policy.json", dict(stage_control=self.control))
+        self.versions = dict(layout="A", fixing="A")
+        self.write("versions.json", self.versions)
+        result = plan(self.request)
+        self.chosen = result["alternatives"][0]
+        self.choice = dict(
+            self.ref("end"),
+            disposition="choose",
+            event_id="select-1",
+            case=self.case_path,
+            scope=self.scope,
+            plan_digest=result["digest"],
+            route_digest=self.chosen["digest"],
+        )
+        self.cli("decide", self.choice)
+
+    def cli(self, name, data, *args, code=0):
+        proc = subprocess.run(
+            [sys.executable, "-B", ROOT / "scripts/eng_sk.py", name, *args],
+            cwd=self.project,
+            input=json.dumps(data),
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(proc.returncode, code, proc.stderr)
+        return json.loads(proc.stderr if code == 2 else proc.stdout)
+
+    def write(self, name, data):
+        path = self.project / name
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+
+    def ref(self, name, auth=None):
+        value = dict(
+            project="fixture",
+            route_id="decision-route",
+            route_revision=self.route_revision,
+            artifact_revision="R1",
+            stage_id=name,
+        )
+        if auth:
+            value["authorization_event_id"] = auth
+        return value
+
+    def event(self, name, event_id, disposition, **details):
+        return operations.decide(
+            self.store,
+            dict(
+                self.ref(name),
+                event_id=event_id,
+                disposition=disposition,
+                scope=self.scope,
+                **details,
+            ),
+        )
+
+    def review(self, role, disposition, suffix):
+        actor = self.control["reviewer_records"][role]["actor"]
+        key = f"{role}-{suffix}"
+        path = self.project / f"{role}.json"
+        old = json.loads(path.read_text()) if path.exists() else []
+        old.append(
+            dict(
+                self.ref("layout"),
+                id=key,
+                actor=actor,
+                role=role,
+                disposition=disposition,
+                scope=self.scope,
+            )
+        )
+        self.write(path.name, old)
+        return self.event("layout", key, disposition, role=role, review_record_id=key)
+
+    def authorize(self, name, op, job, effects=()):
+        key = f"auth-{job}"
+        self.event(
+            name,
+            key,
+            "authorize",
+            operation=op,
+            request_id=job,
+            input_digest=digest(self.sample),
+            effects=list(effects),
+        )
+        return self.ref(name, key)
+
+    def prepared(self, op, job, ref):
+        request = dict(request_id=job, input=self.sample, stage_ref=ref)
+        return operations.prepare(self.store, op, request)
+
+    def effect(self, effect_id, *, parent=None):
+        record = dict(
+            effect_id=effect_id,
+            target=dict(document_id="editor-a", revision=3),
+            payload_digest=digest({"payload": effect_id}),
+        )
+        if parent:
+            record["parent_effect_id"] = parent
+        return record
+
+    def handoff(self, op, job, ref, effect, parent=None):
+        effect = dict(effect)
+        effect.pop("parent_effect_id", None)
+        if parent:
+            effect["parent_handoff_id"] = parent
+        return dict(effect, operation=op, request_id=job, stage_ref=ref)
+
+    def receipt(self, job, handoff_id, value, code=0):
+        return self.cli(
+            "stage-result",
+            dict(
+                request_id=job,
+                handoff_id=handoff_id,
+                result_digest=digest(value),
+                software_status="PASS",
+                engineering_verdict="PASS",
+            ),
+            code=code,
+        )
+
+    def start_cad(self, stage_id, operation, job):
+        effect = self.effect(job)
+        ref = self.authorize(stage_id, operation, job, [effect])
+        self.assertEqual(self.prepared(operation, job, ref)["status"], "PENDING")
+        payload = self.handoff(operation, job, ref, effect)
+        handoff = operations.stage_check(self.store, payload)
+        self.assertEqual(handoff["status"], "AUTHORIZED")
+        return ref, handoff["handoff_id"]
+
+    def model_result(self, job):
+        ref = self.authorize("model", "review", job)
+        self.prepared("review", job, ref)
+        request = dict(
+            request_id=job,
+            task="review",
+            input=self.sample,
+            stage_ref=ref,
+            deployment="fixture",
+            output="review",
+            purpose="check",
+            data_class="fixture",
+        )
+        stub = dict(
+            model=dict(
+                id="fixture",
+                revision="R1",
+                name="fixture",
+                billing="fixture",
+                max_output_tokens=20,
+            ),
+            service=dict(id="service", provider="fixture", location="local"),
+        )
+        with (
+            patch.object(dispatch, "select", return_value=stub),
+            patch.object(dispatch, "check_limit", return_value=0),
+            patch.object(
+                dispatch.providers, "invoke", return_value={"result": {"derived": 1}}
+            ),
+        ):
+            row = dispatch.dispatch(self.store, request, notify=lambda _: None)
+        self.assertEqual(row["status"], "RESULT")
+        return dict(
+            attempt_id=row["attempt_id"],
+            receipt="verify",
+            verified=True,
+            result_digest=digest(row["result"]),
+            engineering_verdict="PASS",
+        )
+
+    def test_reviewer_cannot_replay_approval_after_withdrawal(self):
+        self.review("architect", "approve", "A1")
+        self.review("occupants", "approve", "B1")
+        self.review("occupants", "withdraw", "B2")
+        with self.assertRaisesRegex(ValueError, "review record is not current"):
+            self.event(
+                "layout",
+                "replayed-B1",
+                "approve",
+                role="occupants",
+                review_record_id="occupants-B1",
+            )
+        with self.assertRaisesRegex(ValueError, "approval required from occupants"):
+            self.authorize("entrance", "cad-entrance", "door", [self.effect("door")])
+        self.review("occupants", "approve", "B3")
+        self.event("layout", "ready", "ready")
+        self.start_cad("entrance", "cad-entrance", "door")
+
+    def test_case_identity_and_content_remain_pinned(self):
+        effect = self.effect("fixing")
+        ref = self.authorize("fixing", "cad-fixing", "fix", [effect])
+        self.prepared("cad-fixing", "fix", ref)
+        payload = self.handoff("cad-fixing", "fix", ref, effect)
+        for changes, reason in [
+            (
+                dict(project="different", request_id="replacement"),
+                "case identity changed",
+            ),
+            (dict(request_id="replacement"), "case identity changed"),
+            (dict(decision="Different decision"), "case changed"),
+        ]:
+            with self.subTest(changes=changes):
+                self.write(self.case_path, dict(self.request, **changes))
+                with self.assertRaisesRegex(ValueError, reason):
+                    operations.stage_check(self.store, payload)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.authorize("fixing", "cad-fixing", "new", [self.effect("new")])
+        self.write(self.case_path, self.request)
+        self.assertEqual(
+            operations.stage_check(self.store, payload)["status"], "AUTHORIZED"
+        )
+
+    def test_model_reconciliation_respects_cancellation_and_policy(self):
+        for change, reason in [
+            ("cancel", "after cancellation"),
+            ("policy", "stale model job policy"),
+        ]:
+            with self.subTest(change=change):
+                evidence = self.model_result(change)
+                if change == "cancel":
+                    operations.job_action(self.store, "cancel", change)
+                else:
+                    self.write(
+                        ".engineering-skills/policy.json",
+                        dict(stage_control=self.control, deny_llm=True),
+                    )
+                evidence.update(charge=1, billing="fixture")
+                receipt = dispatch.reconcile(self.store, evidence)
+                self.assertEqual(
+                    (receipt["status"], receipt["charge"]), ("QUARANTINED", 1)
+                )
+                self.assertNotIn("result", receipt)
+                self.assertIn(reason, receipt["error"])
+                self.assertEqual(dispatch.reconcile(self.store, evidence), receipt)
+                with self.store.transaction() as state:
+                    self.assertNotIn(digest(self.ref("model")), state["stage_results"])
+                    self.assertEqual(state["quarantine"][-1]["result"], {"derived": 1})
+                    self.assertEqual(state["jobs"][change]["status"], "QUARANTINED")
+
+    def test_model_receipt_id_binds_engineering_verdict(self):
+        evidence = dict(self.model_result("verdict"), engineering_verdict="FAIL")
+        receipt = dispatch.reconcile(self.store, evidence)
+        self.assertEqual(receipt["status"], "VERIFIED")
+        self.assertEqual(dispatch.reconcile(self.store, evidence), receipt)
+        with self.assertRaisesRegex(ValueError, "receipt ID conflict"):
+            dispatch.reconcile(self.store, dict(evidence, engineering_verdict="PASS"))
+        with self.store.transaction() as state:
+            self.assertNotIn(digest(self.ref("model")), state["stage_results"])
+
+    def test_replaced_transitive_result_invalidates_prepared_and_inflight_dependents(
+        self,
+    ):
+        self.route_revision = 2
+        self.request["routes"][0]["revision"] = 2
+        self.request["routes"][0]["stages"][0]["prerequisites"] = ["fixing"]
+        self.write(self.case_path, self.request)
+        proposal = plan(self.request)
+        self.cli(
+            "decide",
+            dict(
+                self.choice,
+                event_id="select-2",
+                route_revision=2,
+                plan_digest=proposal["digest"],
+                route_digest=proposal["alternatives"][0]["digest"],
+            ),
+        )
+        self.review("architect", "approve", "A1")
+        self.review("occupants", "approve", "B1")
+        fixing, first = self.start_cad("fixing", "cad-fixing", "fixing-1")
+        self.receipt("fixing-1", first, "first")
+        self.event("layout", "ready-1", "ready")
+        _, inflight = self.start_cad("entrance", "cad-entrance", "inflight")
+        effect = self.effect("pending")
+        pending = self.authorize("entrance", "cad-entrance", "pending", [effect])
+        self.prepared("cad-entrance", "pending", pending)
+
+        self.event(
+            "fixing",
+            "withdraw-fixing",
+            "withdraw",
+            authorization_event_id=fixing["authorization_event_id"],
+        )
+        _, second = self.start_cad("fixing", "cad-fixing", "fixing-2")
+        self.receipt("fixing-2", second, "second")
+        self.event("layout", "ready-2", "ready")
+        with self.assertRaisesRegex(ValueError, "stage dependency versions changed"):
+            operations.stage_check(
+                self.store,
+                self.handoff("cad-entrance", "pending", pending, effect),
+            )
+        self.assertEqual(
+            self.receipt("inflight", inflight, "obsolete", code=1)["status"],
+            "QUARANTINED",
+        )
+        self.assertEqual(
+            dispatch.reconcile(self.store, self.model_result("independent"))["status"],
+            "VERIFIED",
+        )
+        _, current = self.start_cad("entrance", "cad-entrance", "current")
+        self.assertEqual(
+            self.receipt("current", current, "current")["status"], "RECORDED"
+        )
+
+    def test_reverse_completion_preserves_newer_stage_result(self):
+        _, old = self.start_cad("fixing", "cad-fixing", "older")
+        latest, new = self.start_cad("fixing", "cad-fixing", "newer")
+        self.assertEqual(self.receipt("newer", new, "new result")["status"], "RECORDED")
+        self.assertEqual(
+            self.receipt("older", old, "old result", code=1)["status"], "QUARANTINED"
+        )
+        with self.store.transaction() as state:
+            result = state["stage_results"][digest(self.ref("fixing"))]
+            self.assertEqual(result["authorization"], latest["authorization_event_id"])
+            self.assertEqual(result["result_digest"], digest("new result"))
+            self.assertIn("newer stage result", state["quarantine"][-1]["reason"])
+
+    def test_choice_replay_and_evidence_approval(self):
+        one = self.cli("decide", self.choice)
+        self.assertEqual(one, self.cli("decide", self.choice))
+        different = dict(self.choice, scope="different")
+        self.assertIn(
+            "decision ID conflict", self.cli("decide", different, code=2)["reason"]
+        )
+        self.assertIn(
+            "planning result changed",
+            self.cli(
+                "decide",
+                dict(self.choice, event_id="other", plan_digest="changed"),
+                code=2,
+            )["reason"],
+        )
+        with self.assertRaisesRegex(ValueError, "approval required from architect"):
+            self.authorize("entrance", "cad-entrance", "case-a", [self.effect("door")])
+        self.review("architect", "approve", "A1")
+        with self.assertRaisesRegex(ValueError, "approval required from occupants"):
+            self.event("layout", "ready1", "ready")
+        self.review("occupants", "object", "B1")
+        with self.assertRaisesRegex(ValueError, "approval required from occupants"):
+            self.event("layout", "ready2", "ready")
+        self.review("occupants", "approve", "B2")
+        self.event("layout", "ready3", "ready")
+        ref = self.authorize(
+            "entrance", "cad-entrance", "case-a", [self.effect("door")]
+        )
+        self.assertEqual(
+            self.prepared("cad-entrance", "case-a", ref)["status"], "PENDING"
+        )
+        forged = dict(ref, route_id="invented")
+        with self.assertRaisesRegex(ValueError, "route choice unavailable"):
+            self.prepared("cad-entrance", "invented", forged)
+        with self.assertRaisesRegex(ValueError, "complete stage_ref"):
+            operations.prepare(
+                self.store, "cad-entrance", dict(request_id="legacy", input=self.sample)
+            )
+        with patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "other-journal")):
+            with self.assertRaisesRegex(ValueError, "different operator journal"):
+                operations.prepare(
+                    Store(self.project),
+                    "cad-entrance",
+                    dict(request_id="elsewhere", input=self.sample, stage_ref=ref),
+                )
+
+    def test_cad_handoff_withdrawal_and_independent_effect(self):
+        first = self.effect("outer")
+        child = self.effect("child", parent="outer")
+        ref = self.authorize("fixing", "cad-fixing", "fix", [first, child])
+        self.prepared("cad-fixing", "fix", ref)
+        payload = self.handoff("cad-fixing", "fix", ref, first)
+        handed = self.cli("stage-check", payload)
+        self.assertEqual(handed["status"], "AUTHORIZED")
+        self.assertIn(
+            "already handed off", self.cli("stage-check", payload, code=2)["reason"]
+        )
+        request = self.handoff("cad-fixing", "fix", ref, child, handed["handoff_id"])
+        self.event(
+            "fixing",
+            "revoked",
+            "withdraw",
+            authorization_event_id=ref["authorization_event_id"],
+        )
+        self.assertIn("withdrawn", self.cli("stage-check", request, code=2)["reason"])
+        self.assertEqual(
+            self.receipt("fix", handed["handoff_id"], "obsolete", code=1)["status"],
+            "QUARANTINED",
+        )
+        self.assertEqual(
+            self.receipt("fix", handed["handoff_id"], "obsolete", code=1)["status"],
+            "QUARANTINED",
+        )
+        control = self.effect("independent")
+        ref = self.authorize("fixing", "cad-fixing", "control", [control])
+        self.prepared("cad-fixing", "control", ref)
+        result = self.cli(
+            "stage-check", self.handoff("cad-fixing", "control", ref, control)
+        )
+        self.assertEqual(
+            self.receipt("control", result["handoff_id"], 1)["status"], "RECORDED"
+        )
+        self.assertEqual(
+            operations.job_action(self.store, "status", "control")["status"], "VERIFIED"
+        )
+
+    def test_delegation_completes_each_child_once_after_restart(self):
+        parent = self.effect("batch")
+        child = self.effect("tile", parent="batch")
+        ref = self.authorize("fixing", "cad-fixing", "delegate", [parent, child])
+        self.prepared("cad-fixing", "delegate", ref)
+        parent_id = self.cli(
+            "stage-check", self.handoff("cad-fixing", "delegate", ref, parent)
+        )["handoff_id"]
+        blocked = self.receipt("delegate", parent_id, "early", code=2)
+        self.assertIn("delegated effects are unresolved", blocked["reason"])
+        request = self.handoff("cad-fixing", "delegate", ref, child, parent_id)
+        child_id = operations.stage_check(Store(self.project), request)["handoff_id"]
+        self.assertIn(
+            "already handed off", self.cli("stage-check", request, code=2)["reason"]
+        )
+        self.assertEqual(
+            self.receipt("delegate", child_id, "tile")["status"], "RECORDED"
+        )
+        self.assertEqual(
+            self.receipt("delegate", parent_id, "batch")["status"], "RECORDED"
+        )
+        self.assertEqual(
+            operations.job_action(self.store, "status", "delegate")["status"],
+            "VERIFIED",
+        )
+
+    def test_revision_change_reopens_only_dependent_stage(self):
+        self.review("architect", "approve", "A1")
+        self.review("occupants", "approve", "B1")
+        self.event("layout", "ready", "ready")
+        A, B = self.effect("door"), self.effect("fixing")
+        entrance = self.authorize("entrance", "cad-entrance", "door", [A])
+        fixing = self.authorize("fixing", "cad-fixing", "fixing", [B])
+        self.prepared("cad-entrance", "door", entrance)
+        self.prepared("cad-fixing", "fixing", fixing)
+        self.write("versions.json", dict(self.versions, fixing="B"))
+        self.assertIn(
+            "input revision changed",
+            self.cli(
+                "stage-check", self.handoff("cad-fixing", "fixing", fixing, B), code=2
+            )["reason"],
+        )
+        self.assertEqual(
+            self.cli("stage-check", self.handoff("cad-entrance", "door", entrance, A))[
+                "status"
+            ],
+            "AUTHORIZED",
+        )
+
+    def test_dispatch_withdrawal_before_and_after_send(self):
+        stub = dict(
+            model=dict(
+                id="fixture",
+                revision="R1",
+                name="fixture",
+                billing="fixture",
+                max_output_tokens=20,
+            ),
+            service=dict(id="service", provider="fixture", location="local"),
+        )
+        for timing in ("before", "after"):
+
+            def withdraw():
+                self.event(
+                    "model",
+                    "withdraw-" + timing,
+                    "withdraw",
+                    authorization_event_id=ref["authorization_event_id"],
+                )
+
+            def provider(*args):
+                withdraw()
+                return {"result": {"derived": 1}}
+
+            ref = self.authorize("model", "review", timing)
+            self.prepared("review", timing, ref)
+            request = dict(
+                request_id=timing,
+                task="review",
+                input=self.sample,
+                stage_ref=ref,
+                deployment="fixture",
+                output="review",
+                purpose="check",
+                data_class="fixture",
+            )
+            with (
+                patch.object(dispatch, "select", return_value=stub),
+                patch.object(dispatch, "check_limit", return_value=0),
+                patch.object(
+                    dispatch.providers, "invoke", side_effect=provider
+                ) as sends,
+            ):
+                if timing == "before":
+                    with self.assertRaisesRegex(ValueError, "withdrawn"):
+                        dispatch.dispatch(
+                            self.store, request, notify=lambda _: withdraw()
+                        )
+                    sends.assert_not_called()
+                else:
+                    result = dispatch.dispatch(
+                        self.store, request, notify=lambda _: None
+                    )
+                    self.assertEqual(result["status"], "QUARANTINED")
+                    self.assertNotIn("result", result)
+                    sends.assert_called_once()
+                    with self.assertRaisesRegex(ValueError, "withdrawn"):
+                        dispatch.dispatch(self.store, request)
+                    sends.assert_called_once()
+
+    def test_local_withdrawal_after_handoff_preserves_quarantined_output(self):
+        (self.project / "measure.py").write_text(
+            'import json\nprint(json.dumps({"result": 2}))\n'
+        )
+        contract = dict(
+            entry="measure.py",
+            owner="fixture",
+            source="fixture",
+            role="mechanical-engineer",
+            operation="measure",
+            term="measure",
+            conditions={},
+            checks=["result"],
+            cases=[dict(input=self.sample, expected={"result": 2})],
+            require_stage=True,
+        )
+        receipt = registry.stage(self.store, contract)
+        registry.activate(self.store, "measure", receipt["revision"], None, "reviewer")
+        ref = self.authorize("local", "measure", "after-worker")
+        request = dict(
+            request_id="after-worker",
+            input=self.sample,
+            stage_ref=ref,
+            output_path="result.json",
+        )
+        with patch.object(operations, "evidence", return_value={}):
+            self.assertEqual(
+                operations.prepare(self.store, "measure", request)["status"], "PENDING"
+            )
+
+        def worker(*args):
+            self.event(
+                "local",
+                "withdraw-after-worker",
+                "withdraw",
+                authorization_event_id=ref["authorization_event_id"],
+            )
+            return {"result": 2}
+
+        with (
+            patch.object(operations, "evidence", return_value={}),
+            patch.object(registry, "invoke", side_effect=worker) as calls,
+        ):
+            result = operations.run(self.store, "after-worker")
+            self.assertEqual(result["status"], "QUARANTINED")
+            calls.assert_called_once()
+            self.assertFalse((self.project / "result.json").exists())
+            with self.store.transaction() as state:
+                self.assertEqual(state["quarantine"][0]["result"], {"result": 2})
+            with self.assertRaisesRegex(ValueError, "current state"):
+                operations.run(self.store, "after-worker", resume=True)
+
+    def test_mcp_rechecks_prepared_stage_and_legacy_job(self):
+        (self.project / "measure.py").write_text(
+            'import json\nprint(json.dumps({"result": 2}))\n'
+        )
+        contract = dict(
+            entry="measure.py",
+            owner="fixture",
+            source="fixture",
+            role="mechanical-engineer",
+            operation="measure",
+            term="measure",
+            conditions={},
+            checks=["result"],
+            cases=[dict(input=self.sample, expected={"result": 2})],
+        )
+        receipt = registry.stage(self.store, contract)
+        registry.activate(self.store, "measure", receipt["revision"], None, "reviewer")
+        denied = self.authorize("local", "measure", "deny")
+        with patch.object(operations, "evidence", return_value={}):
+            self.prepared("measure", "deny", denied)
+        self.event(
+            "local",
+            "disallow",
+            "withdraw",
+            authorization_event_id=denied["authorization_event_id"],
+        )
+        independent = self.authorize("local", "measure", "allow")
+        with patch.object(operations, "evidence", return_value={}):
+            self.prepared("measure", "allow", independent)
+        messages = [
+            dict(jsonrpc="2.0", id=1, method="initialize"),
+            dict(jsonrpc="2.0", method="notifications/initialized"),
+            dict(jsonrpc="2.0", id=2, method="tools/list"),
+            *[
+                dict(
+                    jsonrpc="2.0",
+                    id=n,
+                    method="tools/call",
+                    params=dict(name="eng_sk_execute", arguments=dict(request_id=key)),
+                )
+                for n, key in [(3, "deny"), (4, "allow"), (5, "allow")]
+            ],
+        ]
+        process = subprocess.run(
+            [sys.executable, "-B", ROOT / "scripts/eng_sk.py", "mcp"],
+            cwd=self.project,
+            text=True,
+            capture_output=True,
+            check=True,
+            input="".join(json.dumps(value) + "\n" for value in messages),
+        )
+        replies = {
+            row["id"]: row for row in map(json.loads, process.stdout.splitlines())
+        }
+        self.assertNotIn(
+            "eng_sk_decide", [t["name"] for t in replies[2]["result"]["tools"]]
+        )
+        self.assertIn("withdrawn", replies[3]["error"]["message"])
+        allowed = replies[4]["result"]["structuredContent"]
+        self.assertEqual(allowed["status"], "VERIFIED")
+        self.assertEqual(
+            allowed["output_digest"],
+            replies[5]["result"]["structuredContent"]["output_digest"],
+        )

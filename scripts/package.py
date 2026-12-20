@@ -231,15 +231,62 @@ def review_case(record):
         assessments.append(dict(resource=resource['id'], applicability=applies,
                                 finding=finding, net_minutes=net_minutes, investigate_now=resource['severe'] is True
                                 and finding != 'consistent'))
-    decisions = []
+    prior = {}
     for item in record['prior_decisions']:
+        ident = item['id']
+        if ident in prior:
+            raise ValueError(f'duplicate decision {ident}')
+        prior[ident] = item
+    done = {}
+    visiting = set()
+
+    def compare(ident):
+        if ident in visiting:
+            raise ValueError(f'decision dependency cycle at {ident}')
+        if ident in done:
+            return done[ident]
+        visiting.add(ident)
+        item = prior[ident]
         pinned = item['input_versions']
-        if not isinstance(pinned, dict) or not pinned:
+        if not isinstance(pinned, dict):
+            raise ValueError('expected decision dependency pins')
+        dependencies = item.get('dependencies', {})
+        if not isinstance(dependencies, dict) or not (pinned or dependencies):
             raise ValueError('expected decision dependency pins')
         changed = [key for key, value in pinned.items()
                    if value is None or key not in inputs or inputs[key] != value]
-        decisions.append(dict(id=item['id'], disposition='reopen' if changed else 'carry',
-                              changed_inputs=changed))
+        upstream = []
+        for dependency, revision in dependencies.items():
+            previous = prior.get(dependency)
+            if (not previous or revision is None or previous.get('revision') != revision
+                    or compare(dependency)['disposition'] == 'reopen'):
+                upstream.append(dependency)
+        visiting.remove(ident)
+        result = dict(id=ident, disposition='reopen' if changed or upstream else 'carry',
+                      changed_inputs=changed)
+        if dependencies:
+            result['changed_decisions'] = upstream
+        done[ident] = result
+        return result
+
+    # Check every declared edge for cycles, including stale revision edges.
+    visiting.clear()
+    ordered = set()
+
+    def validate(ident):
+        if ident in visiting:
+            raise ValueError(f'decision dependency cycle at {ident}')
+        if ident in ordered or ident not in prior:
+            return
+        visiting.add(ident)
+        for dependency in prior[ident].get('dependencies', {}):
+            validate(dependency)
+        visiting.remove(ident)
+        ordered.add(ident)
+
+    for ident in prior:
+        validate(ident)
+    decisions = [compare(ident) for ident in prior]
     return dict(classification='PROJECT', record=record, resources=assessments,
                 prior_decisions=decisions)
 
