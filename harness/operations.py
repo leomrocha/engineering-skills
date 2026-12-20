@@ -440,6 +440,14 @@ CONTINUATION = re.compile(
     r"\b(?:continue|resume|revisit|revise|return to|back to|next step|carry on)\b", re.I
 )
 
+SOFTWARE = "software|source code"
+SPECIALIST = "cad|ifc|drawing|geometry|projection|3d|simulation|knowledge base|ontology"
+MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
+STEP_FORMAT = (
+    r"\.(?:stp|step)\b|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
+    r"|\b(?:export|import|convert|save)(?:\s+(?:to|as|from))?\s+step\b"
+)
+
 
 def discipline(prompt, context=None):
     roles = [r for r in package.manifest()["components"] if r["kind"] == "profile"]
@@ -456,18 +464,24 @@ def discipline(prompt, context=None):
             r"\b" + label + r" (?:design|engineering|discipline)\b", prompt, re.I
         ):
             return role
-    for keywords, role in (("software|source code", "software-engineer"),):
-        if re.search(r"\b(?:" + keywords + r")\b", prompt, re.I):
-            return role
+    # A software prompt selects the software engineer here only when no later
+    # rule has a cue in the prompt: model revision, continuation, STEP format,
+    # CAD, simulation or knowledge base.
+    if (
+        re.search(r"\b(?:" + SOFTWARE + r")\b", prompt, re.I)
+        and not re.search(MODEL_REVISION, prompt, re.I | re.S)
+        and not (isinstance(context, dict) and CONTINUATION.search(prompt))
+        and not re.search(STEP_FORMAT, prompt, re.I)
+        and not re.search(r"\b(?:" + SPECIALIST + r")\b", prompt, re.I)
+    ):
+        return "software-engineer"
     if re.search(
         r"\b(?:tractor|product|machine)\b.*\bdesign\b|\bdesign(?:ing)?\b.*\b(?:tractor|product|machine)\b",
         prompt,
         re.I | re.S,
     ):
         return "mechanical-engineer"
-    if re.search(
-        r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b", prompt, re.I | re.S
-    ):
+    if re.search(MODEL_REVISION, prompt, re.I | re.S):
         return "cad-expert"
     if isinstance(context, dict) and CONTINUATION.search(prompt):
         prior_role = context.get("discipline")
@@ -479,12 +493,7 @@ def discipline(prompt, context=None):
                 return prior_role
     # Match the STEP exchange format through an extension, format label or
     # transfer operation. Ordinary sequence words provide no discipline cue.
-    if re.search(
-        r"\.(?:stp|step)\b|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
-        r"|\b(?:export|import|convert|save)(?:\s+(?:to|as|from))?\s+step\b",
-        prompt,
-        re.I,
-    ):
+    if re.search(STEP_FORMAT, prompt, re.I):
         return "cad-expert"
     for keywords, role in (
         ("cad|ifc|drawing|geometry|projection|3d", "cad-expert"),
@@ -494,6 +503,7 @@ def discipline(prompt, context=None):
         ("structural|load case", "structural-engineer"),
         ("simulation", "simulation-expert"),
         ("knowledge base|ontology", "knowledge-base-curator"),
+        (SOFTWARE, "software-engineer"),
         ("engineering", "independent-technical-reviewer"),
     ):
         if re.search(r"\b(?:" + keywords + r")\b", prompt, re.I):

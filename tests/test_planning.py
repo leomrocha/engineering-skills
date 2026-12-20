@@ -517,4 +517,17 @@ class DisciplineSelectionTest(unittest.TestCase):
 
         self.assertEqual(discipline("design a software product"), "software-engineer")
         self.assertEqual(discipline("review this source code"), "software-engineer")
+
+    def test_software_word_keeps_the_role_of_a_later_rule(self):
+        from harness.operations import discipline
+
+        for prompt, context, role in (
+            ("check the output of the simulation software", None, "simulation-expert"),
+            ("export a STEP file from the CAD software", None, "cad-expert"),
+            ("revise the model in the CAD software", None, "cad-expert"),
+            ("build the knowledge base with the extraction software", None, "knowledge-base-curator"),
+            ("continue with the software check", {"discipline": "mechanical-engineer"}, "mechanical-engineer"),
+            ("continue with the software check", {}, "software-engineer"),
+        ):
+            self.assertEqual(discipline(prompt, context), role, prompt)
         self.assertEqual(discipline("design a product"), "mechanical-engineer")
