@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_hook"
+  short_description: "Terminal: 0 model requests. Inspect hook settings or preview hook attachment."
+policy:
+  allow_implicit_invocation: false

@@ -188,7 +188,7 @@ def installed_clients(project, binding, runtime, transition=False):
     clients = registry['clients']
     if not clients and binding.get('selected_skills'):
         raise ValueError('disabled registry and bound skill selection disagree')
-    if (not clients and not transition) or sorted(clients) != sorted(binding['clients']):
+    if sorted(clients) != sorted(binding['clients']):
         raise ValueError('runtime binding and client registry disagree')
     result = {}
     seen = set()
@@ -287,8 +287,6 @@ def stage_upgrade(args):
                 raise ValueError('use the matching code-only launcher and catalog from this release')
     new_tree = setup.digest_files(source, files)
     new_runtime = STATE / 'runtime' / (new_version + '-' + new_tree[:12])
-    if new_runtime == old_runtime:
-        raise ValueError('the project already uses this runtime')
     if transition and (project / new_runtime).exists():
         raise ValueError('new code runtime path already exists; preserve the existing directory')
     new_fingerprint = fingerprint(project, new_runtime)
@@ -297,17 +295,56 @@ def stage_upgrade(args):
     clients = installed_clients(project, binding, old_runtime, transition)
     if setup.sha_file(project / HELPER) != setup.sha_file(setup.HERE / 'run.py'):
         setup.log_info('runtime helper differs from the current version; the update installs the current runtime helper')
-    lock = read_json(project, LOCK) if clients else None
+    prior_clients = dict(clients)
+    choice = getattr(args, 'command_skills', None)
+    old_commands = setup.command_skill_names(project / old_runtime) if choice is False else set()
+    commands = setup.command_skill_names(source)
+    need_lock = bool(prior_clients or (choice is True and commands))
+    initial_lock = fingerprint(project, LOCK) if need_lock else None
+    lock = (setup.read_skill_lock(project / LOCK) if initial_lock is not None
+            else {'version': setup.LOCK_VERSION, 'skills': {}})
+    conflicts = []
+    new_commands = set()
+    if choice is True:
+        prior_skills, prefix = clients.get('codex-cli', ([], None))
+        candidate = commands - set(prior_skills)
+        conflicts = setup.command_collisions(project, candidate, lock)
+        new_commands = candidate - {row['name'] for row in conflicts}
+        if new_commands:
+            if 'codex-cli' not in clients:
+                client = setup.MAP['clients']['codex-cli']
+                if any(setup.MAP['clients'][name]['instruction_file'] == client['instruction_file']
+                       or setup.MAP['clients'][name]['skills_dir'] == client['skills_dir']
+                       for name in clients):
+                    raise ValueError('another registered client owns the Codex project instruction or skill directory')
+                instruction = setup.checked_relative(client['instruction_file'])
+                setup.ensure_no_symlink_ancestors(project, instruction)
+                original = project / instruction
+                if original.exists() and (not original.is_file() or original.stat().st_nlink != 1):
+                    raise ValueError('unsafe Codex project instruction file')
+                prefix = original.read_bytes() if original.is_file() else None
+            clients['codex-cli'] = ([*prior_skills, *sorted(new_commands)], prefix)
+    elif choice is False and 'codex-cli' in clients:
+        skills, prefix = clients['codex-cli']
+        clients['codex-cli'] = ([skill for skill in skills if skill not in old_commands], prefix)
+    if new_runtime == old_runtime and clients == prior_clients:
+        raise ValueError('the project already uses this runtime and command skill layout')
     paths = {BINDING, HELPER, new_runtime}
     if clients:
         paths.update((REGISTRY, LOCK))
     if transition:
         paths.add(DATA)
-    for name, (skills, prefix) in clients.items():
+    for name, (skills, _) in clients.items():
         client = setup.MAP['clients'][name]
         paths.add(setup.checked_relative(client['instruction_file']))
-        if not skills or len(set(skills)) != len(skills) or set(skills) - setup.available_skills(source):
+        if len(set(skills)) != len(skills) or set(skills) - setup.available_skills(source):
             raise ValueError(f'new runtime does not provide the selected skills for {name}')
+        for skill in skills:
+            if len(setup.checked_relative(skill).parts) != 1:
+                raise ValueError(f'invalid selected skill name: {skill}')
+            paths.add(setup.checked_relative(client['skills_dir']) / skill)
+    for name, (skills, _) in prior_clients.items():
+        client = setup.MAP['clients'][name]
         for skill in skills:
             if len(setup.checked_relative(skill).parts) != 1:
                 raise ValueError(f'invalid installed skill name: {skill}')
@@ -330,15 +367,18 @@ def stage_upgrade(args):
                 raise ValueError(f'lockfile entry differs from the installed runtime: {skill}')
             paths.add(rel)
     before = {str(rel): fingerprint(project, rel) for rel in sorted(paths)}
-    if before[str(BINDING)] != initial_binding or (transition and before[str(DATA)] != initial_settings):
+    if (before[str(BINDING)] != initial_binding or (transition and before[str(DATA)] != initial_settings)
+            or (LOCK in paths and before[str(LOCK)] != initial_lock)):
         raise ValueError('project settings changed during preview; stage again')
     stage.mkdir(mode=0o700)
     shadow = stage / 'after'
     shadow.mkdir()
     original_lock = json.loads(json.dumps(lock))
-    for skills, _ in clients.values():
+    retired = set()
+    for skills, _ in prior_clients.values():
         for skill in skills:
             lock['skills'].pop(skill, None)
+            retired.add(skill)
     if clients:
         (shadow / LOCK).write_bytes(dump(lock))
     else:
@@ -366,7 +406,7 @@ def stage_upgrade(args):
         if result_lock['skills'][skill].get('sourceType') != 'local' or Path(result_lock['skills'][skill].get('source', '')) != new_runtime:
             raise ValueError(f'new lockfile entry is not project-relative: {skill}')
     for name, entry in (original_lock['skills'].items() if clients else []):
-        if name not in installed and result_lock['skills'].get(name) != entry:
+        if name not in installed | retired and result_lock['skills'].get(name) != entry:
             raise ValueError(f'upgrade changed an unrelated lockfile entry: {name}')
     if runtime_stamp(project, old_runtime, transition) != old_fingerprint:
         raise ValueError('previous runtime changed while preparing the update')
@@ -380,6 +420,7 @@ def stage_upgrade(args):
         'project': str(project), 'clients': sorted(clients),
         'old_runtime': str(old_runtime), 'old_runtime_fingerprint': old_fingerprint,
         'code_binding_version': 1, 'old_version': old_version, 'new_version': new_version,
+        'new_command_skills': sorted(new_commands), 'command_skill_conflicts': conflicts,
         'paths': [{'path': str(rel), 'before': before[str(rel)], 'after': fingerprint(shadow, rel)}
                   for rel in sorted(paths)],
     }
@@ -476,6 +517,12 @@ def execute(args):
             if (row['before'] != row['after'] and row[destination] is not None
                     and fingerprint(stage / destination, rel) != row[destination]):
                 raise ValueError(f'update snapshot differs: {rel}')
+        if operation == 'apply' and plan.get('new_command_skills'):
+            lock = (setup.read_skill_lock(project / LOCK) if (project / LOCK).is_file()
+                    else {'version': setup.LOCK_VERSION, 'skills': {}})
+            collisions = setup.command_collisions(project, plan['new_command_skills'], lock)
+            if collisions:
+                raise ValueError(f"command skill appeared since plan: {collisions[0]['name']}")
         if not active:
             if scratch.exists() or scratch.is_symlink():
                 raise ValueError(f'update scratch path already exists: {scratch}')
@@ -509,6 +556,8 @@ def main():
             stage.add_argument('--' + option, required=True)
         if name == 'stage-transition':
             stage.add_argument('--data-root', required=True)
+        else:
+            setup.add_command_skill_options(stage)
         stage.set_defaults(run=stage_upgrade)
     for name in ('apply', 'rollback', 'recover'):
         command = commands.add_parser(name)

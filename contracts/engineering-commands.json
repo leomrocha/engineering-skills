@@ -6,16 +6,18 @@
       "slash": "/eng_sk_harness",
       "handler": "policy",
       "description": "Inspect or change the engineering harness setting.",
+      "menu_choices": "Turn the harness on or off, or show status.",
       "scopes": ["project", "session"],
       "result_fields": ["policy", "outstanding"],
       "recovery": "/eng_sk_harness status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HARNESS ON"], "effect": "write"},
-        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HARNESS OFF"], "effect": "write"},
-        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HARNESS STATUS"]}
+        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HARNESS ON"], "effect": "write", "summary": "Enable harness routing and authorized operations."},
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HARNESS OFF"], "effect": "write", "summary": "Pause harness routing and new effects."},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HARNESS STATUS"], "summary": "Show the harness setting and outstanding work."}
       ]
     },
     {
@@ -23,19 +25,21 @@
       "slash": "/eng_sk_llm",
       "handler": "policy",
       "description": "Inspect, restrict, enable, disable or stop additional model requests.",
+      "menu_choices": "Set model permission, stop requests, or restrict location.",
       "scopes": ["project", "session"],
       "result_fields": ["policy", "outstanding"],
       "recovery": "/eng_sk_llm status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING LLM ON"], "effect": "write"},
-        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING LLM OFF"], "effect": "write"},
-        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING LLM STATUS"]},
-        {"action": "local", "suffix": "local", "aliases": ["ENGINEERING LLM LOCAL ONLY"], "effect": "write"},
-        {"action": "host", "suffix": "host", "aliases": ["ENGINEERING LLM HOST ONLY"], "effect": "write"},
-        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write"}
+        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING LLM ON"], "effect": "write", "summary": "Permit subsequent eligible optional model requests."},
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING LLM OFF"], "effect": "write", "summary": "Block new optional model requests."},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING LLM STATUS"], "summary": "Show the model permission and outstanding work."},
+        {"action": "local", "suffix": "local", "aliases": ["ENGINEERING LLM LOCAL ONLY"], "effect": "write", "summary": "Restrict eligible models to the local location."},
+        {"action": "host", "suffix": "host", "aliases": ["ENGINEERING LLM HOST ONLY"], "effect": "write", "summary": "Restrict eligible models to the host location."},
+        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write", "summary": "Request cancellation of sent attempts and hold queued attempts."}
       ]
     },
     {
@@ -43,16 +47,18 @@
       "slash": "/eng_sk_vpn",
       "handler": "policy",
       "description": "Inspect or change the VPN confirmation setting.",
+      "menu_choices": "Set or show the VPN confirmation requirement.",
       "scopes": ["project", "session"],
       "result_fields": ["policy", "outstanding"],
       "recovery": "/eng_sk_vpn status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "on", "suffix": "on", "aliases": ["VPN CHECK ON"], "effect": "write"},
-        {"action": "off", "suffix": "off", "aliases": ["VPN CHECK OFF"], "effect": "write"},
-        {"action": "status", "suffix": "status", "aliases": ["VPN CHECK STATUS"]}
+        {"action": "on", "suffix": "on", "aliases": ["VPN CHECK ON"], "effect": "write", "summary": "Require confirmation for the research scope."},
+        {"action": "off", "suffix": "off", "aliases": ["VPN CHECK OFF"], "effect": "write", "summary": "Remove the optional confirmation preference. Mandatory policy still applies."},
+        {"action": "status", "suffix": "status", "aliases": ["VPN CHECK STATUS"], "summary": "Show the VPN confirmation setting."}
       ]
     },
     {
@@ -60,6 +66,7 @@
       "slash": "/eng_sk_providers",
       "handler": "registry",
       "description": "List, add, enable or disable providers.",
+      "menu_choices": "List, add, enable, or disable model providers.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
@@ -67,13 +74,14 @@
       "recovery": "/eng_sk_providers list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "list", "aliases": ["LLM PROVIDERS"]},
-        {"action": "list", "suffix": "list"},
-        {"action": "add", "suffix": "add", "aliases": ["LLM ADD PROVIDER"], "effect": "write", "record": true},
-        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write"}
+        {"action": "list", "aliases": ["LLM PROVIDERS"], "summary": "Show the registered providers."},
+        {"action": "list", "suffix": "list", "summary": "Show the registered providers."},
+        {"action": "add", "suffix": "add", "aliases": ["LLM ADD PROVIDER"], "effect": "write", "record": true, "summary": "Show the provider registration form. Use the terminal record input to register a provider."},
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected provider."},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected provider."}
       ]
     },
     {
@@ -81,6 +89,7 @@
       "slash": "/eng_sk_services",
       "handler": "registry",
       "description": "List, add, enable or disable services.",
+      "menu_choices": "List, add, enable, or disable model services.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
@@ -88,13 +97,14 @@
       "recovery": "/eng_sk_services list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "list", "aliases": ["LLM SERVICES"]},
-        {"action": "list", "suffix": "list"},
-        {"action": "add", "suffix": "add", "aliases": ["LLM ADD SERVICE"], "effect": "write", "record": true},
-        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write"}
+        {"action": "list", "aliases": ["LLM SERVICES"], "summary": "Show the registered services."},
+        {"action": "list", "suffix": "list", "summary": "Show the registered services."},
+        {"action": "add", "suffix": "add", "aliases": ["LLM ADD SERVICE"], "effect": "write", "record": true, "summary": "Show the service registration form. Use the terminal record input to register a service."},
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected service."},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected service."}
       ]
     },
     {
@@ -102,6 +112,7 @@
       "slash": "/eng_sk_models",
       "handler": "registry",
       "description": "List, add, enable or disable models.",
+      "menu_choices": "List, add, enable, or disable model deployments.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
@@ -109,13 +120,14 @@
       "recovery": "/eng_sk_models list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "list", "aliases": ["LLM MODELS"]},
-        {"action": "list", "suffix": "list"},
-        {"action": "add", "suffix": "add", "aliases": ["LLM ADD MODEL"], "effect": "write", "record": true},
-        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write"}
+        {"action": "list", "aliases": ["LLM MODELS"], "summary": "Show the registered models."},
+        {"action": "list", "suffix": "list", "summary": "Show the registered models."},
+        {"action": "add", "suffix": "add", "aliases": ["LLM ADD MODEL"], "effect": "write", "record": true, "summary": "Show the deployment registration form. Use the terminal record input to register a deployment."},
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected deployment."},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected deployment."}
       ]
     },
     {
@@ -123,14 +135,16 @@
       "slash": "/eng_sk_refresh",
       "handler": "refresh",
       "description": "Refresh saved route availability.",
+      "menu_choices": "Refresh saved model route availability.",
       "scopes": ["project"],
       "result_fields": ["changed", "routes"],
       "recovery": "/eng_sk_routing",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "show", "aliases": ["LLM REFRESH"], "effect": "write"}
+        {"action": "show", "aliases": ["LLM REFRESH"], "effect": "write", "summary": "Recalculate and save route availability."}
       ]
     },
     {
@@ -138,15 +152,17 @@
       "slash": "/eng_sk_routing",
       "handler": "routing",
       "description": "Show route eligibility and exclusions.",
+      "menu_choices": "Show model route eligibility and exclusions.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
       "recovery": "/eng_sk_routing",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "Local read access",
       "routes": [
-        {"action": "show", "aliases": ["LLM ROUTING"]}
+        {"action": "show", "aliases": ["LLM ROUTING"], "summary": "Read model route eligibility and reasons for exclusion."}
       ]
     },
     {
@@ -154,14 +170,16 @@
       "slash": "/eng_sk_usage",
       "handler": "usage",
       "description": "Show recorded model usage by task and billing unit.",
+      "menu_choices": "Show recorded model usage.",
       "scopes": ["project"],
       "result_fields": ["cohorts", "attempts"],
       "recovery": "/eng_sk_routing",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "Local read access",
       "routes": [
-        {"action": "show", "aliases": ["LLM USAGE"]}
+        {"action": "show", "aliases": ["LLM USAGE"], "summary": "Read recorded model usage and charges."}
       ]
     },
     {
@@ -169,14 +187,16 @@
       "slash": "/eng_sk_plan",
       "handler": "plan",
       "description": "Compare procedure routes using a planning case or a decision description.",
+      "menu_choices": "Compare local engineering procedure routes.",
       "scopes": ["project"],
       "result_fields": ["version", "request", "alternatives", "comparison_groups", "criteria", "recommendation", "unavailable", "revision_conflict", "prior_route", "proposed_method", "source_guidance", "digest"],
       "recovery": "eng_sk plan < CASE.json",
       "host_routes": ["terminal", "prompt-hook"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "Local read access",
       "routes": [
-        {"action": "plan", "argument": "planning", "example": "CASE.json"}
+        {"action": "plan", "argument": "planning", "example": "CASE.json", "summary": "Compare engineering procedures using a project-relative case file."}
       ]
     },
     {
@@ -184,15 +204,17 @@
       "slash": "/eng_sk_help",
       "handler": "help",
       "description": "Show all command families or one family with examples.",
+      "menu_choices": "Show command families and terminal examples.",
       "scopes": ["project", "session"],
       "result_fields": ["families"],
       "recovery": "/eng_sk_help",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "Local read access",
       "routes": [
-        {"action": "show", "aliases": ["ENGINEERING HELP"]},
-        {"action": "show", "aliases": ["ENGINEERING HELP"], "argument": "family", "example": "harness"}
+        {"action": "show", "aliases": ["ENGINEERING HELP"], "summary": "Read command examples and their effects."},
+        {"action": "show", "aliases": ["ENGINEERING HELP"], "argument": "family", "example": "harness", "summary": "Read command examples and their effects."}
       ]
     },
     {
@@ -200,14 +222,16 @@
       "slash": "/eng_sk_status",
       "handler": "system_status",
       "description": "Show the engineering control settings and handler observations.",
+      "menu_choices": "Show project control settings and observations.",
       "scopes": ["project", "session"],
       "result_fields": ["project", "scope", "preferences", "effective", "restrictions", "handlers", "disabled", "active_readers", "service_observations"],
       "recovery": "/eng_sk_help status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "Local read access",
       "routes": [
-        {"action": "show", "aliases": ["ENGINEERING STATUS"]}
+        {"action": "show", "aliases": ["ENGINEERING STATUS"], "summary": "Read the current project control summary."}
       ]
     },
     {
@@ -215,19 +239,21 @@
       "slash": "/eng_sk_skills",
       "handler": "component",
       "description": "List and inspect skills or request a preference change.",
+      "menu_choices": "List and inspect skills, or change skill preferences.",
       "scopes": ["project", "session"],
       "result_fields": ["status", "component", "entries", "changed", "affected_sessions", "registry_errors"],
       "recovery": "/eng_sk_skills list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "list", "suffix": "list", "aliases": ["ENGINEERING SKILLS LIST"]},
-        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING SKILLS STATUS"], "argument": "id", "example": "engineering-router"},
-        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write"},
-        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "host": true, "flag": "--host"},
-        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "host": true, "flag": "--host"}
+        {"action": "list", "suffix": "list", "aliases": ["ENGINEERING SKILLS LIST"], "summary": "Show registered skill IDs and permissions."},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING SKILLS STATUS"], "argument": "id", "example": "engineering-router", "summary": "Show the selected skill's scope and permission."},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "summary": "Allow the selected skill in the project harness."},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "summary": "Block harness operations that require the selected skill."},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "host": true, "flag": "--host", "summary": "Preview enabling the selected skill in the host. Apply through the terminal menu."},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "host": true, "flag": "--host", "summary": "Preview disabling the selected skill in the host. Apply through the terminal menu."}
       ]
     },
     {
@@ -235,19 +261,21 @@
       "slash": "/eng_sk_mcp",
       "handler": "component",
       "description": "List and inspect mcp or request a preference change.",
+      "menu_choices": "List and inspect MCP servers, or change permissions.",
       "scopes": ["project", "session"],
       "result_fields": ["status", "component", "entries", "changed", "affected_sessions"],
       "recovery": "/eng_sk_mcp list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "list", "suffix": "list", "aliases": ["ENGINEERING MCP LIST"]},
-        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING MCP STATUS"], "argument": "id", "example": "engineering-actions"},
-        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"},
-        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "host": true, "flag": "--host"},
-        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "host": true, "flag": "--host"}
+        {"action": "list", "suffix": "list", "aliases": ["ENGINEERING MCP LIST"], "summary": "Show Engineering Skills MCP permissions."},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING MCP STATUS"], "argument": "id", "example": "engineering-actions", "summary": "Show the selected server's permission."},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "summary": "Allow requests to the selected server."},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "summary": "Block requests to the selected server."},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "host": true, "flag": "--host", "summary": "Preview enabling the selected MCP server in the host. Apply through the terminal menu."},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "host": true, "flag": "--host", "summary": "Preview disabling the selected MCP server in the host. Apply through the terminal menu."}
       ]
     },
     {
@@ -255,18 +283,20 @@
       "slash": "/eng_sk_hook",
       "handler": "component",
       "description": "Inspect the prompt hook or request a preference change.",
+      "menu_choices": "Inspect hook settings or preview hook attachment.",
       "scopes": ["project", "session"],
       "result_fields": ["status", "component", "entries", "changed", "affected_sessions"],
       "recovery": "/eng_sk_hook status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HOOK STATUS"]},
-        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HOOK ON"], "effect": "write"},
-        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HOOK OFF"], "effect": "write"},
-        {"action": "attach", "suffix": "attach", "aliases": ["ENGINEERING HOOK ATTACH"], "effect": "write", "host": true},
-        {"action": "detach", "suffix": "detach", "aliases": ["ENGINEERING HOOK DETACH"], "effect": "write", "host": true}
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HOOK STATUS"], "summary": "Show hook permissions and project registration."},
+        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HOOK ON"], "effect": "write", "summary": "Enable prompt routing."},
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HOOK OFF"], "effect": "write", "summary": "Keep exact controls available and stop automatic prompt routing."},
+        {"action": "attach", "suffix": "attach", "aliases": ["ENGINEERING HOOK ATTACH"], "effect": "write", "host": true, "summary": "Preview restoration of the owned project hook."},
+        {"action": "detach", "suffix": "detach", "aliases": ["ENGINEERING HOOK DETACH"], "effect": "write", "host": true, "summary": "Preview removal of the owned project hook."}
       ]
     }
   ]

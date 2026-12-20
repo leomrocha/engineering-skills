@@ -1,17 +1,25 @@
 """Write and verify disposable discovery fixtures for the eng_sk_help skill."""
 
 import argparse
+import os
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from installers.native.build import json_file
+
+from harness import commands
+from harness.cli import prompt_hook
+from harness.state import Store
+from installers.native import command_skills
+
 
 
 SKILL_NAME = "eng_sk_help"
@@ -125,6 +133,84 @@ class CommandDiscoveryFixtures(unittest.TestCase):
                 write_discovery_fixture(destination, "project")
             self.assertEqual(instructions.read_bytes(), original)
             self.assertFalse((destination / ".agents/skills").exists())
+
+
+class GeneratedCommandSkills(unittest.TestCase):
+    def test_all_canonical_entries_match_command_examples_and_policy(self):
+        manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+        artifacts = command_skills.verify(ROOT, manifest)
+        self.assertEqual(len(artifacts), 30)
+        self.assertEqual(len(manifest["command_skills"]), 15)
+        self.assertTrue(set(manifest["command_skills"]).isdisjoint(
+            item["id"] for item in manifest["components"]
+        ))
+        for family in commands.FAMILIES:
+            name = commands.slash(family).removeprefix("/")
+            file = artifacts[f"skills/{name}/SKILL.md"].decode()
+            metadata = artifacts[f"skills/{name}/agents/openai.yaml"].decode()
+            self.assertIn(f"name: {name}\n", file)
+            self.assertIn(f'display_name: "{name}"', metadata)
+            self.assertIn("policy:\n  allow_implicit_invocation: false", metadata)
+            self.assertIn("Terminal: 0 model requests.", metadata)
+            self.assertIn("Chat model use is UNKNOWN", file)
+            for example in commands.examples(family):
+                with self.subTest(line=example["line"]):
+                    self.assertIn(f'`{example["line"]}` — {example["summary"]}', file)
+        harness = artifacts["skills/eng_sk_harness/SKILL.md"].decode()
+        for verb in ("on", "off", "status"):
+            self.assertIn(f"`eng_sk /eng_sk_harness {verb}`", harness)
+
+    def test_missing_stale_and_duplicate_generated_entries_are_rejected(self):
+        manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "contracts").mkdir()
+            (root / "contracts/engineering-commands.json").write_bytes(commands.PATH.read_bytes())
+            for relative, data in command_skills.generated_files(root).items():
+                file = root / relative
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(data)
+            duplicate = dict(manifest, components=[
+                *manifest["components"], {"id": "eng_sk_help"},
+            ])
+            with self.assertRaisesRegex(ValueError, "collides.*eng_sk_help"):
+                command_skills.verify(root, duplicate)
+            yaml = root / "skills/eng_sk_help/agents/openai.yaml"
+            yaml.write_text("changed metadata", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "generated command skill differs"):
+                command_skills.verify(root, manifest)
+            yaml.unlink()
+            with self.assertRaisesRegex(ValueError, "command skill directories"):
+                command_skills.verify(root, manifest)
+
+    def test_prompt_origin_controls_preview_and_discussion_stays_inert(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            with patch.dict(os.environ, XDG_STATE_HOME=str(root / "state"), HOME=str(root)):
+                store = Store(root)
+                event = dict(hook_event_name="UserPromptSubmit")
+                for prompt in (
+                    "Show the example `/eng_sk_harness off`.",
+                    '"/eng_sk_harness off"',
+                    "Example configuration:\n/eng_sk_harness off",
+                    "VPN check failed yesterday",
+                    "LLM usage has increased",
+                ):
+                    self.assertEqual(prompt_hook(store, dict(event, prompt=prompt)), {})
+                for prompt, family in (
+                    ("/eng_sk_harness unknown", "harness"),
+                    ("ENGINEERING HARNESS UNKNOWN", "harness"),
+                    ("VPN CHECK OFF now", "vpn"),
+                ):
+                    result = prompt_hook(store, dict(event, prompt=prompt))
+                    self.assertEqual(result["decision"], "block")
+                    self.assertIn(f"/eng_sk_help {family}", result["reason"])
+                for prompt in ("/eng_sk_harness off", "ENGINEERING HARNESS OFF"):
+                    with patch("harness.providers.invoke") as model:
+                        result = prompt_hook(store, dict(event, prompt=prompt))
+                        self.assertEqual(json.loads(result["reason"])["status"], "PREVIEW")
+                        model.assert_not_called()
+                self.assertFalse(store.base.exists())
 
 
 if __name__ == "__main__":

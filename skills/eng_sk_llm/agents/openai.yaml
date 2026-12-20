@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_llm"
+  short_description: "Terminal: 0 model requests. Set model permission, stop requests, or restrict location."
+policy:
+  allow_implicit_invocation: false

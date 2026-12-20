@@ -294,6 +294,11 @@ def review_case(record):
 
 def build(m, destination):
     check_drafting_fallback(m)
+    if 'command_skills' in m:
+        sys.path.insert(0, str(ROOT))
+        from installers.native.command_skills import verify
+
+        verify(ROOT, m)
     if destination.exists():
         raise ValueError(f"archive already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_models"
+  short_description: "Terminal: 0 model requests. List, add, enable, or disable model deployments."
+policy:
+  allow_implicit_invocation: false

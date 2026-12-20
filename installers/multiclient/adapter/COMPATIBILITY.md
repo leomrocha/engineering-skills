@@ -60,3 +60,15 @@ Current live validation covers Codex. Other client rows describe documented inte
 5. A Codex CLI session started with the ordinary footing-review prompt after repository-root npx installation, adoption and frozen offline restore. It selected the structural role in local retrieval mode, read the pinned pressure record, requested the missing inputs and preserved the fixture files.
 6. The Codex Linux shell sandbox rejected a writable-file root while preparing protected directory mounts. The live `codex exec` exact-file case passed using a session-only MCP tool for the one approved file and replacement. The shell stayed read-only. The separate app-server stdio case passed with an equivalent exact-file tool. The audit fixture preserved every file.
 7. Project activation is controlled by the managed instructions and binding. Use the reviewed project disable plan to turn it off. A session-only switch for the managed project setup is unsupported.
+
+## Command control observations on 2026-12-20
+
+| Surface | Operator or fixture observation | Remaining composer observations |
+|---|---|---|
+| Codex CLI, operator check | `@engineering-skills` selection PASS. `/eng_sk_` slash menu FAILED. | Inserted payload, hook delivery and end-to-end execution are UNKNOWN. |
+| ChatGPT Linux desktop, operator check | `@engineering-skills` selection PASS. `/eng_sk_` slash menu FAILED. | Workspace skill picker, inserted payload and local handoff are UNKNOWN. |
+| Codex CLI app-server 0.179.0, disposable profile | `skills/list` returned an unnamespaced project help sentinel and a namespaced plugin help sentinel. Exact-path skill disable and restore preserved the adjacent skill. A standalone project MCP configuration disabled knowledge tools while all six actions tools remained available. | This fixture exercised the app-server list and controls. Composer selection and delivery are UNKNOWN for this fixture. |
+| Codex desktop project chat | Project layout is the selected local distribution path. | Visible prefix, selection, submission and assistant turn are UNKNOWN. |
+| ChatGPT web | The package supplies individual workspace skills, a skills-only plugin and the Markdown card. | Workspace access, picker discovery and typed prefix are UNKNOWN. |
+
+The operator observations record plugin selection and slash menu visibility as separate checks.

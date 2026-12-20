@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shlex
 import shutil
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,13 +28,18 @@ def json_file(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
-def build(destination, host, *, actions=False, prompt_hook=False):
+def build(destination, host, *, actions=False, prompt_hook=False, command_skills=False):
     destination = destination.absolute()
     if destination.exists() or destination.is_symlink() or destination.is_relative_to(ROOT):
         raise ValueError('use a new marketplace directory outside the engineering checkout')
     if destination.parent.resolve() != destination.parent:
         raise ValueError('marketplace parent must be a direct directory')
     package = json.loads((ROOT / 'engineering-package.json').read_text(encoding='utf-8'))
+    from installers.native.command_skills import verify
+
+    generated = verify(ROOT, package) if 'command_skills' in package else {}
+    if command_skills and (host != 'codex' or not generated):
+        raise ValueError('command skill bundling requires a Codex package with generated command skills')
     extension = '.codex-plugin' if host == 'codex' else '.claude-plugin'
     marketplace_dir = '.agents/plugins' if host == 'codex' else extension
     launcher = str(LAUNCH)
@@ -69,7 +75,8 @@ def build(destination, host, *, actions=False, prompt_hook=False):
             references = path.parts[0] in {'profiles', 'docs'} or entry in PLUGIN_REFERENCE_DOCS
             skill_schema = entry in PLUGIN_JSON_SCHEMAS and entry in files and instructions
             skill_runtime = entry in PLUGIN_RUNTIME
-            if not (path.suffix == '.md' and (instructions or references) or skill_schema or skill_runtime):
+            command_entry = command_skills and entry in generated
+            if not (path.suffix == '.md' and (instructions or references) or skill_schema or skill_runtime or command_entry):
                 continue
             if path.is_absolute() or (ROOT/path).resolve() != ROOT/path:
                 raise ValueError('skill path must be direct and repository relative')
@@ -94,7 +101,8 @@ def build(destination, host, *, actions=False, prompt_hook=False):
             spec["hooks"]["UserPromptSubmit"] = [dict(hooks=[dict(type="command", command=command)])]
             json_file(hooks, spec)
         stage.rename(destination)
-    return dict(host=host, marketplace='engineering-local', plugin=PACKAGE, version=package['version'])
+    return dict(host=host, marketplace='engineering-local', plugin=PACKAGE, version=package['version'],
+                command_skills=package.get('command_skills', []) if command_skills else [])
 
 
 def main():
@@ -103,12 +111,15 @@ def main():
     parser.add_argument('destination', type=Path)
     parser.add_argument("--actions", action="store_true")
     parser.add_argument("--prompt-hook", action="store_true")
+    parser.add_argument("--command-skills", action="store_true", help="bundle the separate Codex plugin command layout")
     args = parser.parse_args()
     try:
-        print(json.dumps(build(args.destination, args.host, actions=args.actions, prompt_hook=args.prompt_hook)))
+        print(json.dumps(build(args.destination, args.host, actions=args.actions,
+                               prompt_hook=args.prompt_hook, command_skills=args.command_skills)))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f'native plugin: {exc}\n')
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(ROOT))
     main()

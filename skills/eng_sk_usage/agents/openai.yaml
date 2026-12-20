@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_usage"
+  short_description: "Terminal: 0 model requests. Show recorded model usage."
+policy:
+  allow_implicit_invocation: false

@@ -131,8 +131,24 @@ def recognized_family(line):
     return None
 
 
-def examples(name):
-    family = FAMILIES[name]
+def malformed_natural_family(line):
+    """Recognize reserved orders without treating ordinary read-alias prose as a control."""
+    upper = line.upper()
+    for form, family, route in FORMS:
+        if form.startswith("ENGINEERING "):
+            stem = form.rsplit(" ", 1)[0]
+            reserved = stem if stem != "ENGINEERING" else form
+        elif not form.startswith("/") and route.get("effect") == "write" and route["action"] != "show":
+            reserved = form
+        else:
+            continue
+        if upper == reserved or upper.startswith(reserved + " "):
+            return family["id"]
+    return None
+
+
+def examples(name, *, catalogue=None):
+    family = (FAMILIES if catalogue is None else catalogue)[name]
     for route in family["routes"]:
         for form in spellings(family, route):
             argument = route.get("example")
@@ -141,7 +157,8 @@ def examples(name):
             terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
                         ["eng_sk", *form.split(), *values]
                         if form.startswith("/") else ["eng_sk", "control", line])
-            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument, host=route.get("host", False))
+            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument,
+                       host=route.get("host", False), summary=route.get("summary"))
 
 
 def help_result(name=None):
@@ -158,7 +175,7 @@ def help_result(name=None):
 
 
 def recovery(line):
-    name = recognized_family(line)
+    name = recognized_family(line) or malformed_natural_family(line)
     if name is None and line.startswith("/eng_sk_"):
         token = line.split(maxsplit=1)[0].removeprefix("/eng_sk_")
         matches = get_close_matches(token, FAMILIES, n=1)

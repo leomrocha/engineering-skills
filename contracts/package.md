@@ -35,3 +35,13 @@ Run `uv run python -B scripts/package.py review-case CASE.json`. This reads a PR
 A case has case, stage, owner, decision, inputs, resources and prior_decisions. In inputs store named observations or revision identifiers. Each resource records id, when (all named values must match), severe (boolean), needed_detail, observed (unused, early, on_time or late), and observed_detail when used. Include the decision rationale, outcome and cost/benefit with units when known. Use unknown for unobserved outcomes and omit unavailable inputs or use null. For each prior decision include id and input_versions mapping all dependencies to their pinned values. Preserve completed checks and deferred questions in the record. Store receipts as successive project revisions. See tests/test_selection.py for a runnable synthetic example.
 
 When both avoided_rework_minutes and cost_minutes are supplied, the receipt gives their difference as net_minutes. Keep measured and estimated values labelled in the project. Without comparable observations the net value stays null.
+
+### Engineering command catalogue and discovery
+
+Version 0.5.30 distributes `contracts/engineering-commands.json` as the command catalogue. The package manifest's `command_skills` list names 15 generated explicit-only skill directories. Each directory contains `SKILL.md` and `agents/openai.yaml`. The distribution build verifies that the generated files match the catalogue. The procedure component list continues to supply automatic role routing.
+
+The Codex project setup selects the command entries with the normal full setup or with `--command-skills`. Use the same option on a reviewed upgrade to add the project layout to a prior binding. The upgrade also supports `--no-command-skills` for removing its owned project command entries. The Codex marketplace bundles the command entries only with its separate `--command-skills` option. Keep one discovery layout and one prompt hook owner.
+
+The launcher recognizes exact command lines. The prompt hook previews writes. The trusted project terminal applies operator changes, and `eng_sk menu` requires a fresh confirmation. The package continues to expose `eng_sk_status(request_id)` for the MCP job status and uses `/eng_sk_status` for the system summary. Both MCP services retain separate project permission switches.
+
+The [ChatGPT controls builder](../docs/chatgpt-controls.md) emits a skills-only portable ZIP, individual skill folders and a Markdown command card. The operator carries commands and redacted receipts between the client and the local terminal.

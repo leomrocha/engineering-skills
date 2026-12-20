@@ -88,6 +88,61 @@ def atomic_write(path: Path, data: bytes) -> None:
 def available_skills(runtime: Path) -> set[str]:
     return {p.name for p in (runtime / 'skills').iterdir() if (p / 'SKILL.md').is_file()}
 
+def command_skill_names(runtime: Path, manifest=None) -> set[str]:
+    if manifest is None:
+        manifest = json.loads((runtime / 'engineering-package.json').read_text())
+    names = manifest.get('command_skills', [])
+    if (not isinstance(names, list) or any(not isinstance(name, str) or
+            not re.fullmatch(r'eng_sk_[a-z][a-z0-9_]*', name) for name in names) or len(set(names)) != len(names)):
+        raise ValueError('invalid command skill selection in the runtime manifest')
+    for name in names:
+        for relative in (f'skills/{name}/SKILL.md', f'skills/{name}/agents/openai.yaml'):
+            file = runtime / relative
+            if relative not in manifest['files'] or file.resolve() != file or not file.is_file():
+                raise ValueError(f'command skill missing from the runtime: {name}')
+    return set(names)
+
+
+def command_collisions(project: Path, names, lock: dict) -> list[dict]:
+    """Find project paths or lock entries that already own the requested skill identities."""
+    wanted = {name.casefold(): name for name in names}
+    conflicts = {}
+    if not wanted:
+        return []
+    for key in lock['skills']:
+        if key.casefold() in wanted:
+            conflicts[wanted[key.casefold()]] = 'skills-lock.json'
+    for relative_root in (Path('.agents/skills'), Path('.codex/skills')):
+        folder = project / relative_root
+        if not folder.is_dir() or folder.resolve() != folder:
+            continue
+        for path in sorted(folder.iterdir()):
+            matches = {path.name.casefold()} & wanted.keys()
+            markdown = path / 'SKILL.md'
+            if markdown.is_file() and markdown.resolve() == markdown:
+                with markdown.open('r', encoding='utf-8', errors='replace') as stream:
+                    frontmatter = stream.read(32768).splitlines()
+                if frontmatter and frontmatter[0].strip() == '---':
+                    for line in frontmatter[1:]:
+                        if line.strip() == '---':
+                            break
+                        match = re.fullmatch(r"""name:\s*["']?(eng_sk_[a-z0-9_]+)["']?\s*(?:#.*)?""",
+                                             line, flags=re.IGNORECASE)
+                        if match and match[1].casefold() in wanted:
+                            matches.add(match[1].casefold())
+            for key in matches:
+                conflicts[wanted[key]] = path.relative_to(project).as_posix()
+    return [{'name': name, 'location': location} for name, location in sorted(conflicts.items())]
+
+
+def add_command_skill_options(parser):
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument('--command-skills', action='store_const', const=True, dest='command_skills',
+                        help='select the Codex project command skill layout')
+    choice.add_argument('--no-command-skills', action='store_const', const=False, dest='command_skills',
+                        help='omit project command skills for a separate client layout')
+
+
 def copy_skills(runtime: Path, project: Path, skills_rel: Path, selected: list[str]) -> None:
     """Copy each selected skill folder of the runtime into the skill directory of the client."""
     for name in selected:
@@ -139,7 +194,15 @@ def plan_stage(args) -> None:
     if not re.fullmatch(r'\d+\.\d+\.\d+', str(manifest.get('version'))):
         raise ValueError('runtime version must be a major.minor.patch package version')
     known = available_skills(runtime)
-    selected = args.skill or sorted(known)
+    commands = command_skill_names(runtime, manifest)
+    choice = getattr(args, 'command_skills', None)
+    if args.client != 'codex-cli' and (choice or (set(args.skill or ()) & commands)):
+        raise ValueError('desktop command skills use the Codex project layout')
+    selected = list(args.skill) if args.skill is not None else sorted(known - commands)
+    if choice is False and set(selected) & commands:
+        raise ValueError('explicit command skill selection conflicts with --no-command-skills')
+    if args.client == 'codex-cli' and (choice is True or (choice is None and args.skill is None)):
+        selected.extend(sorted(commands - set(selected)))
     if len(selected) != len(set(selected)) or set(selected) - known:
         raise ValueError('unknown or repeated selected skill')
     _, files = read_manifest(runtime)
@@ -159,6 +222,10 @@ def plan_stage(args) -> None:
     ensure_no_symlink_ancestors(project, Path('skills-lock.json'))
     if lock_path.exists() and not lock_path.is_file():
         raise ValueError('skills-lock.json is not a regular file')
+    skill_lock = read_skill_lock(lock_path) if lock_path.is_file() else {'version': LOCK_VERSION, 'skills': {}}
+    conflicts = command_collisions(project, commands & set(selected), skill_lock)
+    conflicting_names = {row['name'] for row in conflicts}
+    selected = [name for name in selected if name not in conflicting_names]
     reg_path = project / '.engineering-skills' / 'registry.json'
     ensure_no_symlink_ancestors(project, Path('.engineering-skills/registry.json'))
     registry_hash = sha_file(reg_path) if reg_path.is_file() else None
@@ -202,8 +269,6 @@ def plan_stage(args) -> None:
         adopted[name] = digest
     if adopt and not adopted:
         raise ValueError('no matching installed skills to adopt')
-    if lock_path.is_file():
-        read_skill_lock(lock_path)
     target_paths = [skills_dir_rel / name for name in new_skills]
     runtime_path = project / runtime_rel
     if runtime_path.exists() and tree_hash(runtime_path) != runtime_sha:
@@ -229,6 +294,7 @@ def plan_stage(args) -> None:
         'runtime_source': str(runtime), 'runtime_relative': runtime_rel.as_posix(),
         'runtime_tree_sha256': runtime_sha, 'package_version': manifest['version'],
         'code_binding_version': 1, 'selected_skills': selected,
+        'command_skills': sorted(commands & set(selected)), 'command_skill_conflicts': conflicts,
         'skills_dir': skills_dir_rel.as_posix(), 'instruction_file': instruction_rel.as_posix(),
         'existing_instruction_sha256': old_instruction_hash,
         'existing_registry_sha256': registry_hash,
@@ -287,6 +353,10 @@ def apply_stage(args) -> None:
     got_lock = sha_file(lock) if lock.is_file() else None
     if got_lock != plan['existing_lock_sha256']:
         raise ValueError('skills-lock.json changed since plan; no writes made')
+    lock_data = read_skill_lock(lock) if lock.is_file() else {'version': LOCK_VERSION, 'skills': {}}
+    new_conflicts = command_collisions(project, plan.get('command_skills', []), lock_data)
+    if new_conflicts:
+        raise ValueError(f"command skill appeared since plan: {new_conflicts[0]['name']}")
     adopted = plan.get('adopted_skill_hashes', {})
     new_skills = [name for name in plan['selected_skills'] if name not in adopted]
     for name in plan['selected_skills']:
@@ -345,7 +415,8 @@ def apply_stage(args) -> None:
         registry['clients'][plan['client']] = {
             'label': plan['client_label'],
             'skills_dir': plan['skills_dir'], 'instruction_file': plan['instruction_file'],
-            'selected_skills': plan['selected_skills'], 'package_version': plan['package_version'],
+            'selected_skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
+            'package_version': plan['package_version'],
             'runtime_tree_sha256': plan['runtime_tree_sha256'],
             'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
             'prior_instruction_bytes': len(instruction_before),
@@ -368,7 +439,9 @@ def apply_stage(args) -> None:
         plan['installed_paths'] = plan['planned_paths']
         plan['managed_skill_paths'] = [str(skills_rel / name) for name in plan['selected_skills']]
         atomic_write(plan_path, (json.dumps(plan, indent=2) + '\n').encode())
-        print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'instruction': plan['instruction_file'], 'activation': plan['activation_note']}, indent=2))
+        print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
+                          'command_skill_conflicts': plan.get('command_skill_conflicts', []),
+                          'instruction': plan['instruction_file'], 'activation': plan['activation_note']}, indent=2))
     except Exception:
         # Remove only newly created package copies; restore every pre-existing managed file byte-for-byte.
         for name in new_skills:
@@ -566,7 +639,7 @@ def apply_disable(args) -> None:
 
 def main() -> int:
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
-    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage)
+    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p)
     p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_stage)
     p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
     p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_disable)

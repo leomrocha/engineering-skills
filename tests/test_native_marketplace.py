@@ -33,6 +33,31 @@ class NativeMarketplace(unittest.TestCase):
         self.assertEqual(completed.returncode, 1, completed.stderr)
         return json.loads(completed.stdout)
 
+    def test_codex_command_entries_require_explicit_plugin_opt_in(self):
+        from harness import commands
+        from installers.native.command_skills import verify
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder).resolve()
+            for layout, flags in (("normal", []), ("commands", ["--command-skills"])):
+                completed = subprocess.run(
+                    [sys.executable, "-B", BUILD, "codex", work / layout, *flags],
+                    check=True, capture_output=True, text=True,
+                )
+                plugin = work / layout / "plugins/engineering-skills"
+                rows = {path.name for path in (plugin / "skills").iterdir()
+                        if (path / "SKILL.md").is_file()}
+                manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+                ordinary = {row["id"] for row in manifest["components"] if row["kind"] == "skill"}
+                expected = set(manifest["command_skills"]) if flags else set()
+                self.assertEqual(rows, ordinary | expected)
+                self.assertEqual(set(json.loads(completed.stdout)["command_skills"]), expected)
+                self.assertFalse((plugin / "hooks/hooks.json").exists())
+                if flags:
+                    for relative, data in verify(ROOT, manifest).items():
+                        self.assertEqual((plugin / relative).read_bytes(), data)
+        self.assertEqual(len(commands.FAMILIES), 15)
+
     def test_host_layouts_share_read_only_catalog_launcher(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder).resolve()  # macOS: /var links to /private/var; build.py refuses a linked parent

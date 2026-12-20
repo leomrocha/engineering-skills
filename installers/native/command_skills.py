@@ -1,0 +1,109 @@
+"""Generate and validate the explicit Engineering Skills desktop command entries."""
+
+import argparse
+import json
+from pathlib import Path
+import shlex
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from harness import commands
+
+
+POLICY = "  allow_implicit_invocation: false"
+GUIDANCE = (
+    "Answer with command guidance only. Show the relevant exact example, its effect and the terminal "
+    "route. The operator runs the command in the project terminal. Apply host previews in `eng_sk menu`. "
+    "The local control handler makes zero model requests. A skill attachment or free-text planning "
+    "request can start a chat turn. Chat model use is UNKNOWN without measurement."
+)
+
+
+def yaml_string(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render_skill(family, catalogue=None):
+    catalogue = commands.FAMILIES if catalogue is None else catalogue
+    entry = catalogue[family]
+    name = entry["slash"].removeprefix("/")
+    description = "Terminal: 0 model requests. " + entry["menu_choices"]
+    instructions = [
+        "---", f"name: {name}", f"description: {yaml_string(description)}", "---", "",
+        f"# {name}", "", GUIDANCE, "",
+    ]
+    for example in commands.examples(family, catalogue=catalogue):
+        if not isinstance(example["summary"], str) or not example["summary"].strip():
+            raise ValueError(f'command example has no effect description: {example["line"]}')
+        terminal = shlex.join(example["terminal"])
+        instructions.append(f'- `{example["line"]}` — {example["summary"]} Terminal: `{terminal}`.')
+    return {
+        "SKILL.md": ("\n".join(instructions) + "\n").encode(),
+        "agents/openai.yaml": (
+            "interface:\n"
+            f"  display_name: {yaml_string(name)}\n"
+            f"  short_description: {yaml_string(description)}\n"
+            f"policy:\n{POLICY}\n"
+        ).encode(),
+    }
+
+
+def generated_files(root=ROOT):
+    catalogue = commands.load(root / "contracts/engineering-commands.json")
+    return {
+        f'skills/{entry["slash"].removeprefix("/")}/{file}': data
+        for family, entry in catalogue.items()
+        for file, data in render_skill(family, catalogue).items()
+    }
+
+
+def verify(root, manifest):
+    expected = generated_files(root)
+    names = {Path(path).parts[1] for path in expected}
+    declared = manifest["command_skills"]
+    if len(set(declared)) != len(declared) or set(declared) != names:
+        raise ValueError("the manifest command skills differ from the command catalogue")
+    ordinary = {row["id"] for row in manifest["components"]}
+    collisions = names & ordinary
+    if collisions:
+        raise ValueError(f'command skill collides with an ordinary component: {", ".join(sorted(collisions))}')
+    listed = {path for path in manifest["files"]
+              if len(Path(path).parts) > 2 and Path(path).parts[0] == "skills"
+              and Path(path).parts[1].startswith("eng_sk_")}
+    if listed != set(expected):
+        raise ValueError("the manifest command skill files differ from the generated files")
+    installed = {path.relative_to(root).as_posix()
+                 for directory in (root / "skills").glob("eng_sk_*") for path in directory.rglob("*")
+                 if path.is_file() or path.is_symlink()}
+    if installed != listed:
+        raise ValueError("the runtime command skill directories contain unexpected files")
+    for relative, wanted in expected.items():
+        path = root / relative
+        if path.resolve() != path or path.read_bytes() != wanted:
+            raise ValueError(f"generated command skill differs: {relative}")
+    return expected
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("write", "verify"))
+    parser.add_argument("--root", type=Path, default=ROOT)
+    args = parser.parse_args()
+    root = args.root.resolve()
+    manifest = json.loads((root / "engineering-package.json").read_bytes())
+    if args.action == "write":
+        for relative, data in generated_files(root).items():
+            path = root / relative
+            if path.resolve() != path:
+                raise ValueError(f"indirect generated command skill path: {relative}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    files = verify(root, manifest)
+    print(json.dumps({"command_skills": len(manifest["command_skills"]), "verified_files": len(files)}))
+
+
+if __name__ == "__main__":
+    main()

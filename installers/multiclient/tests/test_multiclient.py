@@ -119,6 +119,38 @@ class MultiClientSetup(unittest.TestCase):
         for name in result['skills']:
             self.assertTrue((project / '.agents/skills' / name / 'SKILL.md').is_file())
 
+    def test_generated_instruction_routes_the_exact_plugin_mention_to_read_only_controls(self):
+        project_setup, _ = project_modules()
+        _, suffix = project_setup.merged_instruction(b"# Owner instructions\n", "codex-cli")
+        instruction = suffix.decode("utf-8")
+        self.assertIn("[@engineering-skills](plugin://engineering-skills@engineering-local-branch)", instruction)
+        for command in ("eng_sk menu", "eng_sk /eng_sk_help", "eng_sk /eng_sk_status", "eng_sk /eng_sk_vpn status"):
+            self.assertIn(f"`{command}`", instruction)
+        self.assertIn("saved project and session preferences, effective settings, and preview results", instruction)
+        self.assertIn("Never interpolate prompt text into the shell.", instruction)
+
+    def test_command_name_collision_skips_only_that_entry(self):
+        project = self.project('command-collision')
+        registry = json.loads((RUNTIME / 'engineering-package.json').read_text())
+        commands = set(registry.get('command_skills', []))
+        self.assertEqual(len(commands), 15)
+        owner = project / '.agents/skills/owner-folder'
+        owner.mkdir(parents=True)
+        skill = owner / 'SKILL.md'
+        skill.write_text('---\nname: "eng_sk_help"\ndescription: Owner skill\n---\nOriginal fixture.\n')
+        owner_bytes = skill.read_bytes()
+        lock = project / 'skills-lock.json'
+        lock.write_text(json.dumps({'version': 2, 'skills': {
+            'eng_sk_help': {'source': 'owner-folder', 'sourceType': 'local'},
+        }}))
+        result, stage = self.install('codex-cli', project, 'command-collision-setup')
+        self.assertEqual(set(result['command_skills']), commands - {'eng_sk_help'})
+        self.assertEqual(result['command_skill_conflicts'][0]['name'], 'eng_sk_help')
+        self.assertEqual(skill.read_bytes(), owner_bytes)
+        self.assertEqual(json.loads(lock.read_bytes())['skills']['eng_sk_help']['source'], 'owner-folder')
+        self.assertFalse((project / '.agents/skills/eng_sk_help').exists())
+        self.assertTrue((project / '.agents/skills/eng_sk_status/agents/openai.yaml').is_file())
+
     def test_reinstall_after_disable_and_project_isolation_one_off(self):
         a, b = self.project('project-a'), self.project('project-b')
         self.install('codex-cli', a, 'project-a-install', ['engineering-writing'])

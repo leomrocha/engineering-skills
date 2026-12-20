@@ -164,6 +164,104 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(previous, json.loads(self.binding.read_text()))
         self.assertEqual(previous_claude, claude_file.read_bytes())
 
+    def test_code_only_0529_binding_adds_command_skills_preserves_collision_and_rolls_back(self):
+        project = self.root / 'empty-selection'
+        project.mkdir()
+        original_agents = b'# Original project instructions\r\n'
+        (project / 'AGENTS.md').write_bytes(original_agents)
+        commands = set(json.loads((RUNTIME / 'engineering-package.json').read_text())['command_skills'])
+        baseline = self.root / 'point-five-baseline'
+        shutil.copytree(RUNTIME, baseline)
+        manifest_path = baseline / 'engineering-package.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest['version'] = '0.5.29'
+        manifest.pop('command_skills')
+        manifest['files'] = [name for name in manifest['files'] if not name.startswith('skills/eng_sk_')]
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        for skill in commands:
+            shutil.rmtree(baseline / 'skills' / skill)
+        self.call(ROOT / 'adapter/bind_runtime.py', '--project', project, '--runtime', baseline, cwd=project)
+        binding_file = project / '.engineering-skills/binding.json'
+        before = binding_file.read_bytes()
+        self.assertEqual(json.loads(before)['selected_skills'], [])
+        self.assertEqual(json.loads(before)['package_version'], '0.5.29')
+        conflict = project / '.agents/skills/eng_sk_help'
+        conflict.mkdir(parents=True)
+        conflicting_skill = conflict / 'SKILL.md'
+        conflicting_skill.write_text("Owner skill bytes")
+        lock = project / 'skills-lock.json'
+        lock_before = b'{"version":2,"skills":{"eng_sk_help":{"source":"manual"}}}\n'
+        lock.write_bytes(lock_before)
+        stage = self.root / 'empty-selection-update'
+        self.call(UPGRADE, 'stage', '--project', project, '--stage-dir', stage, '--runtime', RUNTIME,
+                  '--command-skills', cwd=project)
+        plan = json.loads((stage / 'plan.json').read_bytes())
+        self.assertEqual(set(plan['new_command_skills']), commands - {'eng_sk_help'})
+        self.assertEqual(plan['command_skill_conflicts'][0]['name'], 'eng_sk_help')
+        approval = plan['plan_id']
+        self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', approval, cwd=project)
+        self.assertEqual(set(json.loads(binding_file.read_bytes())['selected_skills']),
+                         commands - {'eng_sk_help'})
+        entry = project / '.agents/skills/eng_sk_status/agents/openai.yaml'
+        self.assertEqual(entry.read_bytes(), (RUNTIME / 'skills/eng_sk_status/agents/openai.yaml').read_bytes())
+        self.assertEqual(conflicting_skill.read_text(), 'Owner skill bytes')
+        self.assertEqual(json.loads(lock.read_bytes())['skills']['eng_sk_help'], {'source': 'manual'})
+        self.call(UPGRADE, 'rollback', '--stage-dir', stage, '--approval', approval, cwd=project)
+        self.assertFalse(entry.exists())
+        self.assertEqual(conflicting_skill.read_text(), 'Owner skill bytes')
+        self.assertEqual(binding_file.read_bytes(), before)
+        self.assertEqual(lock.read_bytes(), lock_before)
+        self.assertEqual((project / 'AGENTS.md').read_bytes(), original_agents)
+
+    def test_same_runtime_adds_and_removes_command_only_layout_with_rollback(self):
+        project = self.root / 'same-runtime-project'
+        project.mkdir()
+        (project / 'AGENTS.md').write_bytes(b'# Owner instructions\n')
+        self.call(ROOT / 'adapter/bind_runtime.py', '--project', project, '--runtime', RUNTIME, cwd=project)
+        binding_file = project / '.engineering-skills/binding.json'
+        original_binding = binding_file.read_bytes()
+        original_agents = (project / 'AGENTS.md').read_bytes()
+        bound_runtime = project / json.loads(original_binding)['runtime_path']
+        runtime_inode = bound_runtime.stat().st_ino
+        project_setup, _ = project_modules()
+        runtime_digest = project_setup.tree_hash(bound_runtime)
+        commands = set(json.loads((RUNTIME / 'engineering-package.json').read_bytes())['command_skills'])
+
+        def stage_layout(name, flag, ok=True):
+            stage = self.root / name
+            result = self.call(UPGRADE, 'stage', '--project', project, '--stage-dir', stage,
+                               '--runtime', RUNTIME, flag, cwd=project, ok=ok)
+            if not ok:
+                return result
+            plan = json.loads((stage / 'plan.json').read_bytes())
+            runtime_path = json.loads(original_binding)['runtime_path']
+            runtime_row = next(item for item in plan['paths'] if item['path'] == runtime_path)
+            self.assertEqual(runtime_row['before'], runtime_row['after'])
+            return stage, plan['plan_id']
+
+        def apply_layout(action, preview):
+            stage, approval = preview
+            self.call(UPGRADE, action, '--stage-dir', stage, '--approval', approval, cwd=project)
+            self.assertEqual(bound_runtime.stat().st_ino, runtime_inode)
+            self.assertEqual(project_setup.tree_hash(bound_runtime), runtime_digest)
+
+        add = stage_layout('same-runtime-add', '--command-skills')
+        apply_layout('apply', add)
+        self.assertEqual(set(json.loads(binding_file.read_bytes())['selected_skills']), commands)
+        repeated = stage_layout('same-runtime-noop', '--command-skills', ok=False)
+        self.assertIn('already uses this runtime and command skill layout', repeated.stderr)
+        remove = stage_layout('same-runtime-remove', '--no-command-skills')
+        apply_layout('apply', remove)
+        self.assertEqual(json.loads(binding_file.read_bytes())['selected_skills'], [])
+        self.assertFalse(any((project / '.agents/skills' / name).exists() for name in commands))
+        apply_layout('rollback', remove)
+        self.assertEqual(set(json.loads(binding_file.read_bytes())['selected_skills']), commands)
+        self.assertTrue(all((project / '.agents/skills' / name / 'SKILL.md').is_file() for name in commands))
+        apply_layout('rollback', add)
+        self.assertEqual(binding_file.read_bytes(), original_binding)
+        self.assertEqual((project / 'AGENTS.md').read_bytes(), original_agents)
+        self.assertFalse(any((project / '.agents/skills' / name).exists() for name in commands))
+
     def test_standalone_binding_upgrades_without_registry_and_rolls_back(self):
         standalone=self.root/'standalone-project';standalone.mkdir()
         instruction=standalone/'AGENTS.md'
@@ -237,7 +335,9 @@ class LegacyTransition(unittest.TestCase):
         repo = ROOT.parents[1]
         files = ['engineering-package.json', 'installers/multiclient/adapter/run.py',
                  'kb/resources.py', 'kb/mcp_catalog.py', 'kb/mcp-catalog.json',
-                 'skills/engineering-writing/SKILL.md']
+                 'skills/engineering-writing/SKILL.md', 'contracts/engineering-commands.json',
+                 'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
+                 'harness/policy.py', 'harness/state.py']
         files += sorted(str(p.relative_to(repo)) for p in (repo/'kb').glob('*.py')
                         if str(p.relative_to(repo)) not in files)
         for name in files:

@@ -1,6 +1,7 @@
 """Operator entry point for the engineering harness."""
 
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -125,14 +126,58 @@ def menu_state(name, status):
     return "Available"
 
 
-def confirm_host(preview, apply):
+def handoff_receipt(command, scope, value, *, outcome=None):
+    """Project a local result onto fields that an operator can share manually."""
+    family, action = command.family, command.action
+    requested = effective = "UNKNOWN"
+    reason = None
+    status = outcome or value.get("status", "RECORDED")
+    if command.host:
+        requested = action
+        effective = value.get("configured", "UNKNOWN")
+    elif command.handler == "component" and value.get("entries"):
+        entry = value["entries"][0]
+        requested, effective = entry["requested"], entry["effective"]
+        reason = entry.get("restriction")
+        if outcome is None and status == "OK":
+            status = "RESTRICTED" if requested != effective else "RECORDED"
+    elif command.handler == "policy" and "policy" in value:
+        key = "location" if action in {"host", "local"} else family
+        requested = action if key == "location" else action == "on"
+        effective = value["policy"][key]
+        restriction = {"harness": "require_harness", "llm": "deny_llm", "vpn": "require_vpn"}.get(family)
+        if requested != effective or (key == "location" and action not in value["policy"]["locations"]):
+            if key == "location" and action not in value["policy"]["locations"]:
+                effective = "restricted"
+            if outcome is None:
+                status = "RESTRICTED"
+            if any(row["rule"] == restriction for row in value["policy"]["restrictions"]):
+                reason = "mandatory policy"
+            else:
+                reason = "effective project policy"
+    elif command.handler == "registry":
+        requested = action == "enable"
+        effective = requested
+    elif family == "refresh":
+        requested = "refresh availability"
+        effective = "refreshed"
+    if outcome in {"CANCELLED", "PREVIEW"}:
+        effective = "UNKNOWN" if outcome == "CANCELLED" else effective
+    return dict(action=f"{family} {action}", scope=scope, outcome=status, requested=requested,
+                effective=effective, policy_reason=reason, recovery=catalogue.FAMILIES[family]["recovery"])
+
+
+def confirm_host(preview, apply, command=None):
     print(json.dumps(preview, ensure_ascii=False))
     if preview["status"] != "PREVIEW":
         return
     approval = preview["approval"]
     challenge = f'apply {approval[:12]} {secrets.token_hex(4)}'
     if input(f"Type {challenge} to confirm this host change: ") == challenge:
-        print(json.dumps(apply(approval), ensure_ascii=False))
+        result = apply(approval)
+        print(json.dumps(result, ensure_ascii=False))
+        if command is not None:
+            print(json.dumps(handoff_receipt(command, "project", result), ensure_ascii=False))
 
 
 def menu(store):
@@ -171,7 +216,7 @@ def menu(store):
             if command.host:
                 from installers.native import component_controls as host
 
-                confirm_host(host.preview(store, command), lambda key: host.apply(store, command, key))
+                confirm_host(host.preview(store, command), lambda key: host.apply(store, command, key), command)
                 continue
             if command.handler == "plan":
                 print(catalogue.FAMILIES["plan"]["recovery"])
@@ -199,10 +244,15 @@ def menu(store):
                         print(before["entries"][0]["recovery"])
                         continue
                     print(json.dumps(before, ensure_ascii=False))
+                proposed_state = deepcopy(state)
+                proposed = (components.change(store, proposed_state, command) if command.handler == "component"
+                            else apply_command(store, proposed_state, command, None))
+                print(json.dumps(handoff_receipt(command, scope, proposed, outcome="PREVIEW"), ensure_ascii=False))
                 confirmation = "apply " + secrets.token_hex(4)
                 if input(f"Type {confirmation} to confirm: ") != confirmation:
+                    print(json.dumps(handoff_receipt(command, scope, proposed, outcome="CANCELLED"), ensure_ascii=False))
                     continue
-                value = control(store, line, preview_revision=revision)
+                value = handoff_receipt(command, scope, control(store, line, preview_revision=revision))
             else:
                 value = control(store, line)
             print(json.dumps(value, ensure_ascii=False))
@@ -271,7 +321,7 @@ def prompt_hook(store, event):
     try:
         command = catalogue.parse(prompt)
     except ValueError:
-        if prompt.startswith("/eng_sk_"):
+        if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
         if not active:
             return {}
