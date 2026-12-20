@@ -11,7 +11,7 @@
       "recovery": "/eng_sk_harness status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HARNESS ON"], "effect": "write"},
         {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HARNESS OFF"], "effect": "write"},
@@ -28,7 +28,7 @@
       "recovery": "/eng_sk_llm status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "on", "suffix": "on", "aliases": ["ENGINEERING LLM ON"], "effect": "write"},
         {"action": "off", "suffix": "off", "aliases": ["ENGINEERING LLM OFF"], "effect": "write"},
@@ -48,7 +48,7 @@
       "recovery": "/eng_sk_vpn status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "on", "suffix": "on", "aliases": ["VPN CHECK ON"], "effect": "write"},
         {"action": "off", "suffix": "off", "aliases": ["VPN CHECK OFF"], "effect": "write"},
@@ -67,7 +67,7 @@
       "recovery": "/eng_sk_providers list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "list", "aliases": ["LLM PROVIDERS"]},
         {"action": "list", "suffix": "list"},
@@ -88,7 +88,7 @@
       "recovery": "/eng_sk_services list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "list", "aliases": ["LLM SERVICES"]},
         {"action": "list", "suffix": "list"},
@@ -109,7 +109,7 @@
       "recovery": "/eng_sk_models list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "list", "aliases": ["LLM MODELS"]},
         {"action": "list", "suffix": "list"},
@@ -128,7 +128,7 @@
       "recovery": "/eng_sk_routing",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "show", "aliases": ["LLM REFRESH"], "effect": "write"}
       ]
@@ -216,11 +216,11 @@
       "handler": "component",
       "description": "List and inspect skills or request a preference change.",
       "scopes": ["project", "session"],
-      "result_fields": ["status", "component", "action", "id", "reason"],
+      "result_fields": ["status", "component", "entries", "changed", "affected_sessions", "registry_errors"],
       "recovery": "/eng_sk_skills list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "list", "suffix": "list", "aliases": ["ENGINEERING SKILLS LIST"]},
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING SKILLS STATUS"], "argument": "id", "example": "engineering-router"},
@@ -234,11 +234,11 @@
       "handler": "component",
       "description": "List and inspect mcp or request a preference change.",
       "scopes": ["project", "session"],
-      "result_fields": ["status", "component", "action", "id", "reason"],
+      "result_fields": ["status", "component", "entries", "changed", "affected_sessions"],
       "recovery": "/eng_sk_mcp list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "list", "suffix": "list", "aliases": ["ENGINEERING MCP LIST"]},
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING MCP STATUS"], "argument": "id", "example": "engineering-actions"},
@@ -252,11 +252,11 @@
       "handler": "component",
       "description": "Inspect the prompt hook or request a preference change.",
       "scopes": ["project", "session"],
-      "result_fields": ["status", "component", "action", "id", "reason"],
+      "result_fields": ["status", "component", "entries", "changed", "affected_sessions"],
       "recovery": "/eng_sk_hook status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
-      "authority": "Operator CLI for writes",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HOOK STATUS"]},
         {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HOOK ON"], "effect": "write"},

@@ -164,6 +164,7 @@ def command_parser(argv):
     add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
     add.add_argument('path',type=Path)
     mcp=sub.add_parser('mcp')
+    mcp.add_argument('--session', help='explicit Engineering Skills control session')
     mcp.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files')
     mcp.add_argument('--data-root',type=Path,help='checkout containing canonical kb/ databases')
     return parser
@@ -185,23 +186,30 @@ def main():
         return
     if a.op=='mcp' and a.db is None:
         from mcp_catalog import serve_catalog
-        serve_catalog(a.config,query,a.data_root)
+        serve_catalog(a.config,query,a.data_root,session=a.session)
         return
     if a.op=='mcp' and os.environ.get('ENGINEERING_SKILLS_BINDING'):
         parser.error('bound MCP uses project data.json and catalog aliases')
     if a.op=='mcp' and (a.config is not None or a.data_root is not None):
         parser.error('choose a single --db or an MCP --config')
+    if a.op=='mcp':
+        from mcp_catalog import serve_knowledge
+
+        @contextlib.contextmanager
+        def open_dispatch(_project):
+            with contextlib.closing(dbopen(a.db)) as db:
+                verify_common(db)
+                require(db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='resource_revision'").fetchone(),
+                        'single --db mcp requires a resource database; use mcp --config for other KBs')
+                yield lambda _, name, args: query(db, name, args)
+
+        serve_knowledge(open_dispatch,session=a.session)
+        return
     if a.op=='build':
         result=build(a.db,a.destination,a.input,a.review,a.source_seed)
     else:
         with contextlib.closing(dbopen(a.db)) as db:
             verify_common(db)
-            if a.op=='mcp':
-                require(db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='resource_revision'").fetchone(),
-                        'single --db mcp requires a resource database; use mcp --config for other KBs')
-                from resource_mcp import serve
-                serve(db,query)
-                return
             if a.op=='markdown':result=render(db,a.destination)
             elif a.op=='verify-provenance':result=verify_provenance(db,a.snapshot)
             elif a.op.startswith('private-'):

@@ -126,7 +126,7 @@ class Work(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertEqual(hook(prompt), {})
         change = json.loads(hook("ENGINEERING SKILLS DISABLE engineering-router")["reason"])
-        self.assertEqual(change["status"], "UNAVAILABLE")
+        self.assertEqual(change["status"], "PREVIEW")
         self.assertFalse(self.store.base.exists())
 
     def test_decisions_require_operator_entry_and_trusted_stage_policy(self):
@@ -653,6 +653,27 @@ class Work(unittest.TestCase):
             "RESULT",
         )
 
+    def test_hook_change_preserves_disclosed_model_attempt_and_mandatory_rule_invalidates_it(self):
+        self.provider()
+        response = dict(result="fixture", actual_model="New/Model.v1:Local")
+        with patch.object(providers, "invoke", return_value=response) as invoke:
+            result = dispatch.dispatch(
+                self.store, self.request("hook-change"),
+                notify=lambda _: control(self.store, "/eng_sk_hook off"),
+            )
+            self.assertEqual(result["status"], "RESULT")
+            invoke.assert_called_once()
+
+        rules = self.project / ".engineering-skills/policy.json"
+        rules.parent.mkdir()
+        with patch.object(providers, "invoke") as invoke:
+            result = dispatch.dispatch(
+                self.store, self.request("mandatory-change"),
+                notify=lambda _: rules.write_text('{"deny_llm":true}', encoding="utf-8"),
+            )
+            self.assertEqual(result["status"], "HELD")
+            invoke.assert_not_called()
+
     def test_unknown_charge_and_budget(self):
         self.provider()
         with self.store.transaction() as state:
@@ -971,6 +992,25 @@ class Work(unittest.TestCase):
             cases=[dict(input={"length": 2}, expected={"result": 2 * multiplier})],
         )
 
+    def test_stage_checks_component_dependencies_before_running_cases(self):
+        measure = self.contract(1)
+        fit = dict(measure, operation="cad-fit")
+        with patch.object(registry, "invoke", wraps=registry.invoke) as invoke:
+            for key, contract in (
+                ("engineering-router", measure),
+                ("knowledge-search", measure),
+                ("feature-tolerances", fit),
+            ):
+                with self.subTest(key=key):
+                    control(self.store, f"/eng_sk_skills disable {key}")
+                    with self.assertRaisesRegex(ValueError, f"disabled: {key}"):
+                        registry.stage(self.store, contract)
+                    invoke.assert_not_called()
+                    self.assertFalse(self.store.snapshot()["stages"])
+                    control(self.store, f"/eng_sk_skills enable {key}")
+            self.assertEqual(len(registry.stage(self.store, measure)["cases"]), 1)
+            invoke.assert_called_once()
+
     @patch.object(operations, "evidence", return_value={"search": {"matches": []}})
     def test_revisions_and_recovery(self, lookup):
         first = registry.stage(self.store, self.contract(1))["revision"]
@@ -1155,7 +1195,8 @@ class Work(unittest.TestCase):
         )
         hook = json.loads(reply.stdout)
         self.assertEqual(hook["decision"], "block")
-        self.assertTrue(json.loads(hook["reason"])["policy"]["vpn"])
+        self.assertEqual(json.loads(hook["reason"])["status"], "PREVIEW")
+        self.assertFalse(control(self.store, "/eng_sk_vpn status")["policy"]["vpn"])
         runtime = ROOT / "installers/multiclient/adapter/bind_runtime.py"
         self.cli(
             "--project", str(self.project), "--runtime", str(ROOT), prefix=[runtime]

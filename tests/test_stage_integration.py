@@ -260,6 +260,59 @@ class Integration(unittest.TestCase):
             compact,
         )
 
+    def test_prepared_reader_survives_actions_disable_and_knowledge_is_independent(self):
+        manifest = self.fixture_package()
+        descriptor, _, _, _ = procedure.cad_package(manifest)
+        staged = self.cli("stage-cad", "cad-purpose", "--manifest", manifest)
+        self.cli("activate", "cad-purpose", staged["revision"], "--reviewer", "Independent fixture reviewer")
+        args = dict(request_id="component-reader")
+        self.cli("prepare", "cad-purpose", data=dict(args, input=descriptor["purpose"]["cases"][0]["input"]))
+        self.cli("control", "/eng_sk_mcp disable engineering-actions")
+        disabled = self.mcp([("execute", args)])
+        self.assertEqual(disabled[1]["result"]["tools"], [])
+        self.assertIn("engineering-actions MCP is disabled", disabled[2]["error"]["message"])
+        self.assertEqual(self.cli("status", args["request_id"])["status"], "PENDING")
+        self.cli("control", "/eng_sk_mcp disable engineering-knowledge")
+        self.cli("control", "/eng_sk_mcp enable engineering-actions")
+        enabled = self.mcp([("execute", args)])
+        self.assertEqual(enabled[2]["result"]["structuredContent"]["status"], "VERIFIED")
+
+    def test_active_verified_reader_owner_can_be_disabled_and_reenabled(self):
+        manifest = self.fixture_package()
+        descriptor, _, _, _ = procedure.cad_package(manifest)
+        home = self.root / "isolated-home"
+        home.mkdir()
+        request_id = "owner-controlled-reader"
+        request = dict(request_id=request_id, input=descriptor["purpose"]["cases"][0]["input"])
+        with patch.dict(os.environ, HOME=str(home)):
+            staged = self.cli("stage-cad", "cad-purpose", "--manifest", manifest)
+            self.cli("activate", "cad-purpose", staged["revision"], "--reviewer", "Independent fixture reviewer")
+            rows = self.cli("control", "/eng_sk_skills list")["entries"]
+            owner, = [row for row in rows if row["id"] == "cad-ocs-engineering"]
+            self.assertEqual(owner["owner"], "cad-ocs-engineering")
+            self.assertEqual(owner["version"], descriptor["purpose"]["revision"])
+            self.cli("prepare", "cad-purpose", data=request)
+            disabled = self.cli("control", "/eng_sk_skills disable cad-ocs-engineering")
+            self.assertFalse(disabled["entries"][0]["effective"])
+            reason = self.cli("resume", request_id, code=2)["reason"]
+            self.assertIn("required skill is disabled: cad-ocs-engineering", reason)
+            self.assertEqual(self.cli("status", request_id)["status"], "PENDING")
+            self.cli("control", "/eng_sk_skills enable cad-ocs-engineering")
+            self.assertEqual(self.cli("resume", request_id)["status"], "VERIFIED")
+
+    def test_tolerance_dependency_blocks_fit_leaves_projection_available_and_recovers(self):
+        spoof = self.cli("stage", data={"cad_reader": {"operation": "fit"}}, code=2)
+        self.assertIn("verified stage-cad", spoof["reason"])
+        manifest = self.fixture_package()
+        self.cli("control", "/eng_sk_skills disable feature-tolerances")
+        error = self.cli("stage-cad", "cad-fit", "--manifest", manifest, code=2)
+        self.assertIn("required skill is disabled: feature-tolerances", error["reason"])
+        self.assertEqual(self.cli("stage-cad", "cad-projection", "--manifest", manifest)["status"], "REVIEW_REQUIRED")
+        self.assertEqual(self.cli("stage-cad", "cad-dimensions", "--manifest", manifest)["status"],
+                         "PROJECT_RUNNER_REQUIRED")
+        self.cli("control", "/eng_sk_skills enable feature-tolerances")
+        self.assertEqual(self.cli("stage-cad", "cad-fit", "--manifest", manifest)["status"], "PROJECT_RUNNER_REQUIRED")
+
     def test_package_dependency_and_operation_gaps(self):
         manifest = self.fixture_package()
         staged = procedure.stage_cad(self.store, "cad-purpose", manifest)

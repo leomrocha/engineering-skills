@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -355,7 +356,11 @@ def main():
         elif args.action == 'intake':
             result = intake(args.record)
         elif args.action == 'route':
-            result = route(m, args.role, args.mode)
+            sys.path.insert(0, str(ROOT))
+            from harness.operations import route as project_route
+            from harness.state import Store
+
+            result = project_route(args.role, args.mode, store=Store())['route']
         elif args.action == 'location':
             path, _ = mapping(args.config, args.group, args.id)
             result = {'id':args.id, 'path':str(path)}

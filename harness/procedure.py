@@ -425,6 +425,13 @@ def stage_cad(store, operation, manifest_path):
         raise CADReaderGap(
             "MISSING_ALGORITHM", "unknown CAD registry operation: " + operation
         )
+    from . import components
+    from .policy import resolve
+
+    state = store.snapshot()
+    require(resolve(store, state)["harness"], "harness off")
+    components.require_skills(store, state, components.ROUTER)
+    components.require_reader(store, state, operation, reviewed=True)
     reader = readers[name]
     dependencies = [reader["entry"], *reader["dependencies"]]
     bundle = {path: read(path) for path in dependencies}
@@ -612,7 +619,7 @@ def stage(store, request_id, spec):
         type(spec["expected"]) is dict and spec["expected"], "supply expected fields"
     )
     require(("resource" in spec) != ("helper" in spec), "choose one implementation")
-    operations.route(text(spec["role"]), "local-retrieval")
+    operations.route(text(spec["role"]), "local-retrieval", store=store)
     contract = dict(
         owner=text(spec["owner"]),
         operation=job["operation"],

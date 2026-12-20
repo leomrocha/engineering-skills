@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import time
 
 from external_sources import registered_sources
@@ -627,11 +628,14 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
 
 
 @contextmanager
-def coordinator(config, resource_query, data_root=None):
+def coordinator(config, resource_query, data_root=None, *, project=None):
     """Keep the catalog and its SQLite readers on one owning thread."""
-    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
     initial_config, initial_root = launch_paths(config, data_root)
-    project = (Path(binding).resolve().parent.parent if binding else initial_root.resolve())
+    if project is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from harness.state import project_root
+
+        project = project_root()
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
         def refresh(configured, official):
@@ -696,9 +700,39 @@ def coordinator(config, resource_query, data_root=None):
         yield dispatch, proof
 
 
-def serve_catalog(config, resource_query, data_root=None):
-    with coordinator(config, resource_query, data_root) as (dispatch, _):
-        serve(None, dispatch, schemas=CATALOG_TOOLS)
+def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None):
+    """Own a lazy reader on the serving thread for each permitted connection interval."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from harness import components
+    from harness.state import Store
+
+    store = Store(session=session)
+    handler = None
+    with ExitStack() as reader:
+        def enabled():
+            nonlocal handler
+            allowed = components.effective(store, store.snapshot(), "mcp", components.KNOWLEDGE)
+            if not allowed and handler is not None:
+                reader.close()
+                handler = None
+            return allowed
+
+        def dispatch(db, name, args):
+            nonlocal handler
+            if handler is None:
+                handler = reader.enter_context(open_dispatch(store.project))
+            return handler(db, name, args)
+
+        serve(None, dispatch, schemas=schemas, enabled=enabled)
+
+
+def serve_catalog(config, resource_query, data_root=None, *, session=None):
+    @contextmanager
+    def open_dispatch(project):
+        with coordinator(config, resource_query, data_root, project=project) as (dispatch, _):
+            yield dispatch
+
+    serve_knowledge(open_dispatch, schemas=CATALOG_TOOLS, session=session)
 
 
 def complete_external(result, live, phrase, resource, observe=None, term=None):

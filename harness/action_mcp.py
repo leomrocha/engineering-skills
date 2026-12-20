@@ -2,7 +2,7 @@
 
 import json
 import sys
-from . import operations
+from . import components, operations
 from .policy import resolve
 from .state import require
 
@@ -56,8 +56,11 @@ def serve(store):
             elif not ready:
                 raise ValueError("initialize first")
             elif method == "tools/list":
-                result = dict(tools=tools)
+                active = components.effective(store, store.snapshot(), "mcp", components.ACTIONS)
+                result = dict(tools=tools if active else [])
             elif method == "tools/call":
+                require(components.effective(store, store.snapshot(), "mcp", components.ACTIONS),
+                        "engineering-actions MCP is disabled")
                 name = event["params"]["name"]
                 args = event["params"].get("arguments", {})
                 require(name in [t["name"] for t in tools], "unknown operation")

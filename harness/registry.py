@@ -130,11 +130,21 @@ def check_output(contract, output):
 
 
 def stage(store, contract, *, bundle=None):
+    from . import components, operations
+
+    require("cad_reader" not in contract or bundle is not None,
+            "CAD reader ownership requires the verified stage-cad entry point")
     with store.transaction() as state:
         policy = resolve(store, state)
         require(policy["harness"], "harness off")
     for key in ("entry", "owner", "source", "role", "operation", "term"):
         text(contract[key])
+
+    def require_stage_skills(state):
+        operations.route(contract["role"], "local-retrieval", store=store, state=state)
+        components.require_reader(store, state, contract["operation"], reviewed=bundle is not None)
+
+    require_stage_skills(state)
     require(
         type(contract["conditions"]) is dict
         and contract["checks"]
@@ -159,6 +169,7 @@ def stage(store, contract, *, bundle=None):
     revision = digest(snapshot)
     receipts = []
     for case in contract["cases"]:
+        require_stage_skills(store.snapshot())
         output = invoke(snapshot, case["input"])
         check_output(contract, output)
         require(case["expected"], "missing regression criteria")
@@ -184,6 +195,7 @@ def stage(store, contract, *, bundle=None):
         )
     with store.transaction() as state:
         require(policy == resolve(store, state), "policy changed during stage")
+        require_stage_skills(state)
         state["stages"][revision] = snapshot
     return dict(
         revision=revision,

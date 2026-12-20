@@ -75,11 +75,49 @@ STAGE_JOURNAL = (
 )
 
 
+def project_binding(directory):
+    directory = Path(directory).resolve(strict=True)
+    for project in (directory, *directory.parents):
+        binding = project / ".engineering-skills/binding.json"
+        if binding.exists() or binding.is_symlink():
+            require(binding.resolve() == binding and binding.is_file(), "ambiguous project binding")
+            return binding
+    return None
+
+
+def project_root():
+    declared = os.environ.get("ENGINEERING_SKILLS_BINDING")
+    actual = project_binding(Path.cwd())
+    if declared:
+        explicit = Path(declared)
+        require(explicit.is_absolute() and project_binding(explicit.parent.parent) == explicit
+                and (actual is None or actual == explicit), "ambiguous project binding")
+        actual = explicit
+    if actual:
+        data = json.loads(actual.read_bytes())
+        relative = Path(data["runtime_path"])
+        project = actual.parent.parent
+        runtime = (project / relative).resolve()
+        runner = actual.with_name("run.py")
+        require(data.get("scope") == "project" and data.get("code_binding_version") == 1
+                and not relative.is_absolute() and ".." not in relative.parts
+                and runtime.is_relative_to(project), "invalid project runtime binding")
+        require(runner.resolve() == runner and runner.is_file()
+                and digest(runner.read_bytes()) == data.get("runtime_helper_sha256"),
+                "unverified project runtime helper")
+        require(not declared or os.environ.get("ENGINEERING_SKILLS_RUNTIME") == str(runtime),
+                "project runtime identity mismatch")
+        require(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
+                == data["package_version"], "project runtime version mismatch")
+    return actual.parent.parent if actual else Path.cwd().resolve(strict=True)
+
+
 class Store:
     def __init__(self, project=None, session=None):
-        binding = os.environ.get("ENGINEERING_SKILLS_BINDING")
-        root = Path(binding).parent.parent if binding else Path.cwd()
-        self.project = Path(project or root).resolve(strict=True)
+        self.project = Path(project).resolve(strict=True) if project is not None else project_root()
+        require(self.project.is_dir(), "choose a project directory")
+        if session is not None:
+            text(session)
         self.actor = str(os.getuid())
         self.session = session
         self.key = digest([self.actor, str(self.project)])

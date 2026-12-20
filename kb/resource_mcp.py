@@ -64,7 +64,7 @@ def tool_error(exc):
     return dict(content=[dict(type='text',text=str(exc))],isError=True)
 
 
-def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS):
+def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None):
     inp=instream or sys.stdin
     out=outstream or sys.stdout
     write_lock=Lock()
@@ -109,11 +109,13 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS):
             elif not ready:
                 raise ValueError('initialize and notify initialized before using tools')
             elif method=='tools/list':
-                response=dict(tools=tools_list(schemas))
+                response=dict(tools=tools_list(schemas) if enabled is None or enabled() else [])
             elif method=='tools/call':
                 name=params.get('name')
                 if name not in schemas:raise ValueError('unknown tool')
                 try:
+                    if enabled is not None and not enabled():
+                        raise ValueError('engineering-knowledge MCP is disabled')
                     args=params.get('arguments',{})
                     validate_arguments(name,args,schemas)
                     data=query(db,name,args)
@@ -121,12 +123,12 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS):
                         data.add_done_callback(lambda finished, ident=ident: send_future(finished, ident))
                         continue
                     response=tool_result(data)
-                except (ValueError,TypeError,KeyError,OverflowError,sqlite3.Error) as exc:
+                except (OSError,ValueError,TypeError,KeyError,OverflowError,sqlite3.Error) as exc:
                     response=tool_error(exc)
             else:
                 raise LookupError('method not found')
             msg=dict(jsonrpc='2.0',id=ident,result=response)
-        except (ValueError,KeyError,TypeError,LookupError) as exc:
+        except (OSError,ValueError,KeyError,TypeError,LookupError) as exc:
             code=-32700 if request is None else (-32601 if type(exc) is LookupError else -32602)
             msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=str(exc)))
         send(msg)

@@ -7,7 +7,7 @@ import re
 import secrets
 import subprocess
 import sys
-from . import action_mcp, commands as catalogue, dispatch, operations, policy, providers, registry
+from . import action_mcp, commands as catalogue, components, dispatch, operations, policy, providers, registry
 from .state import Store, require
 
 
@@ -22,6 +22,12 @@ def system_status(store, state):
             "declared_available": available if type(available) is bool else "UNKNOWN",
             "observed": "UNKNOWN",
         }
+    hook = components.describe(store, state, "hook")["entries"][0]
+    mcp = components.describe(store, state, "mcp")["entries"]
+    skill_status = components.describe(store, state, "skills")
+    skills = skill_status["entries"]
+    registry_errors = skill_status["registry_errors"]
+    skill_registry = "BLOCKED" if registry_errors else "AVAILABLE"
     return dict(
         project=store.project.name,
         scope="session" if store.session else "project",
@@ -38,9 +44,14 @@ def system_status(store, state):
              else "project or ancestor instructions"}
             for item in effective["restrictions"]
         ],
-        handlers={"terminal": "ACTIVE", "prompt_hook": "UNKNOWN", "skills": "UNKNOWN", "mcp": "UNKNOWN"},
-        disabled={key: [item_id for item_id, item in state[key].items() if item.get("enabled") is False]
-                  for key in ("providers", "services", "models")},
+        handlers={"terminal": "ACTIVE", "prompt_hook": hook["mode"],
+                  "skills": skills, "skill_registry": skill_registry,
+                  "skill_registry_errors": registry_errors, "mcp": mcp, "hook": hook},
+        disabled={**{key: [item_id for item_id, item in state[key].items() if item.get("enabled") is False]
+                     for key in ("providers", "services", "models")},
+                  "skills": [row["id"] for row in skills if not row["effective"]],
+                  "mcp": [row["id"] for row in mcp if not row["effective"]],
+                  "hook": [] if hook["effective"] else [hook["id"]]},
         active_readers=state["active"],
         service_observations=service_observations,
     )
@@ -73,24 +84,28 @@ def control(store, command, record=None, *, preview_revision=None):
         return catalogue.help_result(command.argument)
     if command.handler == "system_status":
         return system_status(store, store.snapshot())
-    if command.handler == "component":
-        return dict(status="UNAVAILABLE", component=command.family, action=command.action,
-                    id=command.argument, reason="Component enforcement is unavailable.")
+    if command.handler == "component" and command.effect == "read":
+        key = None if command.action == "list" else components.preference_key(command)
+        return components.describe(store, store.snapshot(), command.family, key)
     if command.handler == "plan":
         return plan_request(store, command.argument)
     if command.effect == "read" or (command.accepts_record and record is None):
         return apply_command(store, store.snapshot(), command, record)
     with store.transaction() as state:
         if preview_revision is not None:
-            require(policy.resolve(store, state)["revision"] == preview_revision, "command preview expired")
+            require(components.preview_revision(store, state, command) == preview_revision, "command preview expired")
+        if command.handler == "component":
+            return components.change(store, state, command)
         return apply_command(store, state, command, record)
 
 
 def menu_state(name, status):
     if name in status["effective"]:
         return str(status["effective"][name]).lower()
-    if name in ("skills", "hook", "mcp"):
-        return "Unavailable. Component enforcement is unavailable."
+    if name == "hook":
+        return status["handlers"]["prompt_hook"]
+    if name in ("skills", "mcp"):
+        return f'{len(status["disabled"][name])} disabled'
     if name == "plan":
         return "Use the terminal planning command for a case or planning record."
     if name in ("providers", "services", "models"):
@@ -131,10 +146,26 @@ def menu(store):
             if command.accepts_record:
                 print("Supply the registration record through the terminal control command with --record.")
                 continue
-            if command.effect == "write" and command.handler != "component":
-                revision = policy.resolve(store, state)["revision"]
+            if command.effect == "write":
+                revision = components.preview_revision(store, state, command)
                 scope = status["scope"] if "session" in catalogue.FAMILIES[command.family]["scopes"] else "project"
                 print(f'Preview for {status["project"]}, {scope} scope: {line}')
+                key = (components.preference_key(command) if command.handler == "component"
+                       else "location" if command.action in {"host", "local"} else command.family)
+                sessions = (components.affected_sessions(store, state, command.family, key)
+                            if command.handler in {"policy", "component"} else [])
+                if sessions:
+                    print("Session overrides to clear: " + ", ".join(sessions))
+                if command.handler == "component":
+                    before = components.describe(store, state, command.family, key)
+                    if before["status"] == "BLOCKED":
+                        print(json.dumps(before, ensure_ascii=False))
+                        continue
+                    no_write = before["entries"][0]["access"] == "HOST_ONLY"
+                    if no_write:
+                        print(before["entries"][0]["recovery"])
+                        continue
+                    print(json.dumps(before, ensure_ascii=False))
                 confirmation = "apply " + secrets.token_hex(4)
                 if input(f"Type {confirmation} to confirm: ") != confirmation:
                     continue
@@ -154,11 +185,76 @@ def read():
     return value
 
 
+def require_planning(store, state):
+    require(policy.resolve(store, state)["harness"], "harness off")
+    components.require_skills(
+        store, state, components.ROUTER, "engineering-discussion", components.KNOWLEDGE_SEARCH,
+        "engineering-writing", "engineering-controlled-language",
+    )
+
+
 def plan_request(store, value):
     from .planning import case_request, plan
 
-    require(policy.resolve(store, store.snapshot())["harness"], "harness off")
+    require_planning(store, store.snapshot())
     return plan(case_request(store.project, value))
+
+
+def hook_reply(result):
+    return dict(decision="block", reason=json.dumps(result, ensure_ascii=False))
+
+
+def prompt_hook(store, event):
+    from .planning import prompt_argument
+
+    require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
+    prompt = event["prompt"]
+    require(isinstance(prompt, str), "expected prompt text")
+    state = store.snapshot()
+    active = components.effective(store, state, "hook", components.HOOK)
+    if catalogue.recognized_family(prompt) == "plan":
+        if not active:
+            return hook_reply(dict(status="BLOCKED", reason="prompt hook is controls-only"))
+        try:
+            argument = prompt_argument(prompt)
+            if isinstance(argument, str) and not argument.endswith(".json"):
+                require_planning(store, state)
+                return dict(
+                    hookSpecificOutput=dict(
+                        hookEventName="UserPromptSubmit",
+                        additionalContext=(
+                            "Use Engineering Discussion to prepare a version 1 planning case. "
+                            "Identify the decision, purpose, current revision, intended result and stop condition. "
+                            "Retrieve applicable project procedures and evidence before asking for a missing input. "
+                            "If the decision remains unclear, ask which decision the result must support. "
+                            "Run eng_sk plan with the case once those fields are available."
+                        ),
+                    )
+                )
+            result = plan_request(store, argument)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            result = dict(status="BLOCKED", reason=str(exc))
+        return dict(decision="block", reason=json.dumps(result, ensure_ascii=False))
+    try:
+        command = catalogue.parse(prompt)
+    except ValueError:
+        if prompt.startswith("/eng_sk_"):
+            return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
+        if not active:
+            return {}
+        try:
+            return operations.prompt_route(store, prompt, event.get("task_context"))
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+    if command.effect == "write":
+        return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
+                               recovery="Run the command in the trusted local terminal."))
+    if command.handler == "policy":
+        effective = policy.resolve(store, state)
+        return hook_reply(dict(policy={command.family: effective[command.family]}))
+    if command.handler in {"registry", "routing", "usage"}:
+        return hook_reply(dict(status="BLOCKED", reason="Use the local terminal to read this control."))
+    return hook_reply(control(store, prompt))
 
 
 def invoke(store, args):
@@ -174,50 +270,7 @@ def invoke(store, args):
     if action == "plan":
         return plan_request(store, read() if args.case is None else args.case)
     if action == "hook":
-        from .planning import COMMAND, prompt_argument
-
-        event = read()
-        require(
-            event["hook_event_name"] == "UserPromptSubmit",
-            "expected direct prompt hook",
-        )
-        prompt = event["prompt"]
-        if prompt == COMMAND or (
-            prompt.startswith(COMMAND)
-            and prompt[len(COMMAND) : len(COMMAND) + 1].isspace()
-        ):
-            try:
-                argument = prompt_argument(prompt)
-                if isinstance(argument, str) and not argument.endswith(".json"):
-                    require(policy.resolve(store, store.snapshot())["harness"], "harness off")
-                    return dict(
-                        hookSpecificOutput=dict(
-                            hookEventName="UserPromptSubmit",
-                            additionalContext=(
-                                "Use Engineering Discussion to prepare a version 1 planning case. "
-                                "Identify the decision, purpose, current revision, intended result and stop condition. "
-                                "Retrieve applicable project procedures and evidence before asking for a missing input. "
-                                "If the decision remains unclear, ask which decision the result must support. "
-                                "Run eng_sk plan with the case once those fields are available."
-                            ),
-                        )
-                    )
-                result = plan_request(store, argument)
-            except (ValueError, KeyError, TypeError, OSError) as exc:
-                result = dict(status="BLOCKED", reason=str(exc))
-            return dict(decision="block", reason=json.dumps(result, ensure_ascii=False))
-        try:
-            policy.parse_control(prompt, origin="operator")
-        except ValueError:
-            if prompt.startswith("/eng_sk_"):
-                return dict(
-                    decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}"
-                )
-            return operations.prompt_route(store, prompt, event.get("task_context"))
-        return dict(
-            decision="block",
-            reason=json.dumps(control(store, prompt), ensure_ascii=False),
-        )
+        return prompt_hook(store, read())
     if action == "evaluate":
         return operations.evaluate_resource(
             store,
@@ -233,11 +286,13 @@ def invoke(store, args):
     if action == "report":
         from .reporting import report
 
-        with store.transaction() as state:
-            require(policy.resolve(store, state)["harness"], "harness off")
+        state = store.snapshot()
+        require(policy.resolve(store, state)["harness"], "harness off")
+        components.require_skills(store, state, components.ROUTER, "engineering-format", components.KNOWLEDGE_SEARCH,
+                                  "engineering-writing", "engineering-controlled-language")
         return report(read())
     if action == "route":
-        return operations.route(args.role, args.mode)
+        return operations.route(args.role, args.mode, store=store)
     if action == "confirm-vpn":
         with store.transaction() as state:
             policy.confirm(store, state, args.scope)

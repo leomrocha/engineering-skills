@@ -24,6 +24,13 @@ def parse_control(line, *, origin):
     return command.family, command.action, command.argument
 
 
+SYSTEM_POLICY = Path("/etc/engineering-skills/policy.json")
+
+
+def json_rule_paths(store):
+    return SYSTEM_POLICY, store.project / ".engineering-skills/policy.json"
+
+
 def resolve(store, state):
     settings = dict(harness=True, llm=False, vpn=False, location="any")
     settings.update(state["preferences"])
@@ -34,8 +41,7 @@ def resolve(store, state):
     locations = {"local", "host", "lan", "external"}
     stage_control = None
     for path in (
-        Path("/etc/engineering-skills/policy.json"),
-        store.project / ".engineering-skills/policy.json",
+        *json_rule_paths(store),
         *(p / "AGENTS.md" for p in (store.project, *store.project.parents)),
     ):
         if not path.exists() and not path.is_symlink():
@@ -123,30 +129,33 @@ def resolve(store, state):
 
 def change(store, state, name, action):
     if action != "status":
-        target = (
-            state["sessions"].setdefault(store.session, {})
-            if store.session
-            else state["preferences"]
+        key = "location" if action in ("local", "host") else name
+        value = action if key == "location" else action == "on"
+        selected = state["sessions"].get(store.session, {}) if store.session else state["preferences"]
+        default = {"harness": True, "llm": False, "vpn": False, "location": "any"}[key]
+        current = selected.get(key, state["preferences"].get(key, default))
+        overrides = [entry for entry in state["sessions"].values() if key in entry] if not store.session else []
+        changed = current != value or bool(overrides)
+        if changed:
+            target = state["sessions"].setdefault(store.session, {}) if store.session else state["preferences"]
+            target[key] = value
+            for entry in overrides:
+                entry.pop(key)
+        should_hold = action == "stop" or (
+            action == "off" and name in ("llm", "harness") and not resolve(store, state)[name]
         )
-        if action in ("local", "host"):
-            target["location"] = action
-        else:
-            target[name] = action == "on"
-            if not store.session:
-                for overrides in state["sessions"].values():
-                    overrides.pop(name, None)
-        if action in ("local", "host") and not store.session:
-            for overrides in state["sessions"].values():
-                overrides.pop("location", None)
-        state["generation"] += 1
-        if action in ("off", "stop") and name in ("llm", "harness"):
+        if should_hold:
             for attempt in state["attempts"].values():
                 if store.session and attempt["session"] != store.session:
                     continue
                 if attempt["status"] in ("PENDING", "CLAIMED"):
                     attempt.update(status="HELD", reservation=0)
-                if action == "stop" and attempt["status"] == "SENT":
+                    changed = True
+                if action == "stop" and attempt["status"] == "SENT" and not attempt.get("cancel_requested"):
                     attempt["cancel_requested"] = True
+                    changed = True
+        if changed:
+            state["generation"] += 1
     return dict(
         policy=resolve(store, state),
         outstanding=[

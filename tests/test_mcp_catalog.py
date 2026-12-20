@@ -22,10 +22,10 @@ def digest(path):
 
 
 @contextmanager
-def client(*args, runtime=KB, launcher=None):
+def client(*args, runtime=KB, launcher=None, cwd=None):
     command = [launcher, "kb/resources.py"] if launcher else [runtime/"resources.py"]
     with subprocess.Popen([sys.executable, '-B', *command, *args],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=cwd) as process:
         ident = 0
 
         def send(method, params=None, notify=False):
@@ -310,6 +310,13 @@ class Catalog(unittest.TestCase):
         canonical = json.loads((KB/'mcp-catalog.json').read_text())
         for script in KB.glob('*.py'):
             shutil.copy(script, runtime)
+        for relative in (
+            'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
+            'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
+        ):
+            target = runtime.parent / relative
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy(KB.parent / relative, target)
         (runtime.parent/'.env').write_text('MCP_CATALOG=../catalog.json\n')
         entries = {}
         for alias in ('local-statements', 'local-ontology'):
@@ -334,7 +341,7 @@ class Catalog(unittest.TestCase):
         entries.update(link='link.db', directory='.', missing='absent', corrupt='bad.db', unrelated='other.db')
         self.config.write_text(json.dumps(entries))
         before = {p: digest(p) for p in self.root.glob('*.db')}
-        with client('mcp', runtime=runtime) as send:
+        with client('mcp', runtime=runtime, cwd=runtime.parent) as send:
             self.assertIn('list_kbs', [t['name'] for t in send('tools/list')['tools']])
             info = {row['kb']: row for row in self.call(send, 'list_kbs')}
             self.assertEqual(set(info), set(entries) | set(canonical))
@@ -357,7 +364,7 @@ class Catalog(unittest.TestCase):
             self.assertEqual(source['locator'], 'line 2')
         override = self.root/'explicit.json'
         override.write_text(json.dumps({'chosen': 'local-statements.db'}))
-        with client('mcp', '--config', override, runtime=runtime) as send:
+        with client('mcp', '--config', override, runtime=runtime, cwd=runtime.parent) as send:
             names = {row['kb'] for row in self.call(send, 'list_kbs')}
             self.assertEqual(names, set(canonical) | {'chosen'})
         with ExitStack() as stack:
@@ -373,10 +380,11 @@ class Catalog(unittest.TestCase):
     def test_invalid_config(self):
         for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias'), ('{"engineering":"other.db"}', 'canonical')]:
             self.config.write_text(data)
-            p = subprocess.run([sys.executable, '-B', KB/'resources.py', 'mcp', '--config', self.config],
-                               capture_output=True, text=True)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn(error, p.stderr)
+            with client('mcp', '--config', self.config) as send:
+                self.assertIn('list_kbs', [item['name'] for item in send('tools/list')['tools']])
+                reply = send('tools/call', dict(name='list_kbs', arguments={}))
+                self.assertTrue(reply['isError'])
+                self.assertIn(error, reply['content'][0]['text'])
 
     def test_alias_annotation_extension_requires_type_and_visibility(self):
         self.config.write_text(json.dumps({'one': {'path':'one.sqlite3', 'annotation_extensions': {
