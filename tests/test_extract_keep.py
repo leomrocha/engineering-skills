@@ -1,5 +1,6 @@
 """Tests of the keep rule of kb/extract.py main: a second run keeps the finished extraction of each source whose file
 did not change, and the manifest keys extracted and kept."""
+import copy
 import json
 import shutil
 import subprocess
@@ -41,6 +42,30 @@ def change_entry(listing, source_id, **values):
                 else:
                     entry[key] = value
     acquire.write_source_list(listing, entries)
+
+
+def comparable_files(manifest, root):
+    """The list files of manifest as JSON text with no run_date, extracted and kept, and with the folder root
+    replaced by a fixed name, so that two runs in two folders compare equal."""
+    return json.dumps(manifest["files"], sort_keys=True).replace(str(root), "ROOT")
+
+
+def lines_without(path, *keys):
+    """The JSON lines of the file path as dicts without the keys keys, or [] when the file does not exist."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [{k: v for k, v in line.items() if k not in keys} for line in lines]
+
+
+def output_digests(out):
+    """{path relative to out: SHA-256} of each output file of an extraction run. The manifest, the run log and the
+    error document hold the time of the run. The test compares the lines of errors.jsonl with lines_without. The run
+    log holds the lines of both runs of the kept folder, so the test compares no field of it."""
+    skip = {"manifest.json", extract.EXTRACT_LOG, "errors.jsonl"}
+    return {str(p.relative_to(out)): extract.sha256_file(p) for p in sorted(Path(out).rglob("*"))
+            if p.is_file() and p.name not in skip}
 
 
 class ExtractKeepTest(unittest.TestCase):
@@ -87,6 +112,76 @@ class ExtractKeepTest(unittest.TestCase):
         for source_id in ("a", "b", "c", "D", "scan"):
             self.assertEqual(entries[source_id], earlier[source_id])
         self.assertEqual(entries["n"]["docling_sha256"], extract.sha256_file(out / "docling" / "n.json"))
+
+    def kept_and_fresh_runs(self):
+        """One source list of five entries in two folders. In the folder kept, a run converted four entries and a
+        second run kept them and converted the fifth entry. In the folder fresh, one run converted the five entries.
+        Returns (kept root, kept out, kept manifest, fresh root, fresh out, fresh manifest)."""
+        roots = []
+        for name in ("kept", "fresh"):
+            root = self.tmp / name
+            root.mkdir()
+            roots.append(root)
+        kept_root, fresh_root = roots
+        listing, kept_out = make_sources(kept_root, with_pdf=False)
+        extract.main(listing, kept_out)
+        self.add_markdown_in(kept_root, listing)
+        kept, converted = self.run_main(listing, kept_out)
+        self.assertEqual((converted, kept["extracted"], kept["kept"]), (["n.md"], ["n"], ["a", "b", "c", "D"]))
+        listing, fresh_out = make_sources(fresh_root, with_pdf=False)
+        self.add_markdown_in(fresh_root, listing)
+        fresh = extract.main(listing, fresh_out)
+        self.assertEqual((fresh["extracted"], fresh["kept"]), (["a", "b", "c", "D", "n"], []))
+        return kept_root, kept_out, kept, fresh_root, fresh_out, fresh
+
+    def add_markdown_in(self, root, listing, source_id="n"):
+        (root / "src" / f"{source_id}.md").write_text(NEW_MARKDOWN, encoding="utf-8")
+        add_entries(listing, dict(id=source_id, path=f"src/{source_id}.md"))
+
+    def test_kept_run_with_one_new_entry_equals_a_fresh_run_of_the_same_source_list(self):
+        kept_root, kept_out, kept, fresh_root, fresh_out, fresh = self.kept_and_fresh_runs()
+        self.assertEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
+        digests = output_digests(kept_out)
+        self.assertEqual(sorted(digests), ["docling/a.json", "docling/b.json", "docling/n.json"])
+        self.assertEqual(digests, output_digests(fresh_out))
+        self.assertEqual(lines_without(kept_out / "errors.jsonl", "time"),
+                         lines_without(fresh_out / "errors.jsonl", "time"))
+        self.assertEqual(len(lines_without(kept_out / "errors.jsonl", "time")), 1)
+
+    def test_comparison_of_a_kept_run_with_a_fresh_run_fails_when_kept_entry_returns_a_wrong_entry(self):
+        original = extract.kept_entry
+
+        def wrong(earlier, item, src, digest, kind, out_dir):
+            entry = original(earlier, item, src, digest, kind, out_dir)
+            if entry is not None:
+                entry["source_sha256"] = "0" * 64
+            return entry
+
+        with mock.patch.object(extract, "kept_entry", side_effect=wrong):
+            kept_root, kept_out, kept, fresh_root, fresh_out, fresh = self.kept_and_fresh_runs()
+        self.assertNotEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
+        self.assertEqual(output_digests(kept_out), output_digests(fresh_out))
+
+    def test_comparison_of_a_kept_run_with_a_fresh_run_fails_when_kept_entry_keeps_the_entry_of_a_changed_source_file(self):
+        def keep_all(earlier, item, src, digest, kind, out_dir):
+            return copy.deepcopy(earlier) if earlier else None
+
+        kept_root, fresh_root = self.tmp / "kept", self.tmp / "fresh"
+        kept_root.mkdir()
+        fresh_root.mkdir()
+        listing, kept_out = make_sources(kept_root, with_pdf=False)
+        extract.main(listing, kept_out)
+        source = kept_root / "src" / "b.md"
+        source.write_text(source.read_text(encoding="utf-8") + "\nAdded text.\n", encoding="utf-8")
+        change_entry(listing, "b", sha256=extract.sha256_file(source))
+        with mock.patch.object(extract, "kept_entry", side_effect=keep_all):
+            kept = extract.main(listing, kept_out)
+        fresh_listing, fresh_out = make_sources(fresh_root, with_pdf=False)
+        shutil.copy(source, fresh_root / "src" / "b.md")
+        change_entry(fresh_listing, "b", sha256=extract.sha256_file(source))
+        fresh = extract.main(fresh_listing, fresh_out)
+        self.assertEqual(kept["kept"], ["a", "b", "c", "D"])
+        self.assertNotEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
 
     def test_kept_pdf_keeps_its_assembled_document_until_the_file_moves_aside(self):
         listing, out = make_sources(self.tmp)
