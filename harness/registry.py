@@ -101,6 +101,14 @@ def invoke(snapshot, data):
         )
         output = json.loads(process.stdout)
         require(isinstance(output, dict), "expected an object from the procedure")
+        reader = snapshot["contract"].get("cad_reader")
+        if reader:
+            require(
+                set(output) == set(reader["output"]["envelope"])
+                and output.get("operation") == reader["operation"]
+                and output.get("request_sha256") == digest(data),
+                "CAD reader returned a different operation or request",
+            )
         if "request_sha256" in output:
             require(
                 output["request_sha256"] == digest(data),
@@ -197,25 +205,42 @@ def snapshot_for(state, op, revision=None):
     return revision, snapshot
 
 
-def activate(store, op, revision, previous, reviewer, rollback=False):
+def activate(
+    store, op, revision, previous, reviewer, rollback=False, to_inactive=False
+):
     with store.transaction() as state:
         require(resolve(store, state)["harness"], "harness off")
         require(state["active"].get(op) == previous, "stale activation")
         require(revision != previous, "already active")
-        _, snapshot = snapshot_for(state, op, revision)
         require(
-            text(reviewer) != snapshot["contract"]["owner"],
-            "require an independent reviewer",
+            not to_inactive or (rollback and revision is None),
+            "invalid inactive rollback",
         )
         if rollback:
+            require(previous, "active procedure required")
+            _, current = snapshot_for(state, op, previous)
             require(
-                any(
-                    e["revision"] == revision and e["operation"] == op
-                    for e in state["history"]
-                ),
-                "rollback target was never active",
+                text(reviewer) != current["contract"]["owner"],
+                "require an independent reviewer",
             )
-            state["quarantine"].append(previous)
+            last = next(
+                (row for row in reversed(state["history"]) if row["operation"] == op),
+                None,
+            )
+            require(
+                last and last["revision"] == previous and not last["rollback"],
+                "current revision has no activation predecessor",
+            )
+            require(
+                last["previous"] == revision,
+                "rollback must restore the activation predecessor",
+            )
+        if not to_inactive:
+            _, snapshot = snapshot_for(state, op, revision)
+            require(
+                text(reviewer) != snapshot["contract"]["owner"],
+                "require an independent reviewer",
+            )
         receipt = dict(
             operation=op,
             revision=revision,
@@ -224,6 +249,11 @@ def activate(store, op, revision, previous, reviewer, rollback=False):
             rollback=rollback,
             host=host(),
         )
-        state["active"][op] = revision
+        if rollback:
+            state["quarantine"].append(previous)
+        if to_inactive:
+            del state["active"][op]
+        else:
+            state["active"][op] = revision
         state["history"].append(receipt)
         return receipt

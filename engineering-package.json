@@ -1,6 +1,6 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.28",
+  "version": "0.5.29",
   "format_version": 1,
   "files": [
     ".env",
@@ -50,6 +50,7 @@
     "tests/test_harness.py",
     "tests/test_planning.py",
     "tests/test_stage_decisions.py",
+    "tests/test_stage_integration.py",
     "tests/test_reporting.py",
     "tests/test_procedure.py",
     "installers/codex-cli/CANDIDATE.json",

@@ -1460,7 +1460,25 @@ def prepare(store, op, request):
             status="BLOCKED",
         )
         if authority:
-            job.update(stage_ref=request["stage_ref"], runner=runner)
+            ref = request["stage_ref"]
+            route_choice, stage = stage_for(
+                state, policy["stage_control"], identity(ref)
+            )
+            job.update(
+                stage_ref=ref,
+                runner=runner,
+                stage_context=dict(
+                    reviewer_roles=stage["reviewer_roles"],
+                    approval_rule=stage["approval_rule"],
+                    requirement=stage.get("requirement"),
+                    scope=route_choice["route"]["scope"],
+                ),
+            )
+        if runner == "model":
+            authorization = state["decision_events"][
+                request["stage_ref"]["authorization_event_id"]
+            ]
+            job["evidence_digest"] = digest(authorization["dependency_pins"])
         if runner in {"cad", "model"}:
             require(
                 "output_path" not in request, "external jobs publish by handoff receipt"
@@ -1514,7 +1532,17 @@ def prepare(store, op, request):
     job["revision"] = revision
     job["route"] = route(contract["role"], "local-retrieval")
     try:
-        job["evidence"] = evidence(contract, data, project=store.project)
+        reader = contract.get("cad_reader")
+        if reader:
+            require(
+                set(data) == {"operation", "inputs"}
+                and data["operation"] == reader["operation"]
+                and type(data["inputs"]) is dict,
+                "input operation differs from the staged CAD reader",
+            )
+            job["evidence"] = {"cad_reader": reader}
+        else:
+            job["evidence"] = evidence(contract, data, project=store.project)
         if revision is None:
             search = job["evidence"]["search"]
             if "retrieval" in contract:
@@ -1709,7 +1737,9 @@ def run(store, ident, resume=False):
                 state,
                 active.get("stage_ref"),
                 active["output_digest"],
-                output.get("engineering_verdict"),
+                purpose_verdict(output["result"]["purposes"])
+                if output.get("operation") == "purpose"
+                else output.get("engineering_verdict"),
             )
             return active
     except Exception as exc:
@@ -1729,6 +1759,91 @@ def run(store, ident, resume=False):
                 else:
                     active.update(status="FAILED", gap=str(exc))
             return active
+
+
+def purpose_verdict(purposes):
+    states = {row["state"] for row in purposes.values()}
+    return "FAIL" if "FAIL" in states else "PASS" if states == {"PASS"} else "OPEN"
+
+
+def compact_job(job):
+    """Report the engineering finding and separate software and authority records."""
+    output = job.get("result") or {}
+    result = output.get("result", output) if isinstance(output, dict) else {}
+    if not isinstance(result, dict):
+        result = {}
+    purposes = result.get("purposes", {})
+    finding = job.get("engineering_verdict", result.get("engineering_verdict"))
+    missing = list(result.get("missing_evidence", []))
+    evidence = []
+    features = []
+    by_purpose = {}
+    for name, purpose in purposes.items():
+        by_purpose[name] = purpose["state"]
+        for ident, feature in purpose["features"].items():
+            features.append(ident)
+            if feature.get("reason"):
+                missing.append(dict(feature=ident, reason=feature["reason"]))
+            check = feature.get("check", {})
+            if check.get("evidence"):
+                evidence.append(dict(feature=ident, evidence=check["evidence"]))
+    if purposes:
+        states = set(by_purpose.values())
+        finding = (
+            "FAIL" if "FAIL" in states else "PASS" if states == {"PASS"} else "OPEN"
+        )
+    limiting = result.get("limiting_measurement")
+    units = result.get("unit") or (result.get("placement") or {}).get("unit")
+    if output.get("operation") == "projection":
+        pixels = [
+            (name, row)
+            for name, row in result.get("features", {}).items()
+            if type(row.get("distance_px")) in (float, int)
+        ]
+        if pixels:
+            name, row = max(pixels, key=lambda pair: (pair[1]["distance_px"], pair[0]))
+            limiting = dict(
+                feature=name,
+                value=row["distance_px"],
+                unit="px",
+                occluded_by=row.get("occluded_by", []),
+            )
+        features = [name for name, _ in pixels]
+    ref = job.get("stage_ref")
+    if job.get("gap"):
+        missing.append(job["gap"])
+    return dict(
+        request_id=job["request_id"],
+        operation=job["operation"],
+        status=job["status"],
+        engineering_verdict=finding if finding in ("PASS", "FAIL", "OPEN") else "OPEN",
+        stage=ref.get("stage_id") if ref else None,
+        occurrence=result.get("occurrence"),
+        placement=result.get("placement"),
+        change=result.get("change"),
+        limiting_measurement=limiting,
+        units=units,
+        requirement=result.get(
+            "requirement", job.get("stage_context", {}).get("requirement")
+        ),
+        feature_ids=features,
+        purposes=by_purpose,
+        evidence=evidence,
+        missing_evidence=missing,
+        next_action=job.get("next")
+        or (
+            "Resolve the missing evidence"
+            if missing
+            else "Read the recorded result for the decision"
+        ),
+        approval=job.get("stage_context") if ref else None,
+        execution_authority=ref.get("authorization_event_id") if ref else None,
+        local_reference=dict(
+            request_id=job["request_id"],
+            tool="eng_sk_status",
+            result_digest=job.get("output_digest"),
+        ),
+    )
 
 
 def job_action(store, action, ident):

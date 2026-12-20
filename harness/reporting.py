@@ -4,6 +4,8 @@ No section grants authority or runs a model. Keep draft flags and technical resu
 """
 
 from collections import Counter
+from decimal import Decimal
+import re
 import runpy
 
 from . import operations
@@ -464,6 +466,114 @@ def planning(data):
     return dict(markdown="\n\n".join(blocks), plan=result, complete=bool(alternatives))
 
 
+def quote_has_finding(raw, quote, value, unit):
+    """Match complete quantity tokens within the quote's spans in the artifact."""
+    suffix = rf"\s*{re.escape(unit)}(?!\s*[/·⋅^])" if unit else ""
+    if type(value) in (int, float):
+        number = r"([+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?)"
+        pattern = rf"(?<![\w.,+−-]){number}{suffix}(?![\w]|[.,]\d)"
+        matches = [
+            (match, Decimal(match[1].replace("−", "-")) == Decimal(str(value)))
+            for match in re.finditer(pattern, raw)
+        ]
+    elif type(value) is str and value.strip():
+        pattern = rf"(?<!\w){re.escape(value)}{suffix}(?!\w)"
+        matches = [(match, True) for match in re.finditer(pattern, raw, re.I)]
+    else:
+        return False
+
+    for excerpt in re.finditer(re.escape(quote), raw):
+        found = [
+            correct
+            for match, correct in matches
+            if excerpt.start() <= match.start() and match.end() <= excerpt.end()
+        ]
+        if not found or not all(found):
+            return False
+    return True
+
+
+def stage_findings(data):
+    """Match the supplied draft and report independently against stage evidence."""
+
+    def keyed(rows):
+        values = {text(row["id"]): row for row in rows}
+        require(len(values) == len(rows), "duplicate finding or evidence ID")
+        return values
+
+    sources = keyed(data["source_records"])
+    expected = {}
+    for criterion in data["stage"]["required_findings"]:
+        ident = text(criterion["id"])
+        require(ident not in expected, "duplicate required finding")
+        source = sources[text(criterion["source_id"])]
+        observed = keyed(source["findings"])[ident]
+        expected[ident] = dict(
+            id=source["id"],
+            kind=text(source["kind"]),
+            revision=source["revision"],
+            locator=text(source["locator"]),
+            value=observed["value"],
+            unit=observed.get("unit"),
+        )
+    require(expected, "supply the stage's required findings")
+    checks, errors = {}, []
+    for kind in ("draft", "report"):
+        artifact = data[kind]
+        raw = artifact["text"]
+        require(type(raw) is str, "expected supplied artifact text")
+        claims = keyed(artifact["findings"])
+        label = text(artifact["id"])
+        for ident, source in expected.items():
+            claim = claims.get(ident, {})
+            quote = claim.get("quote")
+            kinds = []
+            if not isinstance(quote, str) or not quote.strip() or quote not in raw:
+                kinds.append("omission")
+            elif not quote_has_finding(raw, quote, source["value"], source["unit"]):
+                kinds.append("unresolved_text")
+            if claim and any(
+                claim.get(key) != source[key] for key in ("kind", "revision", "locator")
+            ):
+                kinds.append("attribution")
+            if (
+                claim
+                and claim.get("source_id") != source["id"]
+                and "attribution" not in kinds
+            ):
+                kinds.append("attribution")
+            if claim and (
+                claim.get("value") != source["value"]
+                or claim.get("unit") != source["unit"]
+            ):
+                kinds.append("contradiction")
+            for error in kinds:
+                errors.append(
+                    dict(
+                        deliverable=kind,
+                        artifact=label,
+                        finding=ident,
+                        error=error,
+                        original_source=source,
+                    )
+                )
+        checks[kind] = dict(
+            artifact=label,
+            sha256=digest(raw.encode("utf-8")),
+            scope="Supplied artifact text and structured findings",
+        )
+    markdown = (
+        "\n".join(
+            f"- {row['deliverable']} · {row['finding']} · {row['error']} · {row['original_source']['locator']}"
+            for row in errors
+        )
+        or "The supplied draft and report contain the required findings and source references."
+    )
+    return dict(
+        markdown=markdown, complete=not errors, deliverables=checks, errors=errors
+    )
+
+
 RENDERERS = {
     fn.__name__: fn
     for fn in (
@@ -479,6 +589,7 @@ RENDERERS = {
         claim,
         completion,
         planning,
+        stage_findings,
     )
 }
 

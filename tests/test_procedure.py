@@ -41,6 +41,66 @@ class Procedure(unittest.TestCase):
         )
         return json.loads(result.stderr if code == 2 else result.stdout)
 
+    def test_cad_catalogue_and_reader_availability_are_independent(self):
+        self.assertEqual(
+            procedure.cad_availability(self.store, "cad-purpose"),
+            dict(
+                catalogue="MISSING_CATALOGUE",
+                registrations=[],
+                reader="MISSING_DEPENDENCY",
+            ),
+        )
+        catalogue = self.project / "operations.json"
+        guided = dict(
+            id="guided",
+            kind="skill",
+            methods=[dict(name="purpose", probe="guided")],
+        )
+        reader = dict(id="reader", kind="cad-review")
+        custom = dict(
+            id="custom",
+            kind="skill",
+            methods=[dict(name="purpose", probe="cad-review")],
+        )
+        guided_row = dict(name="purpose", usable=True, resource="guided")
+        reader_row = dict(
+            name="purpose",
+            usable=False,
+            resource="reader",
+            reader_status="MISSING_DEPENDENCY",
+        )
+        custom_row = dict(name="purpose", usable=True, resource="custom")
+        cases = [
+            ([guided], [guided_row], "UNREGISTERED", []),
+            (
+                [guided, reader],
+                [guided_row, reader_row],
+                "MISSING_DEPENDENCY",
+                [reader_row],
+            ),
+            (
+                [guided, reader, custom],
+                [guided_row, reader_row, custom_row],
+                "AVAILABLE",
+                [reader_row, custom_row],
+            ),
+        ]
+        for resources, rows, status, registrations in cases:
+            with self.subTest(status=status):
+                catalogue.write_text(
+                    json.dumps(dict(resources=resources, operations=rows))
+                )
+                result = procedure.cad_availability(
+                    self.store, "cad-purpose", catalogue="operations.json"
+                )
+                self.assertEqual(result["catalogue"], status)
+                self.assertEqual(result["registrations"], registrations)
+        self.assertEqual(result["reader"], "MISSING_DEPENDENCY")
+        self.assertEqual(
+            procedure.cad_availability(self.store, "cad-not-implemented")["reader"],
+            "MISSING_ALGORITHM",
+        )
+
     def test_project_index_resolution_and_revalidation(self):
         (self.project / "indexes").mkdir()
         (self.project / "work").mkdir()

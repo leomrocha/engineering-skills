@@ -22,6 +22,10 @@ A governed job carries a `stage_ref` with `project`, `route_id`, `route_revision
 
 A case review can pin indirect decisions under each prior decision's `dependencies` map from decision ID to revision. The tool reopens a dependent decision when a dependency reopens, changes revision or disappears. The tool keeps independent decisions with current pins.
 
+Version 0.5.29 exports `eng_sk stage-cad OPERATION --manifest PATH` for the installed CAD reader package. The launcher checks its reader descriptor and bundles only the declared dependencies. It runs the regression cases for the isolated projection and purpose readers before offering a revision for review. The other descriptors identify a project runner. The reader consumes an `operation` and `inputs` envelope and returns the same operation, the result and the exact request digest.
+
+Action MCP execute and resume accept `request_id` and optional `response_mode` of `full` or `compact`. `eng_sk_summary` reads a compact result by request ID. `eng_sk_status` reads the whole record. The compact result separates the software status, engineering verdict, approval rule and authorization reference.
+
 The project README and source profile citations use the sibling checkout layout for browsing. Runtime component and operation lookup uses the manifest and the selected local bindings.
 
 ### Review a selection or handoff

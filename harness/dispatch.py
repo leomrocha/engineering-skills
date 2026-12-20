@@ -60,6 +60,9 @@ def usage(state):
             unknown=0,
             pending=0,
             elapsed_s=0,
+            send_handoffs=0,
+            confirmed_calls=0,
+            uncertain_sends=0,
         )
     )
     for record in state["attempts"].values():
@@ -67,6 +70,13 @@ def usage(state):
         row = cohorts[key]
         row["attempts"] += 1
         row["verified"] += record["status"] == "VERIFIED"
+        for field in ("send_handoffs", "confirmed_calls", "uncertain_sends"):
+            count = record.get(field)
+            row[field] = (
+                row[field] + count
+                if row[field] is not None and count is not None
+                else None
+            )
         row["pending"] += record["status"] in (
             "SENT",
             "UNKNOWN",
@@ -129,9 +139,44 @@ def disclose(record):
     print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
 
 
+EXCEPTIONS = {"vision": "image-region", "procedure": "passage-extraction"}
+
+
+def model_exception(request, authority):
+    exception = request.get("exception")
+    require(
+        type(exception) is dict
+        and exception.keys()
+        == {
+            "kind",
+            "trigger",
+            "deterministic_failure",
+            "scope",
+        }
+        and EXCEPTIONS.get(request["task"]) == exception["kind"],
+        "only governed image-region or passage-extraction exceptions may dispatch",
+    )
+    for value in exception.values():
+        text(value)
+    require(
+        authority.get("dispatch_exception") == exception
+        and authority.get("cad_request_id") == text(request["cad_request_id"]),
+        "dispatch exception differs from the authorized input scope",
+    )
+    operations.sha256(request["evidence_digest"])
+
+
 def dispatch_stage(store, state, policy, request):
     operation = request["task"]
     ref = request.get("stage_ref")
+    job = state["jobs"].get(request["request_id"])
+    if job and job.get("stage_ref"):
+        require(
+            job.get("runner") == "model"
+            and job["operation"] == operation
+            and job["stage_ref"] == ref,
+            "request ID belongs to a governed job with a different stage or operation",
+        )
     authority = operations.stage_eligibility(
         store,
         state,
@@ -143,13 +188,15 @@ def dispatch_stage(store, state, policy, request):
         mode="model",
     )
     if authority:
-        job = state["jobs"].get(request["request_id"])
+        model_exception(request, authority)
+        require(policy["llm"], "model dispatch off")
         require(
             job
             and job.get("runner") == "model"
             and job["operation"] == operation
             and not job.get("cancel_requested")
             and job["stage_ref"] == ref
+            and job["evidence_digest"] == request["evidence_digest"]
             and job["input_digest"] == digest(request["input"])
             and job["session"] == store.session
             and job["status"] in {"PENDING", "HANDED_OFF", "VERIFIED"}
@@ -162,10 +209,13 @@ def dispatch_stage(store, state, policy, request):
 def reserve(store, request, resume=False):
     with store.transaction() as state:
         fingerprint = digest(request)
-        attempt_id = digest([store.key, store.session, request["request_id"]])
-        old = state["attempts"].get(attempt_id)
         policy = resolve(store, state)
         authority = dispatch_stage(store, state, policy, request)
+        identity = [store.key, store.session, request["request_id"]]
+        if authority:
+            identity.extend([request["stage_ref"], request["evidence_digest"]])
+        attempt_id = digest(identity)
+        old = state["attempts"].get(attempt_id)
         if old is not None:
             require(old["fingerprint"] == fingerprint, "request ID conflict")
             if old["status"] != "HELD" or not resume:
@@ -197,8 +247,12 @@ def reserve(store, request, resume=False):
             output=request["output"],
             purpose=request["purpose"],
             data_class=request["data_class"],
-            calls=1,
+            calls=0,
+            send_handoffs=0,
+            confirmed_calls=0,
+            uncertain_sends=0,
             retries=0,
+            retry_limit=0,
             billing=model["billing"],
             rate_version=model.get("rate_version"),
             reservation=check_limit(state, model),
@@ -209,6 +263,9 @@ def reserve(store, request, resume=False):
                 operation=request["task"],
                 stage_ref=request["stage_ref"],
                 runner="model",
+                evidence_digest=request["evidence_digest"],
+                cad_request_id=request["cad_request_id"],
+                exception=request["exception"],
             )
         state["attempts"][attempt_id] = row
         return row, True
@@ -243,7 +300,7 @@ def dispatch(store, request, resume=False, notify=disclose):
                 active["effect_handoff"] = digest(
                     [store.key, key, active["input_digest"]]
                 )
-            active.update(status="SENT")
+            active.update(status="SENT", send_handoffs=1, uncertain_sends=1)
     except Exception:
         with store.transaction() as state:
             state["attempts"][key].update(status="HELD", reservation=0)
@@ -271,6 +328,8 @@ def dispatch(store, request, resume=False, notify=disclose):
         model = reply.get("actual_model") or "UNKNOWN"
         require(model == row["requested_model"] or model == "UNKNOWN", "model mismatch")
         charge = reply.get("charge")
+        if row.get("stage_ref") and not reply.get("provider_request_id"):
+            charge = None
         if charge is not None:
             require(
                 type(charge) is int
@@ -285,11 +344,14 @@ def dispatch(store, request, resume=False, notify=disclose):
             charge=charge,
             usage=reply.get("usage"),
             provider_request_id=reply.get("provider_request_id"),
+            confirmed_calls=1,
+            uncertain_sends=0,
+            calls=1,
         )
         if charge is not None:
             changes["reservation"] = 0
     except Exception as exc:
-        changes = dict(status="UNKNOWN", error=type(exc).__name__)
+        changes = dict(status="UNKNOWN", error=type(exc).__name__, calls=None)
     with store.transaction() as state:
         active = state["attempts"][key]
         if active["status"] == "SENT":
@@ -357,12 +419,18 @@ def reconcile_stage_result(store, state, row, evidence):
         return
     row["status"] = "VERIFIED" if evidence["verified"] else "FAILED"
     if evidence["verified"]:
-        job.update(status="VERIFIED", output_digest=evidence["result_digest"])
+        verdict = evidence.get("engineering_verdict")
+        row["engineering_verdict"] = verdict
+        job.update(
+            status="VERIFIED",
+            output_digest=evidence["result_digest"],
+            engineering_verdict=verdict,
+        )
         operations.record_stage_result(
             state,
             row["stage_ref"],
             evidence["result_digest"],
-            evidence.get("engineering_verdict"),
+            verdict,
         )
 
 
@@ -392,7 +460,7 @@ def reconcile(store, evidence):
                 and "verified" not in evidence,
                 "conflicting no-effect receipt",
             )
-            row.update(status="HELD", reservation=0)
+            row.update(status="HELD", reservation=0, calls=0, uncertain_sends=0)
         else:
             require(
                 before

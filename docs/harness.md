@@ -27,6 +27,16 @@ The launcher stores versioned project state under the user’s `XDG_STATE_HOME/e
 | `/eng_sk_providers`, `/eng_sk_services`, `/eng_sk_models` | `LLM PROVIDERS`, `LLM SERVICES`, `LLM MODELS` | Append `list`, `add`, `enable ID` or `disable ID`. Natural forms include `LLM ADD PROVIDER`, `LLM ENABLE SERVICE ID` and `LLM DISABLE MODEL ID`. |
 | `/eng_sk_refresh`, `/eng_sk_routing`, `/eng_sk_usage` | `LLM REFRESH`, `LLM ROUTING`, `LLM USAGE` | Recheck availability, explain exclusions or inspect attempts and cost by task. |
 
+## Stage and recover an installed CAD reader
+
+Use `eng_sk stage-cad cad-projection --manifest PATH` or `eng_sk stage-cad cad-purpose --manifest PATH` with the reviewed installed package manifest. The command checks descriptor and dependency hashes and returns a revision and case receipts for review. Activate the revision separately. Use the project reader for an operation that returns `PROJECT_RUNNER_REQUIRED`. For discovery, a blocked CAD job can supply `input.procedure_discovery.catalogue` and `input.procedure_discovery.manifest` as project-relative paths. Project catalogue coverage remains separate from the active registry and the installed reader.
+
+Use `eng_sk rollback OPERATION --to-inactive --previous CURRENT --reviewer REVIEWER` for a first activation. The journal drops the active pointer and retains procedure history and prior results. For a replacement, provide its actual predecessor revision instead of `--to-inactive`. The current digest and independent reviewer are required for both commands.
+
+Execute or resume a prepared request through the action service with optional `response_mode: compact`. Use `eng_sk_summary` by request ID to read the same compact result. Use `eng_sk_status` for the full record.
+
+A `stage_findings` report section accepts a stage with `required_findings`, source records, and separate `draft` and `report` artifacts. Each finding cites its source kind, ID, revision and locator. Each artifact supplies its ID, text and structured findings with text quotes. The tool records the exact supplied artifacts and reports omissions, contradictory values and attribution errors independently.
+
 ## Compare engineering procedures
 
 Send a version 1 [planning request](../contracts/engineering-plan.json) to `eng_sk plan` on standard input. Pass a project-relative JSON file as a positional argument to read an existing case. Use `/eng_sk_plan CASE.json` or `/eng_sk_plan JSON` in the project prompt hook. The installed wrapper accepts `eng_sk /eng_sk_plan` on standard input and `eng_sk /eng_sk_plan CASE.json`.
@@ -70,6 +80,8 @@ A direct `hook` event may provide `task_context` with an earlier `discipline` pr
 Use `prepare OPERATION` instead of `execute OPERATION` to queue a job. Only the operator can supply input and an optional project-relative JSON `output_path` plus `previous_digest` for an existing file. Use `cancel ID` to stop publication or `recover ID` after an interrupted claim and then `resume ID`. A changed policy or source can require a new request ID. The launcher retains earlier revisions for pinned jobs.
 
 ## Optional model dispatch
+
+A governed request needs the prepared job's `stage_ref`, `request_id` and `evidence_digest` and the authorized `cad_request_id`. The authorization pins the same `cad_request_id` and `dispatch_exception`. The request supplies that object under `exception` with `kind`, `trigger`, `deterministic_failure` and `scope`. The governed tasks are `vision` with `image-region` and `procedure` with `passage-extraction`. The journal distinguishes reservations, handoffs, confirmed calls, uncertain sends and charges. A provider charge needs its receipt reference. Restore an uncertain attempt using its original ID and receipt evidence.
 
 Only an explicit dispatch command with a deployment ID sends model input. A service failure stops that route. The operator must select any alternative. The caller first checks the code route. The permitted task names describe classification, procedure extraction, selection, development, diagnosis, repetition analysis, review, drawing analysis, improvement, benchmark, CAD or vision work. The launcher prints the notice on stderr before invoking the service. It sends the input field, model identity, request metadata and output limit using the adapter contract. It never inherits a chat model. Keep model work off for direct script execution.
 

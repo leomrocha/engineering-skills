@@ -9,8 +9,11 @@ from .state import require
 
 def serve(store):
     tools = []
-    for action in ("inspect", "execute", "status", "cancel", "resume"):
+    for action in ("inspect", "execute", "status", "cancel", "resume", "summary"):
         args = {} if action == "inspect" else {"request_id": {"type": "string"}}
+        required = list(args)
+        if action in ("execute", "resume"):
+            args["response_mode"] = {"type": "string", "enum": ["compact", "full"]}
         tools.append(
             dict(
                 name="eng_sk_" + action,
@@ -18,11 +21,12 @@ def serve(store):
                 inputSchema=dict(
                     type="object",
                     properties=args,
-                    required=list(args),
+                    required=required,
                     additionalProperties=False,
                 ),
                 annotations=dict(
-                    readOnlyHint=action in ("status", "inspect"), openWorldHint=False
+                    readOnlyHint=action in ("status", "inspect", "summary"),
+                    openWorldHint=False,
                 ),
             )
         )
@@ -65,12 +69,26 @@ def serve(store):
                             policy=resolve(store, state), active=state["active"]
                         )
                 else:
-                    require(set(args) == {"request_id"}, "supply request_id only")
+                    allowed = (
+                        {"request_id", "response_mode"}
+                        if action in ("execute", "resume")
+                        else {"request_id"}
+                    )
+                    require(
+                        "request_id" in args and args.keys() <= allowed,
+                        "invalid action arguments",
+                    )
+                    mode = args.get("response_mode", "full")
+                    require(mode in ("compact", "full"), "unknown response mode")
                     key = args["request_id"]
                     if action in ("execute", "resume"):
                         value = operations.run(store, key, resume=action == "resume")
                     else:
-                        value = operations.job_action(store, action, key)
+                        value = operations.job_action(
+                            store, "status" if action == "summary" else action, key
+                        )
+                    if mode == "compact" or action == "summary":
+                        value = operations.compact_job(value)
                 result = dict(
                     content=[dict(type="text", text=json.dumps(value))],
                     structuredContent=value,

@@ -106,6 +106,42 @@ class Work(unittest.TestCase):
         self.assertIn("unknown control", hook["reason"])
         self.assertEqual(self.cli("inspect"), before)
 
+    def test_rollback_first_activation_to_inactive(self):
+        (self.project / "read.py").write_text(
+            'import json\nprint(json.dumps({"result": 2}))\n'
+        )
+        contract = dict(
+            entry="read.py",
+            owner="writer",
+            source="fixture",
+            role="mechanical-engineer",
+            operation="read",
+            term="fixture",
+            conditions={},
+            checks=["result"],
+            cases=[dict(input={}, expected={"result": 2})],
+        )
+        first = self.cli("stage", data=contract)["revision"]
+        self.cli("activate", "read", first, "--reviewer", "reviewer")
+        args = ("rollback", "read", "--to-inactive", "--previous", first)
+        self.assertIn(
+            "independent reviewer",
+            self.cli(*args, "--reviewer", "writer", expected=2)["reason"],
+        )
+        self.assertIsNone(self.cli(*args, "--reviewer", "reviewer")["revision"])
+        self.assertEqual(self.cli("inspect")["active"], {})
+        self.assertIn(
+            "stale activation",
+            self.cli(*args, "--reviewer", "reviewer", expected=2)["reason"],
+        )
+        with self.store.transaction() as state:
+            self.assertEqual(
+                [row["revision"] for row in state["history"]], [first, None]
+            )
+            self.assertIn(first, state["stages"])
+            with self.assertRaisesRegex(ValueError, "no eligible procedure"):
+                registry.snapshot_for(state, "read", first)
+
     def test_controls(self):
         for name, (natural, actions) in policy.ORDERS.items():
             for action in actions:
@@ -711,6 +747,46 @@ class Work(unittest.TestCase):
                 )
             invoke.assert_not_called()
 
+    def test_usage_retains_unknown_legacy_counters(self):
+        attempts = dict(
+            legacy=dict(
+                task="procedure",
+                billing="fixture",
+                status="VERIFIED",
+                reservation=0,
+                charge=1,
+                calls=1,
+            ),
+            current=dict(
+                task="procedure",
+                billing="fixture",
+                status="VERIFIED",
+                reservation=0,
+                charge=1,
+                calls=1,
+                send_handoffs=1,
+                confirmed_calls=1,
+                uncertain_sends=0,
+            ),
+            held=dict(
+                task="vision",
+                billing="fixture",
+                status="HELD",
+                reservation=0,
+                calls=0,
+                send_handoffs=0,
+                confirmed_calls=0,
+                uncertain_sends=0,
+            ),
+        )
+        result = dispatch.usage(dict(attempts=attempts))
+        procedure, vision = result["cohorts"]
+        self.assertEqual(procedure["verified"], 2)
+        for counter in ("send_handoffs", "confirmed_calls", "uncertain_sends"):
+            self.assertIsNone(procedure[counter])
+            self.assertEqual(vision[counter], 0)
+        self.assertEqual(result["attempts"][0]["calls"], 1)
+
     def test_separate_charge_and_verification(self):
         self.provider()
         for ident, order in [("charge-first", 0), ("verify-first", 1), ("together", 2)]:
@@ -875,6 +951,16 @@ class Work(unittest.TestCase):
             key = str(i)
             operations.prepare(client, "measure", dict(request, request_id=key))
             self.assertEqual(operations.run(client, key)["result"]["result"], 6)
+        with self.assertRaisesRegex(ValueError, "activation predecessor"):
+            registry.activate(
+                self.store,
+                "measure",
+                None,
+                second,
+                "other",
+                rollback=True,
+                to_inactive=True,
+            )
         registry.activate(self.store, "measure", first, second, "other", rollback=True)
         mismatch = operations.prepare(
             other, "measure", dict(request, request_id="bad", conditions={"unit": "cm"})

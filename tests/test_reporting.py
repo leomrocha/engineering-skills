@@ -40,6 +40,149 @@ class Reports(unittest.TestCase):
         self.assertIn("Compare solids", rendered["markdown"])
         self.assertIn("Unknown", rendered["markdown"])
 
+    def test_stage_findings_checks_draft_and_report_independently(self):
+        occurrence = dict(id="guard", value=74.237604, unit="mm")
+        source = dict(
+            id="project-guard",
+            kind="project",
+            revision="R1",
+            locator="§3, row 4",
+            findings=[occurrence],
+        )
+        claim = dict(
+            occurrence,
+            source_id=source["id"],
+            kind="project",
+            revision="R1",
+            locator=source["locator"],
+            quote="Guard clearance 74.237604 mm.",
+        )
+        result = r.stage_findings(
+            dict(
+                stage={
+                    "required_findings": [{"id": "guard", "source_id": source["id"]}]
+                },
+                source_records=[source],
+                draft=dict(id="draft-1", text="Arrangement review.", findings=[claim]),
+                report=dict(
+                    id="report-1",
+                    text=claim["quote"],
+                    findings=[dict(claim, kind="catalogue", value=233)],
+                ),
+            )
+        )
+        self.assertEqual(
+            [(row["deliverable"], row["error"]) for row in result["errors"]],
+            [
+                ("draft", "omission"),
+                ("report", "attribution"),
+                ("report", "contradiction"),
+            ],
+        )
+        self.assertTrue(
+            all(
+                row["original_source"]["locator"] == "§3, row 4"
+                for row in result["errors"]
+            )
+        )
+        self.assertEqual(set(result["deliverables"]), {"draft", "report"})
+        self.assertFalse(result["complete"])
+
+    def test_stage_findings_binds_quantity_to_supplied_text(self):
+        occurrence = dict(id="guard", value=74.237604, unit="mm")
+        source = dict(
+            id="project-guard",
+            kind="project",
+            revision="R1",
+            locator="§3, row 4",
+            findings=[occurrence],
+        )
+        claim = dict(
+            occurrence,
+            source_id=source["id"],
+            kind="project",
+            revision="R1",
+            locator=source["locator"],
+            quote="Guard clearance",
+        )
+        data = dict(
+            stage=dict(required_findings=[dict(id="guard", source_id=source["id"])]),
+            source_records=[source],
+            draft=dict(id="draft-1", text="Guard clearance 233 mm", findings=[claim]),
+            report=dict(id="report-1", text="Guard clearance", findings=[claim]),
+        )
+        bad = r.stage_findings(data)
+        self.assertFalse(bad["complete"])
+        self.assertEqual(
+            [(err["deliverable"], err["error"]) for err in bad["errors"]],
+            [("draft", "unresolved_text"), ("report", "unresolved_text")],
+        )
+        for phrase in ("Guard clearance 74.237604 m", "Guard clearance 233 mm"):
+            with self.subTest(phrase=phrase):
+                data["draft"].update(text=phrase, findings=[dict(claim, quote=phrase)])
+                self.assertEqual(
+                    r.stage_findings(data)["errors"][0]["error"], "unresolved_text"
+                )
+        for key in ("draft", "report"):
+            phrase = "Guard clearance 74.237604 mm."
+            data[key].update(text=phrase, findings=[dict(claim, quote=phrase)])
+        self.assertTrue(r.stage_findings(data)["complete"])
+
+        for actual in (
+            "-74.237604 mm",
+            "−74.237604 mm",
+            "174.237604 mm",
+            "74.237604 mm²",
+            "74.237604 mm/s",
+        ):
+            with self.subTest(actual=actual):
+                for key in ("draft", "report"):
+                    data[key].update(
+                        text=f"Guard clearance {actual}.",
+                        findings=[dict(claim, quote="74.237604 mm")],
+                    )
+                result = r.stage_findings(data)
+                self.assertFalse(result["complete"])
+                self.assertEqual(
+                    [row["error"] for row in result["errors"]], ["unresolved_text"] * 2
+                )
+        for actual, expected, excerpt in (
+            ("74.237604 mm", 74.237604, "74.237604 mm"),
+            ("−74.237604 mm", -74.237604, "−74.237604 mm"),
+        ):
+            with self.subTest(actual=actual):
+                occurrence["value"] = expected
+                for key in ("draft", "report"):
+                    data[key].update(
+                        text=f"Guard clearance {actual}.",
+                        findings=[dict(claim, value=expected, quote=excerpt)],
+                    )
+                self.assertTrue(r.stage_findings(data)["complete"])
+
+    def test_stage_findings_reports_both_omitted_deliverables(self):
+        result = report(
+            section(
+                "stage_findings",
+                stage=dict(required_findings=[dict(id="guard", source_id="layout")]),
+                source_records=[
+                    dict(
+                        id="layout",
+                        kind="project",
+                        revision="R2",
+                        locator="Section 2",
+                        findings=[dict(id="guard", value="conflict")],
+                    )
+                ],
+                draft=dict(id="draft", text="Review", findings=[]),
+                report=dict(id="report", text="Review", findings=[]),
+            )
+        )
+        self.assertEqual(result["status"], "REVIEW")
+        self.assertEqual(
+            [row["deliverable"] for row in result["sections"][0]["errors"]],
+            ["draft", "report"],
+        )
+
     def test_dictionary_before_statistics(self):
         payload = dict(
             request_id="brief",

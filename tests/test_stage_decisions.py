@@ -56,7 +56,8 @@ class StageDecisions(unittest.TestCase):
                 input_versions={"fixing": "A"},
             ),
             dict(
-                stage("model", "Review response", "Model response"), operation="review"
+                stage("model", "Review response", "Model response"),
+                operation="procedure",
             ),
             dict(
                 stage("local", "Measure fixture", "Measure"),
@@ -83,7 +84,7 @@ class StageDecisions(unittest.TestCase):
             governed_operations={
                 "cad-entrance": "cad",
                 "cad-fixing": "cad",
-                "review": "model",
+                "procedure": "model",
                 "measure": "local",
             },
             versions_path="versions.json",
@@ -222,19 +223,43 @@ class StageDecisions(unittest.TestCase):
         self.assertEqual(handoff["status"], "AUTHORIZED")
         return ref, handoff["handoff_id"]
 
-    def model_result(self, job):
-        ref = self.authorize("model", "review", job)
-        self.prepared("review", job, ref)
-        request = dict(
+    def model_request(self, job):
+        exception = dict(
+            kind="passage-extraction",
+            trigger="unresolved fixture passage",
+            deterministic_failure="exact lookup did not resolve the statement",
+            scope="fixture source page 3 passage 1",
+        )
+        key = f"auth-{job}"
+        self.event(
+            "model",
+            key,
+            "authorize",
+            operation="procedure",
             request_id=job,
-            task="review",
+            input_digest=digest(self.sample),
+            cad_request_id="fixture:" + job,
+            dispatch_exception=exception,
+        )
+        with self.store.transaction() as state:
+            state["preferences"]["llm"] = True
+        prepared = self.prepared("procedure", job, self.ref("model", key))
+        return dict(
+            request_id=job,
+            task="procedure",
             input=self.sample,
-            stage_ref=ref,
+            stage_ref=prepared["stage_ref"],
+            evidence_digest=prepared["evidence_digest"],
+            cad_request_id="fixture:" + job,
+            exception=exception,
             deployment="fixture",
             output="review",
             purpose="check",
             data_class="fixture",
         )
+
+    def model_result(self, job):
+        request = self.model_request(job)
         stub = dict(
             model=dict(
                 id="fixture",
@@ -335,6 +360,13 @@ class StageDecisions(unittest.TestCase):
         evidence = dict(self.model_result("verdict"), engineering_verdict="FAIL")
         receipt = dispatch.reconcile(self.store, evidence)
         self.assertEqual(receipt["status"], "VERIFIED")
+        self.assertEqual(receipt["engineering_verdict"], "FAIL")
+        job = operations.job_action(self.store, "status", "verdict")
+        self.assertEqual(job["engineering_verdict"], "FAIL")
+        summary = operations.compact_job(job)
+        self.assertEqual(
+            (summary["status"], summary["engineering_verdict"]), ("VERIFIED", "FAIL")
+        )
         self.assertEqual(dispatch.reconcile(self.store, evidence), receipt)
         with self.assertRaisesRegex(ValueError, "receipt ID conflict"):
             dispatch.reconcile(self.store, dict(evidence, engineering_verdict="PASS"))
@@ -685,18 +717,8 @@ class StageDecisions(unittest.TestCase):
                 withdraw()
                 return {"result": {"derived": 1}}
 
-            ref = self.authorize("model", "review", timing)
-            self.prepared("review", timing, ref)
-            request = dict(
-                request_id=timing,
-                task="review",
-                input=self.sample,
-                stage_ref=ref,
-                deployment="fixture",
-                output="review",
-                purpose="check",
-                data_class="fixture",
-            )
+            request = self.model_request(timing)
+            ref = request["stage_ref"]
             with (
                 patch.object(dispatch, "select", return_value=stub),
                 patch.object(dispatch, "check_limit", return_value=0),

@@ -142,7 +142,16 @@ def invoke(store, args):
         return dispatch.reconcile(store, read())
     if action == "stage":
         return registry.stage(store, read())
+    if action == "stage-cad":
+        from .procedure import stage_cad
+
+        return stage_cad(store, args.operation, args.manifest)
     if action in ("activate", "rollback"):
+        inactive = getattr(args, "to_inactive", False)
+        require(
+            not inactive or args.revision is None, "choose a revision or --to-inactive"
+        )
+        require(inactive or args.revision is not None, "supply the procedure revision")
         return registry.activate(
             store,
             args.operation,
@@ -150,6 +159,7 @@ def invoke(store, args):
             args.previous,
             args.reviewer,
             rollback=action == "rollback",
+            to_inactive=inactive,
         )
     if action == "inspect":
         with store.transaction() as state:
@@ -205,12 +215,19 @@ def main(argv=None):
     route.add_argument(
         "--mode", choices=("wait", "discussion", "local-retrieval"), default="wait"
     )
+    cad = commands.add_parser("stage-cad")
+    cad.add_argument("operation")
+    cad.add_argument("--manifest", required=True)
     commands.add_parser("confirm-vpn").add_argument("scope")
     commands.add_parser("dispatch").add_argument("--resume", action="store_true")
     for action in ("activate", "rollback"):
         cmd = commands.add_parser(action)
         cmd.add_argument("operation")
-        cmd.add_argument("revision")
+        if action == "rollback":
+            cmd.add_argument("revision", nargs="?")
+            cmd.add_argument("--to-inactive", action="store_true")
+        else:
+            cmd.add_argument("revision")
         cmd.add_argument("--reviewer", required=True)
         cmd.add_argument("--previous", required=action == "rollback")
     for action in ("prepare", "execute"):
