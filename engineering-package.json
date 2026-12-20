@@ -2573,6 +2573,14 @@
       "heading": "7. Building construction engineer"
     },
     {
+      "id": "software-engineer",
+      "name": "Software engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "8. Software engineer"
+    },
+    {
       "id": "cad-expert",
       "name": "CAD expert",
       "kind": "profile",

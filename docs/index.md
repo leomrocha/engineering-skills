@@ -24,7 +24,7 @@ Then tell your agent to use those skills.
 
 ## Profiles
 
-Choose a role from the [12-profile catalogue](https://github.com/leomrocha/engineering-skills/blob/master/profiles/README.md).
+Choose a role from the [13-profile catalogue](https://github.com/leomrocha/engineering-skills/blob/master/profiles/README.md).
 
 1. **Load a role.** “Load the mechanical engineer profile and wait.”
 2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”

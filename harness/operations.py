@@ -456,6 +456,9 @@ def discipline(prompt, context=None):
             r"\b" + label + r" (?:design|engineering|discipline)\b", prompt, re.I
         ):
             return role
+    for keywords, role in (("software|source code", "software-engineer"),):
+        if re.search(r"\b(?:" + keywords + r")\b", prompt, re.I):
+            return role
     if re.search(
         r"\b(?:tractor|product|machine)\b.*\bdesign\b|\bdesign(?:ing)?\b.*\b(?:tractor|product|machine)\b",
         prompt,

@@ -509,3 +509,12 @@ class Planning(unittest.TestCase):
         self.assertIn(
             "cannot omit outcome stage sections", plan(request)["revision_conflict"]
         )
+
+
+class DisciplineSelectionTest(unittest.TestCase):
+    def test_software_prompt_selects_software_engineer(self):
+        from harness.operations import discipline
+
+        self.assertEqual(discipline("design a software product"), "software-engineer")
+        self.assertEqual(discipline("review this source code"), "software-engineer")
+        self.assertEqual(discipline("design a product"), "mechanical-engineer")
