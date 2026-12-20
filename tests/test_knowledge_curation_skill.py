@@ -70,6 +70,12 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         self.assertIn('"fix_rounds": 1,', checks)
         self.assertIn('The key `passages` of a structure item holds a list with at least one passage ID', checks)
 
+    def test_edition_review_checks_media_sources_and_limits(self):
+        text = SKILL.read_text().split('**New editions.**')[1].splitlines()[0]
+        for field in ('media-source-statement', 'media-source-passage', 'old_passages',
+                      'affected.media_reference', 'page.snapshot', 'unavailable'):
+            self.assertIn(field, text)
+
     def test_skill_text_avoids_the_banned_word(self):
         self.assertNotIn('whether', SKILL.read_text(encoding='utf-8').lower())
 

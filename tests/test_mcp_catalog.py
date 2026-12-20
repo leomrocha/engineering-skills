@@ -76,6 +76,125 @@ class Catalog(unittest.TestCase):
         self.assertIn('page.snapshot', description)
         self.assertTrue({'offset', 'snapshot', 'mode'} <= set(keys.split()))
 
+    def test_impact_tool_lists_dependents_through_the_catalog_dispatch(self):
+        from resource_mcp import tools_list, validate_arguments
+        schema = next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name'] == 'impact')
+        self.assertEqual(len(CATALOG_TOOLS), 18)
+        self.assertEqual(schema['inputSchema']['properties']['relations']['type'], 'array')
+        self.assertEqual(schema['inputSchema']['properties']['depth']['type'], 'integer')
+        self.assertEqual(schema['inputSchema']['required'], ['kb', 'kind', 'id'])
+        self.assertTrue(schema['annotations']['readOnlyHint'])
+        validate_arguments('impact', dict(kb='k', kind='statement', id='A', relations=['uses'], depth=1), CATALOG_TOOLS)
+        with self.assertRaisesRegex(ValueError, 'invalid type for depth'):
+            validate_arguments('impact', dict(kb='k', kind='statement', id='A', depth='1'), CATALOG_TOOLS)
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.execute("INSERT INTO source_document VALUES('D','Fixture','Impact fixture',NULL,NULL)")
+            db.execute("INSERT INTO document_edition VALUES('E','D','1','fixture','urn:impact',NULL,NULL)")
+            db.execute("INSERT INTO document_section VALUES('S','E','1',NULL,NULL)")
+            db.executemany(
+                "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,"
+                "acquisition) VALUES(?,'S','definition','Fixture','fixture','','active','fixture')",
+                [('A',), ('B',), ('C',)])
+            db.executemany("INSERT INTO statement_relationship VALUES(?,'uses',?,'fixture',NULL,NULL)",
+                           [('B', 'A'), ('C', 'B')])
+            db.commit()
+            db.execute('PRAGMA query_only=ON')
+            dispatch = catalog_dispatch({'k': {'kb': 'k', 'tools': ['statements', 'statement_source']}}, None)
+            reply = dispatch({'k': db}, 'impact', dict(kb='k', kind='statement', id='A', relations=['uses'], depth=1))
+            self.assertEqual(reply['kb'], 'k')
+            result = reply['result']
+            self.assertEqual([(row['id'], row['depth']) for row in result['dependents']], [('B', 1)])
+            self.assertEqual((result['outcome'], result['reasons'], result['relations']),
+                             ('incomplete', ['depth limit'], ['uses']))
+            full = dispatch({'k': db}, 'impact', dict(kb='k', kind='statement', id='A', relations=['uses']))['result']
+            self.assertEqual([row['id'] for row in full['dependents']], ['B', 'C'])
+            self.assertEqual(full['outcome'], 'complete')
+            with self.assertRaisesRegex(ValueError, 'private-impact'):
+                dispatch({'k': db}, 'impact', dict(kb='k', kind='private', id='A'))
+            self.assertFalse(db.in_transaction)
+
+    def test_impact_cli_and_stdio_match_on_catalog(self):
+        paths = {alias: KB.parent / path for alias, path in json.loads((KB/'mcp-catalog.json').read_text()).items()}
+        if not all(path.is_file() for path in paths.values()):
+            self.skipTest('the three catalog inputs are unavailable')
+        before = {alias:digest(path) for alias,path in paths.items()}
+        with client('mcp') as send:
+            inventory = {item['kb']:item for item in self.call(send,'list_kbs')}
+            for alias,path in paths.items():
+                with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
+                    fact, passage = db.execute("SELECT fact_id,passage_id FROM kb_fact WHERE origin='asserted' "
+                                               "AND passage_id IS NOT NULL ORDER BY fact_id LIMIT 1").fetchone()
+                for kind, ident in [('fact',fact), ('passage',passage)]:
+                    payload = dict(kb=alias,kind=kind,id=ident,depth=1,relations=['asserted-passage'])
+                    reply = self.call(send, 'impact', **payload)
+                    cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
+                                         input=json.dumps(payload), text=True, capture_output=True, check=True)
+                    self.assertEqual(json.loads(cmd.stdout), reply)
+                    self.assertIn(kind, inventory[alias]['impact_kinds'])
+                self.assertIn('impact', inventory[alias]['tools'])
+                self.assertTrue(self.call(send,'facts',kb=alias,term=fact,limit=1))
+            self.assertEqual(self.call(send,'impact',kb='engineering',kind='resource',
+                                       id='R-SEH-CHANGE-IMPACT',rev=1)['root']['revision'],1)
+        self.assertEqual(before, {alias:digest(path) for alias,path in paths.items()})
+
+    def test_impact_validation_and_discovery_actions(self):
+        from catalog_search import search_kbs
+        from search_index import build_index
+        path = self.root/'fixture.sqlite3'
+        self.config.write_text(json.dumps({'sample':str(path)}))
+        with closing(statement_source(path,[('id-a','sample')])) as db, client('mcp','--config',self.config) as send:
+            catalog = {'sample':dict(kb='sample', tools=['statements','statement_source']),
+                       'missing':dict(kb='missing', tools=[], error='unavailable')}
+            dispatch = catalog_dispatch(catalog,None,providers={'other':dict(edition='1')})
+            aliases = {i['kb']:i for i in dispatch({'sample':db},'list_kbs',{})}
+            for alias in ('missing','other'):
+                self.assertNotIn('impact', aliases[alias]['tools'])
+                with self.assertRaises(ValueError):
+                    dispatch({'sample':db},'impact',dict(kb=alias, kind='statement', id='id-a'))
+            for field,value in [('relation',['uses']),('rev',3),('limit',201),('depth','1')]:
+                payload = dict(kind='statement',id='id-a',**{field:value})
+                cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
+                                     input=json.dumps(payload), text=True, capture_output=True)
+                self.assertNotEqual(cmd.returncode,0)
+                self.assertIn(field,cmd.stderr)
+                reply = send('tools/call', dict(name='impact',arguments=dict(payload,kb='sample')))
+                self.assertTrue(reply['isError'])
+                self.assertIn(field,reply['content'][0]['text'])
+            for built in (False,True):
+                if built:
+                    build_index(path)
+                result = search_kbs({'sample':db},catalog,dict(kinds=['discovery'],term='sample',page_size=2,
+                                                              sources=['sample']),dispatch,records)
+                action = result['sources'][0]['action']
+                self.assertIn('discovery',action)
+                self.assertNotIn('Build',action)
+
+    def test_impact_command_reads_one_file_read_only(self):
+        path = self.root/'impact.sqlite3'
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript((KB/'schema.sql').read_text())
+            db.execute("INSERT INTO source_document VALUES('D','Fixture','Impact fixture',NULL,NULL)")
+            db.execute("INSERT INTO document_edition VALUES('E','D','1','fixture','urn:impact',NULL,NULL)")
+            db.execute("INSERT INTO document_section VALUES('S','E','1',NULL,NULL)")
+            db.executemany(
+                "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,"
+                "acquisition) VALUES(?,'S','definition','Fixture','fixture','','active','fixture')", [('A',), ('B',)])
+            db.execute("INSERT INTO statement_relationship VALUES('B','depends_on','A','fixture',NULL,NULL)")
+            db.commit()
+        before = digest(path)
+        done = subprocess.run([sys.executable, '-B', KB/'resources.py', '--db', path, 'impact'],
+                              input=json.dumps(dict(kind='statement', id='A', relations=['depends_on'])),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual(result['root']['kb'], 'impact')
+        self.assertEqual([row['id'] for row in result['dependents']], ['B'])
+        self.assertEqual(result['outcome'], 'complete')
+        self.assertEqual(digest(path), before)
+        self.assertEqual(sorted(item.name for item in self.root.iterdir()), ['impact.sqlite3'])
+
     def test_fact_search_without_form_tables_keeps_matching_fact_fields(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
@@ -412,3 +531,112 @@ class Catalog(unittest.TestCase):
             reply = send('tools/call', dict(name='source', arguments=dict(id='R-FHWA-METHOD')))
             self.assertTrue(reply['structuredContent']['result']['citation']['locator'])
         self.assertEqual(before, digest(path))
+
+
+TOOL_REQUIRED = {
+    'list_kbs': [], 'search_kbs': [], 'search_autocomplete': ['term'], 'discover': ['kb'],
+    'select': ['kb', 'kind', 'goal', 'scope'], 'get': ['kb', 'id'], 'evaluate': ['kb', 'id'], 'source': ['kb', 'id'],
+    'statements': ['kb'], 'passages': ['kb'], 'facts': ['kb'], 'meanings': ['kb', 'term'], 'private_records': ['kb'],
+    'media_record': ['kb', 'id'], 'discovery_record': ['kb', 'source_id'], 'statement_source': ['kb', 'id'],
+    'passage_source': ['kb', 'id'], 'impact': ['kb', 'kind', 'id'],
+}
+
+
+def statement_source(path, statements):
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript((KB/'schema.sql').read_text())
+        db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Fixture','Fixture document')")
+        db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                   "VALUES('edition','doc','1','fixture','urn:fixture')")
+        db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('section','edition','1')")
+        db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,"
+                       "status,acquisition) VALUES(?,'section','definition',?,'fixture','','active','fixture')",
+                       statements)
+        db.commit()
+    reader = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+    reader.row_factory = sqlite3.Row
+    reader.execute('PRAGMA query_only=ON')
+    return reader
+
+
+class ToolTexts(unittest.TestCase):
+    def test_tool_list_keeps_names_and_required_lists_and_describes_each_argument(self):
+        from resource_mcp import tools_list
+        tools = tools_list(CATALOG_TOOLS)
+        self.assertEqual({tool['name']: tool['inputSchema']['required'] for tool in tools}, TOOL_REQUIRED)
+        for tool in tools:
+            with self.subTest(tool=tool['name']):
+                self.assertTrue(tool['description'])
+                for key, prop in tool['inputSchema']['properties'].items():
+                    self.assertIn('Example:', prop.get('description', ''), key)
+
+    def test_unknown_argument_error_names_the_accepted_arguments(self):
+        import io
+        from resource_mcp import serve, validate_arguments
+        with self.assertRaises(ValueError) as caught:
+            validate_arguments('meanings', {'kb': 'engineering', 'form': 'ontology'}, CATALOG_TOOLS)
+        text = str(caught.exception)
+        self.assertIn('unknown argument: form', text)
+        self.assertIn('missing argument: term', text)
+        self.assertIn('accepted arguments: kb, term, language, as_of, limit, offset', text)
+        self.assertIn('required arguments: kb, term', text)
+        requests = [dict(jsonrpc='2.0', id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
+                    dict(jsonrpc='2.0', method='notifications/initialized'),
+                    dict(jsonrpc='2.0', id=2, method='tools/call',
+                         params=dict(name='meanings', arguments={'kb': 'engineering', 'form': 'ontology'}))]
+        output = io.StringIO()
+        serve(None, lambda *_: self.fail('query must not run'),
+              io.StringIO(''.join(json.dumps(r) + '\n' for r in requests)), output, CATALOG_TOOLS)
+        reply = json.loads(output.getvalue().splitlines()[-1])['result']
+        self.assertTrue(reply['isError'])
+        self.assertIn('accepted arguments: kb, term', reply['content'][0]['text'])
+        from resources import checked_args
+        with self.assertRaisesRegex(ValueError, 'unknown query input: form; accepted arguments: id, rev, snapshot'):
+            checked_args({'form': 'x'}, 'id rev snapshot')
+
+    def test_unknown_alias_error_names_the_available_aliases(self):
+        catalog = {'engineering': {'kb': 'engineering', 'tools': ['statements']},
+                   'broken': {'kb': 'broken', 'error': 'missing file or not a regular file', 'tools': []}}
+        dispatch = catalog_dispatch(catalog, lambda *_: self.fail('query must not run'))
+        with self.assertRaises(ValueError) as caught:
+            dispatch({}, 'statements', {'kb': 'engineering-resources'})
+        self.assertEqual(str(caught.exception),
+                         'unknown KB alias: engineering-resources; available aliases: engineering')
+
+    def test_search_reply_names_the_action_for_a_missing_search_index_file(self):
+        import os
+        from unittest.mock import patch
+        from catalog_search import search_kbs
+        from search_index import build_index, _cache_path
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_CACHE_HOME=str(Path(folder)/'cache')):
+            root = Path(folder)
+            with ExitStack() as stack:
+                missing = stack.enter_context(closing(statement_source(root/'missing.sqlite3', [('M-1', 'bearing seal')])))
+                indexed = stack.enter_context(closing(statement_source(root/'indexed.sqlite3', [('I-1', 'bearing cage')])))
+                build_index(root/'indexed.sqlite3')
+                self.assertFalse(_cache_path(root/'missing.sqlite3').exists())
+                files = sorted(path.relative_to(root) for path in root.rglob('*'))
+                tools = ['statements', 'statement_source']
+                catalog = {'missing': {'kb': 'missing', 'tools': tools}, 'indexed': {'kb': 'indexed', 'tools': tools}}
+                databases = {'missing': missing, 'indexed': indexed}
+                dispatch = catalog_dispatch(catalog, lambda *_: {'result': []})
+                result = search_kbs(databases, catalog, {'term': 'bearing', 'page_size': 10}, dispatch, records)
+                states = {state['kb']: state for state in result['sources']}
+                self.assertEqual(states['missing']['index_cause'], 'missing')
+                self.assertIn('kb/search_index.py build --db "$KB_PATH"', states['missing']['action'])
+                self.assertIn('alias missing', states['missing']['action'])
+                self.assertEqual(states['indexed']['index'], 'ready')
+                self.assertNotIn('action', states['indexed'])
+                self.assertEqual(list(result)[:4], ['requested', 'selected', 'sources', 'matches'])
+                self.assertIn(('indexed', 'I-1'), {(row['kb'], row['id']) for row in result['matches']})
+                self.assertEqual(files, sorted(path.relative_to(root) for path in root.rglob('*')))
+                Path(str(_cache_path(root/'indexed.sqlite3')) + '-wal').touch()
+                filtered = search_kbs(databases, catalog, {'term': '', 'page_size': 10,
+                                                           'annotation_filters': {'unresolved': True}}, dispatch, records)
+                states = {state['kb']: state for state in filtered['sources']}
+                self.assertEqual(states['missing']['index'], 'missing')
+                self.assertEqual(states['indexed']['index'], 'unavailable')
+                for alias in ('missing', 'indexed'):
+                    self.assertEqual(states[alias]['outcome'], 'incomplete')
+                    self.assertIn('kb/search_index.py build --db "$KB_PATH"', states[alias]['action'])
+                    self.assertIn('alias ' + alias, states[alias]['action'])

@@ -9,15 +9,24 @@ from resource_store import parse_json
 
 VERSION='2025-06-18'
 SCHEMAS={
-    'discover':('Discover common resources by text, ID, kind, subject, source, or edition.',
+    'discover':('Return the resource rows (ID, revision, kind, goal, scope, title, source statement, edition and locator) '
+                'that match a text, an ID, a kind, a subject, a source or an edition. Call it to find candidate methods. '
+                'Call select to compare candidates against a goal, a scope and facts; call get to read one resource.',
                 'term method kind goal scope publisher edition source subject snapshot history as_of',''),
-    'select':('Compare candidates against the requested goal, scope and typed observations.',
+    'select':('Return each candidate resource for one kind, goal and scope with its evaluation against the supplied '
+              'facts. Call it to choose a method for a stated goal. Call discover for candidates with no evaluation; '
+              'call evaluate for one known resource ID.',
               'kind goal scope facts term method publisher edition source subject snapshot history as_of','kind goal scope'),
-    'get':('Read an encoded common resource, steps, checklist and source pins.',
+    'get':('Return one encoded resource with its goal, scope, steps, checklist and source pins. Call it with a known '
+           'resource ID. Call source for the indexed paraphrase and the locator of its source statement; call evaluate '
+           'to test facts against it.',
            'id rev snapshot','id'),
-    'evaluate':('Evaluate typed conditions for a common resource in memory.',
+    'evaluate':('Evaluate the typed conditions of one resource against the supplied facts in memory. Return the '
+                'outcome, each comparison, the missing facts and the next action. Call it with a known resource ID and '
+                'scope. Call select to compare several candidates.',
                 'id rev snapshot scope facts as_of','id'),
-    'source':('Return the indexed paraphrase, exact locator and original publication URL.',
+    'source':('Return the indexed paraphrase, the exact locator and the publication URL of the source statement of one '
+              'resource. Call it with a known resource ID. Call get for the steps and the checklist of the resource.',
               'id rev snapshot','id')
 }
 
@@ -30,13 +39,45 @@ FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('i
 TEXT = ('string', str)
 
 
+# Description of each argument with one example value. TOOL_ARGUMENTS replaces the text for one tool.
+ARGUMENTS = {
+    'term': 'Search text. Example: "change impact".',
+    'method': 'Text match of term: keyword, phrase or exact. Example: "exact".',
+    'kind': 'Resource kind. Example: "protocol".',
+    'goal': 'Goal text of a resource, exact match. Example: "Review impact before a baseline requirement change".',
+    'scope': 'Scope text of a resource, exact match. Example: "baselined requirement change impact review".',
+    'publisher': 'Issuer of the source document. Example: "NASA".',
+    'edition': 'Edition ID of the source document. Example: "ed-77c03d3f587b97b31348706e".',
+    'source': 'Document ID of the source. Example: "doc-cacb209bedba9bca24a25638".',
+    'subject': 'Subject name, subject ID or subject alias. Example: "Software engineering".',
+    'snapshot': 'Resource snapshot ID that pins each revision. Example: "building-thermal-01".',
+    'history': 'false returns only the last revision of each resource. Example: false.',
+    'as_of': 'Date in the form YYYY-MM-DD for the validity check. Example: "2026-12-20".',
+    'facts': 'Typed observations by field name; a value or an object with value and unit. '
+             'Example: {"available": true, "width": {"value": 25, "unit": "mm"}}.',
+    'id': 'Resource ID. Example: "R-SEH-CHANGE-IMPACT".',
+    'rev': 'Resource revision. Example: 1.',
+    'limit': 'Maximum count of returned rows. Example: 20.',
+    'offset': 'Count of rows to skip before the first returned row. Example: 0.',
+}
+TOOL_ARGUMENTS = {}
+
+
+def argument_description(tool, key):
+    return TOOL_ARGUMENTS.get(tool, {}).get(key, ARGUMENTS.get(key))
+
+
 def tools_list(schemas=SCHEMAS):
     result=[]
     for name,(description,keys,required) in schemas.items():
         props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
-        for key in ('sources','kinds','media_types'):
+        for key in ('sources','kinds','media_types','relations'):
             if key in props:
                 props[key]['items']={'type':'string'}
+        for key,prop in props.items():
+            text=argument_description(name,key)
+            if text:
+                prop['description']=text
         result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
                           additionalProperties=False,required=required.split()),
                           annotations=dict(readOnlyHint=True,openWorldHint=False)))
@@ -45,8 +86,17 @@ def tools_list(schemas=SCHEMAS):
 
 def validate_arguments(name, args, schemas):
     _, keys, required = schemas[name]
-    if not isinstance(args, dict) or args.keys() - keys.split() or set(required.split()) - args.keys():
-        raise ValueError('missing or unknown query input')
+    accepted = 'accepted arguments: ' + (', '.join(keys.split()) or 'none')
+    if required.split():
+        accepted += '; required arguments: ' + ', '.join(required.split())
+    if not isinstance(args, dict):
+        raise ValueError('missing or unknown query input for ' + name + ': arguments must be an object; ' + accepted)
+    unknown = sorted(args.keys() - keys.split())
+    missing = [key for key in required.split() if key not in args]
+    if unknown or missing:
+        found = (['unknown argument: ' + ', '.join(unknown)] if unknown else []) + (
+            ['missing argument: ' + ', '.join(missing)] if missing else [])
+        raise ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
     for key, value in args.items():
         expected = FIELD_TYPES.get(key, TEXT)[1]
         if type(value) is not expected:

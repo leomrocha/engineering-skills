@@ -15,7 +15,7 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
                                 public_annotations, validate_annotation_fields)
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import SCHEMAS, serve
+from resource_mcp import ARGUMENTS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, serve
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
@@ -69,23 +69,120 @@ SEARCH = {
     'facts': (FACTS, 'fact_id', ('fact_id', 'subject', 'predicate', 'object')),
 }
 SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
+SEARCH_DESCRIPTIONS = {
+    'statements': ('Return the source statements of the selected KB whose ID or text contains term or whose term '
+                   'alias equals term, case ignored, each with its section, edition and document. Call it to read statement text by a literal substring. Call '
+                   'statement_source for one statement by exact ID; call search_kbs for a ranked search over aliases.'),
+    'passages': ('Return the source passages of the selected KB whose ID, summary or locator contains term, each with '
+                 'its section, edition, document and ingestion evidence. Call it to find a passage by a literal '
+                 'substring. Call passage_source for one passage by exact ID; call search_kbs for a ranked search.'),
+}
 CATALOG_TOOLS = {
-    'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
-    'search_kbs': ('Search local sources. Add page_size for indexed bounded search; omit it for exhaustive compatibility search. Continue bounded searches with page.next_offset and page.snapshot.',
+    'list_kbs': ('Return each configured KB alias with its availability, layers, supported tools and error. Call it '
+                 'first and pass one returned alias as kb or in sources. Call search_kbs to search the aliases.', '', ''),
+    'search_kbs': ('Return ranked matches from the selected local aliases, one state per source in sources before '
+                   'matches, the linked records and the outcome. Call it for a question with no known record ID. '
+                   'Add page_size for indexed bounded search; omit it for exhaustive compatibility search. Continue '
+                   'bounded searches with page.next_offset and page.snapshot. Read index, reason and action of each '
+                   'source state. Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
                    'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status', ''),
-    'search_autocomplete': ('Return indexed token-prefix suggestions from selected local sources.', 'sources term limit', 'term'),
+    'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
+                            'sources. Call it to complete a partial term. Call search_kbs with the selected term.',
+                            'sources term limit', 'term'),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
-    **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
-    'facts': ('Search stored fact terms and subject forms by literal substring.', 'kb term limit offset', 'kb'),
-    'meanings': ('Read ontology definitions, domains and citations by exact written form. '
-                 'Supply as_of (YYYY-MM-DD) to filter by validity.', 'kb term language as_of limit offset', 'kb term'),
-    'private_records': ('Find project-authorized private records and their stored resource links.', 'kb term', 'kb'),
-    'media_record': ('Read one reference-only media record, provenance and text segments.', 'kb id', 'kb id'),
-    'discovery_record': ('Read source discovery metadata and bounded page or row evidence by source ID.',
+    **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset', 'kb') for name in SEARCH},
+    'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
+              'object form contains term, with public annotations and attestations. Call it to read facts by a literal substring. '
+              'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
+              'kb term limit offset', 'kb'),
+    'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
+                 'citations. Supply as_of (YYYY-MM-DD) to filter by validity. Call it to define a term. Call facts for '
+                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset', 'kb term'),
+    'private_records': ('Return the project-authorized private records that contain term, with their stored resource '
+                        'links. Call it on a private alias of list_kbs. Call get for a linked common resource.',
+                        'kb term', 'kb'),
+    'media_record': ('Return one reference-only media record with its provenance and text segments. Call it with a '
+                     'media ID from search_kbs. Call statement_source or passage_source for a linked source.',
+                     'kb id', 'kb id'),
+    'discovery_record': ('Return the source discovery metadata and bounded page or row evidence of one source ID. '
+                         'Call it with a source_id from a search_kbs discovery match. Call search_kbs with kinds '
+                         '["discovery"] to find a source ID.',
                          'kb source_id edition_id page limit', 'kb source_id'),
-    **{name: ('Read the source record and citation by exact ID in the selected KB.', 'kb id', 'kb id') for name in SOURCES},
+    'statement_source': ('Return one source statement with its section, edition, document and citation by exact ID. '
+                         'Call it to cite a statement ID. Call statements for a substring search.', 'kb id', 'kb id'),
+    'passage_source': ('Return one source passage with its section, edition, document, digest and ingestion evidence '
+                       'by exact ID. Call it to cite a passage ID. Call passages for a substring search.', 'kb id', 'kb id'),
+    'impact': ('List the records that depend on one record of the selected KB through stored links, level by level, '
+               'to 200 records and 500 links. kind is statement, passage, fact, resource or media. relations selects '
+               'the link names; the default set is depends_on, uses, verifies, applies_to and the evidence links. '
+               'Only explicit relations include statement predicates and media. Replay request for the same scope. '
+               'depth limits the levels. Continue with page.next_offset and page.snapshot. Limits can truncate '
+               'the graph even on the last page. Call it after a change of a record. Call '
+               'search_kbs to find the record ID first.',
+               'kb kind id rev relations depth limit offset snapshot', 'kb kind id'),
 }
+# The impact tool takes a list of link names and an integer depth.
+FIELD_TYPES.setdefault('relations', ('array', list))
+FIELD_TYPES.setdefault('depth', ('integer', int))
+ARGUMENTS.update({
+    'kb': 'KB alias from list_kbs. Example: "engineering".',
+    'sources': 'KB aliases to search; an empty or missing list selects every alias. Example: ["engineering"].',
+    'access': 'Provider access: local, external or live. Example: "local".',
+    'public_query': 'Public search words for an external provider; requires access external or live. '
+                    'Example: "ball bearing".',
+    'dbpedia_resource': 'Public DBpedia resource name; requires access live and dbpedia in sources. '
+                        'Example: "Ball_bearing".',
+    'page_size': 'Count of matches per page, from 1 to 100; selects indexed bounded search. Example: 10.',
+    'mode': 'Lexical mode: auto, exact, phrase, prefix, substring, wildcard or typo. Example: "auto".',
+    'kinds': 'Record kinds: statement, passage, fact, resource, private, media or discovery. Example: ["passage"].',
+    'language': 'BCP 47 language tag. Example: "en".',
+    'media_types': 'Media types: image, audio, video, document, drawing, transcript or other. Example: ["drawing"].',
+    'annotation_filters': 'Filters on public fact annotations; requires page_size. '
+                          'Example: {"quantity_name": "width", "unit": "mm", "minimum": 25}.',
+    'source_id': 'Discovery source ID. Example: "doc:OC-S024".',
+    'edition_id': 'Edition ID of the discovery source. Example: "ed-77c03d3f587b97b31348706e".',
+    'source_kind': 'Discovery source kind: pdf, image, structured, text or metadata. Example: "pdf".',
+    'discovery_status': 'Discovery status: ready, partial, failed or excluded. Example: "ready".',
+    'text_status': 'Text status of a discovery record. Example: "native_text_verified".',
+    'page': 'Physical page number of the source. Example: 12.',
+    'relations': 'Link names to follow. Example: ["uses", "depends_on"].',
+    'depth': 'Maximum count of link levels, from 1. Example: 2.',
+})
+TOOL_ARGUMENTS.update({
+    'search_kbs': {
+        'term': 'Search text; an empty text with annotation_filters selects by filter only. Example: "reuse".',
+        'kind': 'One record kind: statement, passage, fact, resource, private, media or discovery. Example: "passage".',
+        'offset': 'Match offset of the page, from 0 to 400; take it from page.next_offset. Example: 10.',
+        'snapshot': 'Search snapshot token from page.snapshot of the earlier page; a 64-character hexadecimal text. '
+                    'Example: the page.snapshot value of the first page.',
+        'subject': 'Subject name, at most 256 characters. Example: "Software engineering".',
+    },
+    'search_autocomplete': {
+        'term': 'Partial term of at least 2 characters. Example: "bea".',
+        'limit': 'Maximum count of suggestions. Example: 10.',
+    },
+    'statements': {'term': 'Literal substring of the statement ID or text, or exact term alias of the statement, '
+                           'case ignored. Example: "modularity".'},
+    'passages': {'term': 'Literal substring of the passage ID, summary or locator. Example: "OC-S024".'},
+    'facts': {'term': 'Literal substring of the fact ID, subject, predicate, object, subject form or object form. '
+                      'Example: "bearing".'},
+    'meanings': {'term': 'Exact written form, case ignored. Example: "ontology".'},
+    'private_records': {'term': 'Literal substring of the record ID or content. Example: "pump".'},
+    'media_record': {'id': 'Media reference ID. Example: the id value of a search_kbs match with kind media.'},
+    'statement_source': {'id': 'Statement ID. Example: "ESA-AD-DETAIL-MODULARITY-IMPACT".'},
+    'passage_source': {'id': 'Passage ID. Example: "psg:OC-S024:layout-239-249".'},
+    'discovery_record': {'limit': 'Maximum count of characters per evidence excerpt, from 1 to 1000. '
+                                  'Example: 100.'},
+    'impact': {
+        'kind': 'Record kind: statement, passage, fact, resource or media. Example: "resource".',
+        'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
+        'rev': 'Resource revision. Example: 1.',
+        'limit': 'Count of dependents per page, from 1 to 200. Example: 80.',
+        'snapshot': 'Continuation from page.snapshot. Example: "92ce...".',
+        'offset': 'Dependent offset of the page; take it from page.next_offset. Example: 80.',
+    },
+})
 
 
 def table_names(db):
@@ -529,9 +626,18 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         allowed = catalog.get(alias, {}).get('_annotation_extensions', {})
         return records(db, name, args, alias=alias, annotation_extensions=allowed, **kwargs)
 
+    def published(alias, info, databases):
+        from catalog_search import impact_kinds
+        public = {key:value for key,value in info.items() if not key.startswith('_')}
+        kinds = impact_kinds(info) if alias in databases else []
+        if kinds:
+            public['tools'] = list(dict.fromkeys([*info['tools'], 'impact']))
+            public['impact_kinds'] = kinds
+        return public
+
     def dispatch(databases, name, args):
         if name == 'list_kbs':
-            return [{key:value for key,value in info.items() if not key.startswith('_')} for info in catalog.values()] + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
+            return [published(key, info, databases) for key, info in catalog.items()] + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
                                              for name, item in (providers or {}).items()]
         if name == 'search_kbs':
             from catalog_search import search_kbs
@@ -557,10 +663,16 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             return dict(suggestions=list(unique.values())[:args.get('limit',10)],sources=states)
         alias = args['kb']
         if alias not in catalog:
-            raise ValueError('unknown KB alias')
+            available = sorted(name for name, entry in catalog.items() if 'error' not in entry)
+            raise ValueError('unknown KB alias: ' + str(alias) + '; available aliases: ' + (', '.join(available) or 'none'))
         info = catalog[alias]
         if 'error' in info:
             raise ValueError(alias + ': ' + info['error'])
+        if name == 'impact':
+            if 'impact' not in published(alias, info, databases).get('tools', ()):
+                raise ValueError(alias + ' does not support impact')
+            from catalog_search import impact
+            return {'kb': alias, 'result': impact(databases, catalog, dispatch, read_records, args, observe)}
         if name not in info['tools'] and not (name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']):
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}

@@ -2566,11 +2566,11 @@ def compare_editions(db, old, new):
     """
     def passages(edition):
         out, seen = {}, {}
-        for pid, loc, digest in db.execute(
-                'SELECT p.passage_id,p.locator,p.span_sha256 FROM src_source_passage p JOIN document_section s USING(section_id) '
+        for pid, loc, digest, statement in db.execute(
+                'SELECT p.passage_id,p.locator,p.span_sha256,p.statement_id FROM src_source_passage p JOIN document_section s USING(section_id) '
                 'WHERE s.edition_id=? ORDER BY p.locator,p.ordinal,p.passage_id', (edition,)):
             seen[loc] = seen.get(loc, 0) + 1
-            out[loc if seen[loc] == 1 else f'{loc} #{seen[loc]}'] = (pid, digest)
+            out[loc if seen[loc] == 1 else f'{loc} #{seen[loc]}'] = (pid, digest, statement)
         return out
     a, b = passages(old), passages(new)
     added = sorted(set(b) - set(a))
@@ -2586,7 +2586,19 @@ def compare_editions(db, old, new):
         for pid in affected_ids:
             rows += [r[0] for r in db.execute(f'SELECT {column} FROM {table} WHERE passage_id=?', (pid,))]
         affected[table] = sorted(set(rows))
-    return dict(old=old, new=new, added=added, removed=removed, changed=changed, no_digest=no_digest,
+    old_passages = {loc: dict(passage_id=a[loc][0], statement_id=a[loc][2]) for loc in removed + changed}
+    unavailable = {}
+    try:
+        media = set()
+        for source in old_passages.values():
+            media.update(row[0] for row in db.execute(
+                'SELECT media_reference_id FROM media_reference WHERE passage_id=? OR source_statement_id=?',
+                (source['passage_id'],source['statement_id'])))
+        affected['media_reference'] = sorted(media)
+    except sqlite3.Error as error:
+        unavailable['media_reference'] = str(error)
+    return dict(old=old, new=new, old_passages=old_passages, unavailable=unavailable,
+                added=added, removed=removed, changed=changed, no_digest=no_digest,
                 unchanged=len(common) - len(changed) - len(no_digest), affected=affected)
 
 
