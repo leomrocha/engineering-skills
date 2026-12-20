@@ -111,8 +111,10 @@ class ExtractTablesTest(unittest.TestCase):
         return extract.main(listing, self.out)
 
     def log_lines(self):
+        """The lines of OUT/extract-log.jsonl with the invalid source mark, as dicts in file order."""
         path = self.out / extract.EXTRACT_LOG
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+        lines = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+        return [line for line in lines if line["status"] == "invalid-source"]
 
     def rows(self):
         """The lines of the row file OUT/rows/t0.jsonl as dicts."""
@@ -401,11 +403,8 @@ class ExtractTablesTest(unittest.TestCase):
                 raise OSError(28, "No space left on device")
 
         with mock.patch.object(extract, "_publish", lambda target, write: write(Full())):
-            manifest = self.run_main(["quarx.csv"])
-        self.assertEqual(manifest["files"], [])
-        reason = self.log_lines()[0]["reason"]
-        self.assertTrue(reason.startswith("table output failed: "), reason)
-        self.assertIn("No space left on device", reason)
+            with self.assertRaisesRegex(OSError, "table output failed: .*No space left on device"):
+                self.run_main(["quarx.csv"])
 
     def test_csv_row_number_counts_csv_records(self):
         (self.src / "m.csv").write_text('a,b\n1,"x\ny"\n2,z\n', encoding="utf-8")

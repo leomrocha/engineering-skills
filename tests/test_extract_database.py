@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "kb"))
 
 import acquire  # noqa: E402
 import extract  # noqa: E402
+from test_extract import invalid_lines  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures"
 FIXTURE_A = FIX / "source_database_a.sql"
@@ -168,12 +169,8 @@ class ExtractDatabaseTest(unittest.TestCase):
                 raise OSError(28, "No space left on device")
 
         with mock.patch.object(extract, "_publish", lambda target, write: write(Full())):
-            manifest, out = self.run_one(FIXTURE_A)
-        self.assertEqual(manifest["files"], [])
-        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
-        self.assertEqual([(line["id"], line["status"]) for line in lines], [("dbx", "invalid-source")])
-        self.assertTrue(lines[0]["reason"].startswith("database output failed: "), lines[0]["reason"])
-        self.assertIn("No space left on device", lines[0]["reason"])
+            with self.assertRaisesRegex(OSError, "database output failed: .*No space left on device"):
+                self.run_one(FIXTURE_A)
 
     def test_run_without_a_row_source_creates_no_rows_folder(self):
         (self.src / "a.md").write_text("# Head\n\nBody text.\n", encoding="utf-8")
@@ -248,7 +245,7 @@ class ExtractDatabaseTest(unittest.TestCase):
         self.assertEqual((entries["x"]["class"], entries["x"]["class_reason"], entries["x"]["docling"]),
                          ("unsupported", "no SQLite header", None))
         self.assertEqual(entries["next"]["class"], "structured")
-        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        lines = invalid_lines(out)
         self.assertEqual([(r["id"], r["status"]) for r in lines], [("broken", "invalid-source")])
         self.assertTrue(lines[0]["reason"].startswith("read failed: "))
         self.assertEqual(sorted(p.name for p in (out / "rows").iterdir()), ["next.jsonl"])

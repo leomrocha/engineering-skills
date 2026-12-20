@@ -268,6 +268,37 @@ def _record_unsupported(root, manifest, entry):
     manifest['extraction_status'] = 'unsupported'
 
 
+def _selected_extraction(extraction, batch, reason=None):
+    rows = [item for item in extraction.get('files', []) if item.get('id') == batch['source_id']]
+    if len(rows) != 1 or rows[0].get('source_sha256') != batch['source_sha256']:
+        raise ValueError(reason or 'batch extraction manifest must contain the selected source ID and digest')
+    return rows[0]
+
+
+def _empty_prepared_batch(root, batch):
+    """Retry only an untouched, failed conversion from an earlier launcher."""
+    if (batch['phase'] != 'prepared' or batch['status'] != 'prepared' or 'artifact_sha256' in batch
+            or batch.get('prepared_source_sha256') != batch['source_sha256']):
+        return False
+    out = root / batch['out']
+    index = out / MAP_INDEX
+    extraction = out / 'manifest.json'
+    if (extraction.is_symlink() or not extraction.is_file() or
+            json.loads(extraction.read_text(encoding='utf-8')).get('files') != []):
+        return False
+    _batch_source(root, batch)
+    if any(not (root / batch[key]).is_file() for key in ('records', 'media', 'review')):
+        raise ValueError('incomplete batch artifacts prevent retry')
+    return (index.is_file() and not index.is_symlink()
+            and acquire.sha256_file(index) == batch.get('span_index_sha256')
+            and json.loads(index.read_text(encoding='utf-8')) == {}
+            and json.loads((root / batch['records']).read_text(encoding='utf-8')) == {}
+            and not (root / batch['media']).read_bytes()
+            and json.loads((root / batch['review']).read_text(encoding='utf-8')) ==
+            {'language_tags': {}, 'evidence_gaps': [], 'conflicts': []}
+            and not (out / 'pdf').exists())
+
+
 def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     """Prepare one independently resumable source batch; never write to the source register or a KB database."""
     source_list = Path(source_list).resolve(strict=True)
@@ -326,6 +357,11 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
                     'out': 'out', 'records': 'records.json', 'media': 'media.jsonl', 'review': 'review.json',
                     'source_register_sha256': hashlib.sha256(original_bytes).hexdigest()}
         _batch_write(manifest_path, manifest)
+    if _empty_prepared_batch(root, manifest):
+        manifest.update(status='preparing', phase='preparing')
+        manifest.pop('span_index_sha256', None)
+        manifest.pop('prepared_source_sha256', None)
+        _batch_write(manifest_path, manifest)
     out_dir = root / manifest['out']
     records_path, media_path, review_path = (root / manifest[key] for key in ('records', 'media', 'review'))
     if not records_path.exists():
@@ -374,7 +410,11 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
             _batch_write(extraction_manifest, {'files': [file_record]})
     extract.main(one_source_list, out_dir)
     # PDFs use the existing per-window agent handoff before a span map can be built.
-    extracted = next((item for item in extract.read_manifest(out_dir)['files'] if item['id'] == source_id), None)
+    extraction = extract.read_manifest(out_dir)
+    reason = next((row.get('reason') for row in reversed(extract.check_log(out_dir))
+                   if row.get('id') == source_id and row.get('run') == extraction.get('run')
+                   and row.get('status') == acquire.INVALID_SOURCE), None)
+    extracted = _selected_extraction(extraction, manifest, reason)
     if pdf_pages and (not extracted or not extracted.get('pdf')):
         raise ValueError('--pdf-pages requires a PDF source')
     if extracted and extracted.get('pdf') and not extracted.get('docling'):
@@ -435,10 +475,7 @@ def inspect_batch(batch):
     if extraction_path.is_symlink() or not extraction_path.is_file():
         raise ValueError('batch extraction manifest is missing or unsafe')
     extraction_manifest = json.loads(extraction_path.read_text(encoding='utf-8'))
-    entries = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
-    if len(entries) != 1 or entries[0].get('source_sha256') != manifest['source_sha256']:
-        raise ValueError('batch extraction manifest must contain the selected source ID and digest')
-    extracted = entries[0]
+    extracted = _selected_extraction(extraction_manifest, manifest)
     for path_key, digest_key in (('docling', 'docling_sha256'), ('rows', 'rows_sha256')):
         rel = extracted.get(path_key)
         if not rel:

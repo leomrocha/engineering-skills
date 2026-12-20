@@ -47,6 +47,48 @@ class SourceBatchTest(unittest.TestCase):
         db = ontology.open_db(self.db, 'init')
         db.close()
 
+    def test_temporary_failure_and_legacy_empty_batch_can_retry(self):
+        import extract
+        scan = self.sources / 'scan.pdf'
+        shutil.copyfile(ROOT / 'tests/fixtures/image_only.pdf',scan)
+        acquire.write_source_list(self.register,[dict(id='scan',path='sources/scan.pdf')])
+        for legacy in (False,True):
+            batch = self.root / str(legacy)
+            args = self.register,'scan',batch,'rev1'
+            with mock.patch.object(extract,'pdf_record',side_effect=RuntimeError('transient failure')):
+                with self.assertRaisesRegex(ValueError,'transient failure'):
+                    load_sources.prepare_batch(*args)
+            path = batch / 'batch.json'
+            state = json.loads(path.read_text())
+            self.assertEqual(state['status'],'preparing')
+            if legacy:
+                state.update(status='prepared',phase='prepared',prepared_source_sha256=state['source_sha256'])
+                load_sources.write_spans(batch/'out')
+                state['span_index_sha256'] = acquire.sha256_file(batch/'out'/load_sources.MAP_INDEX)
+                path.write_text(json.dumps(state))
+                (batch/'records.json').write_text('{"domains": []}')
+                with self.assertRaises(ValueError):
+                    load_sources.prepare_batch(*args)
+                (batch/'records.json').write_text('{}')
+            with mock.patch.object(extract,'pdf_record',wraps=extract.pdf_record) as reader:
+                self.assertEqual(load_sources.prepare_batch(*args)['status'],'awaiting-pdf')
+                self.assertEqual(reader.call_count,1)
+            self.assertEqual(extract.read_manifest(batch/'out')['files'][0]['source_sha256'],acquire.sha256_file(scan))
+            with self.assertRaisesRegex(ValueError,'identity'):
+                load_sources.prepare_batch(*args[:3],'rev2')
+
+    def test_mixed_cli_keeps_independent_sources(self):
+        (self.sources/'broken.pdf').write_bytes(b'%PDF-1.6\ninvalid\n')
+        (self.sources/'table.csv').write_text('A,B\n12,34\n')
+        shutil.copyfile(ROOT/'tests/fixtures/image_only.pdf',self.sources/'image.pdf')
+        acquire.write_source_list(self.register,[dict(id=Path(name).stem,path='sources/'+name)
+                                                 for name in ('broken.pdf','table.csv','image.pdf')])
+        subprocess.run([sys.executable,'-B',ROOT/'kb/extract.py','extract','--source-list',self.register,
+                        '--out',self.root/'out','--extractions',self.root/'copies'],check=True,capture_output=True)
+        result = json.loads((self.root/'out/manifest.json').read_text())
+        self.assertEqual([item['id'] for item in result['files']],['table','image'])
+        self.assertIn('broken',(self.root/'out/errors.jsonl').read_text())
+
     def prepare(self, source_id):
         batch = self.root / 'batches' / source_id
         load_sources.prepare_batch(self.register, source_id, batch, 'revision-42')

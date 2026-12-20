@@ -93,7 +93,7 @@ Commands (the first argument; the default is extract):
           reader parses the file once with json.load and writes the rows from a generator. The code import of the
           build reads a JSON source only through a map with kb:status reviewed (kb/table_import.py JSON_SUFFIXES).
         An error of a reader gives the invalid source mark with the reason "read failed: ...". A write error of the
-        row file gives the invalid source mark with the reason "table output failed: ...".
+        row file stops publication with "table output failed: ...".
       Row file: JSON Lines, one line per row in table order and row order, with the keys table (the table name),
         locator (the row locator) and columns (the list [COLUMN, VALUE] of each column with a value, in column
         order). The code import of the build reads the row file.
@@ -103,7 +103,7 @@ Commands (the first argument; the default is extract):
       the key "pdf".
       Keep rule (kept_entry): the command reads OUT/manifest.json of the earlier run when it exists. An entry with
       the same id, the same source_sha256 as the file now, the same file and the same class keeps its earlier
-      manifest entry: no metadata read and no conversion. Each non-empty value of title, publisher, edition, url,
+      manifest entry: no conversion and a metadata read for legacy entries only. Each non-empty value of title, publisher, edition, url,
       licence and download_url of the source list entry replaces the value of metadata. An HTML, Markdown or text entry
       keeps its keys docling and docling_sha256 only when OUT/<docling> exists with that SHA-256. A database or table
       entry keeps its keys rows and rows_sha256 only when OUT/<rows> exists with that SHA-256; a database also needs
@@ -118,15 +118,25 @@ Commands (the first argument; the default is extract):
       register it with a new id. The manifest keys "extracted" (the ids that the run read and converted or listed
       anew) and "kept" (the ids of the kept entries) follow the order of the source list; each id of "files" is in
       one of them. With --extractions, the command also copies each kept DoclingDocument file whose source list
-      entry holds no extraction value or names a copy that does not exist. The command prints "N entries listed,
+      entry holds no extraction value or names a missing or stale copy. The command prints "N entries listed,
       K kept".
       Invalid source mark: the command appends one line to the log OUT/extract-log.jsonl (JSON Lines) for each
-      entry that it cannot read, and leaves the entry out of the manifest. The line holds time, id, path,
-      "status": "invalid-source" and reason. Causes: the entry holds the mark of kb/acquire.py (the line copies
-      its reason), the local path holds no file (reason "file missing"), the file holds no byte (reason "empty
-      file"), or a read of the file fails (reason "read failed: ..."). The command writes the mark into no other
-      file than the log and the error document, and into no database row. After a mark, the command continues
-      with the next entry.
+      entry that it cannot read or convert, and leaves the entry out of the manifest. The line holds time, id,
+      path, "status": "invalid-source", reason and run. Causes: the entry holds the mark of kb/acquire.py (the
+      line copies its reason), the local path holds no file (reason "file missing"), the file holds no byte
+      (reason "empty file"), a read of the file fails (reason "read failed: ..."), or the conversion raises an
+      exception (reason "conversion failed: CLASS: ..." with the class name of the exception). The command
+      writes the mark into no other file than the log and the error document, and into no database row. After a
+      mark, the command continues with the next entry.
+      Run log: the key run holds the start time of the run (UTC, ISO 8601), in each log line of the run and in
+      OUT/manifest.json. After each new manifest entry, the command appends one log line with time, id, path,
+      "status": "extracted", reason null, run and entry (the manifest entry). The command writes
+      OUT/manifest.json once, at the end of the run. First step of a run (check_log): the command reads the log,
+      preserves damaged records separately and rewrites the log with the other lines. Then it
+      takes the entry of each "extracted" line whose run is later than the run of OUT/manifest.json (a stopped
+      run) as an earlier entry for the keep rule. A later line of one id replaces an earlier line, and a later
+      "invalid-source" line removes the entry. A run after a stop therefore converts only the sources with no
+      valid log line, and lists the entries of the log lines under "kept".
       Error document: the command first removes the lines of step extract from OUT/errors.jsonl
       (kb/error_document.py). Then it appends one line of step extract for each invalid source mark (record null),
       and after the manifest one line for each error of a manifest entry (entry_errors): a class unsupported, a
@@ -162,6 +172,7 @@ Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--
        uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]
 """
 import argparse
+import base64
 import codecs
 import copy
 import csv
@@ -189,7 +200,8 @@ import paths  # noqa: E402
 import settings  # noqa: E402
 
 DOCLING_DIR = "docling"
-EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of the invalid sources, one JSON object per line
+EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of a run, one JSON object per line
+EXTRACTED = "extracted"  # status of the log line of a finished conversion
 PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
@@ -1503,7 +1515,10 @@ def table_rows(src, target, parsed=NOT_PARSED):
     lines of the file that no table holds. Publish the file only after each table matches its row count; else raise
     TableReadError and keep target as it was. An OSError of the output file raises TableOutputError."""
     src = Path(src)
-    spec = TABLE_READERS[src.suffix.lower()](src, parsed)
+    try:
+        spec = TABLE_READERS[src.suffix.lower()](src, parsed)
+    except OSError as error:
+        raise TableReadError(error_text(error)) from error
     try:
         _publish(target, lambda output: write_row_file(_TableOutput(output), spec["tables"], (Exception,),
                                                        _table_failure))
@@ -1557,25 +1572,167 @@ def record_extractions(source_list, documents, extractions):
     locations = {}
     for source_id, document in documents.items():
         target = folder / f"{source_id}.json"
-        shutil.copyfile(document, target)
+        try:
+            with tempfile.TemporaryDirectory(dir=folder) as staging:
+                pending = Path(staging) / target.name
+                shutil.copyfile(document, pending)
+                if sha256_file(pending) != sha256_file(document):
+                    raise OSError("copy digest mismatch")
+                pending.replace(target)
+        except OSError as error:
+            raise OSError(f"copy output failed for {source_id} at {target}: {error}") from error
         locations[source_id] = os.path.relpath(target, list_dir)
     for entry in entries:
         if entry["id"] in locations:
             entry["extraction"] = locations[entry["id"]]
-    acquire.write_source_list(source_list, entries)
+    try:
+        acquire.write_source_list(source_list, entries)
+    except OSError as error:
+        raise OSError(f"registration failed for {list(documents)} at {source_list}: {error}") from error
     return locations
 
 
-def log_invalid_source(out_dir, entry_id, path, reason):
-    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG, and one line of an error of the whole
-    file to the error document OUT/errors.jsonl (kb/error_document.py, step extract). Returns the line of
-    OUT/EXTRACT_LOG as a dict."""
-    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
-              "status": acquire.INVALID_SOURCE, "reason": reason}
+def append_log_line(out_dir, record):
+    """Append the dict record as one line to OUT/EXTRACT_LOG and flush it to the file."""
     with (Path(out_dir) / EXTRACT_LOG).open("a", encoding="utf-8") as stream:
         stream.write(paths.dumps(record, ensure_ascii=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def log_invalid_source(out_dir, entry_id, path, reason, run=None):
+    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG, and one line of an error of the whole
+    file to the error document OUT/errors.jsonl (kb/error_document.py, step extract). run: the start time of the run
+    (key run of the line). Returns the line of OUT/EXTRACT_LOG as a dict."""
+    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
+              "status": acquire.INVALID_SOURCE, "reason": reason, "run": run}
+    append_log_line(out_dir, record)
     error_document.append(out_dir, "extract", entry_id, [(None, reason or acquire.INVALID_SOURCE)])
     return record
+
+
+def log_extracted(out_dir, entry, path, run):
+    """Append the log line of the finished conversion of the manifest entry entry to OUT/EXTRACT_LOG: keys time, id,
+    path, "status": EXTRACTED, reason null, run and entry. Returns the line as a dict."""
+    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry["id"], "path": str(path),
+              "status": EXTRACTED, "reason": None, "run": run, "entry": entry}
+    append_log_line(out_dir, record)
+    return record
+
+
+def save_damaged_log(out_dir, damage):
+    """Save byte-exact evidence before replacing a log that contains a damaged record."""
+    with (Path(out_dir) / "extract-log.damage.jsonl").open("a", encoding="utf-8") as stream:
+        for record in damage:
+            stream.write(json.dumps(record) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _log_entry(record):
+    if not isinstance(record, dict):
+        raise ValueError("expected an object")
+    ident = record.get("id")
+    if not isinstance(ident, str) or not ident or Path(ident).name != ident:
+        raise ValueError("invalid id")
+    if not _run_time(record.get("time")) or not _run_time(record.get("run")):
+        raise ValueError("invalid timestamp")
+    if record.get("status") == acquire.INVALID_SOURCE:
+        return
+    entry = record.get("entry")
+    if (record.get("status") != EXTRACTED or not isinstance(entry, dict) or entry.get("id") != ident
+            or not isinstance(entry.get("file"), str) or not isinstance(entry.get("metadata"), dict)
+            or entry.get("class") not in ("structured", "docling", "unsupported")
+            or not re.fullmatch("[a-f0-9]{64}", str(entry.get("source_sha256")))):
+        raise ValueError("invalid status or conversion identity")
+    for field in ("pdf", "pdf_content", "source_metadata", "database", "database_gaps"):
+        if field in entry and not isinstance(entry[field], dict):
+            raise ValueError(f"invalid {field} object")
+    if "pdf" in entry and type(entry["pdf"].get("pages")) is not int:
+        raise ValueError("invalid PDF page count")
+    if "pdf_content" in entry and not all(isinstance(entry["pdf_content"].get(key), str)
+                                          for key in ("path", "sha256")):
+        raise ValueError("invalid PDF content reference")
+    for tables, keys in ((entry.get("table", []), ("read", "rows")),
+                         (entry.get("database", {}).get("tables", []), ("read", "rows", "key")),
+                         (entry.get("database_gaps", {}).get("truncated_tables", []), ("read", "rows", "table"))):
+        if not isinstance(tables, list) or any(not isinstance(row, dict) or not set(keys) <= row.keys()
+                                                for row in tables):
+            raise ValueError("invalid extraction table summary")
+        for row in tables:
+            if "header" in row and row["header"] is not None and (
+                    not isinstance(row["header"], list) or not all(isinstance(v, str) for v in row["header"])):
+                raise ValueError("invalid table header")
+    if "database_gaps" in entry:
+        names = entry["database_gaps"].get("tables_without_row_key", [])
+        if not isinstance(names, list) or not all(isinstance(v, str) for v in names):
+            raise ValueError("invalid table names")
+    if "metadata_error" in entry and not isinstance(entry["metadata_error"], str):
+        raise ValueError("invalid metadata error")
+    for field, folder, ext in (("docling", DOCLING_DIR, ".json"), ("rows", ROWS_DIR, ".jsonl")):
+        if entry.get(field) is not None and (
+                entry[field] != str(Path(folder) / (ident + ext))
+                or not re.fullmatch("[a-f0-9]{64}", str(entry.get(field + "_sha256")))):
+            raise ValueError("invalid output path or digest")
+
+
+def check_log(out_dir):
+    """Keep good records on both sides of damaged bytes, including an unterminated valid record."""
+    path = Path(out_dir) / EXTRACT_LOG
+    if not path.is_file():
+        return []
+    valid, damage, raw = [], [], []
+    with path.open("rb") as stream:
+        for number, line in enumerate(stream, 1):
+            try:
+                record = json.loads(line.decode("utf-8"))
+                _log_entry(record)
+            except (TypeError, ValueError, RecursionError) as error:
+                damage.append(dict(line=number, reason=error_text(error),
+                                   kind="damaged-record" if line.endswith(b"\n") else "truncated-tail",
+                                   bytes=base64.b64encode(line).decode("ascii")))
+            else:
+                valid.append(record)
+                raw.append(line)
+    if damage:
+        save_damaged_log(out_dir, damage)
+    if damage or (raw and not raw[-1].endswith(b"\n")):
+        with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+            temp = Path(folder) / path.name
+            temp.write_bytes(b"".join(raw).rstrip(b"\n") + (b"\n" if raw else b""))
+            temp.replace(path)
+    return valid
+
+
+def _run_time(value):
+    """The datetime of the run value value, or None when value is no ISO 8601 time."""
+    try:
+        time = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return time if time is not None and time.tzinfo is not None else None
+
+
+def stopped_run_entries(lines, manifest_run):
+    """{id: entry} of the log lines lines (check_log) of a stopped run: each line whose run is later than
+    manifest_run, the run of OUT/manifest.json (each line with a run when manifest_run is None). An EXTRACTED line
+    with an entry sets the entry of its id. A later line of the same id replaces it; a later invalid-source line
+    removes it."""
+    after = _run_time(manifest_run)
+    entries = {}
+    for line in lines:
+        try:
+            _log_entry(line)
+        except (ValueError, TypeError):
+            continue
+        run = _run_time(line.get("run"))
+        if run is None or (after is not None and run <= after):
+            continue
+        if line.get("status") == EXTRACTED and isinstance(line.get("entry"), dict):
+            entries[line.get("id")] = line["entry"]
+        elif line.get("status") == acquire.INVALID_SOURCE:
+            entries.pop(line.get("id"), None)
+    return entries
 
 
 def entry_errors(entry):
@@ -1695,7 +1852,12 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     if kind == "docling" and not pdf and not holds:
         return None
     entry = copy.deepcopy(earlier)
-    metadata = entry.get("metadata") or {}
+    if not isinstance(entry.get("source_metadata"), dict):
+        errors = []
+        entry["source_metadata"] = source_metadata(src, {}, errors, digest)
+        if errors:
+            entry["metadata_error"] = "; ".join(errors)
+    metadata = dict(entry["source_metadata"])
     for key in METADATA_FIELDS:
         if item.get(key):
             metadata[key] = item[key]
@@ -1717,10 +1879,115 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     return entry
 
 
-def copy_missing(source_list, item):
-    """True when the source list entry item holds no extraction value or names a copy that does not exist."""
+def earlier_run(out_dir):
+    """The key run of OUT/manifest.json of the earlier run, or None when the file or the key does not exist."""
+    path = Path(out_dir) / "manifest.json"
+    return read_json(path).get("run") if path.is_file() else None
+
+
+class OutputFailure(OSError):
+    """Output failure that must stop manifest publication."""
+
+
+def _recover_replacements(out):
+    """Use the manifest run as the commit indicator for fixed-name file replacements."""
+    pending = out / ".extract-pending"
+    if not pending.exists():
+        return
+    if pending.is_symlink() or not pending.is_dir():
+        raise OutputFailure(f"unsafe pending directory at {pending}")
+    marker = pending / "run"
+    if not marker.is_file():
+        pending.rmdir()
+        return
+    committed = marker.read_text(encoding="utf-8") == earlier_run(out)
+    for folder, suffix in ((DOCLING_DIR, ".json"), (ROWS_DIR, ".jsonl")):
+        saved = pending / folder
+        if not saved.exists():
+            continue
+        if saved.is_symlink() or (out / folder).is_symlink():
+            raise OutputFailure(f"unsafe replacement folder at {saved}")
+        for backup in saved.iterdir():
+            if backup.is_symlink() or not backup.is_file() or backup.suffix != suffix:
+                raise OutputFailure(f"unexpected replacement file at {backup}")
+            target = out / folder / backup.name
+            if committed or (target.exists() and backup.samefile(target)):
+                backup.unlink()
+            else:
+                backup.replace(target)
+        saved.rmdir()
+    marker.unlink()
+    pending.rmdir()
+
+
+def _publish_conversion(out, run, temporary, target):
+    """Check the new bytes and retain the prior inode until the manifest commit."""
+    digest = sha256_file(temporary)
+    if target.is_symlink() or target.parent.is_symlink():
+        raise OutputFailure(f"unsafe output at {target}")
+    if target.exists():
+        pending = out / ".extract-pending"
+        if not pending.exists():
+            pending.mkdir()
+            (pending / "run").write_text(run, encoding="utf-8")
+        saved = pending / target.parent.name
+        saved.mkdir(exist_ok=True)
+        os.link(target, saved / target.name)
+    temporary.replace(target)
+    if sha256_file(target) != digest:
+        raise OutputFailure(f"output digest mismatch at {target}")
+    return digest
+
+
+def convert_source(src, source_id, digest, out_dir, entry, version, run):
+    """Read one document before publishing its serialized bytes."""
+    suffix = src.suffix.lower()
+    if suffix == ".pdf":
+        entry["tools"] = {"pypdfium2": version("pypdfium2")}
+        entry["pdf"] = pdf_record(src)
+        return None
+    target = Path(out_dir) / DOCLING_DIR / f"{source_id}.json"
+    if suffix in {".tex", ".bbl"}:
+        import tex_source
+        document, inventory = tex_source.extract(src, source_id, digest)
+        entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
+        entry["source_gaps"] = inventory["gaps"]
+    elif suffix == TEXT_SUFFIX:
+        document = text_document(src, source_id, digest)
+        entry["tools"] = {"docling-core": version("docling-core")}
+    else:
+        document = convert_other(src)
+        entry["tools"] = {"docling": "Docling, no OCR"}
+    try:
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            temp = Path(folder) / target.name
+            document.save_as_json(temp)
+            entry["docling_sha256"] = _publish_conversion(out_dir, run, temp, target)
+    except Exception as error:
+        raise OutputFailure(f"document output failed for {source_id} at {target}: {error}") from error
+    entry["docling"] = str(target.relative_to(out_dir))
+    return target
+
+
+def _convert_rows(src, target, database, parsed, run):
+    stage = "database" if database else "table"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            pending = Path(folder) / target.name
+            record = database_rows(src, pending) if database else table_rows(src, pending, parsed)
+            return record, _publish_conversion(target.parent.parent, run, pending, target)
+    except (OSError, TableOutputError) as error:
+        raise OutputFailure(f"{stage} output failed: {src} at {target}: {error}") from error
+
+
+def copy_missing(source_list, item, folder, entry):
+    """True when the source list entry item holds no extraction value or names a missing or stale copy."""
     location = item.get("extraction")
-    return not location or not (Path(source_list).absolute().parent / location).is_file()
+    expected = Path(folder) / f"{item['id']}.json"
+    return (not location or not expected.is_file()
+            or (Path(source_list).absolute().parent / location).resolve() != expected.resolve()
+            or sha256_file(expected) != entry["docling_sha256"])
 
 
 def pdf_page_count(pdf):
@@ -1832,54 +2099,80 @@ def inventory(source_list, sources=None):
 
 
 def main(source_list, out_dir, extractions=None):
+    """Restore pending replacements on restart or any exception before manifest publication."""
+    out_dir = Path(out_dir)
+    _recover_replacements(out_dir)
+    try:
+        return _extract_run(source_list, out_dir, extractions)
+    finally:
+        _recover_replacements(out_dir)
+
+
+def _extract_run(source_list, out_dir, extractions=None):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
     (record_extractions). Returns the manifest. An entry with the invalid source mark of kb/acquire.py, a missing
     file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
     no manifest entry, also when the earlier manifest holds the entry. A sqlite3 error of the read of a database
-    source gives the same line with the reason "read failed: ...". The function then continues with the next entry.
+    source gives the same line with the reason "read failed: ...". An exception of a conversion (convert_source)
+    gives the same line with the reason "conversion failed: CLASS: ...". The function then continues with the next
+    entry. Run log: the first step reads OUT/EXTRACT_LOG and saves damaged bytes separately (check_log). Each
+    log line of the run and the manifest hold the key run (the start time of the run). Each new manifest entry gets
+    one log line with "status": EXTRACTED and the entry (log_extracted). The entries of the log lines of a stopped
+    run (stopped_run_entries: run later than the run of the earlier manifest) replace the entries of the earlier
+    manifest for the keep rule. The function writes manifest.json once, at the end of the run.
     Docling reads no structured source. A text document (TEXT_SUFFIX) gets one DoclingDocument file from
     text_document. A database source (database_rows) and a table source (table_rows) get class
     structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
     A database file without the SQLite header gets class unsupported and the key class_reason. A table source
     (TABLE_SUFFIXES) goes through table_class and table_rows: an .xml file without the ClaML root element and a .json file
     without a table get class unsupported and the key class_reason; an error of a reader
-    gives the invalid source mark with the reason "read failed: ...", a write error of the row file the reason
+    gives the invalid source mark with the reason "read failed: ...", a row output failure stops publication with
     "table output failed: ...". A table entry holds the keys rows, rows_sha256, tools, table and notes.
     Keep rule (kept_entry): the function reads OUT/manifest.json of the earlier run when it exists. An entry with
     the same id, the same source_sha256, the same file and the same class keeps its earlier manifest entry with no
-    metadata read and no conversion, and, for an HTML, Markdown or text file, when its DoclingDocument file exists
+    conversion and a metadata read for legacy entries only. For an HTML, Markdown or text file, when its DoclingDocument file exists
     with the recorded SHA-256, for a database or table file, when its row file exists with the recorded SHA-256. A table
     source takes the class of its earlier entry for this check, so a
     kept table entry gets no read of the file. A kept PDF keeps its key pdf; without its DoclingDocument file it gets
     docling null. Each other entry goes through the
     extraction. The manifest key extracted lists the ids that the run read and converted or listed anew; the key
     kept lists the ids of the kept entries. With extractions, the function also copies each kept DoclingDocument file
-    whose source list entry holds no extraction value or names a copy that does not exist. A changed file under an
+    whose source list entry holds no extraction value or names a missing or stale copy. A changed file under an
     existing id is another edition: register it with a new id. Error document: the function first removes the lines
     of step extract from OUT/errors.jsonl, appends one line for each invalid source mark and, after the manifest, the
     errors of each manifest entry (log_entry_errors)."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
+    run = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    lines = check_log(out_dir)
     entries = acquire.read_source_list(source_list)
-    earlier = earlier_entries(out_dir)
+    # The entries of the log lines of a stopped run replace the entries of the earlier manifest for the keep rule.
+    recovered = stopped_run_entries(lines, earlier_run(out_dir))
+    earlier = {**earlier_entries(out_dir), **recovered}
     out_dir.mkdir(parents=True, exist_ok=True)
     error_document.clear(out_dir, "extract")
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
     files, documents, extracted, kept = [], {}, [], []
     for item in entries:
+        if not isinstance(item["id"], str) or Path(item["id"]).name != item["id"] or item["id"] in ("", ".."):
+            raise ValueError("unsafe source id for extraction output")
         # Normalize relative parent components before a path enters the manifest. Otherwise paths.dumps() can
         # rewrite an embedded home-directory component as `~` while leaving the prefix before it intact.
-        src = acquire.entry_path(source_list, item).resolve(strict=False)
+        try:
+            src = acquire.entry_path(source_list, item).resolve(strict=False)
+        except (OSError, ValueError, TypeError) as error:
+            log_invalid_source(out_dir, item["id"], item["path"], f"read failed: {error_text(error)}", run)
+            continue
         if item.get("status") == acquire.INVALID_SOURCE:
-            log_invalid_source(out_dir, item["id"], src, item.get("reason"))
+            log_invalid_source(out_dir, item["id"], src, item.get("reason"), run)
             continue
         if not src.is_file():
-            log_invalid_source(out_dir, item["id"], src, "file missing")
+            log_invalid_source(out_dir, item["id"], src, "file missing", run)
             continue
         reason, digest = read_reason(src)
         if reason is not None:
-            log_invalid_source(out_dir, item["id"], src, reason)
+            log_invalid_source(out_dir, item["id"], src, reason, run)
             continue
         errors = []
         kind = entry_class(src)
@@ -1899,7 +2192,7 @@ def main(source_list, out_dir, extractions=None):
                 try:
                     parsed, class_reason = table_class(src)
                 except Exception as error:  # the readers raise errors of several unrelated classes
-                    log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
+                    log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}", run)
                     continue
                 if class_reason is not None:
                     kind = "unsupported"
@@ -1908,35 +2201,31 @@ def main(source_list, out_dir, extractions=None):
         if entry is not None:
             files.append(entry)
             kept.append(item["id"])
-            if extractions is not None and entry.get("docling") and copy_missing(source_list, item):
+            # A stopped run wrote the DoclingDocument file of a recovered entry and copied it to no folder.
+            if extractions is not None and entry.get("docling") and (
+                    item["id"] in recovered or copy_missing(source_list, item, extractions, entry)):
                 documents[item["id"]] = out_dir / entry["docling"]
             continue
-        database_record = None
+        database_record = table_record = None
         knowledge_base = database and kind == "structured" and is_knowledge_base(src)
-        if database and kind == "structured" and not knowledge_base:
+        if (database or table) and kind == "structured" and not knowledge_base:
             target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
             try:
-                database_record = database_rows(src, target)
-            except OSError as error:
-                log_invalid_source(out_dir, item["id"], src, f"database output failed: {error}")
+                record, row_digest = _convert_rows(src, target, database, parsed, run)
+            except OutputFailure:
+                raise
+            except Exception as error:
+                log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}", run)
                 continue
-            except sqlite3.Error as error:
-                log_invalid_source(out_dir, item["id"], src, f"read failed: {error}")
-                continue
-        table_record = None
-        if table and kind == "structured":
-            target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
-            try:
-                table_record = table_rows(src, target, parsed)
-            except TableOutputError as error:
-                log_invalid_source(out_dir, item["id"], src, f"table output failed: {error_text(error)}")
-                continue
-            except Exception as error:  # the readers raise errors of several unrelated classes
-                log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
-                continue
+            if database:
+                database_record = record
+            else:
+                table_record = record
             parsed = NOT_PARSED
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
-                 "metadata": source_metadata(src, item, errors, digest)}
+                 "source_metadata": source_metadata(src, {}, errors, digest)}
+        entry["metadata"] = dict(entry["source_metadata"])
+        entry["metadata"].update({key:item[key] for key in METADATA_FIELDS if item.get(key)})
         if src.suffix.lower() == ".pdf" and item.get("source_checks"):
             entry["source_checks"] = item["source_checks"]
         if errors:
@@ -1951,51 +2240,41 @@ def main(source_list, out_dir, extractions=None):
             record, gaps = database_record
             entry["tools"] = {"sqlite3": sqlite3.sqlite_version}
             entry["rows"] = str(target.relative_to(out_dir))
-            entry["rows_sha256"] = sha256_file(target)
+            entry["rows_sha256"] = row_digest
             entry["database"] = record
             entry["database_gaps"] = gaps
         elif table_record is not None:
             tables, tools, notes = table_record
             entry["tools"] = tools
             entry["rows"] = str(target.relative_to(out_dir))
-            entry["rows_sha256"] = sha256_file(target)
+            entry["rows_sha256"] = row_digest
             entry["table"] = tables
             entry["notes"] = notes
         elif kind == "structured":
             entry["tools"] = {"rdflib": "metadata only, listed for kb/rdfimport.py"}
         elif kind == "unsupported":
             entry["tools"] = {}
-        elif src.suffix.lower() == ".pdf":
-            entry["tools"] = {"pypdfium2": version("pypdfium2")}
-            entry["pdf"] = pdf_record(src)
-        elif src.suffix.lower() in {".tex", ".bbl"}:
-            import tex_source
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-            document, inventory = tex_source.extract(src, item["id"], digest)
-            document.save_as_json(target)
-            entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
-            entry["source_gaps"] = inventory["gaps"]
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
-            documents[item["id"]] = target
-        elif src.suffix.lower() == TEXT_SUFFIX:
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-            text_document(src, item["id"], digest).save_as_json(target)
-            entry["tools"] = {"docling-core": version("docling-core")}
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
-            documents[item["id"]] = target
         else:
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-            convert_other(src).save_as_json(target)
-            entry["tools"] = {"docling": "Docling, no OCR"}
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
-            documents[item["id"]] = target
+            try:
+                converted = convert_source(src, item["id"], digest, out_dir, entry, version, run)
+            except OutputFailure:
+                raise
+            except Exception as error:  # Docling, docling-core and pypdfium2 raise errors of unrelated classes
+                log_invalid_source(out_dir, item["id"], src,
+                                   f"conversion failed: {type(error).__name__}: {error_text(error)}", run)
+                continue
+            if converted is not None:
+                documents[item["id"]] = converted
         files.append(entry)
         extracted.append(item["id"])
-    manifest = {"run_date": date.today().isoformat(), "extracted": extracted, "kept": kept, "files": files}
-    write_json(out_dir / "manifest.json", manifest, 2)
+        log_extracted(out_dir, entry, src, run)
+    manifest = {"run_date": date.today().isoformat(), "run": run, "extracted": extracted, "kept": kept,
+                "files": files}
+    try:
+        write_json(out_dir / "manifest.json", manifest, 2)
+    except Exception as error:
+        raise OutputFailure(f"manifest publication failed for {extracted} at {out_dir / 'manifest.json'}: {error}") from error
+    _recover_replacements(out_dir)
     log_entry_errors(out_dir, files)
     if extractions is not None and documents:
         record_extractions(source_list, documents, extractions)

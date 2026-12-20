@@ -1,5 +1,6 @@
 """Tests of the keep rule of kb/extract.py main: a second run keeps the finished extraction of each source whose file
 did not change, and the manifest keys extracted and kept."""
+import copy
 import json
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import acquire  # noqa: E402
 import extract  # noqa: E402
-from test_extract import make_sources  # noqa: E402
+from test_extract import invalid_lines, make_sources  # noqa: E402
 from test_extract_database import FIXTURE_A, FIXTURE_C, make_database  # noqa: E402
 
 NEW_MARKDOWN = "# New head\n\nNew body text.\n"
@@ -43,11 +44,35 @@ def change_entry(listing, source_id, **values):
     acquire.write_source_list(listing, entries)
 
 
+def comparable_files(manifest, root):
+    """The list files of manifest as JSON text with no run_date, extracted and kept, and with the folder root
+    replaced by a fixed name, so that two runs in two folders compare equal."""
+    return json.dumps(manifest["files"], sort_keys=True).replace(str(root), "ROOT")
+
+
+def lines_without(path, *keys):
+    """The JSON lines of the file path as dicts without the keys keys, or [] when the file does not exist."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [{k: v for k, v in line.items() if k not in keys} for line in lines]
+
+
+def output_digests(out):
+    """{path relative to out: SHA-256} of each output file of an extraction run. The manifest, the run log and the
+    error document hold the time of the run. The test compares the lines of errors.jsonl with lines_without. The run
+    log holds the lines of both runs of the kept folder, so the test compares no field of it."""
+    skip = {"manifest.json", extract.EXTRACT_LOG, "errors.jsonl"}
+    return {str(p.relative_to(out)): extract.sha256_file(p) for p in sorted(Path(out).rglob("*"))
+            if p.is_file() and p.name not in skip}
+
+
 class ExtractKeepTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+        self.tmp = Path(tmp.name).resolve()  # main resolves each source path, for example /var to /private/var
         self.aside = self.tmp / "aside"
         self.aside.mkdir()
 
@@ -80,13 +105,83 @@ class ExtractKeepTest(unittest.TestCase):
         self.assertEqual({name: file_state(out / "docling" / name) for name in before}, before)
         self.assertEqual(manifest["kept"], ["a", "b", "c", "D", "scan"])
         self.assertEqual(manifest["extracted"], ["n"])
-        self.assertEqual(list(manifest), ["run_date", "extracted", "kept", "files"])
+        self.assertEqual(list(manifest), ["run_date", "run", "extracted", "kept", "files"])
         self.assertEqual([e["id"] for e in manifest["files"]], ["a", "b", "c", "D", "scan", "n"])
         entries = {e["id"]: e for e in manifest["files"]}
         earlier = {e["id"]: e for e in first["files"]}
         for source_id in ("a", "b", "c", "D", "scan"):
             self.assertEqual(entries[source_id], earlier[source_id])
         self.assertEqual(entries["n"]["docling_sha256"], extract.sha256_file(out / "docling" / "n.json"))
+
+    def kept_and_fresh_runs(self):
+        """One source list of five entries in two folders. In the folder kept, a run converted four entries and a
+        second run kept them and converted the fifth entry. In the folder fresh, one run converted the five entries.
+        Returns (kept root, kept out, kept manifest, fresh root, fresh out, fresh manifest)."""
+        roots = []
+        for name in ("kept", "fresh"):
+            root = self.tmp / name
+            root.mkdir()
+            roots.append(root)
+        kept_root, fresh_root = roots
+        listing, kept_out = make_sources(kept_root, with_pdf=False)
+        extract.main(listing, kept_out)
+        self.add_markdown_in(kept_root, listing)
+        kept, converted = self.run_main(listing, kept_out)
+        self.assertEqual((converted, kept["extracted"], kept["kept"]), (["n.md"], ["n"], ["a", "b", "c", "D"]))
+        listing, fresh_out = make_sources(fresh_root, with_pdf=False)
+        self.add_markdown_in(fresh_root, listing)
+        fresh = extract.main(listing, fresh_out)
+        self.assertEqual((fresh["extracted"], fresh["kept"]), (["a", "b", "c", "D", "n"], []))
+        return kept_root, kept_out, kept, fresh_root, fresh_out, fresh
+
+    def add_markdown_in(self, root, listing, source_id="n"):
+        (root / "src" / f"{source_id}.md").write_text(NEW_MARKDOWN, encoding="utf-8")
+        add_entries(listing, dict(id=source_id, path=f"src/{source_id}.md"))
+
+    def test_kept_run_with_one_new_entry_equals_a_fresh_run_of_the_same_source_list(self):
+        kept_root, kept_out, kept, fresh_root, fresh_out, fresh = self.kept_and_fresh_runs()
+        self.assertEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
+        digests = output_digests(kept_out)
+        self.assertEqual(sorted(digests), ["docling/a.json", "docling/b.json", "docling/n.json"])
+        self.assertEqual(digests, output_digests(fresh_out))
+        self.assertEqual(lines_without(kept_out / "errors.jsonl", "time"),
+                         lines_without(fresh_out / "errors.jsonl", "time"))
+        self.assertEqual(len(lines_without(kept_out / "errors.jsonl", "time")), 1)
+
+    def test_comparison_of_a_kept_run_with_a_fresh_run_fails_when_kept_entry_returns_a_wrong_entry(self):
+        original = extract.kept_entry
+
+        def wrong(earlier, item, src, digest, kind, out_dir):
+            entry = original(earlier, item, src, digest, kind, out_dir)
+            if entry is not None:
+                entry["source_sha256"] = "0" * 64
+            return entry
+
+        with mock.patch.object(extract, "kept_entry", side_effect=wrong):
+            kept_root, kept_out, kept, fresh_root, fresh_out, fresh = self.kept_and_fresh_runs()
+        self.assertNotEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
+        self.assertEqual(output_digests(kept_out), output_digests(fresh_out))
+
+    def test_comparison_of_a_kept_run_with_a_fresh_run_fails_when_kept_entry_keeps_the_entry_of_a_changed_source_file(self):
+        def keep_all(earlier, item, src, digest, kind, out_dir):
+            return copy.deepcopy(earlier) if earlier else None
+
+        kept_root, fresh_root = self.tmp / "kept", self.tmp / "fresh"
+        kept_root.mkdir()
+        fresh_root.mkdir()
+        listing, kept_out = make_sources(kept_root, with_pdf=False)
+        extract.main(listing, kept_out)
+        source = kept_root / "src" / "b.md"
+        source.write_text(source.read_text(encoding="utf-8") + "\nAdded text.\n", encoding="utf-8")
+        change_entry(listing, "b", sha256=extract.sha256_file(source))
+        with mock.patch.object(extract, "kept_entry", side_effect=keep_all):
+            kept = extract.main(listing, kept_out)
+        fresh_listing, fresh_out = make_sources(fresh_root, with_pdf=False)
+        shutil.copy(source, fresh_root / "src" / "b.md")
+        change_entry(fresh_listing, "b", sha256=extract.sha256_file(source))
+        fresh = extract.main(fresh_listing, fresh_out)
+        self.assertEqual(kept["kept"], ["a", "b", "c", "D"])
+        self.assertNotEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
 
     def test_kept_pdf_keeps_its_assembled_document_until_the_file_moves_aside(self):
         listing, out = make_sources(self.tmp)
@@ -306,7 +401,7 @@ class ExtractKeepTest(unittest.TestCase):
         manifest, _ = self.run_main(listing, out)
         self.assertEqual([e["id"] for e in manifest["files"]], ["a", "c", "D"])
         self.assertEqual(manifest["kept"], ["a", "c", "D"])
-        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        lines = invalid_lines(out)
         self.assertEqual([(r["id"], r["reason"]) for r in lines], [("b", "HTTP status 404")])
 
     def test_command_prints_the_entry_count_and_the_kept_count(self):
@@ -321,6 +416,316 @@ class ExtractKeepTest(unittest.TestCase):
         done = subprocess.run(command, capture_output=True, text=True, cwd=self.tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip().splitlines()[-1], "5 entries listed, 4 kept")
+
+
+class ExtractRunLogTest(unittest.TestCase):
+    """Run log OUT/extract-log.jsonl: a failed conversion, a stopped run and a line that does not parse."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        (self.tmp / "src").mkdir()
+        self.listing = self.tmp / "sources.jsonl"
+        self.out = self.tmp / "out"
+        acquire.write_source_list(self.listing, [])
+
+    def add_markdown(self, *source_ids, **values):
+        """Add a Markdown source and a source list entry for each id of source_ids. values: further keys of each
+        entry."""
+        for source_id in source_ids:
+            (self.tmp / "src" / f"{source_id}.md").write_text(f"# Head {source_id}\n\nBody {source_id}.\n",
+                                                              encoding="utf-8")
+        add_entries(self.listing, *[dict(id=source_id, path=f"src/{source_id}.md", **values)
+                                    for source_id in source_ids])
+
+    def run_main(self, stop=None, fail=None, extractions=None):
+        """Run extract.main with a wrapper around convert_other. stop: the file name whose conversion raises
+        KeyboardInterrupt (a stopped run). fail: the file name whose conversion raises RuntimeError. extractions:
+        the folder of the Docling extractions. Returns (manifest or None after a stop, names of the converted
+        files)."""
+        original = extract.convert_other
+        names = []
+
+        def convert(path):
+            names.append(Path(path).name)
+            if Path(path).name == stop:
+                raise KeyboardInterrupt
+            if Path(path).name == fail:
+                raise RuntimeError("converter broke")
+            return original(path)
+
+        with mock.patch.object(extract, "convert_other", side_effect=convert):
+            try:
+                return extract.main(self.listing, self.out, extractions), names
+            except KeyboardInterrupt:
+                return None, names
+
+    def log_lines(self):
+        text = (self.out / extract.EXTRACT_LOG).read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n"))
+        return [json.loads(line) for line in text[:-1].split("\n")]
+
+    def test_failed_conversion_of_one_source_gives_one_log_line_and_the_run_continues(self):
+        self.add_markdown("m1", "m2", "m3")
+        manifest, converted = self.run_main(fail="m2.md")
+        self.assertEqual(converted, ["m1.md", "m2.md", "m3.md"])
+        self.assertEqual([e["id"] for e in manifest["files"]], ["m1", "m3"])
+        self.assertEqual(manifest["extracted"], ["m1", "m3"])
+        lines = invalid_lines(self.out)
+        self.assertEqual([(r["id"], r["reason"]) for r in lines],
+                         [("m2", "conversion failed: RuntimeError: converter broke")])
+        self.assertEqual(lines[0]["run"], manifest["run"])
+        errors = [json.loads(line) for line in (self.out / "errors.jsonl").read_text().splitlines()]
+        self.assertEqual([(e["step"], e["source"], e["record"]) for e in errors], [("extract", "m2", None)])
+        self.assertFalse((self.out / "docling" / "m2.json").exists())
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, ["m2.md"])
+        self.assertEqual((manifest["kept"], manifest["extracted"]), (["m1", "m3"], ["m2"]))
+
+    def test_each_finished_conversion_appends_one_log_line_with_its_manifest_entry(self):
+        self.add_markdown("m1", "m2")
+        manifest, _ = self.run_main()
+        lines = self.log_lines()
+        self.assertEqual([(r["id"], r["status"], r["reason"], r["run"]) for r in lines],
+                         [("m1", extract.EXTRACTED, None, manifest["run"]), ("m2", extract.EXTRACTED, None,
+                                                                             manifest["run"])])
+        self.assertEqual([r["entry"] for r in lines], manifest["files"])
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, [])
+        self.assertEqual(len(self.log_lines()), 2)
+
+    def test_run_after_a_stop_converts_only_the_sources_with_no_valid_log_line(self):
+        self.add_markdown("m1", "m2", "m3", "m4")
+        manifest, converted = self.run_main(stop="m3.md")
+        self.assertIsNone(manifest)
+        self.assertEqual(converted, ["m1.md", "m2.md", "m3.md"])
+        self.assertFalse((self.out / "manifest.json").exists())
+        self.assertEqual([r["id"] for r in self.log_lines()], ["m1", "m2"])
+        before = {name: file_state(self.out / "docling" / name) for name in ("m1.json", "m2.json")}
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, ["m3.md", "m4.md"])
+        self.assertEqual((manifest["kept"], manifest["extracted"]), (["m1", "m2"], ["m3", "m4"]))
+        self.assertEqual({name: file_state(self.out / "docling" / name) for name in before}, before)
+        for entry in manifest["files"]:
+            self.assertEqual(entry["docling_sha256"], extract.sha256_file(self.out / entry["docling"]))
+
+    def test_stop_after_a_finished_run_takes_only_the_lines_of_the_stopped_run(self):
+        self.add_markdown("m1", "m2")
+        first, _ = self.run_main()
+        self.add_markdown("m3", "m4", "m5")
+        manifest, converted = self.run_main(stop="m4.md")
+        self.assertIsNone(manifest)
+        self.assertEqual(converted, ["m3.md", "m4.md"])
+        self.assertEqual(json.loads((self.out / "manifest.json").read_text())["run"], first["run"])
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, ["m4.md", "m5.md"])
+        self.assertEqual((manifest["kept"], manifest["extracted"]), (["m1", "m2", "m3"], ["m4", "m5"]))
+        self.assertGreater(manifest["run"], first["run"])
+
+    def test_recovered_entry_with_a_changed_docling_file_gets_a_new_conversion(self):
+        self.add_markdown("m1", "m2", "m3")
+        self.run_main(stop="m3.md")
+        (self.out / "docling" / "m1.json").write_text("{}", encoding="utf-8")
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, ["m1.md", "m3.md"])
+        self.assertEqual((manifest["kept"], manifest["extracted"]), (["m2"], ["m1", "m3"]))
+
+    def test_document_and_manifest_output_errors_preserve_prior_bytes(self):
+        self.add_markdown("a","b")
+        csv = self.tmp / 'src/c.csv'
+        csv.write_text('A,B\n1,2\n')
+        add_entries(self.listing,dict(id='c',path='src/c.csv'))
+        self.run_main()
+        before = output_digests(self.out)
+        manifest = (self.out/'manifest.json').read_bytes()
+        (self.tmp/'src/a.md').write_text('# revised')
+        def partial(target):
+            target.write_bytes(b'partial')
+            raise OSError(28,'no space')
+        document = mock.Mock()
+        document.save_as_json.side_effect = partial
+        with mock.patch.object(extract,'convert_other',return_value=document):
+            with self.assertRaisesRegex(OSError,'a.*docling'):
+                extract.main(self.listing,self.out)
+        self.assertEqual(before,output_digests(self.out))
+        self.assertEqual(manifest,(self.out/'manifest.json').read_bytes())
+        retry = extract.main(self.listing,self.out)
+        self.assertEqual((retry['extracted'],retry['kept']),(['a'],['b','c']))
+        (self.tmp/'src/a.md').write_text('# changed')
+        csv.write_text('A,B\n5,6\n')
+        before = output_digests(self.out)
+        manifest = (self.out/'manifest.json').read_bytes()
+        original = extract.write_json
+        def fail(path,*args,**kwargs):
+            if path.name == 'manifest.json':
+                raise OSError(28,'no space')
+            return original(path,*args,**kwargs)
+        with mock.patch.object(extract,'write_json',fail):
+            with self.assertRaisesRegex(OSError,'manifest'):
+                extract.main(self.listing,self.out)
+        self.assertEqual(before,output_digests(self.out))
+        self.assertEqual(manifest,(self.out/'manifest.json').read_bytes())
+        self.assertEqual(extract.main(self.listing,self.out)['kept'],['b'])
+
+    def test_copy_and_registration_recover_after_interruption(self):
+        self.add_markdown('a', custom='retain')
+        copies = self.tmp / 'copies'
+        extract.main(self.listing,self.out,copies)
+        for i,(owner,method) in enumerate([(extract,'record_extractions'),(extract.shutil,'copyfile'),
+                                           (acquire,'write_source_list')]):
+            (self.tmp/'src/a.md').write_text(f'# change {i}')
+            with mock.patch.object(owner,method,side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    extract.main(self.listing,self.out,copies)
+            retry = extract.main(self.listing,self.out,copies)
+            self.assertEqual(retry['kept'],['a'])
+            self.assertEqual(extract.sha256_file(copies/'a.json'),retry['files'][0]['docling_sha256'])
+            self.assertEqual(acquire.read_source_list(self.listing)[0]['custom'],'retain')
+        (copies/'a.json').write_bytes(b'partial')
+        self.assertEqual(extract.main(self.listing,self.out,copies)['kept'],['a'])
+        self.assertEqual(extract.sha256_file(copies/'a.json'),retry['files'][0]['docling_sha256'])
+
+    def test_build_propagates_output_error_and_recovers(self):
+        import build
+        self.add_markdown('a')
+        self.out.mkdir()
+        (self.out/'docling').write_bytes(b'cannot create output directory')
+        with self.assertRaisesRegex(ValueError,'extract.py extract failed'):
+            build.run_step('extract',None,self.listing,self.out,None,extractions=self.tmp/'copies')
+        (self.out/'docling').unlink()
+        self.assertEqual(build.run_step('extract',None,self.listing,self.out,None,
+                                        extractions=self.tmp/'copies')['extracted'],['a'])
+
+    def test_restart_reconciles_pending_replacement_by_manifest_run(self):
+        self.add_markdown('a')
+        first = extract.main(self.listing,self.out)
+        target = self.out / first['files'][0]['docling']
+        original = target.read_bytes()
+        new = target.with_suffix('.tmp')
+        for run,expected in [('unfinished',original),(first['run'],b'new')]:
+            new.write_bytes(b'new')
+            extract._publish_conversion(self.out,run,new,target)
+            extract._recover_replacements(self.out)
+            self.assertEqual(target.read_bytes(),expected)
+
+    def test_malformed_nested_log_and_paths_keep_independent_sources(self):
+        pdf = self.tmp / 'scan.pdf'
+        shutil.copyfile(ROOT/'tests/fixtures/image_only.pdf',pdf)
+        add_entries(self.listing,dict(id='scan',path='scan.pdf'))
+        self.add_markdown('b')
+        self.run_main(stop='b.md')
+        log = self.out / extract.EXTRACT_LOG
+        record = json.loads(log.read_bytes())
+        record['entry']['pdf'] = [1]
+        log.write_text(json.dumps(record)+'\n')
+        result = extract.main(self.listing,self.out)
+        self.assertEqual(result['extracted'],['scan','b'])
+        self.assertTrue((self.out/'extract-log.damage.jsonl').exists())
+        (self.tmp/'data.csv').write_text('key\n1\n')
+        acquire.write_source_list(self.listing,[dict(id='bad',path=['x']),dict(id='nul',path='a\x00b'),
+                                                dict(id='data',path='data.csv'),dict(id='b',path='src/b.md')])
+        with mock.patch.dict(extract.TABLE_READERS,{'.csv':mock.Mock(side_effect=OSError('source unavailable'))}):
+            self.assertEqual(extract.main(self.listing,self.out)['kept'],['b'])
+        self.assertEqual(extract.main(self.listing,self.out)['extracted'],['data'])
+
+    def test_removed_overrides_match_fresh_metadata(self):
+        self.add_markdown('a','b',**{k:'withdrawn' for k in extract.METADATA_FIELDS})
+        self.run_main(stop='b.md')
+        for field in extract.METADATA_FIELDS:
+            change_entry(self.listing, 'a', **{field:None})
+            resumed = extract.main(self.listing,self.out)
+            fresh = extract.main(self.listing,self.tmp / ('fresh-'+field))
+            self.assertEqual(resumed['files'][0]['metadata'],fresh['files'][0]['metadata'])
+            self.assertIn('a',resumed['kept'])
+
+    def test_corruption_retains_raw_evidence_and_recovers_independent_entries(self):
+        import base64
+        self.add_markdown('a','b','c')
+        self.run_main(stop='c.md')
+        log = self.out / extract.EXTRACT_LOG
+        a,b = log.read_bytes().splitlines(keepends=True)
+        bad = json.dumps(dict(json.loads(a),id=[])).encode()+b'\n'
+        broken = b'\xffbad\n'
+        tail = b'{"incomplete"'
+        log.write_bytes(a+bad+broken+b+tail)
+        original = log.read_bytes()
+        with mock.patch.object(extract,'save_damaged_log',side_effect=OSError('full')):
+            with self.assertRaises(OSError):
+                extract.check_log(self.out)
+        self.assertEqual(log.read_bytes(),original)
+        result = extract.main(self.listing,self.out)
+        self.assertEqual(result['kept'],['a','b'])
+        evidence = [json.loads(row) for row in (self.out/'extract-log.damage.jsonl').read_text().splitlines()]
+        self.assertEqual([base64.b64decode(row['bytes']) for row in evidence],[bad,broken,tail])
+        self.assertEqual([row['line'] for row in evidence],[2,3,5])
+        self.assertEqual(evidence[-1]['kind'],'truncated-tail')
+
+    def test_first_step_drops_a_log_line_that_does_not_parse(self):
+        self.add_markdown("m1", "m2", "m3")
+        self.run_main(stop="m3.md")
+        with (self.out / extract.EXTRACT_LOG).open("a", encoding="utf-8") as stream:
+            stream.write('{"time": "2026-12-20T10:00:00+00:00", "id": "m3", "sta')
+        self.assertEqual([r["id"] for r in extract.check_log(self.out)], ["m1", "m2"])
+        text = (self.out / extract.EXTRACT_LOG).read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n"))
+        self.assertEqual([json.loads(line)["id"] for line in text.splitlines()], ["m1", "m2"])
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, ["m3.md"])
+        self.assertEqual([json.loads(line)["id"] for line in text.splitlines()] + ["m3"],
+                         [r["id"] for r in self.log_lines()])
+
+    def test_first_step_adds_the_line_end_of_a_valid_last_line(self):
+        self.add_markdown("m1", "m2", "m3")
+        self.run_main(stop="m3.md")
+        path = self.out / extract.EXTRACT_LOG
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text[:-1], encoding="utf-8")
+        self.assertEqual([r["id"] for r in extract.check_log(self.out)], ["m1", "m2"])
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, ["m3.md"])
+        self.assertEqual([r["id"] for r in self.log_lines()], ["m1", "m2", "m3"])
+        self.assertEqual((manifest["kept"], manifest["extracted"]), (["m1", "m2"], ["m3"]))
+
+    def test_first_step_keeps_a_line_with_a_unicode_line_separator(self):
+        self.add_markdown("m1", title="Part\u2028One\u2029Two\u0085Three")
+        self.add_markdown("m2")
+        self.run_main()
+        before = file_state(self.out / extract.EXTRACT_LOG)
+        self.assertIn("\u2028", before[0].decode("utf-8"))
+        self.assertEqual([r["id"] for r in extract.check_log(self.out)], ["m1", "m2"])
+        self.assertEqual(file_state(self.out / extract.EXTRACT_LOG), before)
+        manifest, converted = self.run_main()
+        self.assertEqual(converted, [])
+        self.assertEqual(manifest["kept"], ["m1", "m2"])
+
+    def test_run_after_a_stop_copies_the_recovered_docling_file_to_the_extractions_folder(self):
+        folder = self.tmp / "ext"
+        folder.mkdir()
+        (folder / "m1.json").write_text("{}", encoding="utf-8")
+        self.add_markdown("m1", extraction="ext/m1.json")
+        self.add_markdown("m2", "m3")
+        manifest, converted = self.run_main(stop="m3.md", extractions=folder)
+        self.assertIsNone(manifest)
+        self.assertEqual(converted, ["m1.md", "m2.md", "m3.md"])
+        stopped = (self.out / "docling" / "m1.json").read_bytes()
+        self.assertEqual((folder / "m1.json").read_bytes(), b"{}")
+        manifest, converted = self.run_main(extractions=folder)
+        self.assertEqual(converted, ["m3.md"])
+        self.assertEqual((manifest["kept"], manifest["extracted"]), (["m1", "m2"], ["m3"]))
+        self.assertEqual((folder / "m1.json").read_bytes(), stopped)
+        self.assertEqual((self.out / "docling" / "m1.json").read_bytes(), stopped)
+        entries = {e["id"]: e for e in acquire.read_source_list(self.listing)}
+        self.assertEqual({k: entries[k]["extraction"] for k in ("m1", "m2", "m3")},
+                         {"m1": "ext/m1.json", "m2": "ext/m2.json", "m3": "ext/m3.json"})
+
+    def test_log_without_a_line_that_does_not_parse_keeps_its_bytes(self):
+        self.add_markdown("m1")
+        self.run_main()
+        before = file_state(self.out / extract.EXTRACT_LOG)
+        extract.check_log(self.out)
+        self.assertEqual(file_state(self.out / extract.EXTRACT_LOG), before)
 
 
 if __name__ == "__main__":
