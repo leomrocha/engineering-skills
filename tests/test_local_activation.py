@@ -51,8 +51,9 @@ class LocalActivation(unittest.TestCase):
         preview = self.cli("preview", "--hook-project", self.project)
         self.assertFalse(self.binary.exists())
         self.assertFalse(self.hook.exists())
+        self.assertFalse((self.project / local.HOOK_OWNER).exists())
         self.assertEqual(
-            self.cli("apply", "--approval", preview["approval"])["changed"], 2
+            self.cli("apply", "--approval", preview["approval"])["changed"], 3
         )
         self.assertEqual(
             self.cli("apply", "--approval", preview["approval"])["changed"], 0
@@ -74,10 +75,11 @@ class LocalActivation(unittest.TestCase):
         self.assertEqual(result["decision"], "block")
         self.assertFalse(json.loads(result["reason"])["policy"]["llm"])
         self.assertEqual(
-            self.cli("rollback", "--approval", preview["approval"])["changed"], 2
+            self.cli("rollback", "--approval", preview["approval"])["changed"], 3
         )
         self.assertFalse(self.binary.exists())
         self.assertFalse(self.hook.exists())
+        self.assertFalse((self.project / local.HOOK_OWNER).exists())
 
     def test_wrapper_preserves_session_and_recognizes_prior_managed_launcher(self):
         self.binary.parent.mkdir(parents=True)
@@ -171,7 +173,7 @@ class LocalActivation(unittest.TestCase):
         with patch.object(local, "replace", fail), self.assertRaises(RuntimeError):
             local.install(self.stage, receipt["approval"])
         self.assertTrue(self.binary.is_file())
-        self.assertEqual(local.install(self.stage, receipt["approval"])["changed"], 1)
+        self.assertEqual(local.install(self.stage, receipt["approval"])["changed"], 2)
         self.binary.write_text("other")
         with self.assertRaises(ValueError):
             local.install(self.stage, receipt["approval"], True)

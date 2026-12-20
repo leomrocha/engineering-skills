@@ -28,6 +28,7 @@ class Command:
     handler: str
     effect: str
     accepts_record: bool
+    host: bool = False
 
 
 def unique_object(pairs):
@@ -57,8 +58,11 @@ def load(path=PATH):
             for alias in route.get("aliases", []):
                 require(alias == alias.upper() and not alias.startswith("/"),
                         "invalid engineering alias")
+            flag = route.get("flag")
+            require(flag in (None, "--host") and (flag is None or route.get("host") and argument == "id"),
+                    "invalid host command flag")
             for form in spellings(family, route):
-                key = (form.casefold(), bool(argument))
+                key = (form.casefold(), bool(argument), flag)
                 require(key not in forms, "duplicate or case-ambiguous command form")
                 forms.add(key)
         families[name] = family
@@ -82,7 +86,7 @@ def slash(name):
     return FAMILIES[name]["slash"]
 
 
-def argument_for(line, form, kind):
+def argument_for(line, form, kind, flag=None):
     prefix = line[:len(form)]
     if not form.startswith("/"):
         prefix = prefix.upper()
@@ -94,6 +98,10 @@ def argument_for(line, form, kind):
     if not tail.startswith(" ") or not tail[1:] or tail[1:] != tail[1:].strip():
         return None
     value = tail[1:]
+    if flag is not None:
+        if not value.endswith(" " + flag):
+            return None
+        value = value.removesuffix(" " + flag)
     if kind == "id" and not IDENTIFIER.fullmatch(value):
         return None
     if kind == "family" and value.removeprefix("/eng_sk_") not in FAMILIES:
@@ -104,10 +112,11 @@ def argument_for(line, form, kind):
 def parse(line):
     text(line)
     for form, family, route in FORMS:
-        argument = argument_for(line, form, route.get("argument"))
+        argument = argument_for(line, form, route.get("argument"), route.get("flag"))
         if argument is not None:
             return Command(family["id"], route["action"], argument or None,
-                           family["handler"], route.get("effect", "read"), route.get("record", False))
+                           family["handler"], route.get("effect", "read"), route.get("record", False),
+                           route.get("host", False))
     raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
 
 
@@ -127,11 +136,12 @@ def examples(name):
     for route in family["routes"]:
         for form in spellings(family, route):
             argument = route.get("example")
-            line = f"{form} {argument}" if argument else form
+            values = [value for value in (argument, route.get("flag")) if value]
+            line = " ".join((form, *values))
             terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
-                        ["eng_sk", *form.split(), *([argument] if argument else [])]
+                        ["eng_sk", *form.split(), *values]
                         if form.startswith("/") else ["eng_sk", "control", line])
-            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument)
+            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument, host=route.get("host", False))
 
 
 def help_result(name=None):
@@ -161,6 +171,6 @@ def terminal_examples(name, *, session=None):
     if session and "session" in FAMILIES[name]["scopes"]:
         session_args = ["--session", session]
     return [
-        shlex.join(["eng_sk", *session_args, *example["terminal"][1:]])
+        shlex.join(["eng_sk", *([] if example["host"] else session_args), *example["terminal"][1:]])
         for example in examples(name)
     ]

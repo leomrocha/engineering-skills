@@ -1,6 +1,7 @@
 """Install a local launcher, optional Codex project hook and verified skill deltas."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -19,6 +20,7 @@ from harness.commands import slash  # noqa: E402
 from harness.state import digest, private, require, save  # noqa: E402
 
 MANIFEST = "package-manifest.json"
+HOOK_OWNER = ".engineering-skills/native-hook.json"
 MARK = b"#!/bin/sh\n# Engineering Skills local launcher v1\n"
 
 
@@ -91,6 +93,29 @@ def launcher():
     ]
 
 
+def hook_ownership(project, command):
+    handler = {"type": "command", "command": f"cd {shlex.quote(str(project))} && {command} hook"}
+    argv = shlex.split(command)
+    launch_path = Path(argv[9])
+    return dict(schema=1, owner="engineering-skills native installer", project=str(project),
+                user=os.getuid(), event="UserPromptSubmit", handler=handler,
+                launcher_sha256=digest(launch_path.read_bytes()))
+
+
+def verify_hook_ownership(project, record):
+    argv = shlex.split(record["handler"]["command"])
+    prefix = argv[3:-1]
+    require(argv[:3] == ["cd", str(project), "&&"] and argv[-1] == "hook" and len(prefix) == 11,
+            "invalid project hook command")
+    launch_root = Path(prefix[6])
+    launch_path = launch_root / "installers/native/launch.py"
+    require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file()
+            and prefix[:6] == launcher()[:6]
+            and prefix[7:] == ["python", "-B", str(launch_path), "harness"],
+            "invalid project hook launcher")
+    require(record == hook_ownership(project, shlex.join(prefix)), "project hook ownership differs from its launcher")
+
+
 def changes(home, project, source, stamp):
     command = shlex.join(launcher())
     binary = home / ".local/bin/eng_sk"
@@ -129,19 +154,19 @@ def changes(home, project, source, stamp):
             project.is_dir() and project.resolve() == project, "choose a direct project"
         )
         target = project / ".codex/hooks.json"
-        hook = f"cd {shlex.quote(str(project))} && {command} hook"
-        config = {
-            "hooks": {
-                "UserPromptSubmit": [{"hooks": [{"type": "command", "command": hook}]}]
-            }
-        }
+        ownership = hook_ownership(project, command)
+        owner_path = project / HOOK_OWNER
+        owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
+        prior_owner, _ = direct(owner_path)
+        require(prior_owner in (None, owner_data), "unmanaged native hook ownership record")
+        config = {"hooks": {ownership["event"]: [{"hooks": [ownership["handler"]]}]}}
         prior, _ = direct(target)
         data = (json.dumps(config, indent=2) + "\n").encode()
-        require(
-            prior is None or prior == data,
-            "existing hooks.json requires manual integration",
-        )
+        require(prior_owner is None or prior == data,
+                "use the host controls menu to recover the managed hook")
+        require(prior is None or prior == data, "existing hooks.json requires manual integration")
         yield target, data, 0o600
+        yield owner_path, owner_data, 0o600
     if not source:
         return
     lock = home / ".agents/.skill-lock.json"
@@ -238,14 +263,11 @@ def current(path):
     return [digest(data), mode] if data is not None else None
 
 
-def replace(path, info, stage, expected):
+def replace_bytes(path, data, mode, expected):
     require(current(path) == expected, f"stale target: {path}")
-    if info is None:
+    if data is None:
         path.unlink()
     else:
-        sha, mode = info
-        data = (stage / sha).read_bytes()
-        require(digest(data) == sha, "changed staged content")
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
             tmp = Path(f.name)
@@ -256,9 +278,33 @@ def replace(path, info, stage, expected):
                 os.fsync(f.fileno())
                 require(current(path) == expected, f"target changed: {path}")
                 os.replace(tmp, path)
+                directory = os.open(path.parent, os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
             finally:
                 tmp.unlink(missing_ok=True)
-    require(current(path) == info, f"result changed: {path}")
+    require(current(path) == ([digest(data), mode] if data is not None else None),
+            f"result changed: {path}")
+
+
+def replace(path, info, stage, expected):
+    if info is None:
+        replace_bytes(path, None, None, expected)
+        return
+    sha, mode = info
+    data = (stage / sha).read_bytes()
+    require(digest(data) == sha, "changed staged content")
+    replace_bytes(path, data, mode, expected)
+
+
+@contextmanager
+def activation_guard():
+    lock = private(Path.home() / ".local/state/engineering-skills-activation") / "activation.lock"
+    with os.fdopen(os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
 
 
 def install(stage, approval, rollback=False):
@@ -270,14 +316,7 @@ def install(stage, approval, rollback=False):
     )
     source, target = ("after", "before") if rollback else ("before", "after")
     mode = "rollback" if rollback else "apply"
-    lock = (
-        private(Path.home() / ".local/state/engineering-skills-activation")
-        / "activation.lock"
-    )
-    with os.fdopen(
-        os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+"
-    ) as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+    with activation_guard():
         if not rollback:
             for path, sha in plan["guards"].items():
                 require(

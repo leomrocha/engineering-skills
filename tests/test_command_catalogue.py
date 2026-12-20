@@ -137,7 +137,7 @@ class CommandCatalogue(unittest.TestCase):
             self.assertIn("  " + "  ".join(rendered), printed)
             scope = ["--session", session] if "session" in family["scopes"] else []
             expected = [
-                ["eng_sk", *scope, *example["terminal"][1:]]
+                ["eng_sk", *([] if example["host"] else scope), *example["terminal"][1:]]
                 for example in commands.examples(name)
             ]
             self.assertEqual([shlex.split(line) for line in rendered], expected)

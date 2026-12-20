@@ -225,7 +225,9 @@
         {"action": "list", "suffix": "list", "aliases": ["ENGINEERING SKILLS LIST"]},
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING SKILLS STATUS"], "argument": "id", "example": "engineering-router"},
         {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write"}
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write"},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "host": true, "flag": "--host"},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write", "host": true, "flag": "--host"}
       ]
     },
     {
@@ -243,7 +245,9 @@
         {"action": "list", "suffix": "list", "aliases": ["ENGINEERING MCP LIST"]},
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING MCP STATUS"], "argument": "id", "example": "engineering-actions"},
         {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"},
-        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"}
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "host": true, "flag": "--host"},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write", "host": true, "flag": "--host"}
       ]
     },
     {
@@ -260,7 +264,9 @@
       "routes": [
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HOOK STATUS"]},
         {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HOOK ON"], "effect": "write"},
-        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HOOK OFF"], "effect": "write"}
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HOOK OFF"], "effect": "write"},
+        {"action": "attach", "suffix": "attach", "aliases": ["ENGINEERING HOOK ATTACH"], "effect": "write", "host": true},
+        {"action": "detach", "suffix": "detach", "aliases": ["ENGINEERING HOOK DETACH"], "effect": "write", "host": true}
       ]
     }
   ]

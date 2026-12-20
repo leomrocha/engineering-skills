@@ -75,6 +75,7 @@
     "installers/native/README.md",
     "installers/native/activate_local.py",
     "installers/native/build.py",
+    "installers/native/component_controls.py",
     "installers/native/launch.py",
     "skills/engineering-router/SKILL.md",
     "installers/multiclient/CANDIDATE.json",

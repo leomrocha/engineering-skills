@@ -22,7 +22,10 @@ def system_status(store, state):
             "declared_available": available if type(available) is bool else "UNKNOWN",
             "observed": "UNKNOWN",
         }
+    from installers.native.component_controls import observed_hook
+
     hook = components.describe(store, state, "hook")["entries"][0]
+    hook["registration"] = observed_hook(store)
     mcp = components.describe(store, state, "mcp")["entries"]
     skill_status = components.describe(store, state, "skills")
     skills = skill_status["entries"]
@@ -80,13 +83,22 @@ def apply_command(store, state, command, record):
 def control(store, command, record=None, *, preview_revision=None):
     command = catalogue.parse(command)
     require(record is None or command.accepts_record, "this command accepts no registration record")
+    if command.host:
+        from installers.native.component_controls import preview
+
+        return preview(store, command)
     if command.handler == "help":
         return catalogue.help_result(command.argument)
     if command.handler == "system_status":
         return system_status(store, store.snapshot())
     if command.handler == "component" and command.effect == "read":
         key = None if command.action == "list" else components.preference_key(command)
-        return components.describe(store, store.snapshot(), command.family, key)
+        result = components.describe(store, store.snapshot(), command.family, key)
+        if command.family == "hook" and result["entries"]:
+            from installers.native.component_controls import observed_hook
+
+            result["entries"][0]["registration"] = observed_hook(store)
+        return result
     if command.handler == "plan":
         return plan_request(store, command.argument)
     if command.effect == "read" or (command.accepts_record and record is None):
@@ -111,6 +123,16 @@ def menu_state(name, status):
     if name in ("providers", "services", "models"):
         return f'{len(status["disabled"][name])} disabled'
     return "Available"
+
+
+def confirm_host(preview, apply):
+    print(json.dumps(preview, ensure_ascii=False))
+    if preview["status"] != "PREVIEW":
+        return
+    approval = preview["approval"]
+    challenge = f'apply {approval[:12]} {secrets.token_hex(4)}'
+    if input(f"Type {challenge} to confirm this host change: ") == challenge:
+        print(json.dumps(apply(approval), ensure_ascii=False))
 
 
 def menu(store):
@@ -139,7 +161,18 @@ def menu(store):
             return 0
         try:
             require(not re.search(r"[;&|`$<>\\]", line), "paste a command without shell syntax")
+            if line.startswith("rollback "):
+                from installers.native import component_controls as host
+
+                approval = line.removeprefix("rollback ")
+                confirm_host(host.rollback_preview(store, approval), lambda key: host.rollback(store, key))
+                continue
             command = catalogue.parse(line)
+            if command.host:
+                from installers.native import component_controls as host
+
+                confirm_host(host.preview(store, command), lambda key: host.apply(store, command, key))
+                continue
             if command.handler == "plan":
                 print(catalogue.FAMILIES["plan"]["recovery"])
                 continue
@@ -246,6 +279,9 @@ def prompt_hook(store, event):
             return operations.prompt_route(store, prompt, event.get("task_context"))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+    if command.host:
+        return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
+                               recovery="Use eng_sk menu in the trusted local terminal."))
     if command.effect == "write":
         return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
                                recovery="Run the command in the trusted local terminal."))
