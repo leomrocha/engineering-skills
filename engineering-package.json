@@ -1,6 +1,6 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.27",
+  "version": "0.5.28",
   "format_version": 1,
   "files": [
     ".env",

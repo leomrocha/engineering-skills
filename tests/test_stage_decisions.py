@@ -409,6 +409,122 @@ class StageDecisions(unittest.TestCase):
             self.assertEqual(result["result_digest"], digest("new result"))
             self.assertIn("newer stage result", state["quarantine"][-1]["reason"])
 
+    def bound_cad_receipt(self, job, handoff_id, effect, result="completed"):
+        return dict(
+            request_id=job,
+            handoff_id=handoff_id,
+            result_digest=digest(result),
+            software_status="VERIFIED",
+            **{
+                name: effect[name] for name in ("effect_id", "target", "payload_digest")
+            },
+        )
+
+    def test_result_binding_matches_original_batch_and_editor_effect(self):
+        for kind in ("batch", "editor"):
+            with self.subTest(kind=kind):
+                effect = self.effect(kind)
+                if kind == "batch":
+                    effect["target"] = dict(
+                        source_digest=digest("source"), output_target="layout"
+                    )
+                    wrong_target = dict(
+                        effect["target"], output_target="different-layout"
+                    )
+                else:
+                    wrong_target = dict(
+                        effect["target"], document_id="unrelated-editor"
+                    )
+                ref = self.authorize("fixing", "cad-fixing", kind, [effect])
+                self.prepared("cad-fixing", kind, ref)
+                handoff = operations.stage_check(
+                    self.store, self.handoff("cad-fixing", kind, ref, effect)
+                )["handoff_id"]
+                receipt = self.bound_cad_receipt(kind, handoff, effect)
+                for changed in (
+                    dict(target=wrong_target),
+                    dict(payload_digest=digest("unrelated request")),
+                    dict(effect_id="different-effect"),
+                ):
+                    failure = self.cli("stage-result", dict(receipt, **changed), code=2)
+                    self.assertIn("binding differs", failure["reason"])
+                incomplete = {
+                    key: value for key, value in receipt.items() if key != "effect_id"
+                }
+                self.assertIn(
+                    "complete CAD result binding",
+                    self.cli("stage-result", incomplete, code=2)["reason"],
+                )
+                legacy = {
+                    key: value
+                    for key, value in receipt.items()
+                    if key not in operations.RESULT_BINDING_FIELDS
+                }
+                self.assertFalse(self.cli("stage-result", legacy)["binding_verified"])
+                bound = self.cli("stage-result", receipt)
+                self.assertEqual(
+                    bound,
+                    dict(
+                        status="RECORDED",
+                        handoff_id=handoff,
+                        current=True,
+                        binding_verified=True,
+                    ),
+                )
+                self.assertEqual(self.cli("stage-result", receipt), bound)
+                self.assertIn(
+                    "receipt conflict",
+                    self.cli(
+                        "stage-result",
+                        dict(receipt, result_digest=digest("different")),
+                        code=2,
+                    )["reason"],
+                )
+
+    def test_recorded_result_replay_rechecks_withdrawal_and_supersession(self):
+        for later in ("withdraw", "newer"):
+            with self.subTest(later=later):
+                effect = self.effect(later)
+                ref = self.authorize("fixing", "cad-fixing", later, [effect])
+                self.prepared("cad-fixing", later, ref)
+                handoff = operations.stage_check(
+                    self.store, self.handoff("cad-fixing", later, ref, effect)
+                )["handoff_id"]
+                receipt = self.bound_cad_receipt(later, handoff, effect)
+                self.assertTrue(self.cli("stage-result", receipt)["current"])
+                self.assertTrue(self.cli("stage-result", receipt)["current"])
+                if later == "withdraw":
+                    self.event(
+                        "fixing",
+                        "withdraw-recorded",
+                        "withdraw",
+                        authorization_event_id=ref["authorization_event_id"],
+                    )
+                    reason = "withdrawn"
+                else:
+                    _, newer = self.start_cad("fixing", "cad-fixing", "replacement")
+                    self.receipt("replacement", newer, "new result")
+                    reason = "newer stage result"
+                rejected = self.cli("stage-result", receipt, code=1)
+                self.assertEqual(
+                    (
+                        rejected["status"],
+                        rejected["recorded_status"],
+                        rejected["current"],
+                    ),
+                    ("QUARANTINED", "RECORDED", False),
+                )
+                self.assertTrue(rejected["binding_verified"])
+                self.assertIn(reason, rejected["reason"])
+                with self.store.transaction() as state:
+                    self.assertEqual(
+                        state["stage_handoffs"][handoff]["receipt"], receipt
+                    )
+                    self.assertEqual(
+                        state["stage_handoffs"][handoff]["status"], "RECORDED"
+                    )
+                    self.assertEqual(state["jobs"][later]["status"], "VERIFIED")
+
     def test_choice_replay_and_evidence_approval(self):
         one = self.cli("decide", self.choice)
         self.assertEqual(one, self.cli("decide", self.choice))

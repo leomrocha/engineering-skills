@@ -1239,6 +1239,31 @@ def record_stage_result(state, ref, result_digest, verdict=None):
         )
 
 
+RESULT_BINDING_FIELDS = {"target", "payload_digest", "effect_id"}
+RESULT_PASS = {"PASS", "VERIFIED"}
+
+
+def current_cad_result(store, state, policy, row, job, statuses):
+    require(job["policy_revision"] == operation_policy(policy), "stale CAD job policy")
+    authority = stage_eligibility(
+        store,
+        state,
+        policy,
+        row["operation"],
+        row["request_id"],
+        row["input_digest"],
+        row["stage_ref"],
+        mode="cad",
+    )
+    require(
+        not row.get("cancel_requested")
+        and not job.get("cancel_requested")
+        and job["status"] in statuses,
+        "CAD effect withdrawn or job no longer current",
+    )
+    return authority
+
+
 def stage_result(store, request):
     require(
         type(request) is dict
@@ -1251,9 +1276,19 @@ def stage_result(store, request):
             "result_digest",
             "software_status",
             "engineering_verdict",
-        },
+        }
+        | RESULT_BINDING_FIELDS,
         "invalid CAD result request",
     )
+    provided = RESULT_BINDING_FIELDS & request.keys()
+    require(
+        not provided or provided == RESULT_BINDING_FIELDS,
+        "complete CAD result binding required",
+    )
+    if provided:
+        validate_target(request["target"])
+        sha256(request["payload_digest"])
+        text(request["effect_id"])
     sha256(request["result_digest"])
     require(
         request["software_status"]
@@ -1269,30 +1304,47 @@ def stage_result(store, request):
             and row["session"] == store.session,
             "result belongs to a different job",
         )
-        if "receipt" in row:
-            require(row["receipt"] == request, "result receipt conflict")
-            return dict(status=row["status"], handoff_id=row["handoff_id"])
+        if provided:
+            require(
+                all(
+                    encode(request[key]) == encode(row[key])
+                    for key in RESULT_BINDING_FIELDS
+                ),
+                "CAD result binding differs from the original handoff",
+            )
+        reply = dict(handoff_id=row["handoff_id"], binding_verified=bool(provided))
         job = state["jobs"][row["request_id"]]
+        if "receipt" in row:
+            submitted = {
+                k: v for k, v in request.items() if k not in RESULT_BINDING_FIELDS
+            }
+            recorded = {
+                k: v
+                for k, v in row["receipt"].items()
+                if k not in RESULT_BINDING_FIELDS
+            }
+            require(encode(recorded) == encode(submitted), "result receipt conflict")
+            if row["status"] == "QUARANTINED":
+                return dict(
+                    reply, status="QUARANTINED", current=False, reason=row["gap"]
+                )
+            statuses = {"HANDED_OFF", "VERIFIED"}
+            if recorded["software_status"] not in RESULT_PASS:
+                statuses.add("FAILED")
+            try:
+                current_cad_result(store, state, policy, row, job, statuses)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                return dict(
+                    reply,
+                    status="QUARANTINED",
+                    current=False,
+                    recorded_status=row["status"],
+                    reason=str(exc),
+                )
+            return dict(reply, status=row["status"], current=True)
         try:
-            require(
-                job["policy_revision"] == operation_policy(policy),
-                "stale CAD job policy",
-            )
-            authority = stage_eligibility(
-                store,
-                state,
-                policy,
-                row["operation"],
-                row["request_id"],
-                row["input_digest"],
-                row["stage_ref"],
-                mode="cad",
-            )
-            require(
-                not row.get("cancel_requested")
-                and not job.get("cancel_requested")
-                and job["status"] == "HANDED_OFF",
-                "CAD effect withdrawn",
+            authority = current_cad_result(
+                store, state, policy, row, job, {"HANDED_OFF"}
             )
             related = {
                 r["effect_id"]: r
@@ -1305,7 +1357,7 @@ def stage_result(store, request):
                 for r in authority["effects"]
                 if r.get("parent_effect_id") == row["effect_id"]
             ]
-            if request["software_status"] in {"PASS", "VERIFIED"}:
+            if request["software_status"] in RESULT_PASS:
                 require(
                     all(
                         related.get(child["effect_id"], {}).get("status") == "RECORDED"
@@ -1336,7 +1388,9 @@ def stage_result(store, request):
                     request["result_digest"],
                     request.get("engineering_verdict"),
                 )
-        return dict(status=row["status"], handoff_id=row["handoff_id"])
+        if row["status"] == "QUARANTINED":
+            return dict(reply, status=row["status"], current=False, reason=row["gap"])
+        return dict(reply, status=row["status"], current=True)
 
 
 def require_local_stage(contract, policy, operation, ref):
