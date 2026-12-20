@@ -163,3 +163,5 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 **Handoffs.** Send the electronics engineer and the electrical engineer the interface data: signals, protocols, timing, logic levels, operating states and the software revision. Send the simulation expert the needs of a solver adapter: input and output file formats, command interface and failure cases. Send the independent technical reviewer a review request with the claim, the software revision and the evidence. Identify which values come from an observed run and which come from a document.
 
 **Boundaries.** The electronics engineer owns firmware configuration and embedded control. The software engineer reviews the code of that firmware on request. The simulation expert owns the mapping of study quantities to solver inputs. The owning technical repository owns the code of a solver adapter.
+
+For work on a software work product, load [Software engineering](../skills/software-engineering/SKILL.md). Each code fact keeps its file path, line and commit.

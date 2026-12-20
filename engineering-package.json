@@ -2425,6 +2425,7 @@
     "skills/knowledge-search/c4_review.py",
     "skills/knowledge-search/references/systems-review.md",
     "skills/knowledge-search/scripts/bind_runtime.py",
+    "skills/software-engineering/SKILL.md",
     "skills/verified-improvement/SKILL.md",
     "skills/verified-improvement/check.py",
     "skills/verified-improvement/logbook.py",
@@ -2512,6 +2513,7 @@
     "tests/test_discovery.py",
     "tests/test_extract.py",
     "tests/test_extract_inventory.py",
+    "tests/test_software_engineering_skill.py",
     "tests/fixtures/extract_fixture.html",
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py"
@@ -2712,6 +2714,13 @@
       "kind": "skill",
       "owner": "engineering-skills",
       "path": "skills/engineering-router/SKILL.md"
+    },
+    {
+      "id": "software-engineering",
+      "name": "Software engineering",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/software-engineering/SKILL.md"
     }
   ],
   "profile_procedure": "skills/engineering-discussion/SKILL.md"
