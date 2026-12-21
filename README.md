@@ -1,116 +1,224 @@
 # Engineering skills
 
-This repository owns engineering personas, discipline procedures and the contracts used to request research, CAD, simulation and review. Choose a profile for the engineering question and a skill for the work you want the agent to do. Project evidence, calculations and decisions stay in the project where the work takes place.
+This repository provides engineering profiles, procedures, knowledge tools and local operator controls. Install the user-facing skills in a project, choose a profile for an engineering question, and use the router to select the applicable procedure. Keep project evidence, calculations and decisions in the project where the work takes place.
 
-## Engineering operation launcher
+## Installation and use
 
-[Engineering harness](docs/harness.md) gives the operator commands for procedure registration, rollback, scoped VPN confirmation and optional model dispatch. Run `uv run --offline --no-sync python -B scripts/eng_sk.py inspect` for current project policy and active operations.
+Start with a task prompt such as “Use Engineering Skills to review the architectural decisions and available evidence for this building.” Select a profile and procedure that match the task. Choose one installation route for the client. Build a native marketplace only for the client you intend to use.
 
-## TLDR Install
+### General installation with Node.js and npx
 
-From your project directory, run:
+From the project directory, use Node.js and `npx` to install individual Agent Skills folders:
 
 ```sh
 npx skills add leomrocha/engineering-skills
 ```
 
-Choose the skills and AI agent in the installer.
+Select the skills and client in the installer. This route installs skill folders. It does not create the project runtime or configure a native plugin. For project startup guidance and a runtime binding, use the project setup below. Add `--adopt-installed` to project setup when the selected skill folders already exist from the Skills CLI.
 
-For project startup instructions and SQLite access, follow the [project setup guide](installers/multiclient/README.md). If you start with `npx skills add`, stage setup in the same project with `--adopt-installed` to verify and register the installed copies.
+### Prepare the Engineering Skills checkout
 
-`npx skills add` copies only the skill directories. Knowledge Curation and Knowledge Search call the `kb/` commands through the project helper `.engineering-skills/run.py`. To create that helper and its runtime without the full setup, run from the project root:
+Clone the repository and enter its root directory:
 
 ```sh
-git clone https://github.com/leomrocha/engineering-skills.git PACKAGE_ROOT
-uv run python -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --runtime PACKAGE_ROOT
+git clone https://github.com/leomrocha/engineering-skills.git
+cd engineering-skills
 ```
 
-Replace `.claude/skills` with the skill directory of the selected agent. `PACKAGE_ROOT` is the path of the cloned repository or of an extracted package. The script reads the package root at this path. The script binds code only. For project KB retrieval, designate the checked-out data root and enable the read-only stdio server for the selected client. [Project catalog configuration](kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server).
+Use Python `>=3.12` and `uv`. Synchronize the repository environment from the lock file:
 
-## Setup
+```sh
+uv sync --locked
+```
 
-1. **Python environment.** Run `uv sync` once in the repository root. It reads `pyproject.toml` and `uv.lock` and creates `.venv`. Run every script and test with `uv run`, for example `uv run python -B scripts/package.py route mechanical-engineer`. Never run `pip`. Never create another virtual environment.
-2. **Missing library.** Report a missing library. Do not install it.
-3. **External programs.** The user runs `git` to clone the package repository before the binding.
-4. **Libraries and licences.** `docling` 2.157.0: MIT. `owlrl` 7.6.2: W3C Software and Document License (W3C-20150513). `rdflib` 7.6.0: BSD-3-Clause.
-5. **Libraries of other skills.** `tokenizers` (`skills/verified-improvement/logbook.py`), `openseespy` (`benchmarks/opensees_axial.py`) and `lammps` (`benchmarks/lammps_pair.py`) belong to other skills. `pyproject.toml` does not declare them.
+Run repository commands from this checkout with `uv run --locked`.
 
-## License
+### Set up a client project
 
-[MIT license](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.
+Run these commands from the Engineering Skills checkout. Build the runtime archive, extract it to a separate directory and stage one skill for the project:
 
-## Profiles
+```sh
+uv run --locked python -B scripts/package.py build /path/to/engineering-skills-runtime.zip
+unzip -q /path/to/engineering-skills-runtime.zip -d /path/to/engineering-skills-runtime
+uv run --locked python -B installers/multiclient/adapter/project_setup.py stage \
+  --client codex-cli --project /path/to/project --stage-dir /path/to/setup-stage \
+  --runtime /path/to/engineering-skills-runtime --skill engineering-discussion
+```
 
-Choose a role from the [13-profile catalogue](profiles/README.md).
+Omit `--skill` to select all packaged skills. Add `--adopt-installed` to adopt byte-identical skill folders already in the project. Inspect the printed plan and `plan.json`, then apply its exact plan ID:
 
-1. **Load a role.** “Load the mechanical engineer profile and wait.”
-2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”
-3. **Retrieve local knowledge.** “Use the mechanical engineer profile and Knowledge Search to find the procedure for this verification question.”
+```sh
+uv run --locked python -B installers/multiclient/adapter/project_setup.py apply \
+  --stage-dir /path/to/setup-stage --approval PLAN_ID
+```
 
-For direct profile routing from the repository root, use `uv run python -B scripts/package.py route mechanical-engineer`. It returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See the [package commands and configuration](contracts/package.md).
+The installer adds client startup guidance, installs the selected skills and binds `.engineering-skills/run.py` to the shared runtime. In the configured project, invoke the helper directly with Python. For example, inspect the active local policy from the project root:
 
-## Skills
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py inspect
+```
 
-1. [Engineering discussion](skills/engineering-discussion/SKILL.md) investigates a question with the selected profile and identifies the evidence needed for a decision.
+Select the project knowledge data root separately when the project needs database retrieval. See [project catalog configuration](kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server).
+
+### Register a native Codex or Claude Code plugin
+
+Run one marketplace build command from the Engineering Skills checkout. Set `HOST` to `codex` or `claude` for the one client you intend to use. Give the build a new marketplace directory outside the checkout:
+
+```sh
+uv run --locked python -B installers/native/build.py HOST /path/to/new-marketplace
+```
+
+The output path is the marketplace root. Codex stores the marketplace manifest under `.agents/plugins/marketplace.json`. Claude Code stores it under `.claude-plugin/marketplace.json`. The plugin source `./plugins/engineering-skills` resolves from the marketplace root.
+
+For Codex, register the marketplace root and install the plugin:
+
+```sh
+codex plugin marketplace add /path/to/codex-marketplace
+codex plugin add engineering-skills@engineering-local
+```
+
+For Claude Code, first change to the user's project directory. Register the marketplace root and install the plugin at project scope:
+
+```sh
+cd /path/to/project
+claude plugin marketplace add /path/to/claude-marketplace
+claude plugin install engineering-skills@engineering-local --scope project
+```
+
+Use each host's plugin controls to review and trust the plugin, select the installation scope, enable it and reload the client. The build creates plugin files and MCP registration. It does not install the plugin into a client. Keep the Engineering Skills checkout accessible because the MCP launcher runs its source files through the existing `uv` environment.
+
+The Claude Code build includes a `SessionStart` hook. Claude Code runs `hooks/session_start.py` at session start, and that script adds the router text to session context. The Engineering Skills plugin for Codex currently omits the `SessionStart` hook. The builder can add an optional prompt hook to either host with `--prompt-hook`. The hook needs the Engineering Skills checkout and its `uv` environment to remain accessible. The local terminal control route needs the project helper that full project setup installs. From the project root, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` in a trusted terminal to preview and confirm local control actions.
+
+The Codex builder can also add command skills with `--command-skills`. Use that option only when the project does not already install the same command entries under `.agents/skills/`. The project installer can add those entries separately. Do not enable both layouts for the same project because they expose duplicate commands. Both native builds can add the optional action server with `--actions`.
+
+### Start a task and check client routing
+
+Open a new client session after project setup or native plugin installation. Try a task prompt such as:
+
+- “Use the architect profile to review this building layout. Identify the architectural inputs, requirements and evidence that affect the layout, then state the unresolved decisions.”
+- “Use the software engineer profile to review this Python module for correctness. Trace each finding to a file and line, then identify the relevant regression check.”
+
+For Codex CLI, the multi-client setup guide describes `codex debug prompt-input`. A generated marketplace and a direct MCP stream check packaging and the shared entry point. They do not establish that a client loaded the plugin or used its tools. See the [multi-client project setup guide](installers/multiclient/README.md).
+
+### Use the 15 local command families
+
+Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the project root to view examples, preview local changes and confirm an operation in the trusted terminal. This terminal route needs the project helper from full project setup. Use `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_help FAMILY'` to read one family. These command families are also available as portable ChatGPT command entries when the workspace has installed them.
+
+| Command family | Terminal form | Function |
+|---|---|---|
+| `harness` | `/eng_sk_harness status` | Show or change harness state. |
+| `llm` | `/eng_sk_llm status` | Show or change model permission and request location. |
+| `vpn` | `/eng_sk_vpn status` | Show or change the VPN confirmation requirement. |
+| `providers` | `/eng_sk_providers` | List or change model providers. |
+| `services` | `/eng_sk_services` | List or change model services. |
+| `models` | `/eng_sk_models` | List or change model deployments. |
+| `refresh` | `/eng_sk_refresh` | Refresh saved route availability. |
+| `routing` | `/eng_sk_routing` | Show model route eligibility and exclusions. |
+| `usage` | `/eng_sk_usage` | Show recorded model usage. |
+| `plan` | `/eng_sk_plan CASE.json` | Compare local engineering procedure routes. |
+| `help` | `/eng_sk_help` | Show command families and terminal examples. |
+| `status` | `/eng_sk_status` | Show project control settings and observations. |
+| `skills` | `/eng_sk_skills list` | List, inspect or change skill preferences. |
+| `mcp` | `/eng_sk_mcp list` | List, inspect or change MCP server permissions. |
+| `hook` | `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
+
+When a client cannot invoke a command entry, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the project root in the trusted terminal, enter the requested slash line, inspect the displayed target and scope, and type the confirmation shown by the terminal. The local handler makes zero model requests. A client may spend a chat turn on an attachment, free-text planning or an unhandled prompt.
+
+### Update or disable project setup
+
+Stage and apply a project runtime update with the [project upgrade adapter](installers/multiclient/README.md#update-or-roll-back-an-installed-project). Review the update plan before applying it. Keep the stage directory for recovery and rollback.
+
+To disable one project's managed setup, stage and apply a disable plan with the [project setup adapter](installers/multiclient/README.md#disable-one-project). The adapter removes unchanged managed skill folders, restores the prior instruction bytes, and retains the runtime and lockfile. It preserves owner-edited skill copies.
+
+For portable ChatGPT workspace command files and the manual terminal handoff, see [ChatGPT command guidance](docs/chatgpt-controls.md). This repository does not publish to a workspace or change workspace settings.
+
+## Technical details
+
+### Engineering operation launcher
+
+[Engineering harness](docs/harness.md) gives operator commands for procedure registration, rollback, scoped VPN confirmation and optional model dispatch. From an installed project, inspect current policy and active operations with the project helper:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py inspect
+```
+
+From the Engineering Skills checkout, run `uv run --locked python -B scripts/eng_sk.py inspect`.
+
+### Profiles
+
+Choose a role from the [13-profile catalogue](profiles/README.md). For direct profile routing from the Engineering Skills checkout, use:
+
+```sh
+uv run --locked python -B scripts/package.py route mechanical-engineer
+```
+
+The command returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See [package commands and configuration](contracts/package.md).
+
+### Skills
+
+1. [Engineering discussion](skills/engineering-discussion/SKILL.md) investigates a question with the selected profile and identifies evidence for a decision.
 2. [Engineering writing](skills/engineering-writing/SKILL.md) gives the shared format for plans, reports, summaries and technical replies.
 3. [Engineering format](skills/engineering-format/SKILL.md) renders records such as requirements, decisions and verification reports from templates.
-4. [Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and checks scalar observations against sourced limits.
+4. [Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and compares scalar observations with sourced limits.
 5. [Knowledge search](skills/knowledge-search/SKILL.md) finds versioned procedures and checklists, then evaluates project observations against their source records.
 6. [Knowledge curation](skills/knowledge-curation/SKILL.md) registers approved publisher material and builds and checks candidate snapshots for local use.
 7. [Verified improvement](skills/verified-improvement/SKILL.md) records project-local decisions, failures and tests in a private logbook.
-
 8. [Engineering controlled language](skills/engineering-controlled-language/SKILL.md) reviews authored English, runs located checks and inventories release review. See the [controlled-language operator guide](docs/controlled-language.md).
-9. [Engineering router](skills/engineering-router/SKILL.md) loads before the other skills of the package and selects them for the request.
+9. [Engineering router](skills/engineering-router/SKILL.md) loads before the other package skills and selects them for a request.
 10. [Software engineering](skills/software-engineering/SKILL.md) selects software methods from the knowledge base with the software engineer profile and keeps each code fact with its file, line and commit.
 
 The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
 
-## Examples
+### Knowledge search and project data
 
-### Check a bore diameter
+Knowledge Curation and Knowledge Search call the `kb/` commands through the project helper `.engineering-skills/run.py`. The project installer creates that helper and its runtime. The project owner designates the data root in the project configuration. Keep project observations and private editions in project-local storage.
+
+The [multi-client project setup guide](installers/multiclient/README.md) covers project setup, update, rollback and disable. The [native plugin guide](installers/native/README.md) covers native Codex and Claude Code marketplace builds. The [project catalog configuration](kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server) describes read-only knowledge retrieval.
+
+### Dependencies and licensing
+
+The shared Python environment uses `uv.lock`. Run scripts with `uv run`. Do not run `pip` or create another virtual environment. The package declares these dependency constraints and licences:
+
+- `docling>=2.157.0`: MIT.
+- `owlrl==7.6.2`: W3C Software and Document License (W3C-20150513).
+- `rdflib>=7.6.0`: BSD-3-Clause.
+
+`tokenizers` (`skills/verified-improvement/logbook.py`), `openseespy` (`benchmarks/opensees_axial.py`) and `lammps` (`benchmarks/lammps_pair.py`) belong to other skills and do not appear in `pyproject.toml`.
+
+### Examples
+
+#### Check a bore diameter
 
 1. **Input.** Synthetic inspection value of `20.03 mm` and drawing limits of `19.95–20.05 mm`, inclusive.
 2. **Instruction.** “Use Feature Tolerances to record the drawing limits and inspection value, then run the scalar comparison.”
-3. **Expected result.** `WITHIN` for the supplied diameter. [Scalar record and checker](skills/feature-tolerances/SKILL.md#scalar-record-and-operation)
+3. **Expected result.** `WITHIN` for the supplied diameter. See the [scalar record and checker](skills/feature-tolerances/SKILL.md#scalar-record-and-operation).
 
-### Review verification readiness
+#### Review verification readiness
 
 1. **Input.** NASA verification preparation checklist `R-SEH-VERIFY-READY`, revision 1, snapshot `nasa-base-03`. Synthetic facts are article `unit A`, plan `VP-9/3`, and article availability `true`.
 2. **Instruction.** “Use Knowledge Search to evaluate the pinned checklist for product verification preparation with these facts.”
-3. **Expected result.** `UNKNOWN` at `procedure_approved`. Request the procedure approval record. [Encoded procedure example](skills/knowledge-search/SKILL.md)
+3. **Expected result.** `UNKNOWN` at `procedure_approved`. Request the procedure approval record. See the [encoded procedure example](skills/knowledge-search/SKILL.md).
 
-### Record a test in a private project logbook
+#### Record a test in a private project logbook
 
 1. **Input.** An initialized private logbook and a synthetic test result.
-2. **Command.** From the directory containing the skill files and the initialized `project-log`, append the result:
+2. **Command.** From the directory containing the skill files and initialized `project-log`, append the result:
 
    ```sh
    echo '{"kind":"test","author":"tester","project":"project-A","case":"case-1","component":"intake","text":"Synthetic replay passed.","outcome":"pass"}' |
      uv run python -B skills/verified-improvement/logbook.py project-log append
    ```
 
-3. **Expected result.** A stable `segment:ordinal` reference to the saved test record. [Logbook setup and commands](skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)
+3. **Expected result.** A stable `segment:ordinal` reference to the saved test record. See [logbook setup and commands](skills/verified-improvement/SKILL.md#project-local-log-for-skill-development).
 
-## Related projects
+### Related projects and sources
 
 Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for reusable parts, assemblies and drawings. Use the [3D CAD Modeling guides](https://leomrocha.github.io/3d-cad-modeling/) to inspect drawings, build geometry or translate model files.
 
-[Engineering skills website](https://leomrocha.github.io/engineering-skills/)
+[Engineering Skills website](https://leomrocha.github.io/engineering-skills/)
 
-## Engineering Skills 0.5.23
+Use [manual validation](MANUAL-VALIDATION.md) for the recorded arithmetic review and software benchmark checks. The [source register](SOURCE-REGISTER.md) identifies source material and attribution.
 
-Extract the ZIP into a local directory. Run the commands below from that directory with Python 3 and SQLite FTS5 support. The package includes the common knowledge database and its readable JSON Lines export.
+### License
 
-1. Select the architect procedure for offline retrieval with `uv run python -B scripts/package.py route architect --mode local-retrieval`.
-
-2. Consult `kb/RESOURCES.md` for local resource lookup and evaluation commands. Preserve each selected revision, source edition and locator in the decision record.
-
-3. Review `kb/engineering/registers/complete-source-register-0523.md` for publication coverage and `kb/engineering/registers/table-counts-0523.json` for table counts.
-
-4. Keep project observations and owner approvals in project-local storage. A passing source-attribution check establishes agreement with the cited record within its stated scope.
-
-5. Follow [manual validation](MANUAL-VALIDATION.md) to review the structural arithmetic and the saved software benchmarks. Run optional solver cases only when the owner selects them. Record the owner's decision in the review form.
-
-## Project setup
-
-The [multi-client project setup guide](installers/multiclient/README.md) covers installation, update, rollback, and disable for Engineering Skills 0.5.23. The [previous Codex CLI adapter](installers/codex-cli/README.md) documents the preceding setup candidate.
+Use the [MIT license](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.
