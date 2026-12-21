@@ -18,14 +18,52 @@ The launcher stores versioned project state under the user’s `XDG_STATE_HOME/e
 {"require_vpn":true,"deny_llm":false,"require_harness":true,"locations":["local","host"]}
 ```
 
-| Command after `control` | Direct order | Result |
-|---|---|---|
-| `/eng_sk_harness on\|off\|status` | `ENGINEERING HARNESS ON\|OFF\|STATUS` | Select or inspect launcher operation. |
-| `/eng_sk_llm on\|off\|status\|stop` | `ENGINEERING LLM ON\|OFF\|STATUS\|STOP` | Additional calls default to off. Stop requests cancellation. The local adapter terminates the child. An HTTP request can remain outstanding until the service responds or times out. |
-| `/eng_sk_llm local\|host` | `ENGINEERING LLM LOCAL ONLY` or `ENGINEERING LLM HOST ONLY` | Restrict routes without enabling calls. |
-| `/eng_sk_vpn on\|off\|status` | `VPN CHECK ON\|OFF\|STATUS` | Check confirmation for a research scope. `confirm-vpn SCOPE` records operator confirmation for that policy. The launcher never changes a network connection. |
-| `/eng_sk_providers`, `/eng_sk_services`, `/eng_sk_models` | `LLM PROVIDERS`, `LLM SERVICES`, `LLM MODELS` | Append `list`, `add`, `enable ID` or `disable ID`. Natural forms include `LLM ADD PROVIDER`, `LLM ENABLE SERVICE ID` and `LLM DISABLE MODEL ID`. |
-| `/eng_sk_refresh`, `/eng_sk_routing`, `/eng_sk_usage` | `LLM REFRESH`, `LLM ROUTING`, `LLM USAGE` | Recheck availability, explain exclusions or inspect attempts and cost by task. |
+### Command families
+
+Use `eng_sk menu` to read command examples, preview changes and confirm in the trusted local terminal. Use `eng_sk /eng_sk_help FAMILY` for one family. Use `eng_sk /eng_sk_status` for project settings. The local handler makes zero model requests. A client can spend a chat turn on an attachment, free-text planning or an unhandled prompt.
+
+| Terminal command after `eng_sk` | Action |
+|---|---|
+| `/eng_sk_harness status` | Turn the harness on or off, or show status. |
+| `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. |
+| `/eng_sk_vpn status` | Set or show the VPN confirmation requirement. |
+| `/eng_sk_providers` | List, add, enable, or disable model providers. |
+| `/eng_sk_services` | List, add, enable, or disable model services. |
+| `/eng_sk_models` | List, add, enable, or disable model deployments. |
+| `/eng_sk_refresh` | Refresh saved model route availability. |
+| `/eng_sk_routing` | Show model route eligibility and exclusions. |
+| `/eng_sk_usage` | Show recorded model usage. |
+| `/eng_sk_plan CASE.json` | Compare local engineering procedure routes. |
+| `/eng_sk_help` | Show command families and terminal examples. |
+| `/eng_sk_status` | Show project control settings and observations. |
+| `/eng_sk_skills list` | List and inspect skills, or change skill preferences. |
+| `/eng_sk_mcp list` | List and inspect MCP servers, or change permissions. |
+| `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
+
+Use `eng_sk --session ID /eng_sk_harness status` for an explicit session. Project changes clear matching session overrides. Mandatory skill, hook and MCP rules can be stored in project `.engineering-skills/component-policy.json` or the system component policy. For example, `{"components":{"mcp":{"engineering-knowledge":false}}}` blocks the knowledge transport. Local evidence retrieval uses its own skill permissions.
+
+The prompt hook previews writes, including exact submitted lines. Use the trusted terminal for effects. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.
+
+### Engineering Skills plugin mention
+
+Select `@engineering-skills` or `[@engineering-skills](plugin://engineering-skills@engineering-local-branch)` in a project whose instructions include the mention protocol. A bare mention requests the family menu. Add `/eng_sk_help llm` for one family or `/eng_sk_status` for the project summary. The status reply distinguishes saved preferences, effective settings and previews. It names the local policy source for a VPN override.
+
+The mention supplies command guidance for other actions. Use `eng_sk menu` in the trusted project terminal to review and confirm changes. When the client cannot read the terminal, the mention can show the command families and report `LOCAL STATE UNKNOWN`.
+
+### Project discovery and recovery
+
+For a project with an existing code-only binding, stage the reviewed Codex project layout from the Engineering Skills checkout.
+
+```sh
+uv run --offline --no-sync --no-cache python -B installers/multiclient/adapter/project_upgrade.py stage --project PROJECT --runtime "$PWD" --stage-dir NEW_STAGE --command-skills
+uv run --offline --no-sync --no-cache python -B installers/multiclient/adapter/project_upgrade.py apply --stage-dir NEW_STAGE --approval PLAN_ID
+```
+
+The plan lists added command skills and any conflicting names. Reload the client and record picker and slash results independently. Use `rollback` with the same stage and approval to restore the prior binding. Use a reviewed upgrade with `--no-command-skills` before selecting the separate native plugin layout.
+
+`/eng_sk_hook off` leaves exact controls available and stops prompt routing. `/eng_sk_hook detach` and `/eng_sk_hook attach` preview removal and restoration of the owned project host handler. Apply host previews in `eng_sk menu`. Use `rollback APPROVAL` in the same menu to restore a host setting from its receipt, then reload Codex. The project terminal remains available for harness recovery and job cancellation.
+
+See [ChatGPT command guidance](chatgpt-controls.md) for portable command entries and the manual terminal handoff.
 
 ## Stage and recover an installed CAD reader
 

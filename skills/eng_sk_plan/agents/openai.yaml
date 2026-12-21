@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_plan"
+  short_description: "Terminal: 0 model requests. Compare local engineering procedure routes."
+policy:
+  allow_implicit_invocation: false

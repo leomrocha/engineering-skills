@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_routing"
+  short_description: "Terminal: 0 model requests. Show model route eligibility and exclusions."
+policy:
+  allow_implicit_invocation: false

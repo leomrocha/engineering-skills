@@ -88,11 +88,11 @@ Send the assessed change to the decision owner: the changed item with both revis
 - Changed item: a source edition of a standard. A successor edition supersedes it. Affected baseline: the knowledge base snapshot that cites the old edition.
 - Source of the changed item: the publisher record of each edition, with the issuer revision.
 - Change method: the step "New editions" of `knowledge-curation`.
-- List of dependents: `compare-editions OLD NEW` gives the removed and changed passages and the list `affected`. The tool `impact` lists the records that depend on each removed or changed passage. `private-impact` with the proposed common snapshot lists the private decisions.
+- List of dependents: `compare-editions OLD NEW` gives the removed and changed passages and the list `affected`. Use `old_passages` for each removed or changed locator. Run `impact` on each passage and affected fact. Query `media-source-passage` for the passage and `media-source-statement` for its statement. Combine media by identity and record missing sources. `private-impact` with the proposed common snapshot lists the private decisions.
 - Revision of each list source: the snapshot and the search index file of the alias.
 - Support of each link: the link name in the `path` of each dependent, for example `source-statement` or `asserted-passage`.
 - Possible dependents: each statement, passage, fact, resource and media record of the `impact` reply, and each record of the list `affected`.
-- Limits of each traversal: `outcome: incomplete` with its `reasons`. Continue with `page.next_offset`.
+- Limits of each traversal: `outcome: incomplete` with its `reasons`. Continue the same `request` with `page.next_offset` and `page.snapshot` while `page.has_more` holds. Restart after a snapshot change. A traversal cap limits the known count even on the last page.
 - Handoff to the decision owner: the knowledge base owner receives the assessed change. The old records keep their validity dates.
 
 

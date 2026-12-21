@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -137,6 +138,11 @@ def route(m, role, mode):
         raise ValueError(f"unknown profile {role}")
     profile = resolve(m, role, None, include_procedure=False)
     result = {'role': role, 'mode': mode, 'profile': profile['content']}
+    if role == 'software-engineer':
+        if mode == 'wait':
+            result['profile'] = profile['content'].splitlines()[0]
+        else:
+            result['specialist'] = resolve(m, 'software-engineering', None)
     if mode == 'discussion':
         entry = next((e for e in m['components'] if e['kind'] == 'skill'
                       and e['path'] == m['profile_procedure']), None)
@@ -293,6 +299,11 @@ def review_case(record):
 
 def build(m, destination):
     check_drafting_fallback(m)
+    if 'command_skills' in m:
+        sys.path.insert(0, str(ROOT))
+        from installers.native.command_skills import verify
+
+        verify(ROOT, m)
     if destination.exists():
         raise ValueError(f"archive already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -355,7 +366,14 @@ def main():
         elif args.action == 'intake':
             result = intake(args.record)
         elif args.action == 'route':
-            result = route(m, args.role, args.mode)
+            sys.path.insert(0, str(ROOT))
+            from harness.operations import route as project_route
+            from harness.state import Store
+
+            selection = project_route(args.role, args.mode, store=Store())
+            result = selection['route']
+            if 'specialist' in result:
+                result['skill_digests'] = selection['skill_digests']
         elif args.action == 'location':
             path, _ = mapping(args.config, args.group, args.id)
             result = {'id':args.id, 'path':str(path)}

@@ -226,12 +226,69 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(self.ids(both), [('B', 1), ('U', 1), ('C', 2)])
         self.assertEqual(both['relations'], ['depends_on', 'uses'])
 
+    def test_replay_and_snapshot_require_same_query_and_database(self):
+        default = self.impact()
+        self.assertNotIn('relations', default['request'])
+        self.assertEqual(self.impact(**default['request'])['total'], 0)
+        first = self.impact(relations=['depends_on', 'uses'], limit=1)
+        self.assertEqual(self.impact(**first['request'])['total'], 3)
+        args = dict(first['request'], offset=1)
+        with self.assertRaisesRegex(ValueError, 'restart'):
+            self.impact(**args)
+        args['snapshot'] = first['page']['snapshot']
+        self.assertEqual(self.ids(self.impact(**args)), [('U', 1)])
+        with self.assertRaisesRegex(ValueError, 'restart'):
+            self.impact(**dict(args, relations=['depends_on']))
+        self.write(("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,"
+                    "limits,status,acquisition) VALUES('AB','S','definition','new','fixture','','active','fixture')", ()),
+                   ("INSERT INTO statement_relationship VALUES('AB','uses','A','fixture',NULL,NULL)", ()))
+        with self.assertRaisesRegex(ValueError, 'restart'):
+            self.impact(**args)
+
+    def test_stream_bounds_and_edge_limit(self):
+        self.write(*[("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,"
+                      "limits,status,acquisition) VALUES(?,'S','definition','wide','fixture','','active','fixture')",
+                      (f'X{i:05}',)) for i in range(2500)],
+                   *[("INSERT INTO statement_relationship VALUES(?,'uses','C','fixture',NULL,NULL)", (f'X{i:05}',))
+                     for i in range(2500)])
+        reads = 0
+
+        def count(cursor, row):
+            nonlocal reads
+            if len(row) == 2 and row[1] == 'uses':
+                reads += 1
+            return sqlite3.Row(cursor, row)
+        self.db.row_factory = count
+        wide = self.impact(id='C', relations=['uses'], limit=200)
+        self.assertEqual(wide['total'], 200)
+        self.assertEqual(wide['outcome'], 'incomplete')
+        self.assertFalse(wide['total_complete'])
+        self.assertEqual(reads, 201)
+        self.assertEqual(self.impact(relations=['depends_on'], max_nodes=2)['outcome'], 'complete')
+        self.write(("INSERT INTO statement_relationship VALUES('B','uses','A','fixture',NULL,NULL)", ()))
+        self.assertEqual(self.impact(relations=['depends_on','uses'], max_edges=4)['total'], 3)
+        self.assertIn('edge limit of 3 reached',
+                      self.impact(relations=['depends_on','uses'], max_edges=3)['reasons'])
+
+    def test_fact_boundary_and_public_link_status(self):
+        self.db.execute('PRAGMA trusted_schema=OFF')
+        for day, expired, status in [('1999-12-31',False,'verified'), ('2000-01-01',True,'unrecognised_status'),
+                                     ('2000-01-02',True,None)]:
+            self.write(("UPDATE kb_fact SET annotations=json_object('verification_status',?) WHERE fact_id='F'",
+                        (status,)))
+            result = impact(self.databases, self.catalog, self.dispatch, records,
+                            dict(kb='fixture', kind='passage', id='P', relations=['asserted-passage']), today=day)
+            row = result['dependents'][0]
+            self.assertEqual('valid_until_passed' in row, expired)
+            self.assertEqual(row['path'][0].get('verification_status'), 'verified' if status == 'verified' else None)
+
     def test_second_page_starts_at_next_offset(self):
         first = self.impact(relations=['depends_on'], limit=1)
         self.assertEqual(self.ids(first), [('B', 1)])
         self.assertEqual(first['page']['next_offset'], 1)
         self.assertEqual(first['outcome'], 'incomplete')
-        second = self.impact(relations=['depends_on'], limit=1, offset=first['page']['next_offset'])
+        second = self.impact(relations=['depends_on'], limit=1, offset=first['page']['next_offset'],
+                             snapshot=first['page']['snapshot'])
         self.assertEqual(self.ids(second), [('C', 2)])
         self.assertIsNone(second['page']['next_offset'])
         self.assertEqual(second['outcome'], 'complete')
@@ -259,6 +316,18 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(rows['G']['path'][-1]['relation'], 'inferred_support')
         self.assertNotIn('valid_until_passed', rows['G'])
 
+    def test_missing_media_and_completeness_keep_independent_facts(self):
+        result = self.impact(kind='passage', id='P', relations=['media-source-passage','asserted-passage'])
+        self.assertEqual(self.ids(result), [('F',1)])
+        self.assertEqual(result['outcome'], 'incomplete')
+        self.assertIn('media_reference unavailable', result['reasons'])
+        self.assertNotIn('media-source-passage',result['scope']['passage'])
+        self.write(('DROP TABLE kb_meaning', ()))
+        result = self.impact(kind='fact', id='F')
+        self.assertIn('completeness check failed',result['reasons'])
+        self.assertEqual(self.ids(result), [('G',1)])
+        self.assertEqual(result['dependents'][0]['incomplete'][0]['missing'],'completeness check')
+
     def test_premise_link_reaches_the_derived_fact(self):
         result = impact(self.databases, self.catalog, self.dispatch, records,
                         {'kb':'fixture','kind':'fact','id':'F'})
@@ -267,6 +336,8 @@ class ImpactTests(unittest.TestCase):
 
     def test_dependent_of_an_incomplete_record_carries_the_mark_of_the_missing_part(self):
         self.db.execute('PRAGMA query_only=OFF')
+        self.db.execute('PRAGMA trusted_schema=OFF')
+        self.db.execute('DROP VIEW marked_meaning')
         self.db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('d','fixture')")
         self.db.executemany("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'concept')",
                             [('x:a',), ('obo:IAO_0000123',)])
@@ -382,6 +453,13 @@ class ImpactResourceTests(unittest.TestCase):
                              [(('fixture', 'resource', ident, 3), relation, ('fixture', 'resource', 'T', 2))])
         self.assertEqual(rows['DEP']['valid_until_passed'], '2000-01-01')
         self.assertNotIn('valid_until_passed', rows['USE'])
+
+    def test_resource_includes_last_day(self):
+        for day, expired in [('1999-12-31',False), ('2000-01-01',False), ('2000-01-02',True)]:
+            result = impact(self.databases, self.catalog, self.dispatch, records,
+                            dict(kb='fixture', kind='resource', id='T', rev=2), today=day)
+            row = next(item for item in result['dependents'] if item['id'] == 'DEP')
+            self.assertEqual('valid_until_passed' in row, expired)
 
     def test_first_revision_and_selected_relation(self):
         first = impact(self.databases, self.catalog, self.dispatch, records,

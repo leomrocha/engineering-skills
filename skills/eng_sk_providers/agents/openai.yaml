@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_providers"
+  short_description: "Terminal: 0 model requests. List, add, enable, or disable model providers."
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_refresh"
+  short_description: "Terminal: 0 model requests. Refresh saved model route availability."
+policy:
+  allow_implicit_invocation: false

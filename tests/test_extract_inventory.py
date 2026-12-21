@@ -95,6 +95,63 @@ class InventoryTest(unittest.TestCase):
         report = extract.inventory(self.listing, self.base / "kb")
         self.assertEqual(report["unnamed_files"], {"count": 1, "paths": ["checks.json"]})
 
+    def test_invalid_sibling_keeps_scan_under_valid_root(self):
+        entries = acquire.read_source_list(self.listing)
+        entries.append(dict(id='bad', path='../other/missing', status=acquire.INVALID_SOURCE))
+        acquire.write_source_list(self.listing, entries)
+        report = extract.inventory(self.listing)
+        self.assertEqual(report['unnamed_files']['paths'], ['orphan.txt'])
+        self.assertEqual(report['scan']['roots'], [str(self.base / 'src')])
+
+    def test_separate_roots_and_duplicate_path(self):
+        entries = acquire.read_source_list(self.listing)
+        entries += [dict(id='alias',path='../src/scan.pdf'), dict(id='second',path='checks.json')]
+        acquire.write_source_list(self.listing, entries)
+        (self.base / 'private.txt').write_text('outside')
+        result = extract.inventory(self.listing)
+        self.assertEqual(result['entries'],10)
+        self.assertEqual(result['distinct_files'],7)
+        self.assertEqual(result['pdf_pages'],self.report['pdf_pages'])
+        self.assertEqual(result['unnamed_files']['paths'],[str(self.base / 'src/orphan.txt')])
+        self.assertEqual(result['scan']['roots'],[str(self.base / 'kb'),str(self.base / 'src')])
+
+    def test_missing_and_empty_inputs(self):
+        empty = self.base / 'empty'
+        empty.mkdir()
+        for path, folder in [(self.base/'absent',empty), (self.listing,self.base/'absent')]:
+            report = extract.inventory(path, folder)
+            self.assertFalse(report['scan']['complete'])
+            self.assertIn('absent', report['scan']['errors'][0]['path'])
+            self.assertIsNone(report['unnamed_files']['count'])
+        self.assertIsNone(extract.inventory(self.base/'absent')['entries'])
+        self.assertEqual(extract.inventory(self.listing,empty)['unnamed_files']['count'],0)
+        acquire.write_source_list(self.listing, [])
+        self.assertFalse(extract.inventory(self.listing)['scan']['complete'])
+
+    def test_unreadable_subtree_retains_readable_files(self):
+        from unittest.mock import patch
+        denied = self.base / 'src' / 'blocked'
+        denied.mkdir()
+        original = extract.os.scandir
+
+        def scandir(path):
+            if path == str(denied):
+                raise PermissionError(13, 'denied', str(denied))
+            return original(path)
+        with patch.object(extract.os, 'scandir', scandir):
+            result = extract.inventory(self.listing)
+        self.assertFalse(result['scan']['complete'])
+        self.assertEqual(result['scan']['errors'][0]['path'],str(denied))
+        self.assertEqual(result['unnamed_files']['paths'],['orphan.txt'])
+
+    def test_bad_path_types_allow_other_inputs(self):
+        entries = acquire.read_source_list(self.listing)
+        acquire.write_source_list(self.listing, entries + [dict(id="list",path=["file"]),
+                                                         dict(id="nul",path="bad\x00file")])
+        report = extract.inventory(self.listing)
+        self.assertEqual([item["id"] for item in report["invalid"]][-2:],["list","nul"])
+        self.assertEqual(report["classes"],self.report["classes"])
+
     def test_folder_is_unchanged(self):
         self.assertEqual(folder_state(self.base), self.before)
         self.assertFalse((self.base / "out").exists())

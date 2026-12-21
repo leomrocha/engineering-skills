@@ -164,4 +164,4 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 
 **Boundaries.** The electronics engineer owns firmware configuration and embedded control. The software engineer reviews the code of that firmware on request. The simulation expert owns the mapping of study quantities to solver inputs. The owning technical repository owns the code of a solver adapter.
 
-For work on a software work product, load [Software engineering](../skills/software-engineering/SKILL.md). Each code fact keeps its file path, line and commit.
+When the active route permits software work, load [Software engineering](../skills/software-engineering/SKILL.md). Each code fact keeps its file path, line and commit.

@@ -403,11 +403,8 @@ class ExtractTablesTest(unittest.TestCase):
                 raise OSError(28, "No space left on device")
 
         with mock.patch.object(extract, "_publish", lambda target, write: write(Full())):
-            manifest = self.run_main(["quarx.csv"])
-        self.assertEqual(manifest["files"], [])
-        reason = self.log_lines()[0]["reason"]
-        self.assertTrue(reason.startswith("table output failed: "), reason)
-        self.assertIn("No space left on device", reason)
+            with self.assertRaisesRegex(OSError, "table output failed: .*No space left on device"):
+                self.run_main(["quarx.csv"])
 
     def test_csv_row_number_counts_csv_records(self):
         (self.src / "m.csv").write_text('a,b\n1,"x\ny"\n2,z\n', encoding="utf-8")

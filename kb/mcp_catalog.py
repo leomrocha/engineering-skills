@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import sys
 import time
 
 from external_sources import registered_sources
@@ -115,9 +116,11 @@ CATALOG_TOOLS = {
     'impact': ('List the records that depend on one record of the selected KB through stored links, level by level, '
                'to 200 records and 500 links. kind is statement, passage, fact, resource or media. relations selects '
                'the link names; the default set is depends_on, uses, verifies, applies_to and the evidence links. '
-               'depth limits the levels. Continue with page.next_offset. Call it after a change of a record. Call '
+               'Only explicit relations include statement predicates and media. Replay request for the same scope. '
+               'depth limits the levels. Continue with page.next_offset and page.snapshot. Limits can truncate '
+               'the graph even on the last page. Call it after a change of a record. Call '
                'search_kbs to find the record ID first.',
-               'kb kind id rev relations depth limit offset', 'kb kind id'),
+               'kb kind id rev relations depth limit offset snapshot', 'kb kind id'),
 }
 # The impact tool takes a list of link names and an integer depth.
 FIELD_TYPES.setdefault('relations', ('array', list))
@@ -176,6 +179,7 @@ TOOL_ARGUMENTS.update({
         'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
         'rev': 'Resource revision. Example: 1.',
         'limit': 'Count of dependents per page, from 1 to 200. Example: 80.',
+        'snapshot': 'Continuation from page.snapshot. Example: "92ce...".',
         'offset': 'Dependent offset of the page; take it from page.next_offset. Example: 80.',
     },
 })
@@ -622,9 +626,18 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         allowed = catalog.get(alias, {}).get('_annotation_extensions', {})
         return records(db, name, args, alias=alias, annotation_extensions=allowed, **kwargs)
 
+    def published(alias, info, databases):
+        from catalog_search import impact_kinds
+        public = {key:value for key,value in info.items() if not key.startswith('_')}
+        kinds = impact_kinds(info) if alias in databases else []
+        if kinds:
+            public['tools'] = list(dict.fromkeys([*info['tools'], 'impact']))
+            public['impact_kinds'] = kinds
+        return public
+
     def dispatch(databases, name, args):
         if name == 'list_kbs':
-            return [{key:value for key,value in info.items() if not key.startswith('_')} for info in catalog.values()] + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
+            return [published(key, info, databases) for key, info in catalog.items()] + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
                                              for name, item in (providers or {}).items()]
         if name == 'search_kbs':
             from catalog_search import search_kbs
@@ -656,6 +669,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if 'error' in info:
             raise ValueError(alias + ': ' + info['error'])
         if name == 'impact':
+            if 'impact' not in published(alias, info, databases).get('tools', ()):
+                raise ValueError(alias + ' does not support impact')
             from catalog_search import impact
             return {'kb': alias, 'result': impact(databases, catalog, dispatch, read_records, args, observe)}
         if name not in info['tools'] and not (name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']):
@@ -725,11 +740,14 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
 
 
 @contextmanager
-def coordinator(config, resource_query, data_root=None):
+def coordinator(config, resource_query, data_root=None, *, project=None):
     """Keep the catalog and its SQLite readers on one owning thread."""
-    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
     initial_config, initial_root = launch_paths(config, data_root)
-    project = (Path(binding).resolve().parent.parent if binding else initial_root.resolve())
+    if project is None:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from harness.state import project_root
+
+        project = project_root()
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
         def refresh(configured, official):
@@ -794,9 +812,39 @@ def coordinator(config, resource_query, data_root=None):
         yield dispatch, proof
 
 
-def serve_catalog(config, resource_query, data_root=None):
-    with coordinator(config, resource_query, data_root) as (dispatch, _):
-        serve(None, dispatch, schemas=CATALOG_TOOLS)
+def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None):
+    """Own a lazy reader on the serving thread for each permitted connection interval."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from harness import components
+    from harness.state import Store
+
+    store = Store(session=session)
+    handler = None
+    with ExitStack() as reader:
+        def enabled():
+            nonlocal handler
+            allowed = components.effective(store, store.snapshot(), "mcp", components.KNOWLEDGE)
+            if not allowed and handler is not None:
+                reader.close()
+                handler = None
+            return allowed
+
+        def dispatch(db, name, args):
+            nonlocal handler
+            if handler is None:
+                handler = reader.enter_context(open_dispatch(store.project))
+            return handler(db, name, args)
+
+        serve(None, dispatch, schemas=schemas, enabled=enabled)
+
+
+def serve_catalog(config, resource_query, data_root=None, *, session=None):
+    @contextmanager
+    def open_dispatch(project):
+        with coordinator(config, resource_query, data_root, project=project) as (dispatch, _):
+            yield dispatch
+
+    serve_knowledge(open_dispatch, schemas=CATALOG_TOOLS, session=session)
 
 
 def complete_external(result, live, phrase, resource, observe=None, term=None):

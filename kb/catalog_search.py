@@ -276,6 +276,7 @@ INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering
 INDEX_ACTIONS = {
     'cancelled': 'Repeat the same query.',
     'deadline-exceeded': 'Repeat the query with one alias in sources, or follow page.next_offset.',
+    'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'private-semantic-unsupported': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'unsupported-mode': 'Repeat the discovery query with mode auto, exact, phrase, substring or prefix.',
@@ -383,9 +384,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             rows=[];discovery_candidates=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[];index_causes=[];fallback_reasons=[]
             discovery_state=None
             if requested_kinds is not None and 'discovery' in requested_kinds and not discovery_requested:
-                discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
+                discovery_state=dict(index='discovery-unavailable',outcome='incomplete',count=0,has_more=False,
                                      reason='discovery records are unavailable for this source')
-                index_states.append('unavailable');more_flags.append(False);index_outcomes.append('incomplete')
+                index_states.append('discovery-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
             elif discovery_requested and args.get('annotation_filters'):
                 discovery_state=dict(index='annotation-filter-unsupported',outcome='incomplete',count=0,has_more=False,
                                      reason='structured annotation filters apply to fact records')
@@ -950,59 +951,55 @@ def _incoming(db, tables, key, selected, predicates):
     The SQL reads every selected link with no row limit: the caller counts the links and applies the limits.
     """
     alias, kind, ident, revision = key
-    rows = []
     if kind == 'statement':
         if 'source-statement' in selected and 'src_source_passage' in tables:
-            rows += [('source-statement', ('passage', r[0], None), False) for r in db.execute(
-                'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id', (ident,))]
+            yield from (('source-statement', (alias, 'passage', r[0], None), False) for r in db.execute(
+                'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id', (ident,)))
         if 'source-statement' in selected and 'resource_revision' in tables:
-            rows += [('source-statement', ('resource', r[0], r[1]), False) for r in db.execute(
+            yield from (('source-statement', (alias, 'resource', r[0], r[1]), False) for r in db.execute(
                 'SELECT resource_id,revision FROM resource_revision WHERE statement_id=? ORDER BY resource_id,revision',
-                (ident,))]
+                (ident,)))
         if predicates and 'statement_relationship' in tables:
-            rows += [(r[1], ('statement', r[0], None), False) for r in db.execute(
+            yield from ((r[1], (alias, 'statement', r[0], None), False) for r in db.execute(
                 'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? '
                 'AND predicate IN (SELECT value FROM json_each(?)) ORDER BY subject_id,predicate',
-                (ident, json.dumps(list(selected))))]
+                (ident, json.dumps(list(selected)))))
         if 'media-source-statement' in selected and 'media_reference' in tables:
-            rows += [('media-source-statement', ('media', r[0], None), False) for r in db.execute(
+            yield from (('media-source-statement', (alias, 'media', r[0], None), False) for r in db.execute(
                 'SELECT media_reference_id FROM media_reference WHERE source_statement_id=? ORDER BY media_reference_id',
-                (ident,))]
+                (ident,)))
     elif kind == 'passage':
         if 'kb_fact' in tables and {'asserted-passage', 'direct_attestations'} & set(selected):
-            asserted = [r[0] for r in db.execute(
-                'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id', (ident,))]
             if 'asserted-passage' in selected:
-                rows += [('asserted-passage', ('fact', fact, None), False) for fact in asserted]
+                for row in db.execute('SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id', (ident,)):
+                    yield 'asserted-passage', (alias, 'fact', row[0], None), False
             if 'direct_attestations' in selected:
                 from fact_attestations import OCCURRENCE_PREFIX
-                occurrence = [r[0] for r in db.execute(
-                    'SELECT DISTINCT f.fact_id FROM kb_fact f WHERE f.subject IN ('
-                    'SELECT o.object FROM kb_fact o WHERE o.passage_id=? AND substr(o.subject,1,?)=?) '
-                    'AND substr(f.subject,1,?)<>? ORDER BY f.fact_id',
-                    (ident, len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX, len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX))]
-                rows += [('direct_attestations', ('fact', fact, None), True)
-                         for fact in sorted(set(asserted) | set(occurrence))]
+                params = (ident, ident, len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX,
+                          len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX)
+                for row in db.execute(
+                        'SELECT fact_id FROM kb_fact WHERE passage_id=? UNION '
+                        'SELECT f.fact_id FROM kb_fact f WHERE f.subject IN ('
+                        'SELECT o.object FROM kb_fact o WHERE o.passage_id=? AND substr(o.subject,1,?)=?) '
+                        'AND substr(f.subject,1,?)<>? ORDER BY fact_id', params):
+                    yield 'direct_attestations', (alias, 'fact', row[0], None), True
         if 'inferred_support' in selected and db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='fact_source_passage'").fetchone():
-            rows += [('inferred_support', ('fact', r[0], None), True) for r in db.execute(
-                'SELECT fact_id FROM fact_source_passage WHERE passage_id=? ORDER BY fact_id', (ident,))]
+            yield from (('inferred_support', (alias, 'fact', r[0], None), True) for r in db.execute(
+                'SELECT fact_id FROM fact_source_passage WHERE passage_id=? ORDER BY fact_id', (ident,)))
         if 'media-source-passage' in selected and 'media_reference' in tables:
-            rows += [('media-source-passage', ('media', r[0], None), False) for r in db.execute(
+            yield from (('media-source-passage', (alias, 'media', r[0], None), False) for r in db.execute(
                 'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id',
-                (ident,))]
+                (ident,)))
     elif kind == 'resource' and 'resource_link' in tables:
-        rows += [(r[2], ('resource', r[0], r[1]), False) for r in db.execute(
+        yield from ((r[2], (alias, 'resource', r[0], r[1]), False) for r in db.execute(
             'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
             'AND relation IN (SELECT value FROM json_each(?)) ORDER BY resource_id,revision,relation',
-            (ident, revision, json.dumps(list(selected))))]
+            (ident, revision, json.dumps(list(selected)))))
     elif kind == 'fact' and 'proof-premise-N' in selected and 'kb_fact_premise' in tables:
-        rows += [(f'proof-premise-{r[1]}', ('fact', r[0], None), False) for r in db.execute(
+        yield from ((f'proof-premise-{r[1]}', (alias, 'fact', r[0], None), False) for r in db.execute(
             'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position',
-            (ident,))]
-    for relation, (source_kind, source_id, source_revision), confirm in rows:
-        yield relation, (alias, source_kind, source_id, source_revision), confirm
-
+            (ident,)))
 
 DERIVED_MARKS = """
 WITH RECURSIVE step(fact_id) AS (
@@ -1010,9 +1007,13 @@ WITH RECURSIVE step(fact_id) AS (
   UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
 SELECT DISTINCT f.fact_id,m.entity_id,m.meaning_id,m.definition_mark,g.case_id
 FROM step JOIN kb_fact f USING(fact_id)
-JOIN marked_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
+JOIN kb_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
 LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id
-ORDER BY 1,2,3"""
+JOIN kb_entity e ON e.entity_id=m.entity_id
+WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
+  AND (m.valid_from IS NULL OR m.valid_from<=?2) AND (m.valid_until IS NULL OR m.valid_until>?2)
+  AND (e.valid_from IS NULL OR e.valid_from<=?2) AND (e.valid_until IS NULL OR e.valid_until>?2)
+ORDER BY 1,2,3,5"""
 
 
 def _confirmed(relation, record, key):
@@ -1023,13 +1024,14 @@ def _confirmed(relation, record, key):
 class _Reader:
     """Read the fields of each dependent that the traversal needs, with one read per record."""
 
-    def __init__(self, databases, dispatch, records, db, tables):
+    def __init__(self, databases, dispatch, records, db, tables, today):
+        self.today = today
+        self.failures = []
         self.databases, self.dispatch, self.records, self.db, self.tables = databases, dispatch, records, db, tables
         self.full, self.marks = {}, {}
         columns = {r[1] for r in db.execute('PRAGMA table_info(kb_fact)')} if 'kb_fact' in tables else set()
-        self.status = "json_extract(annotations,'$.verification_status')" if 'annotations' in columns else 'NULL'
-        self.derived = ({'kb_fact_trace', 'kb_fact_premise'} <= tables and db.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='marked_meaning'").fetchone() is not None)
+        self.status = 'annotations' if 'annotations' in columns else 'NULL'
+        self.derived = {'kb_fact_trace', 'kb_fact_premise'} <= tables
 
     def record(self, key):
         if key not in self.full:
@@ -1047,27 +1049,41 @@ class _Reader:
                                (key[2],)).fetchall()
         if len(rows) != 1:
             raise ValueError('exact fact identity unavailable or ambiguous')
-        return dict(origin=rows[0][0], verification_status=rows[0][2], end=rows[0][1])
+        from annotation_schema import public_annotations
+        annotations = public_annotations(rows[0][2]) or {}
+        return dict(origin=rows[0][0], verification_status=annotations.get('verification_status'), end=rows[0][1])
 
     def confirmed(self, relation, source, target, fields):
         if relation == 'inferred_support':
             return fields['origin'] == 'derived'
-        return _confirmed(relation, self.record(source), target)
+        # Rejecting an attestation must not retain an unbounded set of candidates.
+        record = resolve(source, self.databases, self.dispatch, self.records)
+        return _confirmed(relation, record, target)
 
     def incomplete(self, key):
         """Return the marks of the known unknowns of one record, with the name of the missing part."""
         if key in self.marks:
             return self.marks[key]
         alias, kind, ident, _ = key
+        try:
+            marks = self.read_marks(kind, ident)
+        except ERRORS as error:
+            marks = [dict(missing='completeness check', reason=str(error)[:512])]
+            self.failures.append(key)
+        self.marks[key] = marks
+        return marks
+
+    def read_marks(self, kind, ident):
         marks = []
         if 'kb_vocabulary_gap' in self.tables and kind in IMPACT_TABLES:
             marks += [dict(missing=r[0], case_text=r[1]) for r in self.db.execute(
                 'SELECT case_id,case_text FROM kb_vocabulary_gap WHERE record_table=? AND record_id=? ORDER BY case_id',
                 (IMPACT_TABLES[kind], ident))]
-        if kind == 'fact' and self.derived:
+        if kind == 'fact' and not self.derived:
+            raise ValueError('fact trace or premise table unavailable')
+        if kind == 'fact':
             marks += [dict(missing='definition', premise_fact_id=r[0], entity_id=r[1], meaning_id=r[2], mark=r[3],
-                           case_id=r[4]) for r in self.db.execute(DERIVED_MARKS, (ident,))]
-        self.marks[key] = marks
+                           case_id=r[4]) for r in self.db.execute(DERIVED_MARKS, (ident, self.today))]
         return marks
 
 
@@ -1092,11 +1108,24 @@ def _validity_end(kind, record):
     return None
 
 
+def impact_kinds(info):
+    if 'error' in info:
+        return []
+    tools = info.get('tools', ())
+    kinds = {TOOLS[tool] for tool in tools if tool in TOOLS} & IMPACT_TABLES.keys()
+    if 'media_record' in tools:
+        kinds.add('media')
+    return sorted(kinds)
+
+
 def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=IMPACT_NODES,
            max_edges=IMPACT_EDGES, today=None):
     """List the records that depend on one record through stored links, level by level, read-only."""
     from datetime import date
 
+    from mcp_catalog import CATALOG_TOOLS
+    from resource_mcp import validate_arguments
+    validate_arguments('impact', args, CATALOG_TOOLS)
     alias, kind, ident = args['kb'], args['kind'], args['id']
     if alias not in catalog or alias not in databases:
         raise ValueError('unknown or unavailable KB alias')
@@ -1104,9 +1133,9 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         raise ValueError('impact reads no private record; use the command private-impact')
     if kind not in IMPACT_TABLES:
         raise ValueError('kind must be one of ' + ', '.join(sorted(IMPACT_TABLES)))
-    available = {TOOLS[tool] for tool in catalog[alias]['tools'] if tool in TOOLS}
-    if 'media_record' in catalog[alias]['tools']:
-        available.add('media')
+    available = impact_kinds(catalog[alias])
+    if 'rev' in args and (kind != 'resource' or type(args['rev']) is not int or args['rev'] < 1):
+        raise ValueError('rev requires a resource and a positive integer revision')
     if kind not in available:
         raise ValueError('record type unavailable in selected KB')
     depth = args.get('depth')
@@ -1119,29 +1148,23 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     if type(offset) is not int or not 0 <= offset <= IMPACT_NODES:
         raise ValueError(f'offset must be an integer from 0 to {IMPACT_NODES}')
     db = databases[alias]
+    before, _ = catalog_revision(db, catalog[alias])
+    if before is None and db.execute('PRAGMA database_list').fetchone()[2]:
+        raise ValueError('database revision unavailable, restart impact')
     tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
     selected, predicates = _impact_relations(db, tables, args.get('relations'))
     today = today or date.today().isoformat()
-    try:
-        db.execute('SELECT as_of_date()').fetchone()
-        temporary = False
-    except sqlite3.OperationalError:
-        # The current views of ontology.sql read as_of_date(). A reader connection has no as-of date:
-        # the query uses the date of the request and removes the function after the read.
-        db.create_function('as_of_date', 0, lambda: today, deterministic=True)
-        temporary = True
-    try:
-        return _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
-                              offset, max_nodes, max_edges, today, observe)
-    finally:
-        if temporary:
-            db.create_function('as_of_date', 0, None)
+    result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
+                            offset, max_nodes, max_edges, today, observe)
+    if before != catalog_revision(db, catalog[alias])[0]:
+        raise ValueError('database changed, restart impact')
+    return result
 
 
 def _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit, offset,
                    max_nodes, max_edges, today, observe):
     alias, kind, ident = args['kb'], args['kind'], args['id']
-    reader = _Reader(databases, dispatch, records, db, tables)
+    reader = _Reader(databases, dispatch, records, db, tables, today)
     root_record = resolve((alias, kind, ident, args.get('rev')), databases, dispatch, records)
     root = node(alias, kind, root_record)
     visited = {root: []}
@@ -1168,7 +1191,7 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
                     if confirm and not reader.confirmed(relation, source, target, fields):
                         continue
                 except ERRORS as problem:
-                    if source not in visited:
+                    if source not in visited and len(unavailable) < max_edges:
                         unavailable.append(dict(source=source, relation=relation, target=target, reason=str(problem)))
                     continue
                 if edges >= max_edges:
@@ -1208,7 +1231,7 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
         on_path = [item for item in on_path if item['incomplete']]
         if on_path:
             entry['path_incomplete'] = on_path
-        if end and str(end)[:10] < today:
+        if end and (str(end)[:10] < today or (source[1] == 'fact' and str(end)[:10] == today)):
             entry['valid_until_passed'] = end
         page.append(entry)
     if unavailable:
@@ -1220,11 +1243,36 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
     root_marks = reader.incomplete(root)
     if root_marks:
         root_entry['incomplete'] = root_marks
+    if reader.failures:
+        reasons.append('completeness check failed')
+    request = {k:v for k,v in args.items() if k not in ('snapshot', 'offset')}
+    if kind == 'resource':
+        request['rev'] = root[3]
+    revision, _ = catalog_revision(db, {})
+    if revision is None:
+        revision = _token([(key, visited[key]) for key in visited])
+    snapshot = _token([revision, request, today, max_nodes, max_edges])
+    if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
+        raise ValueError('missing or stale impact snapshot, restart at offset 0 without snapshot')
+    scope = {'resource': sorted(set(selected) & set(RELATIONS)),
+             'statement': sorted(set(selected) & {'source-statement', 'media-source-statement'}),
+             'passage': sorted(set(selected) & {'asserted-passage', 'direct_attestations', 'inferred_support',
+                                                'media-source-passage'}),
+             'fact': sorted(set(selected) & {'proof-premise-N'}), 'media': []}
+    if 'media_reference' not in tables and {'media-source-passage', 'media-source-statement'} & set(selected):
+        reasons.append('media_reference unavailable')
+        for record_kind in ('statement', 'passage'):
+            scope[record_kind] = [item for item in scope[record_kind] if not item.startswith('media-source-')]
+    if predicates and 'statement_relationship' in tables:
+        names = db.execute('SELECT DISTINCT predicate FROM statement_relationship '
+                           'WHERE predicate IN (SELECT value FROM json_each(?))', (json.dumps(selected),))
+        scope['statement'] = sorted(set(scope['statement']) | {row[0] for row in names})
     if observe:
         observe('Read impact', kb=alias, kind=kind, dependents=len(dependents), edges=edges)
-    return dict(root=root_entry, relations=selected, statement_predicates=predicates, depth=depth,
+    return dict(root=root_entry, request=request, scope=scope, as_of=today,
+                total_complete=not any(not r.startswith('more dependents') for r in reasons), relations=selected, statement_predicates=predicates, depth=depth,
                 limits=dict(nodes=max_nodes, edges=max_edges), dependents=page, unavailable=unavailable,
-                total=len(dependents), page=dict(offset=offset, limit=limit,
+                total=len(dependents), page=dict(offset=offset, limit=limit, snapshot=snapshot,
                                                  next_offset=offset + len(page) if more else None, has_more=more),
                 outcome='incomplete' if reasons else 'complete', reasons=list(dict.fromkeys(reasons)))
 

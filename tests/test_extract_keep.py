@@ -531,6 +531,136 @@ class ExtractRunLogTest(unittest.TestCase):
         self.assertEqual(converted, ["m1.md", "m3.md"])
         self.assertEqual((manifest["kept"], manifest["extracted"]), (["m2"], ["m1", "m3"]))
 
+    def test_document_and_manifest_output_errors_preserve_prior_bytes(self):
+        self.add_markdown("a","b")
+        csv = self.tmp / 'src/c.csv'
+        csv.write_text('A,B\n1,2\n')
+        add_entries(self.listing,dict(id='c',path='src/c.csv'))
+        self.run_main()
+        before = output_digests(self.out)
+        manifest = (self.out/'manifest.json').read_bytes()
+        (self.tmp/'src/a.md').write_text('# revised')
+        def partial(target):
+            target.write_bytes(b'partial')
+            raise OSError(28,'no space')
+        document = mock.Mock()
+        document.save_as_json.side_effect = partial
+        with mock.patch.object(extract,'convert_other',return_value=document):
+            with self.assertRaisesRegex(OSError,'a.*docling'):
+                extract.main(self.listing,self.out)
+        self.assertEqual(before,output_digests(self.out))
+        self.assertEqual(manifest,(self.out/'manifest.json').read_bytes())
+        retry = extract.main(self.listing,self.out)
+        self.assertEqual((retry['extracted'],retry['kept']),(['a'],['b','c']))
+        (self.tmp/'src/a.md').write_text('# changed')
+        csv.write_text('A,B\n5,6\n')
+        before = output_digests(self.out)
+        manifest = (self.out/'manifest.json').read_bytes()
+        original = extract.write_json
+        def fail(path,*args,**kwargs):
+            if path.name == 'manifest.json':
+                raise OSError(28,'no space')
+            return original(path,*args,**kwargs)
+        with mock.patch.object(extract,'write_json',fail):
+            with self.assertRaisesRegex(OSError,'manifest'):
+                extract.main(self.listing,self.out)
+        self.assertEqual(before,output_digests(self.out))
+        self.assertEqual(manifest,(self.out/'manifest.json').read_bytes())
+        self.assertEqual(extract.main(self.listing,self.out)['kept'],['b'])
+
+    def test_copy_and_registration_recover_after_interruption(self):
+        self.add_markdown('a', custom='retain')
+        copies = self.tmp / 'copies'
+        extract.main(self.listing,self.out,copies)
+        for i,(owner,method) in enumerate([(extract,'record_extractions'),(extract.shutil,'copyfile'),
+                                           (acquire,'write_source_list')]):
+            (self.tmp/'src/a.md').write_text(f'# change {i}')
+            with mock.patch.object(owner,method,side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    extract.main(self.listing,self.out,copies)
+            retry = extract.main(self.listing,self.out,copies)
+            self.assertEqual(retry['kept'],['a'])
+            self.assertEqual(extract.sha256_file(copies/'a.json'),retry['files'][0]['docling_sha256'])
+            self.assertEqual(acquire.read_source_list(self.listing)[0]['custom'],'retain')
+        (copies/'a.json').write_bytes(b'partial')
+        self.assertEqual(extract.main(self.listing,self.out,copies)['kept'],['a'])
+        self.assertEqual(extract.sha256_file(copies/'a.json'),retry['files'][0]['docling_sha256'])
+
+    def test_build_propagates_output_error_and_recovers(self):
+        import build
+        self.add_markdown('a')
+        self.out.mkdir()
+        (self.out/'docling').write_bytes(b'cannot create output directory')
+        with self.assertRaisesRegex(ValueError,'extract.py extract failed'):
+            build.run_step('extract',None,self.listing,self.out,None,extractions=self.tmp/'copies')
+        (self.out/'docling').unlink()
+        self.assertEqual(build.run_step('extract',None,self.listing,self.out,None,
+                                        extractions=self.tmp/'copies')['extracted'],['a'])
+
+    def test_restart_reconciles_pending_replacement_by_manifest_run(self):
+        self.add_markdown('a')
+        first = extract.main(self.listing,self.out)
+        target = self.out / first['files'][0]['docling']
+        original = target.read_bytes()
+        new = target.with_suffix('.tmp')
+        for run,expected in [('unfinished',original),(first['run'],b'new')]:
+            new.write_bytes(b'new')
+            extract._publish_conversion(self.out,run,new,target)
+            extract._recover_replacements(self.out)
+            self.assertEqual(target.read_bytes(),expected)
+
+    def test_malformed_nested_log_and_paths_keep_independent_sources(self):
+        pdf = self.tmp / 'scan.pdf'
+        shutil.copyfile(ROOT/'tests/fixtures/image_only.pdf',pdf)
+        add_entries(self.listing,dict(id='scan',path='scan.pdf'))
+        self.add_markdown('b')
+        self.run_main(stop='b.md')
+        log = self.out / extract.EXTRACT_LOG
+        record = json.loads(log.read_bytes())
+        record['entry']['pdf'] = [1]
+        log.write_text(json.dumps(record)+'\n')
+        result = extract.main(self.listing,self.out)
+        self.assertEqual(result['extracted'],['scan','b'])
+        self.assertTrue((self.out/'extract-log.damage.jsonl').exists())
+        (self.tmp/'data.csv').write_text('key\n1\n')
+        acquire.write_source_list(self.listing,[dict(id='bad',path=['x']),dict(id='nul',path='a\x00b'),
+                                                dict(id='data',path='data.csv'),dict(id='b',path='src/b.md')])
+        with mock.patch.dict(extract.TABLE_READERS,{'.csv':mock.Mock(side_effect=OSError('source unavailable'))}):
+            self.assertEqual(extract.main(self.listing,self.out)['kept'],['b'])
+        self.assertEqual(extract.main(self.listing,self.out)['extracted'],['data'])
+
+    def test_removed_overrides_match_fresh_metadata(self):
+        self.add_markdown('a','b',**{k:'withdrawn' for k in extract.METADATA_FIELDS})
+        self.run_main(stop='b.md')
+        for field in extract.METADATA_FIELDS:
+            change_entry(self.listing, 'a', **{field:None})
+            resumed = extract.main(self.listing,self.out)
+            fresh = extract.main(self.listing,self.tmp / ('fresh-'+field))
+            self.assertEqual(resumed['files'][0]['metadata'],fresh['files'][0]['metadata'])
+            self.assertIn('a',resumed['kept'])
+
+    def test_corruption_retains_raw_evidence_and_recovers_independent_entries(self):
+        import base64
+        self.add_markdown('a','b','c')
+        self.run_main(stop='c.md')
+        log = self.out / extract.EXTRACT_LOG
+        a,b = log.read_bytes().splitlines(keepends=True)
+        bad = json.dumps(dict(json.loads(a),id=[])).encode()+b'\n'
+        broken = b'\xffbad\n'
+        tail = b'{"incomplete"'
+        log.write_bytes(a+bad+broken+b+tail)
+        original = log.read_bytes()
+        with mock.patch.object(extract,'save_damaged_log',side_effect=OSError('full')):
+            with self.assertRaises(OSError):
+                extract.check_log(self.out)
+        self.assertEqual(log.read_bytes(),original)
+        result = extract.main(self.listing,self.out)
+        self.assertEqual(result['kept'],['a','b'])
+        evidence = [json.loads(row) for row in (self.out/'extract-log.damage.jsonl').read_text().splitlines()]
+        self.assertEqual([base64.b64decode(row['bytes']) for row in evidence],[bad,broken,tail])
+        self.assertEqual([row['line'] for row in evidence],[2,3,5])
+        self.assertEqual(evidence[-1]['kind'],'truncated-tail')
+
     def test_first_step_drops_a_log_line_that_does_not_parse(self):
         self.add_markdown("m1", "m2", "m3")
         self.run_main(stop="m3.md")

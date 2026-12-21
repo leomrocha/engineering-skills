@@ -4,7 +4,7 @@ from collections import defaultdict
 import json
 import sys
 import time
-from . import operations, providers
+from . import components, operations, providers
 from .policy import resolve, require_research
 from .state import digest, text, require
 
@@ -221,6 +221,8 @@ def reserve(store, request, resume=False):
             if old["status"] != "HELD" or not resume:
                 return old, False
             require(not old.get("effect_handoff"), "model effect already handed off")
+        require(policy["harness"], "harness off")
+        components.require_skills(store, state, components.ROUTER)
         route = select(state, policy, request)
         model, service = route["model"], route["service"]
         if model.get("rate_version") is not None:
@@ -287,6 +289,8 @@ def dispatch(store, request, resume=False, notify=disclose):
             if row["policy_revision"] != policy["revision"]:
                 active.update(status="HELD", reservation=0)
                 return active
+            require(policy["harness"], "harness off")
+            components.require_skills(store, state, components.ROUTER)
             route = select(state, policy, dict(request, deployment=row["deployment"]))
             require(
                 digest(request) == active["fingerprint"],

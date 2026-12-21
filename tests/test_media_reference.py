@@ -58,6 +58,25 @@ class MediaReferenceTests(unittest.TestCase):
                        'text':'Bridge elevation drawing','source_locator':'PDF p. 2'}]
         }
 
+    def test_edition_review_combines_both_media_links_by_identity(self):
+        from ontology import compare_editions
+        self.db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) "
+                        "VALUES('P2','SEC1',2,'PDF p. 1')")
+        missing = compare_editions(self.db,'E1','E2')
+        self.assertIn('media_reference',missing['unavailable'])
+        self.assertEqual(missing['old_passages']['PDF p. 1 #2']['passage_id'],'P2')
+        self.db.execute("INSERT INTO source_statement VALUES('S2','SEC1','definition','Other','fixture','','active',"
+                        "'fixture',NULL,NULL,NULL)")
+        self.db.executescript((ROOT/'kb/media_reference.sql').read_text())
+        self.db.executemany("INSERT INTO media_reference(media_reference_id,provider,record_id,canonical_uri,"
+                            "media_type,mime_type,title,observed_at,passage_id,source_statement_id) "
+                            "VALUES(?,'fixture',?,?,'image','image/png','photo','2026-12-20',?,?)",
+                            [(key,key,'urn:'+key,p,s) for key,p,s in [('both','P1','S1'),('p','P1',None),
+                                                                     ('s',None,'S1'),('other',None,'S2')]])
+        result = compare_editions(self.db,'E1','E2')
+        self.assertEqual(result['affected']['media_reference'],['both','p','s'])
+        self.assertEqual(result['old_passages']['PDF p. 1']['statement_id'],'S1')
+
     def test_explicit_writer_is_idempotent_and_searches_transcript_and_metadata(self):
         first=add_reference(self.db,self.reference,self.media_root)
         second=add_reference(self.db,self.reference,self.media_root)

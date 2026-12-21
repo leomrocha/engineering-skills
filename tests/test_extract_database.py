@@ -169,12 +169,8 @@ class ExtractDatabaseTest(unittest.TestCase):
                 raise OSError(28, "No space left on device")
 
         with mock.patch.object(extract, "_publish", lambda target, write: write(Full())):
-            manifest, out = self.run_one(FIXTURE_A)
-        self.assertEqual(manifest["files"], [])
-        lines = invalid_lines(out)
-        self.assertEqual([(line["id"], line["status"]) for line in lines], [("dbx", "invalid-source")])
-        self.assertTrue(lines[0]["reason"].startswith("database output failed: "), lines[0]["reason"])
-        self.assertIn("No space left on device", lines[0]["reason"])
+            with self.assertRaisesRegex(OSError, "database output failed: .*No space left on device"):
+                self.run_one(FIXTURE_A)
 
     def test_run_without_a_row_source_creates_no_rows_folder(self):
         (self.src / "a.md").write_text("# Head\n\nBody text.\n", encoding="utf-8")

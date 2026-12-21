@@ -6,46 +6,29 @@ from pathlib import Path
 import re
 from .state import digest, require, text
 
+from . import commands
+
+# These views preserve the public policy parser's existing family groupings.
 ORDERS = {
-    "harness": ("ENGINEERING HARNESS", ["on", "off", "status"]),
-    "llm": ("ENGINEERING LLM", ["on", "off", "status", "local", "host", "stop"]),
-    "vpn": ("VPN CHECK", ["on", "off", "status"]),
+    name: (family["routes"][0]["aliases"][0].rsplit(" ", 1)[0],
+           [route["action"] for route in family["routes"]])
+    for name, family in commands.FAMILIES.items() if family["handler"] == "policy"
 }
-GROUPS = ("providers", "services", "models")
-VIEWS = ("routing", "usage", "refresh")
+GROUPS = tuple(name for name, family in commands.FAMILIES.items() if family["handler"] == "registry")
+VIEWS = tuple(name for name in commands.FAMILIES if name in {"routing", "usage", "refresh"})
 
 
 def parse_control(line, *, origin):
     require(origin == "operator", "only a direct operator may change controls")
-    text(line)
-    for name, (prefix, actions) in ORDERS.items():
-        for action in actions:
-            natural = action.upper() + (" ONLY" if action in ("local", "host") else "")
-            if (
-                line == f"/eng_sk_{name} {action}"
-                or line.upper() == f"{prefix} {natural}"
-            ):
-                return name, action, None
-    for name in VIEWS:
-        if line == f"/eng_sk_{name}" or line.upper() == "LLM " + name.upper():
-            return name, "show", None
-    for name in GROUPS:
-        if (
-            line in (f"/eng_sk_{name}", f"/eng_sk_{name} list")
-            or line.upper() == "LLM " + name.upper()
-        ):
-            return name, "list", None
-        for action in ("add", "enable", "disable"):
-            for prefix in (
-                f"/eng_sk_{name} {action}",
-                f"LLM {action.upper()} {name[:-1].upper()}",
-            ):
-                source = line if prefix.startswith("/") else line.upper()
-                if action == "add" and source == prefix:
-                    return name, action, None
-                if action != "add" and source.startswith(prefix + " "):
-                    return name, action, text(line[len(prefix) + 1 :])
-    raise ValueError("unknown engineering control or arguments")
+    command = commands.parse(line)
+    return command.family, command.action, command.argument
+
+
+SYSTEM_POLICY = Path("/etc/engineering-skills/policy.json")
+
+
+def json_rule_paths(store):
+    return SYSTEM_POLICY, store.project / ".engineering-skills/policy.json"
 
 
 def resolve(store, state):
@@ -58,8 +41,7 @@ def resolve(store, state):
     locations = {"local", "host", "lan", "external"}
     stage_control = None
     for path in (
-        Path("/etc/engineering-skills/policy.json"),
-        store.project / ".engineering-skills/policy.json",
+        *json_rule_paths(store),
         *(p / "AGENTS.md" for p in (store.project, *store.project.parents)),
     ):
         if not path.exists() and not path.is_symlink():
@@ -147,30 +129,33 @@ def resolve(store, state):
 
 def change(store, state, name, action):
     if action != "status":
-        target = (
-            state["sessions"].setdefault(store.session, {})
-            if store.session
-            else state["preferences"]
+        key = "location" if action in ("local", "host") else name
+        value = action if key == "location" else action == "on"
+        selected = state["sessions"].get(store.session, {}) if store.session else state["preferences"]
+        default = {"harness": True, "llm": False, "vpn": False, "location": "any"}[key]
+        current = selected.get(key, state["preferences"].get(key, default))
+        overrides = [entry for entry in state["sessions"].values() if key in entry] if not store.session else []
+        changed = current != value or bool(overrides)
+        if changed:
+            target = state["sessions"].setdefault(store.session, {}) if store.session else state["preferences"]
+            target[key] = value
+            for entry in overrides:
+                entry.pop(key)
+        should_hold = action == "stop" or (
+            action == "off" and name in ("llm", "harness") and not resolve(store, state)[name]
         )
-        if action in ("local", "host"):
-            target["location"] = action
-        else:
-            target[name] = action == "on"
-            if not store.session:
-                for overrides in state["sessions"].values():
-                    overrides.pop(name, None)
-        if action in ("local", "host") and not store.session:
-            for overrides in state["sessions"].values():
-                overrides.pop("location", None)
-        state["generation"] += 1
-        if action in ("off", "stop") and name in ("llm", "harness"):
+        if should_hold:
             for attempt in state["attempts"].values():
                 if store.session and attempt["session"] != store.session:
                     continue
                 if attempt["status"] in ("PENDING", "CLAIMED"):
                     attempt.update(status="HELD", reservation=0)
-                if action == "stop" and attempt["status"] == "SENT":
+                    changed = True
+                if action == "stop" and attempt["status"] == "SENT" and not attempt.get("cancel_requested"):
                     attempt["cancel_requested"] = True
+                    changed = True
+        if changed:
+            state["generation"] += 1
     return dict(
         policy=resolve(store, state),
         outstanding=[

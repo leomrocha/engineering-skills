@@ -15,13 +15,19 @@ def arguments(operation, remaining, cwd):
         'route': ('scripts/package.py', 'route'),
         'writing-brief': ('kb/writing_profile.py',),
     }
-    for project in (cwd, *cwd.parents):
-        candidate = project / '.engineering-skills' / 'binding.json'
-        if candidate.exists() or candidate.is_symlink():
-            runner = candidate.with_name('run.py')
-            if candidate.is_symlink() or runner.resolve() != runner or not runner.is_file():
-                raise ValueError('project Engineering Skills binding is unavailable')
-            return [sys.executable, '-B', str(runner), *paths[operation], *remaining]
+    sys.path.insert(0, str(ROOT))
+    from harness.state import digest, project_binding
+
+    candidate = project_binding(cwd)
+    if candidate:
+        import json
+
+        runner = candidate.with_name('run.py')
+        binding = json.loads(candidate.read_bytes())
+        if (runner.resolve() != runner or not runner.is_file()
+                or digest(runner.read_bytes()) != binding.get("runtime_helper_sha256")):
+            raise ValueError('project Engineering Skills binding is unavailable')
+        return [sys.executable, '-B', str(runner), *paths[operation], *remaining]
     path, *flags = paths[operation]
     if operation == 'writing-brief':
         flags = ['--project', str(cwd), *flags]
@@ -40,7 +46,7 @@ def main():
         env.pop("ENGINEERING_SKILLS_BINDING", None)
         env.pop("ENGINEERING_SKILLS_RUNTIME", None)
         os.execve(sys.executable, argv, env)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f'engineering runtime: {exc}\n')
 
 

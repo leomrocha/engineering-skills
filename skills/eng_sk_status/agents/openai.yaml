@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_status"
+  short_description: "Terminal: 0 model requests. Show project control settings and observations."
+policy:
+  allow_implicit_invocation: false

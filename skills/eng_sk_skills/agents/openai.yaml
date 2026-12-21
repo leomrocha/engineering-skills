@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_skills"
+  short_description: "Terminal: 0 model requests. List and inspect skills, or change skill preferences."
+policy:
+  allow_implicit_invocation: false

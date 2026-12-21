@@ -6,9 +6,9 @@ import sqlite3
 import sys
 import time
 
-from . import registry
+from . import components, registry
 from .policy import resolve
-from .state import digest, encode, require, save, text
+from .state import Store, digest, encode, require, save, text
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -16,11 +16,22 @@ sys.path.insert(0, str(ROOT / "kb"))
 import package
 
 
-def route(role, mode):
+def route(role, mode, *, store=None, state=None):
+    if store is not None:
+        state = store.snapshot() if state is None else state
+        require(resolve(store, state)["harness"], "harness off")
+        components.require_skills(store, state, components.ROUTER)
     manifest = package.manifest()
     router = package.resolve(manifest, "engineering-router", None)
+    if role == "software-engineer" and mode != "wait" and store is not None:
+        try:
+            components.require_skills(store, state, "software-engineering")
+        except ValueError as error:
+            raise ValueError(f"{role} {mode} requires software-engineering: {error}") from error
     selected = package.route(manifest, role, mode)
     skills = [router]
+    if "specialist" in selected:
+        skills.append(selected["specialist"])
     if mode != "wait":
         skills.extend(
             [
@@ -31,6 +42,8 @@ def route(role, mode):
                 ],
             ]
         )
+    if store is not None:
+        components.require_skills(store, state, *(row["id"] for row in skills))
     return dict(
         route=selected,
         skill_digests={r["id"]: digest(r["content"]) for r in skills},
@@ -284,10 +297,15 @@ def inspect_pages(call, result, retrieval, available, data):
             offset, snapshot = following, page["snapshot"]
 
 
-def evidence(contract, data, *, project=None):
+def evidence(contract, data, *, project=None, store=None):
     from mcp_catalog import coordinator
     from resources import query
 
+    owner = store or Store(project)
+    state = owner.snapshot()
+    require(resolve(owner, state)["harness"], "harness off")
+    components.require_skills(owner, state, components.ROUTER, components.KNOWLEDGE_SEARCH)
+    project = owner.project
     retrieval = contract.get("retrieval")
     lookup = dict(
         term=contract["term"],
@@ -317,7 +335,7 @@ def evidence(contract, data, *, project=None):
             dict(source="project", **doc) for doc in docs if doc["passages"]
         )
     try:
-        with coordinator(None, query) as (call, _):
+        with coordinator(None, query, project=project) as (call, _):
             catalogue_evidence(call, contract, data, result)
     except CATALOGUE_ERRORS as exc:
         if not retrieval:
@@ -404,12 +422,12 @@ def required_pins(contract, result):
     return digest(pins)
 
 
-def revalidate(job, contract, *, project=None):
+def revalidate(job, contract, *, project=None, store=None):
     if any(
         contract.get(key)
         for key in ("resource", "require_search", "retrieval", "require_method")
     ):
-        current = evidence(contract, job["request"]["input"], project=project)
+        current = evidence(contract, job["request"]["input"], project=project, store=store)
         require(
             required_pins(contract, current) == job["evidence_digest"],
             "required knowledge changed",
@@ -418,16 +436,16 @@ def revalidate(job, contract, *, project=None):
 
 def evaluate_resource(store, pin, data):
     """Run an encoded KB evaluation without authoring or installing any project code."""
-    with store.transaction() as state:
-        require(resolve(store, state)["harness"], "harness off")
+    state = store.snapshot()
+    selected_route = route("independent-technical-reviewer", "local-retrieval", store=store, state=state)
     contract = dict(
         aliases=[pin["kb"]], term=pin["scope"], source=pin["id"], resource=pin
     )
-    result = evidence(contract, data)
+    result = evidence(contract, data, store=store)
     return dict(
         status=result["evaluation"]["outcome"],
         applicable=result["applicable"],
-        route=route("independent-technical-reviewer", "local-retrieval"),
+        route=selected_route,
         evidence=result,
         input_digest=digest(data),
     )
@@ -441,7 +459,11 @@ CONTINUATION = re.compile(
 )
 
 SOFTWARE = "software|source code"
-SPECIALIST = "cad|ifc|drawing|geometry|projection|3d|simulation|knowledge base|ontology"
+SOFTWARE_SUBJECT = re.compile(
+    r"\b(?:source code|code (?:review|change|implementation)|api (?:change|design|review)|"
+    r"python implementation|software (?:architecture|design|product|requirements?|interface|implementation|"
+    r"maintenance|verification)|^(?:please )?(?:review|develop|design|implement|test) (?:the |this |a )?software)\b", re.I
+)
 MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
 STEP_FORMAT = (
     r"\.(?:stp|step)\b|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
@@ -452,8 +474,19 @@ STEP_FORMAT = (
 def discipline(prompt, context=None):
     roles = [r for r in package.manifest()["components"] if r["kind"] == "profile"]
     for role in roles:
-        if role["id"] in prompt.lower() or role["name"].lower() in prompt.lower():
+        if any(re.search(r"\b" + re.escape(value) + r"\b", prompt, re.I)
+               for value in (role["id"], role["name"])):
             return role["id"]
+    if isinstance(context, dict) and CONTINUATION.search(prompt):
+        prior_role = context.get("discipline")
+        if prior_role in {role["id"] for role in roles}:
+            return prior_role
+        if isinstance(context.get("subject"), str):
+            prior_role = discipline(context["subject"])
+            if prior_role:
+                return prior_role
+    if SOFTWARE_SUBJECT.search(prompt):
+        return "software-engineer"
     for label, role in (
         ("mechanical", "mechanical-engineer"),
         ("electrical", "electrical-engineer"),
@@ -483,14 +516,6 @@ def discipline(prompt, context=None):
         return "mechanical-engineer"
     if re.search(MODEL_REVISION, prompt, re.I | re.S):
         return "cad-expert"
-    if isinstance(context, dict) and CONTINUATION.search(prompt):
-        prior_role = context.get("discipline")
-        if prior_role in {role["id"] for role in roles}:
-            return prior_role
-        if isinstance(context.get("subject"), str):
-            prior_role = discipline(context["subject"])
-            if prior_role:
-                return prior_role
     # Match the STEP exchange format through an extension, format label or
     # transfer operation. Ordinary sequence words provide no discipline cue.
     if re.search(STEP_FORMAT, prompt, re.I):
@@ -517,10 +542,11 @@ def prompt_route(store, prompt, context=None):
     archive_only = role is None and ARCHIVE_REQUEST.search(prompt)
     if not role and not archive_only:
         return {}
-    with store.transaction() as state:
-        if not resolve(store, state)["harness"]:
-            return {}
+    state = store.snapshot()
+    if not resolve(store, state)["harness"]:
+        return {}
     if archive_only:
+        components.require_skills(store, state, components.ROUTER, components.KNOWLEDGE_SEARCH)
         return dict(
             hookSpecificOutput=dict(
                 hookEventName="UserPromptSubmit",
@@ -539,7 +565,7 @@ def prompt_route(store, prompt, context=None):
         if item["kind"] == "profile"
     )
     mode = "wait" if wait else "local-retrieval"
-    result = route(role, mode)
+    result = route(role, mode, store=store, state=state)
     content = f"Engineering Router selected {role} in {mode} mode."
     if not wait:
         content += (
@@ -1205,6 +1231,9 @@ def stage_check(store, request):
             mode="cad",
         )
         require(not job.get("cancel_requested"), "job cancellation requested")
+        require(policy["harness"], "harness off")
+        components.require_skills(store, state, components.ROUTER)
+        components.require_reader(store, state, job["operation"])
         declared = next(
             (x for x in authority["effects"] if x["effect_id"] == effect_id), None
         )
@@ -1443,6 +1472,8 @@ def prepare(store, op, request):
             .get(op, "local")
         )
         active = state["stages"].get(state["active"].get(op), {}).get("contract", {})
+        components.require_skills(store, state, components.ROUTER)
+        components.require_reader(store, state, op, reviewed=bool(active.get("cad_reader")))
         require_local_stage(active, policy, op, request.get("stage_ref"))
         authority = stage_eligibility(
             store,
@@ -1543,8 +1574,8 @@ def prepare(store, op, request):
             _, snapshot = registry.snapshot_for(state, op, revision)
             contract = snapshot["contract"]
     job["revision"] = revision
-    job["route"] = route(contract["role"], "local-retrieval")
     try:
+        job["route"] = route(contract["role"], "local-retrieval", store=store)
         reader = contract.get("cad_reader")
         if reader:
             require(
@@ -1555,7 +1586,7 @@ def prepare(store, op, request):
             )
             job["evidence"] = {"cad_reader": reader}
         else:
-            job["evidence"] = evidence(contract, data, project=store.project)
+            job["evidence"] = evidence(contract, data, project=store.project, store=store)
         if revision is None:
             search = job["evidence"]["search"]
             if "retrieval" in contract:
@@ -1633,6 +1664,9 @@ def prepare(store, op, request):
             job.get("stage_ref"),
             mode="local",
         )
+        if job["status"] == "PENDING":
+            route(contract["role"], "local-retrieval", store=store, state=state)
+            components.require_reader(store, state, op, reviewed=bool(contract.get("cad_reader")))
         old = state["jobs"].get(ident)
         if old is not None:
             require(old["fingerprint"] == fingerprint, "request ID conflict")
@@ -1644,6 +1678,7 @@ def prepare(store, op, request):
 
 def check(store, state, job):
     require(job["session"] == store.session, "different session")
+    require(resolve(store, state)["harness"], "harness off")
     require(
         job["policy_revision"] == operation_policy(resolve(store, state)),
         "stale authorization",
@@ -1668,8 +1703,9 @@ def check(store, state, job):
         job.get("stage_ref"),
     )
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
+    components.require_reader(store, state, job["operation"], reviewed=bool(snapshot["contract"].get("cad_reader")))
     require(
-        job["route"] == route(snapshot["contract"]["role"], "local-retrieval"),
+        job["route"] == route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state),
         "route changed",
     )
     return snapshot
@@ -1706,7 +1742,7 @@ def run(store, ident, resume=False):
         )
     request = job["request"]
     try:
-        revalidate(job, snapshot["contract"], project=store.project)
+        revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:
             active = state["jobs"][ident]
             require(
@@ -1721,7 +1757,7 @@ def run(store, ident, resume=False):
         output = registry.invoke(snapshot, request["input"])
         checks = registry.check_output(snapshot["contract"], output)
         if "output_path" in request:
-            revalidate(job, snapshot["contract"], project=store.project)
+            revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:
             active = state["jobs"][ident]
             require(

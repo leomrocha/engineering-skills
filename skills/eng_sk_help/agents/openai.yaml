@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_help"
+  short_description: "Terminal: 0 model requests. Show command families and terminal examples."
+policy:
+  allow_implicit_invocation: false

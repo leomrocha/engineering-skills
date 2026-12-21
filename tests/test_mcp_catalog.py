@@ -22,10 +22,10 @@ def digest(path):
 
 
 @contextmanager
-def client(*args, runtime=KB, launcher=None):
+def client(*args, runtime=KB, launcher=None, cwd=None):
     command = [launcher, "kb/resources.py"] if launcher else [runtime/"resources.py"]
     with subprocess.Popen([sys.executable, '-B', *command, *args],
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=cwd) as process:
         ident = 0
 
         def send(method, params=None, notify=False):
@@ -114,6 +114,62 @@ class Catalog(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'private-impact'):
                 dispatch({'k': db}, 'impact', dict(kb='k', kind='private', id='A'))
             self.assertFalse(db.in_transaction)
+
+    def test_impact_cli_and_stdio_match_on_catalog(self):
+        paths = {alias: KB.parent / path for alias, path in json.loads((KB/'mcp-catalog.json').read_text()).items()}
+        if not all(path.is_file() for path in paths.values()):
+            self.skipTest('the three catalog inputs are unavailable')
+        before = {alias:digest(path) for alias,path in paths.items()}
+        with client('mcp') as send:
+            inventory = {item['kb']:item for item in self.call(send,'list_kbs')}
+            for alias,path in paths.items():
+                with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
+                    fact, passage = db.execute("SELECT fact_id,passage_id FROM kb_fact WHERE origin='asserted' "
+                                               "AND passage_id IS NOT NULL ORDER BY fact_id LIMIT 1").fetchone()
+                for kind, ident in [('fact',fact), ('passage',passage)]:
+                    payload = dict(kb=alias,kind=kind,id=ident,depth=1,relations=['asserted-passage'])
+                    reply = self.call(send, 'impact', **payload)
+                    cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
+                                         input=json.dumps(payload), text=True, capture_output=True, check=True)
+                    self.assertEqual(json.loads(cmd.stdout), reply)
+                    self.assertIn(kind, inventory[alias]['impact_kinds'])
+                self.assertIn('impact', inventory[alias]['tools'])
+                self.assertTrue(self.call(send,'facts',kb=alias,term=fact,limit=1))
+            self.assertEqual(self.call(send,'impact',kb='engineering',kind='resource',
+                                       id='R-SEH-CHANGE-IMPACT',rev=1)['root']['revision'],1)
+        self.assertEqual(before, {alias:digest(path) for alias,path in paths.items()})
+
+    def test_impact_validation_and_discovery_actions(self):
+        from catalog_search import search_kbs
+        from search_index import build_index
+        path = self.root/'fixture.sqlite3'
+        self.config.write_text(json.dumps({'sample':str(path)}))
+        with closing(statement_source(path,[('id-a','sample')])) as db, client('mcp','--config',self.config) as send:
+            catalog = {'sample':dict(kb='sample', tools=['statements','statement_source']),
+                       'missing':dict(kb='missing', tools=[], error='unavailable')}
+            dispatch = catalog_dispatch(catalog,None,providers={'other':dict(edition='1')})
+            aliases = {i['kb']:i for i in dispatch({'sample':db},'list_kbs',{})}
+            for alias in ('missing','other'):
+                self.assertNotIn('impact', aliases[alias]['tools'])
+                with self.assertRaises(ValueError):
+                    dispatch({'sample':db},'impact',dict(kb=alias, kind='statement', id='id-a'))
+            for field,value in [('relation',['uses']),('rev',3),('limit',201),('depth','1')]:
+                payload = dict(kind='statement',id='id-a',**{field:value})
+                cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
+                                     input=json.dumps(payload), text=True, capture_output=True)
+                self.assertNotEqual(cmd.returncode,0)
+                self.assertIn(field,cmd.stderr)
+                reply = send('tools/call', dict(name='impact',arguments=dict(payload,kb='sample')))
+                self.assertTrue(reply['isError'])
+                self.assertIn(field,reply['content'][0]['text'])
+            for built in (False,True):
+                if built:
+                    build_index(path)
+                result = search_kbs({'sample':db},catalog,dict(kinds=['discovery'],term='sample',page_size=2,
+                                                              sources=['sample']),dispatch,records)
+                action = result['sources'][0]['action']
+                self.assertIn('discovery',action)
+                self.assertNotIn('Build',action)
 
     def test_impact_command_reads_one_file_read_only(self):
         path = self.root/'impact.sqlite3'
@@ -373,6 +429,13 @@ class Catalog(unittest.TestCase):
         canonical = json.loads((KB/'mcp-catalog.json').read_text())
         for script in KB.glob('*.py'):
             shutil.copy(script, runtime)
+        for relative in (
+            'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
+            'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
+        ):
+            target = runtime.parent / relative
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy(KB.parent / relative, target)
         (runtime.parent/'.env').write_text('MCP_CATALOG=../catalog.json\n')
         entries = {}
         for alias in ('local-statements', 'local-ontology'):
@@ -397,7 +460,7 @@ class Catalog(unittest.TestCase):
         entries.update(link='link.db', directory='.', missing='absent', corrupt='bad.db', unrelated='other.db')
         self.config.write_text(json.dumps(entries))
         before = {p: digest(p) for p in self.root.glob('*.db')}
-        with client('mcp', runtime=runtime) as send:
+        with client('mcp', runtime=runtime, cwd=runtime.parent) as send:
             self.assertIn('list_kbs', [t['name'] for t in send('tools/list')['tools']])
             info = {row['kb']: row for row in self.call(send, 'list_kbs')}
             self.assertEqual(set(info), set(entries) | set(canonical))
@@ -420,7 +483,7 @@ class Catalog(unittest.TestCase):
             self.assertEqual(source['locator'], 'line 2')
         override = self.root/'explicit.json'
         override.write_text(json.dumps({'chosen': 'local-statements.db'}))
-        with client('mcp', '--config', override, runtime=runtime) as send:
+        with client('mcp', '--config', override, runtime=runtime, cwd=runtime.parent) as send:
             names = {row['kb'] for row in self.call(send, 'list_kbs')}
             self.assertEqual(names, set(canonical) | {'chosen'})
         with ExitStack() as stack:
@@ -436,10 +499,11 @@ class Catalog(unittest.TestCase):
     def test_invalid_config(self):
         for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias'), ('{"engineering":"other.db"}', 'canonical')]:
             self.config.write_text(data)
-            p = subprocess.run([sys.executable, '-B', KB/'resources.py', 'mcp', '--config', self.config],
-                               capture_output=True, text=True)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn(error, p.stderr)
+            with client('mcp', '--config', self.config) as send:
+                self.assertIn('list_kbs', [item['name'] for item in send('tools/list')['tools']])
+                reply = send('tools/call', dict(name='list_kbs', arguments={}))
+                self.assertTrue(reply['isError'])
+                self.assertIn(error, reply['content'][0]['text'])
 
     def test_alias_annotation_extension_requires_type_and_visibility(self):
         self.config.write_text(json.dumps({'one': {'path':'one.sqlite3', 'annotation_extensions': {

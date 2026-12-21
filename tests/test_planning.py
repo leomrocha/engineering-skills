@@ -512,6 +512,31 @@ class Planning(unittest.TestCase):
 
 
 class DisciplineSelectionTest(unittest.TestCase):
+    def test_subject_takes_precedence_over_the_tool(self):
+        from harness.operations import discipline
+        for prompt, expected in (
+            ("Check bearing clearance using the supplier software", "mechanical-engineer"),
+            ("Check the power supply with the test software", "electrical-engineer"),
+            ("Check the structural load case using the analysis software", "structural-engineer"),
+            ("Check wall thickness with the building software", "architect"),
+            ("Check the tractor design using the supplier software", "mechanical-engineer"),
+            ("Review software architecture", "software-engineer"),
+            ("Review the API change", "software-engineer"),
+            ("Review the Python implementation", "software-engineer"),
+            ("Review the code change", "software-engineer"),
+            ("Review the source code of the geometry parser", "software-engineer"),
+            ("Review the source code of the simulation adapter", "software-engineer"),
+            ("Review the power supply software architecture", "software-engineer"),
+            ("Review software for tractor design", "software-engineer"),
+            ("Review architecture", "architect"),
+        ):
+            self.assertEqual(discipline(prompt), expected, prompt)
+        context = {"discipline":"mechanical-engineer"}
+        self.assertEqual(discipline("continue software architecture",context),"mechanical-engineer")
+        self.assertEqual(discipline("continue software architecture",{}),"software-engineer")
+        self.assertEqual(discipline("continue as architect on software",context),"architect")
+        self.assertEqual(discipline("continue as software-engineer on geometry",context),"software-engineer")
+
     def test_software_prompt_selects_software_engineer(self):
         from harness.operations import discipline
 

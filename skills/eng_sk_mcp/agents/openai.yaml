@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_mcp"
+  short_description: "Terminal: 0 model requests. List and inspect MCP servers, or change permissions."
+policy:
+  allow_implicit_invocation: false
