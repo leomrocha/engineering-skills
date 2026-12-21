@@ -15,6 +15,14 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, f"duplicate object field: {key}")
+        result[key] = value
+    return result
+
+
 def encode(value):
     return json.dumps(
         value,
@@ -162,7 +170,7 @@ class Store:
                         for item in (directory, journal)),
                 "state must be direct and owner-private",
             )
-            state = json.load(stream)
+            state = json.load(stream, object_pairs_hook=unique_object)
         require(state["version"] == 1, "unsupported journal version")
         return state
 

@@ -63,6 +63,10 @@ The plan lists added command skills and any conflicting names. Reload the client
 
 `/eng_sk_hook off` leaves exact controls available and stops prompt routing. `/eng_sk_hook detach` and `/eng_sk_hook attach` preview removal and restoration of the owned project host handler. Apply host previews in `eng_sk menu`. Use `rollback APPROVAL` in the same menu to restore a host setting from its receipt, then reload Codex. The project terminal remains available for harness recovery and job cancellation.
 
+`/eng_sk_hook session status` reports the configured owner, effective permission, registration, host trust, expected router digest and recovery instruction. `/eng_sk_hook session on` and `off` control router injection for either the plugin-owned or project-owned SessionStart hook. `/eng_sk_hook session attach` and `detach` preview changes only to the project-owned hook; confirm the displayed plan in the trusted project terminal. The project-owned hook is the preferred route for the current Engineering Skills installation.
+
+The Codex CLI `0.179.0` local verification observed zero router-body injections from untrusted project and plugin handlers. Trusted host delivery and desktop delivery are `UNKNOWN`. A direct adapter check does not establish host delivery. Open Codex `/hooks`, inspect and trust the exact definition, and review it again after its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after local plugin files change. Record delivery only when a model request contains the router text and expected digest. The local handler reads the router and returns context without making a model request; the router text consumes context tokens. If verified context is absent, load Engineering Router manually or include it in the first task prompt.
+
 See [ChatGPT command guidance](chatgpt-controls.md) for portable command entries and the manual terminal handoff.
 
 ## Stage and recover an installed CAD reader

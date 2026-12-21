@@ -8,6 +8,8 @@ from .state import digest, require
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = "prompt-router"
+SESSION_HOOK = "session-router"
+HOOKS = (HOOK, SESSION_HOOK)
 ACTIONS = "engineering-actions"
 KNOWLEDGE = "engineering-knowledge"
 MCP = (ACTIONS, KNOWLEDGE)
@@ -45,7 +47,7 @@ def configured_rules(store):
                 require(commands.IDENTIFIER.fullmatch(key) and type(enabled) is bool,
                         "invalid component policy preference")
                 if group == "hook":
-                    require(key == HOOK, "unknown hook policy component")
+                    require(key in HOOKS, "unknown hook policy component")
                 if group == "mcp":
                     require(key in MCP, "unknown MCP policy component")
                 identity = (group, key)
@@ -189,7 +191,7 @@ def require_reader(store, state, operation, *, reviewed=False):
 def components_for(store, state, group, key=None, *, errors=None):
     if group == "skills":
         return skill_map(store, state, selected=key, errors=errors)
-    keys = MCP if group == "mcp" else (HOOK,)
+    keys = MCP if group == "mcp" else HOOKS
     return {key: dict(owner="engineering-skills", access="HARNESS") for key in keys}
 
 
@@ -212,6 +214,9 @@ def describe(store, state, group, key=None):
         if group == "hook":
             turn_on = f"{commands.slash(group)} on"
             mode = "routing" if allowed else "controls-only"
+            if key == SESSION_HOOK:
+                turn_on = f"{commands.slash(group)} session on. Use a fresh session to discard existing context."
+                mode = "injection-enabled" if allowed else "injection-disabled"
         elif record["access"] == "HOST_ONLY":
             turn_on = "Use the host's supported skill setting."
         elif group == "mcp" and allowed:
@@ -226,7 +231,7 @@ def describe(store, state, group, key=None):
 
 
 def preference_key(command):
-    return HOOK if command.family == "hook" else command.argument
+    return (command.argument or HOOK) if command.family == "hook" else command.argument
 
 
 def affected_sessions(store, state, group, key):

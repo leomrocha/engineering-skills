@@ -1,6 +1,6 @@
 ## Engineering Skills project runtime
 
-Read the installed `engineering-router` skill before any other skill of Engineering Skills. When the client did not install `engineering-router`, read `skills/engineering-router/SKILL.md` under the bound runtime.
+Use verified Engineering Router instructions from Codex SessionStart developer context when the version marker matches the current project binding. Use those instructions once for that version and digest. Validate the current revision again after a binding change. When the session hook is unavailable and the harness and router skill permissions allow use, read the installed `engineering-router` skill before any other Engineering Skills skill. When the client did not install the skill, read `skills/engineering-router/SKILL.md` under the bound runtime. Honor disabled harness and router skill permissions.
 
 Before using a procedure or resource from the project runtime, read `.engineering-skills/binding.json`. It pins the runtime directory and package version. For authorized retrieval use the project catalog, call `list_kbs`, and select a tool for the requested KB. The owner designates the data root in `.engineering-skills/data.json`. Writing and role selection require no database.
 

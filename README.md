@@ -87,7 +87,7 @@ claude plugin install engineering-skills@engineering-local --scope project
 
 Use each host's plugin controls to review and trust the plugin, select the installation scope, enable it and reload the client. The build creates plugin files and MCP registration. It does not install the plugin into a client. Keep the Engineering Skills checkout accessible because the MCP launcher runs its source files through the existing `uv` environment.
 
-The Claude Code build includes a `SessionStart` hook. Claude Code runs `hooks/session_start.py` at session start, and that script adds the router text to session context. The Engineering Skills plugin for Codex currently omits the `SessionStart` hook. The builder can add an optional prompt hook to either host with `--prompt-hook`. The hook needs the Engineering Skills checkout and its `uv` environment to remain accessible. The local terminal control route needs the project helper that full project setup installs. From the project root, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` in a trusted terminal to preview and confirm local control actions.
+The Claude Code build includes a `SessionStart` hook. Claude Code runs `hooks/session_start.py` at session start, and that script adds the router text to session context. Codex builds omit `SessionStart` by default. Use `--session-hook` for a plugin-owned SessionStart hook or `--no-session-hook` with the project-owned handler. Select one owner per event. The builder can add an optional prompt hook to either host with `--prompt-hook`. The hook needs the Engineering Skills checkout and its `uv` environment to remain accessible. The local terminal control route needs the project helper that full project setup installs. From the project root, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` in a trusted terminal to preview and confirm local control actions.
 
 The Codex builder can also add command skills with `--command-skills`. Use that option only when the project does not already install the same command entries under `.agents/skills/`. The project installer can add those entries separately. Do not enable both layouts for the same project because they expose duplicate commands. Both native builds can add the optional action server with `--actions`.
 
@@ -99,6 +99,38 @@ Open a new client session after project setup or native plugin installation. Try
 - “Use the software engineer profile to review this Python module for correctness. Trace each finding to a file and line, then identify the relevant regression check.”
 
 For Codex CLI, the multi-client setup guide describes `codex debug prompt-input`. A generated marketplace and a direct MCP stream check packaging and the shared entry point. They do not establish that a client loaded the plugin or used its tools. See the [multi-client project setup guide](installers/multiclient/README.md).
+
+### Codex SessionStart router context
+
+The project-owned hook is the preferred route for the current Engineering Skills installation. The local verification used Codex CLI `0.179.0`. Untrusted project and plugin handlers injected zero router bodies. The verification records `UNKNOWN` for trusted host delivery and desktop delivery.
+
+After full project setup, preview and apply the project hook from the Engineering Skills checkout:
+
+```sh
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage preview --session-hook-project /path/to/project
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage apply --approval APPROVAL_VALUE
+```
+
+Restore the prior project hook with the same stage and approval:
+
+```sh
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage rollback --approval APPROVAL_VALUE
+```
+
+Copy `APPROVAL_VALUE` from the `approval` field in the `preview` output. This activation adapter calls it `approval`; project setup and upgrade plans use a `plan_id` field.
+
+Check the selected owner, effective permission, registration, trust state, expected router digest and recovery instruction from the project root:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_hook session status'
+```
+
+Codex requires review and trust for a new or changed hook definition. Open `/hooks`, inspect the exact project hook and trust that definition. A changed definition hash requires review again. Start a fresh CLI session after trust or registration changes. Restart Codex desktop after changing local plugin files. Record host delivery only when the first model request contains the router text and expected digest. Direct adapter output does not establish host delivery.
+
+The local SessionStart hook reads the router and returns context without making a model request. The router text consumes model context tokens. When Codex does not deliver the verified router context, select Engineering Router manually or include it with the first task prompt.
 
 ### Use the 15 local command families
 

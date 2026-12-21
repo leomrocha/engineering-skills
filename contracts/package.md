@@ -51,3 +51,17 @@ The Codex project setup selects the command entries with the normal full setup o
 The launcher recognizes exact command lines. The prompt hook previews writes. The trusted project terminal applies operator changes, and `eng_sk menu` requires a fresh confirmation. The package continues to expose `eng_sk_status(request_id)` for the MCP job status and uses `/eng_sk_status` for the system summary. Both MCP services retain separate project permission switches.
 
 The [ChatGPT controls builder](../docs/chatgpt-controls.md) emits a skills-only portable ZIP, individual skill folders and a Markdown command card. The operator carries commands and redacted receipts between the client and the local terminal.
+
+Codex SessionStart uses a separate owner and preference from UserPromptSubmit.
+The native builder selects the Codex startup layout with `--session-hook`.
+`--no-session-hook` selects the hook-free startup layout. The Codex project
+alternative uses reviewed native activation with `--session-hook-project PATH`
+and a matching project runtime binding. Select one SessionStart owner for each
+project. The plugin and project layouts keep prompt routing independent.
+
+The producer reads the router and project helper as data. The startup command
+pins the version, router SHA-256 and helper SHA-256 from the build. The project
+owner receipt identifies the reviewed adapter. A version or digest change
+requires a reviewed update and any Codex trust review the host requests.
+A disabled harness, session hook or router permission suppresses startup text.
+A fresh session discards router text that Codex retained in an existing session.

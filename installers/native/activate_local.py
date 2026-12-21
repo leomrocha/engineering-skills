@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -16,11 +17,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from harness.commands import slash  # noqa: E402
+from harness.commands import slash, unique_object  # noqa: E402
 from harness.state import digest, private, require, save  # noqa: E402
 
 MANIFEST = "package-manifest.json"
 HOOK_OWNER = ".engineering-skills/native-hook.json"
+SESSION_OWNER = ".engineering-skills/native-session-hook.json"
+SESSION_ADAPTER = Path("installers/native/codex_session_start.py")
 MARK = b"#!/bin/sh\n# Engineering Skills local launcher v1\n"
 
 
@@ -116,7 +119,71 @@ def verify_hook_ownership(project, record):
     require(record == hook_ownership(project, shlex.join(prefix)), "project hook ownership differs from its launcher")
 
 
-def changes(home, project, source, stamp):
+def session_handler(root, owner, pins, *, interpreter=None):
+    script = ('"${PLUGIN_ROOT:?}/installers/native/codex_session_start.py"'
+              if owner == "plugin" else shlex.quote(str(root / SESSION_ADAPTER)))
+    python = shlex.quote(str(interpreter or Path(sys.executable).resolve()))
+    return dict(type="command", command=f"{python} -I -B {script} " + shlex.join((owner, *pins)),
+                timeout=5)
+
+
+def session_ownership(project, root, pins, *, interpreter=None):
+    return dict(schema=1, owner="engineering-skills native installer", project=str(project),
+                user=os.getuid(), event="SessionStart", handler=session_handler(root, "project", pins, interpreter=interpreter),
+                package_version=pins[0], router_sha256=pins[1], runtime_helper_sha256=pins[2],
+                adapter_sha256=digest(direct(root / SESSION_ADAPTER)[0]))
+
+
+def verify_session_ownership(project, record, *, current=True):
+    from harness.session_start import SHA, VERSION
+
+    argv = shlex.split(record["handler"]["command"])
+    require(len(argv) == 8 and argv[1:3] == ["-I", "-B"] and argv[4] == "project",
+            "invalid project SessionStart command")
+    path = Path(argv[3])
+    interpreter = Path(argv[0])
+    require(interpreter.is_absolute() and interpreter.resolve() == interpreter
+            and re.fullmatch(r"python(?:3(?:\.[0-9]+)?)?", interpreter.name),
+            "invalid recorded SessionStart interpreter")
+    root = path.parents[2]
+    version, router_sha, helper_sha = argv[5:]
+    require(path == root / SESSION_ADAPTER and path.resolve() == path
+            and VERSION.fullmatch(version) and SHA.fullmatch(router_sha) and SHA.fullmatch(helper_sha),
+            "invalid project SessionStart receipt")
+    expected = session_ownership(project, root, (version, router_sha, helper_sha), interpreter=interpreter)
+    if not current:
+        require(SHA.fullmatch(record["adapter_sha256"]), "invalid prior SessionStart receipt")
+        expected["adapter_sha256"] = record["adapter_sha256"]
+    require(record == expected, "invalid project SessionStart receipt")
+    return root, (version, router_sha, helper_sha)
+
+
+def session_changes(project, prior, mode, owner_raw, owner_mode):
+    from harness.session_start import pins, verified_runtime, ROUTER
+    from harness.state import project_binding
+    from installers.native.component_controls import add_session_hook, ensure_no_other_session_hooks
+
+    require(project.is_dir() and project.resolve() == project, "choose a direct project")
+    binding = project_binding(project)
+    identity = pins(ROOT)
+    require(binding == project / ".engineering-skills/binding.json", "project SessionStart requires a binding")
+    runtime = verified_runtime(binding, identity[0], identity[2])
+    require(digest(direct(runtime / ROUTER)[0]) == identity[1], "review the project runtime upgrade")
+    ownership = session_ownership(project, ROOT, identity)
+    if owner_raw is not None:
+        require(owner_mode == 0o600, "invalid SessionStart receipt mode")
+        previous = json.loads(owner_raw, object_pairs_hook=unique_object)
+        prior_root, _ = verify_session_ownership(project, previous, current=False)
+        require(prior_root == ROOT, "select the existing project SessionStart launcher for upgrade")
+    else:
+        previous = None
+    ensure_no_other_session_hooks(project, previous["handler"] if previous else None)
+    after = add_session_hook(prior, ownership["handler"], previous["handler"] if previous else None)
+    owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
+    return after, mode if mode is not None else 0o600, owner_data
+
+
+def changes(home, project, source, stamp, session_project=None):
     command = shlex.join(launcher())
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
@@ -162,10 +229,39 @@ def changes(home, project, source, stamp):
         config = {"hooks": {ownership["event"]: [{"hooks": [ownership["handler"]]}]}}
         prior, _ = direct(target)
         data = (json.dumps(config, indent=2) + "\n").encode()
-        require(prior_owner is None or prior == data,
-                "use the host controls menu to recover the managed hook")
-        require(prior is None or prior == data, "existing hooks.json requires manual integration")
-        yield target, data, 0o600
+        prompt_update = None
+        if prior is not None and prior != data:
+            from installers.native.component_controls import add_hook, handler_positions, hook_groups
+
+            config = json.loads(prior, object_pairs_hook=unique_object)
+            if prior_owner is not None:
+                require(prior_owner == owner_data and len(handler_positions(config, ownership["handler"])) == 1,
+                        "use the host controls menu to recover the managed prompt hook")
+            else:
+                startup_raw, startup_mode = direct(project / SESSION_OWNER)
+                require(startup_raw is not None and startup_mode == 0o600
+                        and not hook_groups(config, ownership["event"]),
+                        "existing hooks.json requires manual integration")
+                startup = json.loads(startup_raw, object_pairs_hook=unique_object)
+                verify_session_ownership(project, startup)
+                require(len(handler_positions(config, startup["handler"], startup["event"])) == 1,
+                        "existing hooks.json requires manual integration")
+                prompt_update = add_hook(prior, ownership["event"], ownership["handler"]), direct(target)[1]
+        elif prior is None:
+            require(prior_owner is None, "use the host controls menu to recover the managed prompt hook")
+            prompt_update = data, 0o600
+        if prompt_update and project != session_project:
+            yield target, *prompt_update
+        yield owner_path, owner_data, 0o600
+    if session_project:
+        target = session_project / ".codex/hooks.json"
+        owner_path = session_project / SESSION_OWNER
+        prior, mode = direct(target)
+        if session_project == project and prompt_update:
+            prior, mode = prompt_update
+        updated, updated_mode, owner_data = session_changes(
+            session_project, prior, mode, *direct(owner_path))
+        yield target, updated, updated_mode
         yield owner_path, owner_data, 0o600
     if not source:
         return
@@ -218,7 +314,7 @@ def changes(home, project, source, stamp):
         )
 
 
-def preview(stage, *, project=None, source=None):
+def preview(stage, *, project=None, source=None, session_project=None):
     stage.mkdir(mode=0o700)
     private(stage)
     plan = dict(
@@ -231,11 +327,24 @@ def preview(stage, *, project=None, source=None):
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z"),
     )
-    for name in ("installers/native/launch.py", "scripts/eng_sk.py"):
+    for name in ("installers/native/launch.py", "installers/native/codex_session_start.py", "scripts/eng_sk.py"):
         plan["guards"][str(ROOT / name)] = digest((ROOT / name).read_bytes())
     for module in (ROOT / "harness").glob("*.py"):
         plan["guards"][str(module)] = digest(module.read_bytes())
-    for target, new, mode in changes(Path.home(), project, source, plan["stamp"]):
+    if session_project:
+        from harness.session_start import HELPER, ROUTER, pins, verified_runtime
+        from installers.native.component_controls import profile_config
+
+        binding = session_project / ".engineering-skills/binding.json"
+        identity = pins(ROOT)
+        runtime = verified_runtime(binding, identity[0], identity[2])
+        profile = profile_config()
+        paths = (binding, binding.with_name("run.py"), runtime / ROUTER, runtime / HELPER,
+                 runtime / "engineering-package.json", profile, profile.with_name("hooks.json"),
+                 session_project / ".codex/config.toml")
+        plan["session_guards"] = {str(path): current(path) for path in paths}
+        plan["session_project"] = str(session_project)
+    for target, new, mode in changes(Path.home(), project, source, plan["stamp"], session_project):
         old, prior_mode = direct(target)
         if old == new and prior_mode == mode:
             continue
@@ -322,6 +431,14 @@ def install(stage, approval, rollback=False):
                 require(
                     digest(direct(Path(path))[0]) == sha, f"launcher changed: {path}"
                 )
+        if not rollback and "session_project" in plan:
+            from installers.native.component_controls import session_locations, session_handler_positions
+
+            for path, state in plan["session_guards"].items():
+                require(current(Path(path)) == state, f"startup input changed: {path}")
+            hook_path, config, others = session_locations(Path(plan["session_project"]))
+            require(not others, f"SessionStart ownership conflict: {hook_path} and {others[0]}" if others else "")
+            require(len(session_handler_positions(config)) <= 1, "multiple project SessionStart owners")
         pending = []
         for item in plan["files"]:
             path = Path(item["path"])
@@ -343,15 +460,27 @@ def install(stage, approval, rollback=False):
             save(stage / "commenced.json", json.dumps({"approval": approval}).encode())
         if rollback:
             require((stage / "commenced.json").exists(), "no installation to reverse")
-        for item in reversed(pending) if rollback else pending:
-            replace(Path(item["path"]), item[target], stage, item[source])
-        receipt = dict(
-            action=mode,
-            approval=approval,
-            changed=len(pending),
-            verified=len(plan["files"]),
-        )
-        save(stage / f"{mode}.json", json.dumps(receipt).encode())
+        attempted = []
+        receipt_path = stage / f"{mode}.json"
+        before_receipt, before_receipt_mode = direct(receipt_path)
+        try:
+            for item in reversed(pending) if rollback else pending:
+                attempted.append(item)
+                replace(Path(item["path"]), item[target], stage, item[source])
+            receipt = dict(action=mode, approval=approval, changed=len(pending), verified=len(plan["files"]))
+            save(receipt_path, json.dumps(receipt).encode())
+        except Exception:
+            if "session_project" in plan:
+                for item in reversed(attempted):
+                    path = Path(item["path"])
+                    if current(path) == item[target]:
+                        replace(path, item[source], stage, item[target])
+                receipt_state = current(receipt_path)
+                before_receipt_state = ([digest(before_receipt), before_receipt_mode]
+                                        if before_receipt is not None else None)
+                if receipt_state != before_receipt_state:
+                    replace_bytes(receipt_path, before_receipt, before_receipt_mode, receipt_state)
+            raise
         return receipt
 
 
@@ -360,6 +489,7 @@ def main():
     subs = parser.add_subparsers(dest="action", required=True)
     cmd = subs.add_parser("preview")
     cmd.add_argument("--hook-project", type=Path)
+    cmd.add_argument("--session-hook-project", type=Path)
     cmd.add_argument("--skills", type=Path)
     for action in ("apply", "rollback"):
         cmd = subs.add_parser(action)
@@ -373,6 +503,7 @@ def main():
                 stage,
                 project=args.hook_project.absolute() if args.hook_project else None,
                 source=args.skills.absolute() if args.skills else None,
+                session_project=args.session_hook_project.absolute() if args.session_hook_project else None,
             )
         else:
             result = install(stage, args.approval, args.action == "rollback")

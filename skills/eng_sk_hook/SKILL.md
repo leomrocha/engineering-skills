@@ -17,3 +17,8 @@ Answer with command guidance only. Show the relevant exact example, its effect a
 - `ENGINEERING HOOK ATTACH` — Preview restoration of the owned project hook. Terminal: `eng_sk control 'ENGINEERING HOOK ATTACH'`.
 - `/eng_sk_hook detach` — Preview removal of the owned project hook. Terminal: `eng_sk /eng_sk_hook detach`.
 - `ENGINEERING HOOK DETACH` — Preview removal of the owned project hook. Terminal: `eng_sk control 'ENGINEERING HOOK DETACH'`.
+- `/eng_sk_hook session status` — Show session startup permission, registration, trust and digest. Terminal: `eng_sk /eng_sk_hook session status`.
+- `/eng_sk_hook session on` — Enable router injection for the next eligible session event. Terminal: `eng_sk /eng_sk_hook session on`.
+- `/eng_sk_hook session off` — Stop future router injection. Start a fresh session to discard existing context. Terminal: `eng_sk /eng_sk_hook session off`.
+- `/eng_sk_hook session attach` — Preview restoring the owned project session hook. Terminal: `eng_sk /eng_sk_hook session attach`.
+- `/eng_sk_hook session detach` — Preview removing the owned project session hook. Terminal: `eng_sk /eng_sk_hook session detach`.

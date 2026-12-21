@@ -23,10 +23,12 @@ def system_status(store, state):
             "declared_available": available if type(available) is bool else "UNKNOWN",
             "observed": "UNKNOWN",
         }
-    from installers.native.component_controls import observed_hook
+    from installers.native.component_controls import observed_hook, observed_session_hook
 
     hook = components.describe(store, state, "hook")["entries"][0]
     hook["registration"] = observed_hook(store)
+    session_hook = components.describe(store, state, "hook", components.SESSION_HOOK)["entries"][0]
+    session_hook.update(observed_session_hook(store, state))
     mcp = components.describe(store, state, "mcp")["entries"]
     skill_status = components.describe(store, state, "skills")
     skills = skill_status["entries"]
@@ -50,12 +52,13 @@ def system_status(store, state):
         ],
         handlers={"terminal": "ACTIVE", "prompt_hook": hook["mode"],
                   "skills": skills, "skill_registry": skill_registry,
-                  "skill_registry_errors": registry_errors, "mcp": mcp, "hook": hook},
+                  "skill_registry_errors": registry_errors, "mcp": mcp, "hook": hook, "session_hook": session_hook},
         disabled={**{key: [item_id for item_id, item in state[key].items() if item.get("enabled") is False]
                      for key in ("providers", "services", "models")},
                   "skills": [row["id"] for row in skills if not row["effective"]],
                   "mcp": [row["id"] for row in mcp if not row["effective"]],
-                  "hook": [] if hook["effective"] else [hook["id"]]},
+                  "hook": [row["id"] for row in (hook, session_hook)
+                           if not row["effective"] or row.get("effective_permission") is False]},
         active_readers=state["active"],
         service_observations=service_observations,
     )
@@ -96,9 +99,12 @@ def control(store, command, record=None, *, preview_revision=None):
         key = None if command.action == "list" else components.preference_key(command)
         result = components.describe(store, store.snapshot(), command.family, key)
         if command.family == "hook" and result["entries"]:
-            from installers.native.component_controls import observed_hook
+            from installers.native.component_controls import observed_hook, observed_session_hook
 
-            result["entries"][0]["registration"] = observed_hook(store)
+            if key == components.SESSION_HOOK:
+                result["entries"][0].update(observed_session_hook(store))
+            else:
+                result["entries"][0]["registration"] = observed_hook(store)
         return result
     if command.handler == "plan":
         return plan_request(store, command.argument)
@@ -163,8 +169,11 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         effective = "refreshed"
     if outcome in {"CANCELLED", "PREVIEW"}:
         effective = "UNKNOWN" if outcome == "CANCELLED" else effective
-    return dict(action=f"{family} {action}", scope=scope, outcome=status, requested=requested,
-                effective=effective, policy_reason=reason, recovery=catalogue.FAMILIES[family]["recovery"])
+    session_hook = family == "hook" and command.argument == components.SESSION_HOOK
+    selection = "hook session" if session_hook else family
+    recovery = "/eng_sk_hook session status" if session_hook else catalogue.FAMILIES[family]["recovery"]
+    return dict(action=f"{selection} {action}", scope=scope, outcome=status, requested=requested,
+                effective=effective, policy_reason=reason, recovery=recovery)
 
 
 def confirm_host(preview, apply, command=None):
@@ -329,12 +338,13 @@ def prompt_hook(store, event):
             return operations.prompt_route(store, prompt, event.get("task_context"))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
-    if command.host:
-        return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
-                               recovery="Use eng_sk menu in the trusted local terminal."))
-    if command.effect == "write":
-        return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
-                               recovery="Run the command in the trusted local terminal."))
+    if command.host or command.effect == "write":
+        result = dict(status="PREVIEW", family=command.family, action=command.action,
+                      recovery="Use eng_sk menu in the trusted local terminal." if command.host
+                      else "Run the command in the trusted local terminal.")
+        if command.family == "hook":
+            result["component"] = components.preference_key(command)
+        return hook_reply(result)
     if command.handler == "policy":
         effective = policy.resolve(store, state)
         return hook_reply(dict(policy={command.family: effective[command.family]}))

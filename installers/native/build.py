@@ -14,6 +14,12 @@ ROUTER = 'skills/engineering-router/SKILL.md'
 PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
 PLUGIN_RUNTIME = {'skills/feature-tolerances/scripts/assess.py'}
+SESSION_RUNTIME = {
+    'harness/__init__.py', 'harness/session_start.py', 'harness/state.py', 'harness/commands.py',
+    'harness/components.py', 'harness/policy.py', 'contracts/engineering-commands.json',
+    'installers/native/codex_session_start.py', 'installers/native/component_controls.py',
+    'installers/native/activate_local.py', 'installers/multiclient/adapter/bind_runtime.py',
+}
 # Claude Code runs this script at session start and adds its output to the context: the router loads before any other
 # skill of the package. Format: hooks/hooks.json and hookSpecificOutput.additionalContext of a SessionStart hook.
 SESSION_START = '''import json, os, pathlib
@@ -28,7 +34,7 @@ def json_file(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
-def build(destination, host, *, actions=False, prompt_hook=False, command_skills=False):
+def build(destination, host, *, actions=False, prompt_hook=False, command_skills=False, session_hook=False):
     destination = destination.absolute()
     if destination.exists() or destination.is_symlink() or destination.is_relative_to(ROOT):
         raise ValueError('use a new marketplace directory outside the engineering checkout')
@@ -40,6 +46,8 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
     generated = verify(ROOT, package) if 'command_skills' in package else {}
     if command_skills and (host != 'codex' or not generated):
         raise ValueError('command skill bundling requires a Codex package with generated command skills')
+    if session_hook and host != 'codex':
+        raise ValueError('the optional session-hook layout is a Codex build setting')
     extension = '.codex-plugin' if host == 'codex' else '.claude-plugin'
     marketplace_dir = '.agents/plugins' if host == 'codex' else extension
     launcher = str(LAUNCH)
@@ -50,6 +58,8 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
                         description='Engineering roles, writing, and source-backed knowledge tools.')
         if host == 'codex':
             manifest['mcpServers'] = './.mcp.json'
+            if session_hook:
+                manifest['hooks'] = './hooks/hooks.json'
         json_file(plugin / extension / 'plugin.json', manifest)
         json_file(plugin / '.mcp.json', dict(mcpServers={
             'engineering-knowledge': dict(command='uv', args=['run', '--no-sync', '--offline', '--no-cache',
@@ -64,7 +74,8 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
         json_file(stage / marketplace_dir / 'marketplace.json', dict(
             name='engineering-local', owner={'name': PACKAGE}, plugins=[dict(name=PACKAGE, source=source)]))
         files = set(package['files'])
-        missing_runtime = PLUGIN_RUNTIME.difference(files)
+        runtime = PLUGIN_RUNTIME | (SESSION_RUNTIME if session_hook else set())
+        missing_runtime = runtime.difference(files)
         if missing_runtime:
             raise ValueError(f'plugin runtime missing from the package files: {sorted(missing_runtime)}')
         skill_dirs = [Path(component['path']).parent for component in package['components']
@@ -74,7 +85,7 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
             instructions = any(path.is_relative_to(parent) for parent in skill_dirs)
             references = path.parts[0] in {'profiles', 'docs'} or entry in PLUGIN_REFERENCE_DOCS
             skill_schema = entry in PLUGIN_JSON_SCHEMAS and entry in files and instructions
-            skill_runtime = entry in PLUGIN_RUNTIME
+            skill_runtime = entry in runtime
             command_entry = command_skills and entry in generated
             if not (path.suffix == '.md' and (instructions or references) or skill_schema or skill_runtime or command_entry):
                 continue
@@ -92,6 +103,12 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
                 type='command', command=' '.join(
                     ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', shlex.quote(str(ROOT)),
                      'python', '-B', '"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"']))])])))
+        if session_hook:
+            from harness.session_start import pins
+            from installers.native.activate_local import session_handler
+
+            json_file(plugin / "hooks/hooks.json", {"hooks": {"SessionStart": [
+                {"hooks": [session_handler(ROOT, "plugin", pins(ROOT))]}]}})
         if prompt_hook:
             hooks = plugin / "hooks/hooks.json"
             hooks.parent.mkdir(exist_ok=True)
@@ -112,10 +129,17 @@ def main():
     parser.add_argument("--actions", action="store_true")
     parser.add_argument("--prompt-hook", action="store_true")
     parser.add_argument("--command-skills", action="store_true", help="bundle the separate Codex plugin command layout")
+    startup = parser.add_mutually_exclusive_group()
+    startup.add_argument("--session-hook", dest="session_hook", action="store_true",
+                         help="include the Codex SessionStart layout for a qualified host")
+    startup.add_argument("--no-session-hook", dest="session_hook", action="store_false",
+                         help="omit Codex SessionStart (default)")
+    parser.set_defaults(session_hook=False)
     args = parser.parse_args()
     try:
         print(json.dumps(build(args.destination, args.host, actions=args.actions,
-                               prompt_hook=args.prompt_hook, command_skills=args.command_skills)))
+                               prompt_hook=args.prompt_hook, command_skills=args.command_skills,
+                               session_hook=args.session_hook)))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f'native plugin: {exc}\n')
 
