@@ -311,6 +311,9 @@ SOFTWARE_ARCHITECTURE_SECTIONS = ('contract-of-this-skill', 'method-selection-fo
 SOFTWARE_CHANGE_SUBJECT = re.compile(
     r'\b(?:code|source|implement\w*|commit|patch|diff|maintenan\w*|chang\w*|refactor\w*)\b', re.I
 )
+FORMAL_DELIVERABLE_SUBJECT = re.compile(
+    r'\b(?:plan|proposal|report|release|publish|draft|write|deliver\w*)\b', re.I
+)
 SHA256 = re.compile(r'[0-9a-f]{64}')
 
 
@@ -468,14 +471,14 @@ def verify_route_sections(m, root=ROOT):
     return encoded
 
 
-def verified_route_file(m, root, row):
+def verified_route_bytes(m, root, row):
     try:
         path = route_path(root, row['path'], m['files'])
         with path.open('rb') as stream:
-            observed = hashlib.file_digest(stream, 'sha256')
-        if path.stat().st_size != row['bytes'] or observed.hexdigest() != row['sha256']:
+            raw = stream.read(row['bytes'] + 1)
+        if len(raw) != row['bytes'] or hashlib.sha256(raw).hexdigest() != row['sha256']:
             raise RouteSourceError(f"route source changed: {row['path']}")
-        return path
+        return raw
     except RouteSourceError:
         raise
     except (OSError, ValueError) as error:
@@ -497,10 +500,8 @@ def resolve_section(m, skill, section, expected_sha, root=ROOT):
     reference = section_reference(index, skill, section)
     if not SHA256.fullmatch(expected_sha) or reference['sha256'] != expected_sha:
         raise RouteSectionError(f'route section digest differs: {skill}/{section}')
-    path = verified_route_file(m, root, index['components'][skill])
-    with path.open('rb') as stream:
-        stream.seek(reference['start_byte'])
-        body = stream.read(reference['end_byte'] - reference['start_byte'])
+    raw = verified_route_bytes(m, root, index['components'][skill])
+    body = raw[reference['start_byte']:reference['end_byte']]
     if hashlib.sha256(body).hexdigest() != expected_sha:
         raise RouteSectionError(f'route section changed while reading: {skill}/{section}')
     return dict(**reference, content=body.decode('utf-8'))
@@ -529,7 +530,10 @@ def route_skill_ids(m, role, mode, extra=()):
 
 def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subject=None):
     index = read_route_sections(m, root)
+    bounded_answer = not FORMAL_DELIVERABLE_SUBJECT.search(subject or '')
     architecture = operation == 'review architecture' and not SOFTWARE_CHANGE_SUBJECT.search(subject or '')
+    direct_archive_answer = (operation == 'search project archive' and mode == 'local-retrieval'
+                             and bounded_answer)
     wanted = []
     if role:
         wanted.append((role, 'first-line' if mode == 'wait' else 'full'))
@@ -539,19 +543,23 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
                 sections = SOFTWARE_ARCHITECTURE_SECTIONS
             elif skill == 'knowledge-search' and mode == 'local-retrieval':
                 sections = ('follow-a-compact-retrieval-route',)
+            elif skill == 'engineering-controlled-language' and bounded_answer and (direct_archive_answer or architecture):
+                sections = ('draft-and-review-in-english',)
+            elif skill == 'engineering-writing' and bounded_answer and (direct_archive_answer or architecture):
+                sections = ('check-before-delivery',)
             else:
                 sections = ('full',)
             wanted.extend((skill, section) for section in sections)
     else:
         # Keep wait role-only, and still verify the required router source.
         router = index['components']['engineering-router']
-        verified_route_file(m, root, router)
+        verified_route_bytes(m, root, router)
     seen_files = set()
     references = []
     for skill, section in wanted:
         reference = section_reference(index, skill, section)
         if reference['path'] not in seen_files:
-            verified_route_file(m, root, index['components'][skill])
+            verified_route_bytes(m, root, index['components'][skill])
             seen_files.add(reference['path'])
         references.append(reference)
     return references

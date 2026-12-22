@@ -632,7 +632,7 @@ class Phase1Retrieval(unittest.TestCase):
                                                                    "optional": {"required": False}})
                 self.assertEqual(result["evidence_status"], "PASS")
                 evidence, = result["required_evidence"]
-                self.assertEqual(evidence["status"], "PASS")
+                self.assertEqual(evidence["status"], "PASS", evidence)
                 self.assertEqual([attempt["method"] for attempt in evidence["attempts"]], methods)
                 self.assertEqual(sum(row["read_provisions"] for row in evidence["attempts"]), 1)
                 provision, = evidence["provisions"]
@@ -694,7 +694,13 @@ class Phase1Retrieval(unittest.TestCase):
         operation = "compare bearing clearance"
         keys = ("drawing callout", "applicable part", "sourced tolerance")
         requirements = {key: self.item(record_id="exact") for key in keys}
-        self.assertEqual(self.measured_evidence(operation, requirements)[0]["evidence_status"], "PASS")
+        result, calls = self.measured_evidence(operation, requirements)
+        self.assertEqual(result["evidence_status"], "PASS")
+        self.assertEqual([row["id"] for row in result["required_evidence"]], list(keys))
+        self.assertEqual([row["attempts"][0]["method"] for row in result["required_evidence"]],
+                         ["exact-id"] * len(keys))
+        self.assertEqual([tool for tool, _, _ in calls].count("search_kbs"), 1)
+        self.assertEqual([tool for tool, _, _ in calls].count("statement_source"), 1)
         unspecified, _ = self.measured_evidence(operation, None)
         self.assertEqual(unspecified["evidence_status"], "UNKNOWN")
         self.assertEqual(unspecified["missing_required_evidence"], list(keys))
@@ -714,6 +720,61 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["required_evidence"][0]["status"], "UNKNOWN")
         self.assertIn("unavailable", result["required_evidence"][0]["reason"])
         self.assertEqual([tool for tool, _, _ in calls], ["list_kbs"])
+
+    def test_pinned_resource_uses_exact_get_and_source_after_prior_validation(self):
+        source_revision = "a" * 64
+        calls = []
+        resource = dict(id="R-PINNED", rev=1, kind="protocol", title="Pinned procedure",
+                        goal="Verify the fixture", scope="applicable", source="S-PINNED",
+                        citation={"edition_id": "edition", "locator": "Section 2", "url": "urn:fixture"},
+                        steps=[], checklist=[], checks=[], branches={})
+        source = dict(citation=resource["citation"], indexed_paraphrase="Verify the fixture procedure.")
+
+        @contextmanager
+        def observed(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append((tool, parameters))
+                if tool == "list_kbs":
+                    return {"aliases": [dict(kb="fixture", availability="available", revision=source_revision,
+                                              tools=["get", "source"])],
+                            "coverage": "complete", "page": {"snapshot": "fixture", "has_more": False}}
+                if tool == "get":
+                    return dict(kb="fixture", source_revision=source_revision, result=resource)
+                if tool == "source":
+                    return dict(kb="fixture", source_revision=source_revision, result=source)
+                if tool == "search_kbs":
+                    return {"outcome": "complete", "page": {"snapshot": "fixture", "has_more": False},
+                            "sources": [dict(kb="fixture", revision=source_revision, outcome="complete")],
+                            "matches": [dict(kb="fixture", kind="resource", id="R-PINNED", revision=1,
+                                              source_revision=source_revision, metadata={})]}
+                raise AssertionError(tool)
+            yield call, {}
+
+        spec = {"resource-pin": dict(kb="fixture", kind="resource", record_id="R-PINNED", revision=1,
+                                      matching={"scope": "applicable", "edition_id": "edition"})}
+        contract = dict(operation="search", term="fixture", source="synthetic", aliases=["fixture"],
+                        evidence_requirements=spec)
+        with (patch.object(mcp_catalog, "launch_paths", return_value=(self.config, None)),
+              patch.object(mcp_catalog, "coordinator", side_effect=observed)):
+            result = operations.evidence(contract, {}, store=self.store)
+        evidence = next(row for row in result["required_evidence"] if row["id"] == "resource-pin")
+        self.assertEqual(evidence["status"], "PASS", evidence)
+        self.assertEqual(evidence["attempts"][0]["method"], "pinned-exact")
+        self.assertEqual([tool for tool, _ in calls].count("get"), 1)
+        self.assertEqual([tool for tool, _ in calls].count("source"), 1)
+        self.assertEqual([tool for tool, _ in calls].count("search_kbs"), 0)
+
+        calls.clear()
+        changed = dict(spec["resource-pin"], revision=2)
+        contract["evidence_requirements"] = {"resource-pin": changed}
+        with (patch.object(mcp_catalog, "launch_paths", return_value=(self.config, None)),
+              patch.object(mcp_catalog, "coordinator", side_effect=observed)):
+            result = operations.evidence(contract, {}, store=self.store)
+        evidence = next(row for row in result["required_evidence"] if row["id"] == "resource-pin")
+        self.assertEqual(evidence["status"], "UNKNOWN")
+        self.assertEqual(evidence["next_lookup"]["tool"], "get")
+        self.assertEqual([tool for tool, _ in calls].count("search_kbs"), 0)
+        self.assertEqual([tool for tool, _ in calls].count("get"), 1)
 
     def test_linked_statement_controls_passage_scope_and_withdrawal(self):
         path = self.database("fixture", 2)

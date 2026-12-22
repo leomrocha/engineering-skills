@@ -282,7 +282,19 @@ def read_provision(call, hit, spec, source_revision):
     return result
 
 
-def recall_required_item(call, identity, spec, aliases, prior=()):
+def required_result(receipt, spec, reason):
+    claims = {digest(row["claim"]) for row in receipt["provisions"] if "claim" in row}
+    if len(claims) > 1:
+        return dict(receipt, status="CONFLICT", reason="contradictory applicable provisions")
+    if "expected_claim" in spec:
+        if not claims:
+            return dict(receipt, reason="verified provision lacks the registered claim field")
+        if digest(spec["expected_claim"]) not in claims:
+            return dict(receipt, status="FAIL", reason="verified claim differs from the registered expectation")
+    return dict(receipt, status="PASS", reason=reason)
+
+
+def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=None):
     receipt = dict(id=identity, status="UNKNOWN", attempts=[], provisions=[], rejected=[])
     if spec is None:
         return dict(receipt, reason="required evidence specification unavailable")
@@ -315,15 +327,21 @@ def recall_required_item(call, identity, spec, aliases, prior=()):
         eligible.append(provision)
     if eligible:
         receipt.update(provisions=eligible, attempts=[dict(method="verified-prior-exact", read_provisions=len(eligible))])
-        claims = {digest(row["claim"]) for row in eligible if "claim" in row}
-        if len(claims) > 1:
-            return dict(receipt, status="CONFLICT", reason="contradictory applicable provisions")
-        if "expected_claim" in spec:
-            if not claims:
-                return dict(receipt, reason="verified provision lacks the registered claim field")
-            if digest(spec["expected_claim"]) not in claims:
-                return dict(receipt, status="FAIL", reason="verified claim differs from the registered expectation")
-        return dict(receipt, status="PASS", reason="prior exact provision reverified")
+        return required_result(receipt, spec, "prior exact provision reverified")
+    record_id = spec.get("record_id")
+    revision = spec.get("revision")
+    if spec["kind"] == "resource" and record_id is not None and type(revision) is int and revision > 0:
+        hit = dict(kb=kb, kind="resource", id=text(record_id), revision=revision,
+                   source_revision=allowed["revision"])
+        try:
+            provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+        except CATALOGUE_ERRORS as error:
+            return dict(receipt, reason=str(error),
+                        next_lookup=dict(tool="get", arguments=dict(kb=kb, id=text(record_id), rev=revision,
+                                                                       source_revision=allowed["revision"])))
+        else:
+            receipt.update(provisions=[provision], attempts=[dict(method="pinned-exact", read_provisions=1)])
+            return required_result(receipt, spec, "pinned exact provision verified")
     complete = True
     queried = False
     for method, term, exact in requirement_phases(spec):
@@ -335,7 +353,7 @@ def recall_required_item(call, identity, spec, aliases, prior=()):
         receipt["attempts"].append(attempt)
         queried = True
         try:
-            response = call(None, "search_kbs", args)
+            response = (shared_call or call)(None, "search_kbs", args)
             page = response["page"]
             sources = response.get("sources", [])
             attempt.update(page=page, sources=sources, matches=len(response.get("matches", [])))
@@ -357,7 +375,7 @@ def recall_required_item(call, identity, spec, aliases, prior=()):
                     continue
                 seen.add(key)
                 try:
-                    provision = read_provision(call, hit, spec, allowed["revision"])
+                    provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
                 except CATALOGUE_ERRORS as error:
                     receipt["rejected"].append(dict(identity=key, reason=str(error)))
                     if "source revision changed" in str(error):
@@ -372,15 +390,7 @@ def recall_required_item(call, identity, spec, aliases, prior=()):
             return dict(receipt, reason=str(error), next_lookup=dict(tool="search_kbs", arguments=args))
         if eligible:
             receipt["provisions"] = eligible
-            claims = {digest(row["claim"]) for row in eligible if "claim" in row}
-            if len(claims) > 1:
-                return dict(receipt, status="CONFLICT", reason="contradictory applicable provisions")
-            if "expected_claim" in spec:
-                if not claims:
-                    return dict(receipt, reason="verified provision lacks the registered claim field")
-                if digest(spec["expected_claim"]) not in claims:
-                    return dict(receipt, status="FAIL", reason="verified claim differs from the registered expectation")
-            return dict(receipt, status="PASS", reason="exact provision verified")
+            return required_result(receipt, spec, "exact provision verified")
     if complete and queried and (not spec.get("require_bibliography") or spec.get("bibliography")):
         return dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision")
     return dict(receipt, reason="applicable source coverage is incomplete",
@@ -400,9 +410,20 @@ def recall_required(call, contract, aliases, result):
     )]))
     available = {row["kb"]: row for row in aliases}
     records = []
+    pinned_reads = {}
+
+    def shared_call(context, tool, arguments):
+        if tool != "search_kbs" and tool not in set(PROVISION_TOOLS.values()) | {"source"}:
+            return call(context, tool, arguments)
+        cache_key = (tool, json.dumps(arguments, sort_keys=True, separators=(",", ":")))
+        if cache_key not in pinned_reads:
+            pinned_reads[cache_key] = call(context, tool, arguments)
+        return pinned_reads[cache_key]
+
     for key in required:
         try:
-            records.append(recall_required_item(call, key, specifications.get(key), available, contract.get("prior_evidence", ())))
+            records.append(recall_required_item(call, key, specifications.get(key), available,
+                                                contract.get("prior_evidence", ()), shared_call))
         except CATALOGUE_ERRORS as error:
             records.append(dict(id=key, status="UNKNOWN", attempts=[], provisions=[], rejected=[], reason=str(error)))
     result["required_evidence"] = records

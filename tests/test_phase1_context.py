@@ -289,14 +289,63 @@ class Phase1Context(unittest.TestCase):
         )
         self.assertIn("engineering-discussion", mixed["skills"])
 
+        archive = self.read_route(self.hook("Please search the project archive"))
+        archive_sections = {ref["skill_id"]: ref["section"] for ref in archive["skill_references"]}
+        self.assertEqual(archive["operation"], "search project archive")
+        self.assertEqual(archive_sections["engineering-writing"], "check-before-delivery")
+        self.assertEqual(archive_sections["engineering-controlled-language"], "draft-and-review-in-english")
+        self.assertEqual(archive_sections["knowledge-search"], "follow-a-compact-retrieval-route")
+
         retrieval = PACKAGE.compact_references(
-            self.manifest, None, "local-retrieval", ("knowledge-search",),
+            self.manifest, None, "local-retrieval",
+            ("knowledge-search", "engineering-writing", "engineering-controlled-language"),
             operation="search project archive", subject="project archive",
         )
-        self.assertEqual(
-            [ref["section"] for ref in retrieval if ref["skill_id"] == "knowledge-search"],
-            ["follow-a-compact-retrieval-route"],
+        selected = {ref["skill_id"]: ref["section"] for ref in retrieval}
+        self.assertEqual(selected, {
+            "knowledge-search": "follow-a-compact-retrieval-route",
+            "engineering-writing": "check-before-delivery",
+            "engineering-controlled-language": "draft-and-review-in-english",
+        })
+        self.assertEqual(len(retrieval), 3)
+        retrieval_bytes = sum(ref["end_byte"] - ref["start_byte"] for ref in retrieval)
+        full_bytes = sum(self.index["components"][skill]["bytes"] for skill in selected)
+        self.assertLess(retrieval_bytes, full_bytes)
+        ordinary_architecture = PACKAGE.compact_references(
+            self.manifest, None, "discussion",
+            ("engineering-discussion", "software-engineering", "engineering-writing",
+             "engineering-controlled-language"),
+            operation="review architecture", subject="review architecture",
         )
+        architecture_sections = {ref["skill_id"]: ref["section"] for ref in ordinary_architecture}
+        self.assertEqual(architecture_sections["engineering-writing"], "check-before-delivery")
+        self.assertEqual(architecture_sections["engineering-controlled-language"], "draft-and-review-in-english")
+        mixed_change = PACKAGE.compact_references(
+            self.manifest, None, "discussion",
+            ("software-engineering", "engineering-writing", "engineering-controlled-language"),
+            operation="review architecture", subject="review architecture implementation changes",
+        )
+        mixed_sections = {ref["skill_id"]: ref["section"] for ref in mixed_change}
+        self.assertEqual(mixed_sections["software-engineering"], "full")
+        self.assertEqual(mixed_sections["engineering-writing"], "full")
+        self.assertEqual(mixed_sections["engineering-controlled-language"], "full")
+        formal_archive = PACKAGE.compact_references(
+            self.manifest, None, "local-retrieval",
+            ("knowledge-search", "engineering-writing", "engineering-controlled-language"),
+            operation="search project archive", subject="search project archive and write report",
+        )
+        formal_sections = {ref["skill_id"]: ref["section"] for ref in formal_archive}
+        self.assertEqual(formal_sections["engineering-writing"], "full")
+        self.assertEqual(formal_sections["engineering-controlled-language"], "full")
+        formal_architecture = PACKAGE.compact_references(
+            self.manifest, None, "discussion",
+            ("engineering-discussion", "software-engineering", "engineering-writing",
+             "engineering-controlled-language"),
+            operation="review architecture", subject="review architecture and write report",
+        )
+        formal_architecture_sections = {ref["skill_id"]: ref["section"] for ref in formal_architecture}
+        self.assertEqual(formal_architecture_sections["engineering-writing"], "full")
+        self.assertEqual(formal_architecture_sections["engineering-controlled-language"], "full")
         for ref in retrieval:
             source = (ROOT / ref["path"]).read_bytes()
             self.assertEqual(
