@@ -347,6 +347,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             return required_result(receipt, spec, "pinned exact provision verified")
     complete = True
     queried = False
+    next_lookup = None
     for method, term, exact in requirement_phases(spec):
         args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
                     mode="phrase" if method == "fts" else "exact", page_size=10)
@@ -359,16 +360,34 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             response = (shared_call or call)(None, "search_kbs", args)
             page = response["page"]
             sources = response.get("sources", [])
-            attempt.update(page=page, sources=sources, matches=len(response.get("matches", [])))
+            attempt.update(page=page, sources=sources, matches=len(response.get("matches", [])),
+                           outcome=response.get("outcome"))
             if response.get("diagnostic") and not sources:
                 return dict(receipt, reason=response["diagnostic"], blocked_reference=response.get("blocked_reference"),
-                            next_lookup=response.get("next_lookup"))
+                            next_lookup=next_lookup or response.get("next_lookup"))
             state = next((row for row in sources if row["kb"] == kb), {})
             if state.get("revision") != allowed["revision"] or not state.get("outcome", "").startswith("complete"):
                 return dict(receipt, reason=f"source coverage lost: {kb}",
                             next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
-            if not page.get("snapshot") or page.get("has_more") or response["outcome"] != "complete":
+            offset = args.get("offset", 0)
+            valid_page = (
+                response.get("outcome") == "complete"
+                and page.get("offset") == offset
+                and bool(page.get("snapshot"))
+                and type(page.get("has_more")) is bool
+            )
+            if not valid_page:
                 complete = False
+                if next_lookup is None:
+                    next_lookup = dict(tool="search_kbs", arguments=args)
+            elif page["has_more"]:
+                complete = False
+                following = page.get("next_offset")
+                if next_lookup is None:
+                    continuation = dict(args)
+                    if type(following) is int and offset < following <= 400:
+                        continuation.update(offset=following, snapshot=page["snapshot"])
+                    next_lookup = dict(tool="search_kbs", arguments=continuation)
             hits = response.get("matches", [])
             for hit in hits:
                 if exact and hit["id"] != exact:
@@ -390,14 +409,15 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                     attempt["read_provisions"] += 1
                     eligible.append(provision)
         except CATALOGUE_ERRORS as error:
-            return dict(receipt, reason=str(error), next_lookup=dict(tool="search_kbs", arguments=args))
+            return dict(receipt, reason=str(error),
+                        next_lookup=next_lookup or dict(tool="search_kbs", arguments=args))
         if eligible:
             receipt["provisions"] = eligible
             return required_result(receipt, spec, "exact provision verified")
     if complete and queried and (not spec.get("require_bibliography") or spec.get("bibliography")):
         return dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision")
     return dict(receipt, reason="applicable source coverage is incomplete",
-                next_lookup=dict(tool="search_kbs", arguments=receipt["attempts"][-1]["arguments"])
+                next_lookup=next_lookup or dict(tool="search_kbs", arguments=receipt["attempts"][-1]["arguments"])
                 if receipt["attempts"] else None)
 
 

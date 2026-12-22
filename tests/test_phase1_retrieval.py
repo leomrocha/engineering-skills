@@ -721,6 +721,62 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertIn("unavailable", result["required_evidence"][0]["reason"])
         self.assertEqual([tool for tool, _, _ in calls], ["list_kbs"])
 
+    def test_required_evidence_continuation_preserves_first_valid_cursor(self):
+        calls = []
+        pages = [
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-a",
+                                                "has_more": True, "next_offset": 17},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+             "matches": []},
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-b",
+                                                "has_more": False, "next_offset": None},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+             "matches": []},
+        ]
+
+        def call(context, tool, args):
+            calls.append((tool, args))
+            self.assertEqual(tool, "search_kbs")
+            return pages.pop(0)
+
+        result = operations.recall_required_item(
+            call, "source scope", self.item(record_id="missing", exact_aliases=["later alias"]),
+            {"fixture": {"availability": "available", "revision": "r1"}},
+        )
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["next_lookup"], {
+            "tool": "search_kbs",
+            "arguments": {"detail": "references", "sources": ["fixture"], "term": "missing",
+                          "kind": "statement", "mode": "exact", "page_size": 10,
+                          "offset": 17, "snapshot": "snapshot-a"},
+        })
+        self.assertEqual(len(calls), 2)
+
+    def test_required_evidence_invalid_cursor_stays_incomplete_without_followup(self):
+        invalid_offsets = (0, 401, True)
+        for following in invalid_offsets:
+            with self.subTest(next_offset=following):
+                calls = []
+
+                def call(context, tool, args):
+                    calls.append((tool, args))
+                    return {"outcome": "complete",
+                            "page": {"offset": 0, "snapshot": "snapshot-a", "has_more": True,
+                                     "next_offset": following},
+                            "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                            "matches": []}
+
+                result = operations.recall_required_item(
+                    call, "source scope", self.item(record_id="missing"),
+                    {"fixture": {"availability": "available", "revision": "r1"}},
+                )
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["next_lookup"]["arguments"], {
+                    "detail": "references", "sources": ["fixture"], "term": "missing",
+                    "kind": "statement", "mode": "exact", "page_size": 10,
+                })
+                self.assertEqual(len(calls), 1)
+
     def test_pinned_resource_uses_exact_get_and_source_after_prior_validation(self):
         source_revision = "a" * 64
         calls = []
