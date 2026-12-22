@@ -1,5 +1,6 @@
 """Exercise installed drafting selection with synthetic replies and no agent hooks."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
+
+import scripts.package as package
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / 'installers/multiclient/adapter'
@@ -66,11 +69,13 @@ class ControlledLanguageTests(unittest.TestCase):
                 self.assertFalse((self.work / skill / '.engineering-skills').exists())
                 self.assertFalse((installed.parent.parent / SHARED).exists())
                 text = installed.read_text()
-                self.assertIn('Otherwise use the embedded procedure below.', text)
-                self.assertIn('Put the requested result or engineering judgment first.', text)
-                self.assertIn('Check material claims against evidence at the same scope.', text)
-                self.assertIn('Resolve the meaning and part of speech of a doubtful word', text)
-                self.assertIn('The owner performs one bounded review', text)
+                self.assertIn('use this standalone fallback:', text)
+                self.assertIn('Answer the requested deliverable in its requested mode and scope.', text)
+                self.assertIn('Trace material claims to evidence at the same scope.', text)
+                self.assertIn('The outer ' + skill.removeprefix('engineering-').capitalize()
+                              + ' skill owns the request and revision', text)
+                self.assertIn('performs one bounded review of the rendered answer', text)
+                self.assertIn('Match every requested deliverable to the passage that supplies it.', text)
                 self.verify_delivery([skill], draft, draft)
 
     def test_startup_fragments_share_scope_and_fallback(self):
@@ -94,19 +99,45 @@ class ControlledLanguageTests(unittest.TestCase):
         run(self.work, *cmd, 'build', release)
         local = self.work / 'runtime'
         with ZipFile(release) as archive:
-            for path in ('scripts/package.py', 'engineering-package.json',
-                         *(str(skill_path(s)) for s in (SHARED, WRITING, DISCUSSION))):
-                archive.extract(path, local)
+            archive.extractall(local)
         writing = local / skill_path(WRITING)
         writing.write_text(writing.read_text().replace('one bounded review', 'two bounded reviews'))
         local_cmd = (sys.executable, '-B', local / 'scripts/package.py')
-        with ZipFile(release) as archive:
-            for path in archive.namelist():
-                if path.startswith('profiles/'):
-                    archive.extract(path, local)
-        self.assertEqual(json.loads(run(self.work, *local_cmd, 'route', 'mechanical-engineer')), wait)
+        # Keep the route map valid so this check reaches the standalone fallback contract.
+        # The isolated runtime contains a disposable copy of the package.
+        manifest_path = local / 'engineering-package.json'
+        manifest = json.loads(manifest_path.read_text())
+        route_index = package.route_index_bytes(package.generate_route_sections(manifest, root=local))
+        (local / 'contracts/route-sections.json').write_bytes(route_index)
+        manifest['route_sections']['sha256'] = hashlib.sha256(route_index).hexdigest()
+        manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
         diagnostic = run(self.work, *local_cmd, 'build', self.work / 'drifted.zip', status=2)
-        self.assertIn('engineering-writing: drafting fallback differs', diagnostic)
+        self.assertIn('engineering-writing: missing standalone owner review or deliverable passage check', diagnostic)
+
+        writing.write_text((ROOT / skill_path(WRITING)).read_text())
+        original = writing.read_text()
+
+        def refresh_local_map():
+            manifest_path = local / 'engineering-package.json'
+            manifest = json.loads(manifest_path.read_text())
+            route_index = package.route_index_bytes(package.generate_route_sections(manifest, root=local))
+            (local / 'contracts/route-sections.json').write_bytes(route_index)
+            manifest['route_sections']['sha256'] = hashlib.sha256(route_index).hexdigest()
+            manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
+
+        for old, replacement in (
+            ('performs one bounded review of the rendered answer', 'performs a review of the rendered answer'),
+            ('Match every requested deliverable to the passage that supplies it',
+             'Check the requested deliverables against the answer'),
+        ):
+            with self.subTest(missing=old):
+                writing.write_text(original.replace(old, replacement))
+                refresh_local_map()
+                destination = self.work / ("drifted-" + str(len(old)) + ".zip")
+                diagnostic = run(self.work, *local_cmd, 'build', destination, status=2)
+                self.assertIn('engineering-writing: missing standalone owner review or deliverable passage check',
+                              diagnostic)
+        writing.write_text(original)
 
     def test_adopted_project_from_subdirectory_and_direct_format(self):
         project = self.work / 'project'

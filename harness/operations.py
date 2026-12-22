@@ -1278,8 +1278,17 @@ def refresh_route_digest(route):
         route["digest"] = digest({key: value for key, value in route.items() if key != "digest"})
 
 
-def prompt_route(store, prompt, context=None, *, state=None):
-    selected = classify_prompt(prompt, context)
+_UNCLASSIFIED = object()
+
+
+def prompt_route(store, prompt, context=None, *, state=None, _selection=_UNCLASSIFIED):
+    """Public prompt route; the hook may pass its fresh classifier result internally."""
+    selected = classify_prompt(prompt, context) if _selection is _UNCLASSIFIED else _selection
+    return render_prompt_route(store, selected, context, state=state)
+
+
+def render_prompt_route(store, selected, context=None, *, state=None):
+    """Render a route from a trusted local selection and one current snapshot."""
     if selected is None:
         return {}
     state = store.snapshot() if state is None else state
@@ -1321,27 +1330,23 @@ def prompt_route(store, prompt, context=None, *, state=None):
         )
     if len(selected.get("skill_references", ())) > MAX_HOOK_REFERENCES:
         return hook_fallback(selected, "compact-reference-limit", permitted=True)
-    guidance = ["Follow the routing decision, its required obligations and next action. Apply its referenced skills and retrieve required evidence."]
     if mode in {"discussion", "local-retrieval"} and selected.get("subject"):
         scope, current_request = prompt_recall_scope(store, state, selected, context)
         projection = recall_projection(store, state, scope, current_request=current_request)
         kinds = ("case-memory", "decision", "failure", "knowledge", "decision-route", "stage-result", "working-state")
         references = [{key: row[key] for key in ("reference", "eligibility", "reason")}
                       for kind in kinds for row in projection["references"] if row["reference"]["kind"] == kind]
-        if references:
-            guidance = ["Apply the referenced procedure to this request and retrieve its exact source evidence."]
         for candidate in references:
             selected.setdefault("recall", []).append(candidate)
             refresh_route_digest(selected)
             extra = "Routing decision: " + encode(selected).decode()
-            if hook_size(hook_context("\n".join([*guidance, extra]))) > MAX_HOOK_BYTES:
+            if hook_size(hook_context(extra)) > MAX_HOOK_BYTES:
                 selected["recall"].pop()
                 if not selected["recall"]:
                     selected.pop("recall")
                 refresh_route_digest(selected)
                 break
-    guidance.append("Routing decision: " + encode(selected).decode())
-    response = hook_context("\n".join(guidance))
+    response = hook_context("Routing decision: " + encode(selected).decode())
     return response if hook_size(response) <= MAX_HOOK_BYTES else hook_fallback(
         selected, "compact-byte-limit", permitted=mode in package.ROUTE_MODES,
     )

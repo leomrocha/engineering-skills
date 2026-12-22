@@ -240,6 +240,73 @@ class Phase1Intent(unittest.TestCase):
                 if case_id == "P08":
                     self.assertIn("read-only", route["next_action"])
 
+    def test_prompt_hook_classifies_before_one_shared_state_read(self):
+        original_read = Store.read_state
+
+        def counted_read(store):
+            reads.append(store.project)
+            return original_read(store)
+
+        reads = []
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            self.assertEqual(self.hook("hello"), {})
+            classify.assert_called_once_with("hello", None)
+            self.assertEqual(reads, [])
+
+        reads.clear()
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            route = self.route(self.hook("Review software architecture"))
+            classify.assert_called_once_with("Review software architecture", None)
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(route["owner_profile"], "software-engineer")
+            self.assertIn(route["mode"], {"local-retrieval", "blocked"})
+            if route["mode"] == "blocked":
+                self.assertIn(route["reason"], {"compact-index-unavailable", "compact-source-unverified"})
+
+        reads.clear()
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            route = self.route(self.hook("Stop. Do not continue the bearing review."))
+            classify.assert_called_once_with("Stop. Do not continue the bearing review.", None)
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(route["intent"], "stop")
+            self.assertEqual(route["mode"], "stop")
+
+        reads.clear()
+        negated = "Do not stop the review; continue with the supplied mechanical design note."
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            route = self.route(self.hook(negated))
+            classify.assert_called_once_with(negated, None)
+            self.assertEqual(len(reads), 1)
+            self.assertNotEqual(route["intent"], "stop")
+
+        reads.clear()
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            reply = self.hook("/eng_sk_status extra")
+            self.assertEqual(reply["decision"], "block")
+            classify.assert_not_called()
+            self.assertEqual(reads, [])
+
+        reads.clear()
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            reply = self.hook("/eng_sk_plan compare fixtures")
+            self.assertIn("prepare a version 1 planning case", self.guidance(reply))
+            classify.assert_not_called()
+            self.assertEqual(len(reads), 1)
+
+        cli.control(self.store, "/eng_sk_hook off")
+        reads.clear()
+        with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
+                patch.object(Store, "read_state", counted_read):
+            self.assertEqual(self.hook("Load the mechanical engineer profile and wait."), {})
+            classify.assert_called_once()
+            self.assertEqual(len(reads), 1)
+
     def test_eng_sk_hook_entry_point(self):
         for item in PROBES:
             case_id, prompt = item[:2]
@@ -336,6 +403,26 @@ class Phase1Intent(unittest.TestCase):
             repaired = self.route(self.hook(prompts["P09"]))
             self.assertEqual(repaired["owner_profile"], "software-engineer")
             self.assertIn("software-engineering", repaired["skills"])
+
+    def test_prompt_hook_honors_disabled_harness_and_router_permissions(self):
+        prompt = "Review software architecture"
+        cli.control(self.store, "/eng_sk_harness off")
+        with self.no_dispatch():
+            self.assertEqual(self.hook(prompt), {})
+
+        cli.control(self.store, "/eng_sk_harness on")
+        cli.control(self.store, "/eng_sk_skills disable engineering-router")
+        with self.no_dispatch():
+            blocked = self.hook(prompt)
+            self.assertEqual(blocked["decision"], "block")
+            details = json.loads(blocked["reason"])
+            self.assertEqual(details["status"], "BLOCKED")
+            self.assertEqual(details["route"]["mode"], "blocked")
+            self.assertIn("engineering-router", details["reason"])
+
+        cli.control(self.store, "/eng_sk_skills enable engineering-router")
+        with self.no_dispatch():
+            self.assertEqual(self.route(self.hook(prompt))["owner_profile"], "software-engineer")
 
     def test_package_route_retains_legacy_profile_and_mode(self):
         modes = {"wait": None, "discussion": "engineering-discussion",

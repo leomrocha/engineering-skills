@@ -192,23 +192,101 @@ def hook(store, data, observed, calls):
                 output = invoke(store, "hook", payload)
             finally:
                 calls.extend("harness.prompt_route" for _ in route_call.call_args_list)
-    route = output.get("hookSpecificOutput", {})
-    text = route.get("additionalContext", "")
-    match = re.search(r"Engineering Router selected ([a-z-]+) in ([a-z-]+) mode\.", text)
-    if match:
-        owner, mode = match.groups()
-        observed["visible_fact_fields"].update((f"owner.{owner}", f"mode.{mode}"))
-        if mode == "wait":
-            observed["obligations"].add("role.wait")
-    elif "Engineering Router selected local-retrieval mode." in text:
-        observed["visible_fact_fields"].add("mode.local-retrieval")
-        # A retrieval instruction is visible context. It does not record an archive read.
+    response_kind, selected = route_observation(output)
+    if selected is not None:
+        fields, obligations = route_fields(selected)
+        observed["visible_fact_fields"].update(fields)
+        observed["obligations"].update(obligations)
+    elif response_kind == "block" and isinstance(output.get("reason"), str):
+        observed["visible_fact_fields"].add("reason")
+    # A retrieval instruction is visible context. It does not prove a lookup.
     if output == {}:
         if disabled:
             observed["obligations"].add("hook.disabled")
         else:
             observed["obligations"].add("scope.current" if "task_context" in data else "chat.no-route")
-    return output, {"host_input": payload, "router_output": text} if text else {"host_input": payload}
+    layers = {"host_input": payload}
+    context = output.get("hookSpecificOutput") if isinstance(output, dict) else None
+    if isinstance(context, dict) and context.get("additionalContext"):
+        layers["router_output"] = context["additionalContext"]
+    elif response_kind == "block":
+        layers["router_output"] = output
+    elif response_kind == "planning" and isinstance(context, dict):
+        layers["router_output"] = context["additionalContext"]
+    return output, layers
+
+
+def route_fields(selected):
+    """Map only route fields represented by identifiers in the frozen fixture."""
+    fields, obligations = set(), set()
+    owner = selected.get("owner_profile")
+    if isinstance(owner, str):
+        fields.add(f"owner.{owner}")
+    mode = selected.get("mode")
+    if mode in {"wait", "discussion", "local-retrieval"}:
+        fields.add(f"mode.{mode}")
+    if selected.get("intent") in {"status", "inventory"}:
+        fields.add(f"intent.{selected['intent']}")
+    elif selected.get("intent") == "stop":
+        fields.add("intent.stop")
+    source_ids = {
+        "status receipts": "source.receipts",
+        "installed inventory": "source.installed-inventory",
+        "project archive": "source.project-archive",
+    }
+    if selected.get("evidence_obligation") in source_ids:
+        fields.add(source_ids[selected["evidence_obligation"]])
+    for reader in selected.get("readers", ()):
+        if reader in {"cad-expert", "drawing"}:
+            fields.add(f"reader.{reader}")
+    if "feature-tolerances" in selected.get("skills", ()):
+        fields.add("skill.feature-tolerances")
+    if selected.get("operation") == "check load case":
+        fields.add("subject.load-case")
+    subject = selected.get("subject")
+    if isinstance(subject, str):
+        match = re.fullmatch(r"(?:the )?([a-z][a-z-]*) profile", subject.strip(), re.I)
+        if match and match[1].casefold() == "architect":
+            fields.add("subject.architect")
+    if mode in {"discussion", "local-retrieval", "blocked"}:
+        if isinstance(selected.get("reason"), str):
+            fields.add("reason")
+        if isinstance(selected.get("next_action"), str):
+            fields.add("next_action")
+    if mode == "wait" and "acknowledge-role-and-wait" in selected.get("obligation_ids", ()):
+        obligations.add("role.wait")
+    return fields, obligations
+
+
+def route_observation(output):
+    """Return the observed response kind and its parsed current route, if any."""
+    if output == {}:
+        return "empty", None
+    if not isinstance(output, dict):
+        return "malformed", None
+    if output.get("decision") == "block":
+        reason = output.get("reason")
+        try:
+            details = json.loads(reason) if isinstance(reason, str) else None
+        except (TypeError, ValueError):
+            details = None
+        route = details.get("route") if isinstance(details, dict) else None
+        return "block", route if isinstance(route, dict) else None
+    context = output.get("hookSpecificOutput")
+    if not isinstance(context, dict) or not isinstance(context.get("additionalContext"), str):
+        return "malformed", None
+    text = context["additionalContext"]
+    marker = next((line.removeprefix("Routing decision: ") for line in text.splitlines()
+                   if line.startswith("Routing decision: ")), None)
+    if marker is not None:
+        try:
+            route = json.loads(marker)
+        except (TypeError, ValueError):
+            return "malformed", None
+        return ("route", route) if isinstance(route, dict) else ("malformed", None)
+    if "Use Engineering Discussion to prepare a version 1 planning case." in text:
+        return "planning", None
+    return "malformed", None
 
 
 def lifecycle(store, data, observed, calls):

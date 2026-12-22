@@ -13,7 +13,7 @@ A request to load a persona loads the role and waits. A discussion produces an e
 
 Before acting, identify the user's instruction, permitted inputs, changes, targets and stopping point. Apply the owning project's authorization rules to new and reused assumptions. Follow instructions about plan review, stopping, background dispatch, agent reuse and return of control.
 
-Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
+Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise apply the standalone language fallback below. Apply this skill's format and evidence checks in the same review.
 
 ## Follow a compact route
 
@@ -25,23 +25,14 @@ Pass the route references and mandatory obligation IDs when delegating. The rece
 
 ## Draft and review in English
 
-1. Put the requested result or engineering judgment first. Identify the component, action, condition and result. Keep the requested mode and limit a correction to its stated scope. Answer communication-only requests about communication.
-2. Check material claims against evidence at the same scope. Attribute specifications to their sources, executed actions to receipts and owner decisions to explicit instructions. Give the evidence and trade-off that affect the judgment. Use the proposition label for an actual proposition. Preserve consequential disagreement when the evidence supports it.
-3. Resolve the meaning and part of speech of a doubtful word in its sentence. Ground a technical noun or verb in the applicable discipline or evidence. Preserve identifiers, quantities, units, dependencies, action order, significant negation, literal values, executable syntax and exact quotations, including quotations in other languages.
-4. The outer skill owns the request and deliverable revision. Writing, Discussion and Format reuse that owner. A persona-only selection waits without a review. The owner performs one bounded review of the rendered answer. For a routine reply, perform that review in context. Nested skills contribute to the same review.
-   1. Match each requested deliverable to the passage that supplies it. When reconciling records, tell the reader where to record the source location for each unmatched item. For a verification, compare the value and unit with the cited requirement and state which result fails. When assessing an unmeasured process, identify the start and end events, the record used for each total and the event counted once per cycle. A request limited to scope or one recorded value receives that scope or value.
-   2. Trace each consequential claim to evidence covering the same component, operation and conditions. Supply the source locator for each discrepancy that needs verification. Describe each component’s permitted actions and limits when these determine how a procedure works. Distinguish the duration of a measured command from the duration of the entire process. For an audit, report the finding from the artifact and its source. State an approval requirement only when its governing source applies to the request.
-   3. Compare the rendered structure with the requested numbering, item boundaries, field order and units. The Markdown draft checker reports raw spacing around numbered bold-title items as `format.numbered_title_spacing`. Use the existing checker for explicit structure or protected text when needed.
-5. Check each sentence, title, heading, label and list item against these wording rules. The project owner is the person who requests the work and makes its decisions.
-   1. Write active sentences. Name the actor first. A past participle after a noun, for example "the file extracted by the script", is a passive form: write "the file that the script extracted".
-   2. State a fact with a measurement, a condition or a source. Use an evaluative adjective or adverb, for example "main", "good", "large" or "clearly", only with a cited source or a stated comparison.
-   3. Use literal words. Use no idiom and no metaphor.
-   4. Use the positive form when one exists. State what exists, then what changes. Use no double negation.
-   5. Start each title, heading and label with its subject or its action, never with "The" or a count.
-   6. Name the content that a reference points to, for example the title of an item in quotes. Use no positional pointer, such as "the point above" or "item 4".
-   7. Use the verbs "have", "contain" or "store" in place of "hold". In place of a general verb such as "cover" or "handle", list each call, case or task that the verb names.
-   8. Define each term and each acronym at first use, before the text uses it. Define a computed value with one example. Use the exact term of the source or of the project owner, and keep the names that the project owner gave. Use no label of your own. Give each code a readable name.
-6. Correct omissions, unsupported claims, wording errors and format errors together. Recheck the affected passages and deliver the answer.
+When the client has not installed `engineering-controlled-language` and cannot resolve it from a verified project binding, use this standalone fallback:
+
+1. Answer the requested deliverable in its requested mode and scope. Name the component, action, condition and result.
+2. Trace material claims to evidence at the same scope. Preserve source locators, revisions, quantities, units, dependencies, action order, significant negation, executable syntax and exact quotations.
+3. Distinguish source claims, observations, assumptions, calculations, recommendations, owner decisions and executed actions.
+4. Use literal, active English. Define terms needed to understand the answer. Preserve requested structure, fields, numbering and units.
+5. Keep authorization with the owner. A persona-only request waits without a review. Do not add a lookup or action outside the request.
+6. The outer Discussion skill owns the request and revision and performs one bounded review of the rendered answer. Match every requested deliverable to the passage that supplies it. For a routine reply, review it in context. Nested skills contribute to the same review.
 
 ## Handoff to an encoded procedure
 

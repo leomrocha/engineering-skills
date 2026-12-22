@@ -287,7 +287,7 @@ class Procedure(unittest.TestCase):
                 )
             return dict(
                 outcome="complete",
-                sources=[dict(kb="engineering", revision="one")],
+                sources=[dict(kb="engineering", revision="one", outcome="complete")],
                 matches=matches,
                 page=dict(offset=0, has_more=False, snapshot="S"),
             )

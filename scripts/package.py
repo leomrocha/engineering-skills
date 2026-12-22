@@ -63,9 +63,16 @@ def check_drafting_fallback(manifest):
         return section(inside(ROOT, item['path']), dict(item, heading=heading)).strip()
 
     canonical = procedure('engineering-controlled-language')
+    required = (
+        'requested deliverable', 'source locators', 'owner decisions',
+        'quantities, units, dependencies', 'requested structure', 'persona-only request waits',
+        'The outer ', 'performs one bounded review of the rendered answer',
+        'Match every requested deliverable to the passage that supplies it',
+    )
     for key in ('engineering-writing', 'engineering-discussion'):
-        if procedure(key) != canonical:
-            raise ValueError(f"{key}: drafting fallback differs from engineering-controlled-language")
+        fallback = procedure(key)
+        if fallback == canonical or not all(item in fallback for item in required):
+            raise ValueError(f"{key}: missing standalone owner review or deliverable passage check")
 
 
 def section(path, item):
@@ -525,7 +532,7 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
     architecture = operation == 'review architecture' and not SOFTWARE_CHANGE_SUBJECT.search(subject or '')
     wanted = []
     if role:
-        wanted.append((role, 'first-line' if role == 'software-engineer' and mode == 'wait' else 'full'))
+        wanted.append((role, 'first-line' if mode == 'wait' else 'full'))
     if mode != 'wait':
         for skill in skills:
             if skill == 'software-engineering' and architecture:

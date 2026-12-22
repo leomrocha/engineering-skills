@@ -9,7 +9,7 @@ description: Write or revise engineering plans, proposals, research findings, re
 
 Use across engineering personas when the task calls for a plan, technical explanation, research report, status summary or revision of any of these. Apply it in chat and in documents. Apply every applicable project instruction. Use the requested scope, available project records and any accepted example as inputs.
 
-Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
+Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise apply the standalone language fallback below. Apply this skill's format and evidence checks in the same review.
 
 ## Resolve the document language brief
 
@@ -25,23 +25,14 @@ Keep evidence pins and material uncertainty with the claims they support. Use `r
 
 ## Draft and review in English
 
-1. Put the requested result or engineering judgment first. Identify the component, action, condition and result. Keep the requested mode and limit a correction to its stated scope. Answer communication-only requests about communication.
-2. Check material claims against evidence at the same scope. Attribute specifications to their sources, executed actions to receipts and owner decisions to explicit instructions. Give the evidence and trade-off that affect the judgment. Use the proposition label for an actual proposition. Preserve consequential disagreement when the evidence supports it.
-3. Resolve the meaning and part of speech of a doubtful word in its sentence. Ground a technical noun or verb in the applicable discipline or evidence. Preserve identifiers, quantities, units, dependencies, action order, significant negation, literal values, executable syntax and exact quotations, including quotations in other languages.
-4. The outer skill owns the request and deliverable revision. Writing, Discussion and Format reuse that owner. A persona-only selection waits without a review. The owner performs one bounded review of the rendered answer. For a routine reply, perform that review in context. Nested skills contribute to the same review.
-   1. Match each requested deliverable to the passage that supplies it. When reconciling records, tell the reader where to record the source location for each unmatched item. For a verification, compare the value and unit with the cited requirement and state which result fails. When assessing an unmeasured process, identify the start and end events, the record used for each total and the event counted once per cycle. A request limited to scope or one recorded value receives that scope or value.
-   2. Trace each consequential claim to evidence covering the same component, operation and conditions. Supply the source locator for each discrepancy that needs verification. Describe each component’s permitted actions and limits when these determine how a procedure works. Distinguish the duration of a measured command from the duration of the entire process. For an audit, report the finding from the artifact and its source. State an approval requirement only when its governing source applies to the request.
-   3. Compare the rendered structure with the requested numbering, item boundaries, field order and units. The Markdown draft checker reports raw spacing around numbered bold-title items as `format.numbered_title_spacing`. Use the existing checker for explicit structure or protected text when needed.
-5. Check each sentence, title, heading, label and list item against these wording rules. The project owner is the person who requests the work and makes its decisions.
-   1. Write active sentences. Name the actor first. A past participle after a noun, for example "the file extracted by the script", is a passive form: write "the file that the script extracted".
-   2. State a fact with a measurement, a condition or a source. Use an evaluative adjective or adverb, for example "main", "good", "large" or "clearly", only with a cited source or a stated comparison.
-   3. Use literal words. Use no idiom and no metaphor.
-   4. Use the positive form when one exists. State what exists, then what changes. Use no double negation.
-   5. Start each title, heading and label with its subject or its action, never with "The" or a count.
-   6. Name the content that a reference points to, for example the title of an item in quotes. Use no positional pointer, such as "the point above" or "item 4".
-   7. Use the verbs "have", "contain" or "store" in place of "hold". In place of a general verb such as "cover" or "handle", list each call, case or task that the verb names.
-   8. Define each term and each acronym at first use, before the text uses it. Define a computed value with one example. Use the exact term of the source or of the project owner, and keep the names that the project owner gave. Use no label of your own. Give each code a readable name.
-6. Correct omissions, unsupported claims, wording errors and format errors together. Recheck the affected passages and deliver the answer.
+When the client has not installed `engineering-controlled-language` and cannot resolve it from a verified project binding, use this standalone fallback:
+
+1. Answer the requested deliverable in its requested mode and scope. Name the component, action, condition and result.
+2. Trace material claims to evidence at the same scope. Preserve source locators, revisions, quantities, units, dependencies, action order, significant negation, executable syntax and exact quotations.
+3. Distinguish source claims, observations, assumptions, calculations, recommendations, owner decisions and executed actions.
+4. Use literal, active English. Define terms needed to understand the answer. Preserve requested structure, fields, numbering and units.
+5. Keep authorization with the owner. A persona-only request waits without a review. Do not add a lookup or action outside the request.
+6. The outer Writing skill owns the request and revision and performs one bounded review of the rendered answer. Match every requested deliverable to the passage that supplies it. For a routine reply, review it in context. Nested skills contribute to the same review.
 
 ## Format the content
 
@@ -97,22 +88,14 @@ Keep proposals separate from decisions of the project owner and from executed wo
 
 ## Write a brief for delegated work
 
-A brief is the text that assigns work to an agent or a workflow. Check each brief against this list before launch:
+Pass the existing task or request reference, its current revision and only the changed decision to the worker. Use these fields when the caller can resolve them:
 
-1. State the authorization word and the scope it covers.
-2. State the purpose of the run: a plan, a review or an execution.
-3. Give the search command or the criteria that find every target. A file list from an earlier search is an example and never the scope.
-4. Name every input path and output path explicitly. Pass each data file as an explicit argument.
-5. Give each agent of one role the same complete inputs and scope. Split the work only on a request of the project owner.
-6. State each decision of the project owner that the work depends on, and the order of dependent work.
-7. State which rules apply to the tracked project files and which rules apply only to the files of this run.
-8. Store each agent prompt that the project code uses at run time as a tracked project file, and name its path.
-9. Use the environment and the tools that the project declares. Code calls only libraries of that environment. Agents install nothing.
-10. Run tests in the foreground to the end, and report the result.
-11. Assign three roles for a code change: a writer makes the change, a reviewer checks the change and reports findings, a fixer applies the findings. Use the model that the project owner names.
-12. When a task fails, give it a retry only with a different input, for example a page range with fewer pages or more context. Name the difference.
-13. Before launch, check that every input of the run exists. Stop and report a missing input.
-14. Require a report in three sections: done, check found no change, not done.
+1. State the explicit authority, work type, scope and stop condition.
+2. Name the exact inputs, permitted paths, output contract and required source references. Pass one authorized source locator when the worker can resolve it; inline a short fact when a fetch costs more.
+3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
+4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Stop on missing authority or a blocked dependency.
+
+Do not repeat unchanged task history. For a script-determined next action, run the script instead of creating a worker handoff.
 
 ## Write research findings or an engineering report
 

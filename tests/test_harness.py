@@ -1041,7 +1041,8 @@ class Work(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.activate(self.store, "measure", first, None, "other")
         control(other, "/eng_sk_llm off")
-        self.assertEqual(operations.run(other, "old")["result"]["result"], 3)
+        with self.assertRaisesRegex(ValueError, "active method revision changed"):
+            operations.run(other, "old")
         for i, client in enumerate((self.store, other)):
             key = str(i)
             operations.prepare(client, "measure", dict(request, request_id=key))
@@ -1164,7 +1165,8 @@ class Work(unittest.TestCase):
         ]:
             with patch.object(operations, "evidence", side_effect=sequence):
                 self.assertEqual(prepare(key)["status"], "PENDING")
-                self.assertEqual(operations.run(self.store, key)["status"], "FAILED")
+                expected = "QUARANTINED" if key == "publish" else "FAILED"
+                self.assertEqual(operations.run(self.store, key)["status"], expected)
                 self.assertFalse((self.project / (key + ".json")).exists())
         with patch.object(operations, "evidence", return_value=record()):
             for key in ["attempt1", "attempt2"]:

@@ -205,6 +205,24 @@ class Phase1Context(unittest.TestCase):
         wait = self.read_route(self.hook("Load the mechanical engineer profile and wait."))
         self.assertEqual(self.assert_compact(wait, "mechanical-engineer", "wait"), {"mechanical-engineer"})
 
+    def test_non_wait_sections_use_verified_retrieval_and_full_fallback(self):
+        route = self.read_route(self.hook("Review software architecture and implementation changes"))
+        self.assertIn("apply-project-instructions", route["obligation_ids"])
+        self.assertIn("preserve-trusted-authorization", route["obligation_ids"])
+        self.assertIn("verify-required-context", route["obligation_ids"])
+        self.assertIn("apply-engineering-drafting", route["obligation_ids"])
+        self.assertTrue(route["skill_references"])
+        sections = {ref["skill_id"]: ref["section"] for ref in route["skill_references"]}
+        self.assertTrue(all(section == ("follow-a-compact-retrieval-route" if skill == "knowledge-search" else "full")
+                            for skill, section in sections.items()))
+        for ref in route["skill_references"]:
+            with self.subTest(skill=ref["skill_id"]):
+                resolved = operations.route_section(
+                    self.store, self.manifest, ref["skill_id"], ref["section"], ref["sha256"]
+                )
+                self.assertEqual({key: resolved[key] for key in ref}, ref)
+                self.assertEqual(sha(resolved["content"].encode()), ref["sha256"])
+
     def test_hook_preserves_frozen_intent_and_references(self):
         for case in test_phase1_intent.PROBES:
             case_id, prompt, intent, operation, owner, mode, evidence, readers, skills = case
@@ -583,6 +601,30 @@ class Phase1Context(unittest.TestCase):
         self.assertIn("--detail compact", source)
         self.assertIn("4,096", source)
         self.assertIn("eight skill references", source)
+
+    def test_installed_plugin_and_status_instructions_keep_exact_sources(self):
+        fragment = (ROOT / "installers/multiclient/adapter/AGENTS.fragment.md").read_text()
+        help_skill = (ROOT / "skills/eng_sk_help/SKILL.md").read_text()
+        status_skill = (ROOT / "skills/eng_sk_status/SKILL.md").read_text()
+        harness = (ROOT / "docs/harness.md").read_text()
+        self.assertIn("@engineering-skills", fragment)
+        self.assertIn("eng_sk menu", fragment)
+        self.assertIn("[@engineering-skills](plugin://engineering-skills@engineering-local-branch)", fragment)
+        self.assertIn("the client's structured mention for that exact plugin", fragment)
+        self.assertIn("eng_sk /eng_sk_status", fragment)
+        self.assertIn("Honor disabled harness and Router skill permissions.", fragment)
+        self.assertIn('Derive `PROJECT_ROOT` from this loaded project instruction file', fragment)
+        self.assertIn('scripts/package.py route ROLE --mode discussion --detail full', fragment)
+        self.assertIn('For local retrieval, use `--mode local-retrieval --detail full`.', fragment)
+        self.assertIn("A bare mention requests the family menu", harness)
+        self.assertIn("Terminal: `eng_sk /eng_sk_help`", help_skill)
+        self.assertIn("eng_sk /eng_sk_status", status_skill)
+        for source in (fragment, status_skill, harness):
+            self.assertIn("require_vpn", source)
+            self.assertIn("saved", source.lower())
+            self.assertIn("effective", source.lower())
+            self.assertIn("previews", source.lower())
+        self.assertIn("/eng_sk_help harness", help_skill)
 
     def lifecycle_fixture(self):
         project = self.project

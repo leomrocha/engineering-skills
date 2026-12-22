@@ -303,9 +303,9 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
-    state = store.snapshot()
-    active = components.effective(store, state, "hook", components.HOOK)
     if catalogue.recognized_family(prompt) == "plan":
+        state = store.snapshot()
+        active = components.effective(store, state, "hook", components.HOOK)
         if not active:
             return hook_reply(dict(status="BLOCKED", reason="prompt hook is controls-only"))
         try:
@@ -333,10 +333,15 @@ def prompt_hook(store, event):
     except ValueError:
         if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
-        if not active:
-            return {}
         try:
-            return operations.prompt_route(store, prompt, event.get("task_context"), state=state)
+            context = event.get("task_context")
+            selected = operations.classify_prompt(prompt, context)
+            if selected is None:
+                return operations.prompt_route(store, prompt, context, _selection=None)
+            state = store.snapshot()
+            if not components.effective(store, state, "hook", components.HOOK):
+                return {}
+            return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
     if command.host or command.effect == "write":
@@ -347,6 +352,7 @@ def prompt_hook(store, event):
             result["component"] = components.preference_key(command)
         return hook_reply(result)
     if command.handler == "policy":
+        state = store.snapshot()
         effective = policy.resolve(store, state)
         return hook_reply(dict(policy={command.family: effective[command.family]}))
     if command.handler in {"registry", "routing", "usage"}:

@@ -35,6 +35,12 @@ def render_skill(family, catalogue=None):
         "---", f"name: {name}", f"description: {yaml_string(description)}", "---", "",
         f"# {name}", "", GUIDANCE, "",
     ]
+    if family == "status":
+        instructions.append(
+            "Label saved project and session preferences, effective settings, and previews separately. "
+            "For a VPN override, name the exact source that sets `require_vpn`."
+        )
+        instructions.append("")
     for example in commands.examples(family, catalogue=catalogue):
         if not isinstance(example["summary"], str) or not example["summary"].strip():
             raise ValueError(f'command example has no effect description: {example["line"]}')

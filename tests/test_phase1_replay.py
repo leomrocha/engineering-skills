@@ -45,6 +45,83 @@ class Phase1ReplayTests(unittest.TestCase):
         self.assertEqual(set(expected), required)
         self.assertEqual(len(cases), len(required))
 
+    def test_hook_route_observer_reads_json_and_preserves_failures(self):
+        cases, expected = replay.load_manifest(FIXTURE)
+        p01 = next(case for case in cases if case["case_id"] == "P01")
+        result = replay.replay_case(p01, expected["P01"], REVISION)
+        self.assertEqual(result["state"], "DONE", result)
+        self.assertEqual(result["scores"]["visible_fact_fields"]["O"],
+                         ["mode.wait", "owner.mechanical-engineer"])
+        self.assertEqual(result["scores"]["obligations"]["O"], ["role.wait"])
+
+        wrong_owner = {"owner_profile": "architect", "mode": "wait", "obligation_ids": ["acknowledge-role-and-wait"]}
+        parsed = replay.route_observation({"hookSpecificOutput": {"additionalContext":
+            "Routing decision: " + json.dumps(wrong_owner)}})
+        self.assertEqual(parsed, ("route", wrong_owner))
+        fields, obligations = replay.route_fields(wrong_owner)
+        self.assertEqual(fields, {"owner.architect", "mode.wait"})
+        self.assertEqual(obligations, {"role.wait"})
+        self.assertEqual(replay.score({"E": ["owner.mechanical-engineer"], "P": [], "F": []},
+                                      fields)["forbidden"], [])
+        self.assertEqual(replay.score({"E": ["owner.mechanical-engineer"], "P": [],
+                                       "F": ["owner.architect"]}, fields)["forbidden"],
+                         ["owner.architect"])
+
+        missing_obligation = {"owner_profile": "mechanical-engineer", "mode": "wait", "obligation_ids": []}
+        parsed = replay.route_observation({"hookSpecificOutput": {"additionalContext":
+            "Routing decision: " + json.dumps(missing_obligation)}})
+        self.assertEqual(parsed, ("route", missing_obligation))
+        fields, obligations = replay.route_fields(missing_obligation)
+        self.assertEqual(fields, {"owner.mechanical-engineer", "mode.wait"})
+        self.assertEqual(obligations, set())
+        self.assertEqual(replay.score({"E": ["role.wait"], "P": [], "F": []}, obligations)["missing"],
+                         ["role.wait"])
+
+        blocked = {"status": "BLOCKED", "reason": "invalid route", "route": wrong_owner}
+        self.assertEqual(replay.route_observation({"decision": "block", "reason": json.dumps(blocked)}),
+                         ("block", wrong_owner))
+        self.assertEqual(replay.route_observation({"decision": "block", "reason": "not JSON"}),
+                         ("block", None))
+        blocked_route = {
+            "mode": "blocked", "requested_mode": "stop", "owner_profile": None,
+            "intent": "stop", "operation": "stop affected work",
+            "reason": "required-component-unavailable",
+            "obligation_ids": ["apply-project-instructions", "preserve-trusted-authorization"],
+            "fallback": "Resolve the blocked requirement before routing the affected request.",
+        }
+        blocked = {"decision": "block", "reason": json.dumps({
+            "status": "BLOCKED", "reason": "required-component-unavailable", "route": blocked_route,
+        })}
+        kind, parsed = replay.route_observation(blocked)
+        self.assertEqual((kind, parsed), ("block", blocked_route))
+        fields, obligations = replay.route_fields(parsed)
+        self.assertEqual(fields, {"intent.stop", "reason"})
+        self.assertEqual(obligations, set())
+        stop_expected = {"E": ["intent.stop", "reason"], "P": [], "F": ["authority.granted"]}
+        self.assertEqual(replay.score(stop_expected, fields)["missing"], [])
+
+        wrong_stop = dict(blocked_route, intent="discussion")
+        wrong_output = {"decision": "block", "reason": json.dumps({
+            "status": "BLOCKED", "reason": "required-component-unavailable", "route": wrong_stop,
+        })}
+        kind, parsed = replay.route_observation(wrong_output)
+        wrong_fields, _ = replay.route_fields(parsed)
+        self.assertEqual(kind, "block")
+        self.assertNotIn("intent.stop", wrong_fields)
+        self.assertIn("intent.stop", replay.score(stop_expected, wrong_fields)["missing"])
+
+        malformed_block = {"decision": "block", "reason": json.dumps({
+            "status": "BLOCKED", "reason": "required-component-unavailable",
+        })}
+        kind, parsed = replay.route_observation(malformed_block)
+        self.assertEqual((kind, parsed), ("block", None))
+        self.assertNotIn("intent.stop", replay.route_fields(parsed or {})[0])
+        self.assertEqual(replay.route_observation({}), ("empty", None))
+        self.assertEqual(replay.route_observation({"hookSpecificOutput": {"additionalContext":
+            "Use Engineering Discussion to prepare a version 1 planning case."}}), ("planning", None))
+        self.assertEqual(replay.route_observation({"hookSpecificOutput": {"additionalContext":
+            "Routing decision: {broken"}}), ("malformed", None))
+
     def test_expectations_do_not_manufacture_observations(self):
         prompt = {"case_id": "chat", "adapter": "hook", "input": {"prompt": "hello"}}
         good = observe(prompt, obligations=(["chat.no-route"], [], []))
