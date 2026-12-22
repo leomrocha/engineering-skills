@@ -1,4 +1,5 @@
 """Upgrade regressions of the multi-client setup. The Python installer of the multi-client setup installs each test project."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -151,6 +152,13 @@ class ProjectUpgradeTests(unittest.TestCase):
         major, minor, patch = (int(part) for part in VERSION.split('.'))
         new_version = f'{major}.{minor}.{patch+1}'
         package['version'] = new_version
+        route_index_path = runtime / 'contracts/route-sections.json'
+        route_index = json.loads(route_index_path.read_text())
+        route_index['package_version'] = new_version
+        route_bytes = (json.dumps(route_index, ensure_ascii=False, sort_keys=True,
+                                  separators=(',', ':')) + '\n').encode()
+        route_index_path.write_bytes(route_bytes)
+        package['route_sections']['sha256'] = hashlib.sha256(route_bytes).hexdigest()
         manifest.write_text(json.dumps(package))
         self.stage = self.root / 'second-update'
         self.preview(runtime)

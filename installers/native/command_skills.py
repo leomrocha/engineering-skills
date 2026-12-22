@@ -37,7 +37,7 @@ def render_skill(family, catalogue=None):
     ]
     if family == "status":
         instructions.append(
-            "Label saved project and session preferences, effective settings, and previews separately. "
+            "Label saved project and session preferences, effective settings, and preview results separately. "
             "For a VPN override, name the exact source that sets `require_vpn`."
         )
         instructions.append("")
