@@ -335,6 +335,75 @@ class Phase1Capabilities(unittest.TestCase):
             self.assertIn("input version differs: drawing", answers[1]["withheld"][0]["reason"])
             self.assertEqual(self.files(), before)
 
+    def test_rejected_engineering_verdict_is_not_a_reusable_capability(self):
+        revision = self.activate()
+        data = {"length": 2, "input_versions": {"drawing": "R1"},
+                "object": "fixture", "stage": "design", "input_revision": "R1"}
+        conditions = {"unit": "mm"}
+        with patch.object(operations, "evidence", return_value={"search": {"matches": []}}):
+            prepared = operations.prepare(
+                self.store, TEST_OPERATION,
+                dict(request_id="rejected-length", input=data, conditions=conditions),
+            )
+            self.assertEqual(prepared["status"], "PENDING")
+            result = operations.run(self.store, "rejected-length")
+        self.assertEqual((result["status"], result["revision"]), ("VERIFIED", revision))
+        rejected_output = {"operation": "purpose", "result": {
+            "engineering_verdict": "FAIL", "purposes": {"fixture": {"state": "FAIL"}}}}
+        with self.store.transaction() as state:
+            rejected = state["jobs"]["rejected-length"]
+            rejected["engineering_verdict"] = "PASS"
+            rejected["result"] = rejected_output
+            rejected["output_digest"] = digest(rejected_output)
+            candidate = dict(rejected, request_id="later-request", reuse=None)
+        self.assertTrue(operations.rejected_result(candidate))
+        self.assertIsNone(operations.reuse_candidate(self.store, self.store.snapshot(), candidate))
+        current_state = self.store.snapshot()
+        _, eligibility, reason = operations.result_recall(
+            self.store, current_state, candidate, operations.job_recall_scope(candidate),
+        )
+        self.assertEqual((eligibility, reason),
+                         ("STALE", "recorded engineering verdict rejects result reuse"))
+        resolution = capabilities.resolve(
+            self.store, TEST_OPERATION, input_data=data, conditions=conditions,
+            input_versions=data["input_versions"], input_types=("resource-reference",), evidence=CATALOG_PINS,
+        )
+        self.assertEqual(resolution["selected"]["kind"], "existing-function")
+        self.assertEqual(resolution["withheld"][0]["status"], "BLOCKED")
+        self.assertIn("recorded engineering verdict", resolution["withheld"][0]["reason"])
+        successful_output = {"operation": "purpose", "result": {
+            "purposes": {"fixture": {"state": "PASS"}}}}
+        with self.store.transaction() as state:
+            state["jobs"]["rejected-length"]["result"] = successful_output
+            state["jobs"]["rejected-length"]["output_digest"] = digest(successful_output)
+        candidate["result"] = successful_output
+        candidate["output_digest"] = digest(successful_output)
+        self.assertFalse(operations.rejected_result(candidate))
+        _, eligibility, _ = operations.result_recall(
+            self.store, self.store.snapshot(), candidate, operations.job_recall_scope(candidate),
+        )
+        self.assertEqual(eligibility, "ELIGIBLE")
+        self.assertEqual(
+            operations.reuse_candidate(self.store, self.store.snapshot(), candidate)["request_id"],
+            "rejected-length",
+        )
+        successful = capabilities.resolve(
+            self.store, TEST_OPERATION, input_data=data, conditions=conditions,
+            input_versions=data["input_versions"], input_types=("resource-reference",), evidence=CATALOG_PINS,
+        )
+        self.assertEqual(successful["selected"]["kind"], "verified-result")
+
+    def test_prepare_selects_registered_read_only_operation_before_helper_search(self):
+        with patch.object(operations, "evidence", side_effect=AssertionError("helper search ran")):
+            result = operations.prepare(
+                self.store, "status", dict(request_id="registered-status", input={}),
+            )
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual(result["capability"]["id"], "status")
+        self.assertEqual(result["capability"]["access"], "read-only")
+        self.assertNotIn("capability_resolution", result)
+        self.assertNotIn("registered-status", self.store.snapshot()["jobs"])
+
     def test_fallback_precedence_generic_stage_and_modeling_order(self):
         self.activate()
         before = self.files()

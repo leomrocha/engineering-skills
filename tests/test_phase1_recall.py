@@ -350,6 +350,9 @@ class RecallTests(unittest.TestCase):
             priors.append(recorded[0])
         before = fixture.state()
         active = [dict(row, eligibility="ELIGIBLE") for row in priors]
+        duplicate = dict(priors[-1], content_sha256="0" * 64)
+        active.extend((dict(priors[-1], eligibility="ELIGIBLE"),
+                       dict(duplicate, eligibility="ELIGIBLE")))
         result, calls = fixture.measured_evidence("recall-fixture", specs, extras={"prior_evidence": active})
         self.assertEqual(result["evidence_status"], "CONFLICT")
         rows = {row["id"]: row for row in result["required_evidence"]}
@@ -357,6 +360,8 @@ class RecallTests(unittest.TestCase):
         self.assertEqual({row["pin"]["id"] for row in rows["comparison"]["provisions"]},
                          {"conflict-a", "conflict-b"})
         self.assertEqual([tool for tool, _, _ in calls].count("statement_source"), 3)
+        self.assertEqual(len(rows["independent"]["provisions"]), 1)
+        self.assertEqual(rows["independent"]["attempts"][0]["method"], "verified-prior-exact")
         self.assertNotIn("search_kbs", [tool for tool, _, _ in calls])
         self.assertEqual(fixture.state(), before)
         wrong = [dict(row, pin=dict(row["pin"], locator="forged")) for row in active]

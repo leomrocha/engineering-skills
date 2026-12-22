@@ -306,6 +306,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                     next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
     seen = set()
     eligible = []
+    eligible_keys = set()
     for item in prior:
         pin = item["pin"]
         if item["obligation"] != identity or pin["source_revision"] != allowed["revision"]:
@@ -317,14 +318,16 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if pin["kind"] == "discovery":
                 require(item.get("exact_lookup", {}).get("source_id"), "prior discovery source is unavailable")
                 hit["expand"] = {"arguments": item["exact_lookup"]}
-            provision = read_provision(call, hit, spec, allowed["revision"])
+            provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
             require(provision["pin"] == pin and provision["content_sha256"] == item["content_sha256"]
                     and provision.get("provision_pin") == item.get("provision_pin"),
                     "prior evidence locator, edition or provision changed")
         except CATALOGUE_ERRORS:
             continue
-        seen.add((pin["kb"], pin["kind"], pin["id"], pin["revision"]))
-        eligible.append(provision)
+        key = digest(provision)
+        if key not in eligible_keys:
+            eligible.append(provision)
+            eligible_keys.add(key)
     if eligible:
         receipt.update(provisions=eligible, attempts=[dict(method="verified-prior-exact", read_provisions=len(eligible))])
         return required_result(receipt, spec, "prior exact provision reverified")
@@ -1432,6 +1435,24 @@ def verify_result(store, job):
             "verified result artifact missing or digest changed")
 
 
+def rejected_result(job):
+    output = job.get("result")
+    finding = job.get("engineering_verdict")
+    findings = [finding]
+    result = output.get("result") if isinstance(output, dict) else None
+    if isinstance(output, dict):
+        findings.append(output.get("engineering_verdict"))
+    if isinstance(result, dict):
+        findings.append(result.get("engineering_verdict"))
+        purposes = result.get("purposes")
+        if (isinstance(output, dict) and output.get("operation") == "purpose"
+                and isinstance(purposes, dict)
+                and all(type(row) is dict and row.get("state") in {"PASS", "FAIL", "OPEN"}
+                        for row in purposes.values())):
+            findings.append(purpose_verdict(purposes))
+    return "FAIL" in findings
+
+
 def reuse_candidate(store, state, job):
     if not job_recall_scope(job)["object"] or not all(job_recall_scope(job).values()):
         return None
@@ -1439,6 +1460,8 @@ def reuse_candidate(store, state, job):
         if prior.get("reuse") or prior.get("execution_key") != job["execution_key"]:
             continue
         if prior["request"].get("output_path") != job["request"].get("output_path"):
+            continue
+        if rejected_result(prior):
             continue
         try:
             check(store, state, prior)
@@ -2514,6 +2537,18 @@ def prepare(store, op, request):
             state["jobs"][ident] = job
             return prepare_recall_reply(job, recall)
         revision = state["active"].get(op)
+        if (revision is None and runner == "local" and op in {"status", "inventory"}
+                and not data and not request.get("conditions")
+                and "output_path" not in request and "stage_ref" not in request):
+            from .capabilities import resolve as resolve_capability
+
+            capability = resolve_capability(
+                store, op, input_data=data, conditions={}, input_types=("project-state",), state=state,
+            )
+            selected = capability.get("selected")
+            if capability.get("status") == "PASS" and selected and selected.get("kind") == "existing-function":
+                return dict(status="AVAILABLE", operation=op, capability=selected,
+                            next="Use the registered read-only entry point: " + selected["entry_point"])
         if revision is None:
             contract = dict(
                 operation=op, role=discipline(op) or "independent-technical-reviewer",
@@ -2784,15 +2819,18 @@ def stage_observed_impact(store, state, job):
                 authorization = state["decision_events"].get(complete["authorization"])
                 if not authorization or not authorization_is_current(events, authorization):
                     changes.append(dict(stage_id=stage["id"]))
+    observed_paths = {}
     for pin in evidence_pins.values():
         if isinstance(pin.get("impact"), dict):
             impacts.append(pin["impact"])
         if pin.get("path") and pin.get("sha256"):
-            try:
-                changed = digest(project_file(store, pin["path"]).read_bytes()) != pin["sha256"]
-            except (OSError, ValueError):
-                changed = True
-            if changed:
+            path = pin["path"]
+            if path not in observed_paths:
+                try:
+                    observed_paths[path] = digest(project_file(store, path).read_bytes())
+                except (OSError, ValueError):
+                    observed_paths[path] = None
+            if observed_paths[path] != pin["sha256"]:
                 changes.append(pin)
     return affected_stages(route, evidence_pins, changes, impacts)
 
@@ -3126,6 +3164,8 @@ def result_recall(store, state, job, scope):
                     comparison_digest=digest(request["conditions"]) if "conditions" in request else None)
     if not job.get("output_digest") or not job.get("revision") or "conditions" not in request:
         return metadata, "UNKNOWN", "missing artifact, method or comparison pin"
+    if rejected_result(job):
+        return metadata, "STALE", "recorded engineering verdict rejects result reuse"
     if not all(scope.values()):
         return metadata, "UNKNOWN", "missing task identity pin"
     if state["active"].get(job.get("operation")) != job["revision"]:

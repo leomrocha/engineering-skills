@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import dispatch, operations, registry
+from harness import capabilities, dispatch, operations, procedure, registry
 from harness.planning import plan
 from harness.state import Store, digest
 from test_planning import case, route, stage
@@ -804,6 +804,60 @@ class StageDecisions(unittest.TestCase):
                 self.assertEqual(state["quarantine"][0]["result"], {"result": 2})
             with self.assertRaisesRegex(ValueError, "current state"):
                 operations.run(self.store, "after-worker", resume=True)
+
+    def test_inspect_withholds_capability_for_stopped_stage(self):
+        ref = self.ref("entrance")
+        self.event("entrance", "stop-inspect", "stop")
+        request = dict(request_id="inspect-job", input={"input_versions": {"layout": "A"}},
+                       conditions={}, stage_ref=ref)
+        with self.store.transaction() as state:
+            state["jobs"]["inspect-job"] = dict(
+                request_id="inspect-job", operation="measure", session=self.store.session,
+                project=self.store.key, actor=self.store.actor, status="PENDING", request=request,
+                stage_ref=ref,
+            )
+        captured = {}
+
+        def resolve_capability(store, operation, **kwargs):
+            captured.update(kwargs)
+            return {"status": "UNKNOWN", "selected": None}
+
+        with patch.object(capabilities, "resolve", side_effect=resolve_capability):
+            inspection = procedure.inspect(self.store, "inspect-job")
+        self.assertEqual(captured["stage"]["stage_id"], "entrance")
+        self.assertTrue(captured["stage"]["stopped"])
+        self.assertEqual(captured["input_versions"], {"layout": "A"})
+        self.assertEqual(inspection["next"], "resolve stopped decision stage")
+
+    def test_shared_evidence_paths_are_read_once_for_impact(self):
+        self.write("shared-evidence.json", {"value": "same artifact"})
+        shared = self.project / "shared-evidence.json"
+        pin = dict(path="shared-evidence.json", sha256=digest(shared.read_bytes()))
+        request = case(
+            [route("shared-paths", "local_check", self.output,
+                   [stage("finish", "Check shared evidence", self.output,
+                          observations=["first", "second"])], source_refs=["first", "second"])],
+            outcome=self.output,
+            evidence=[dict(id="first", revision="A", applicable=True, **pin),
+                      dict(id="second", revision="B", applicable=True, **pin)],
+        )
+        self.assertEqual(len(plan(request)["alternatives"]), 1)
+        with self.store.transaction() as state:
+            ref = dict(project="fixture", route_id="decision-route", route_revision=self.route_revision,
+                       artifact_revision="R1", stage_id="entrance")
+            route_key = digest([ref["route_id"], ref["route_revision"]])
+            state["decision_routes"][route_key]["evidence"] = {"first": pin, "second": pin}
+        original = operations.project_file
+        reads = []
+
+        def counted(store, name):
+            if name == "shared-evidence.json":
+                reads.append(name)
+            return original(store, name)
+
+        with patch.object(operations, "project_file", side_effect=counted):
+            operations.stage_observed_impact(self.store, self.store.snapshot(), {"stage_ref": ref})
+        self.assertEqual(reads, ["shared-evidence.json"])
 
     def test_mcp_rechecks_prepared_stage_and_legacy_job(self):
         (self.project / "measure.py").write_text(

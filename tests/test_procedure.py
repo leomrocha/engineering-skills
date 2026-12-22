@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import operations, procedure, registry  # noqa: E402
+from harness import capabilities, operations, procedure, registry  # noqa: E402
 from harness.state import Store, digest  # noqa: E402
 
 
@@ -363,10 +363,46 @@ class Procedure(unittest.TestCase):
             self.assertEqual(
                 operations.run(self.store, "first")["result"], {"result": 2}
             )
+            captured = {}
+
+            def resolve_capability(store, operation, **kwargs):
+                captured.update(kwargs)
+                return {"status": "UNKNOWN", "selected": None}
+
+            with patch.object(capabilities, "resolve", side_effect=resolve_capability):
+                inspection = procedure.inspect(self.store, "first")
+            self.assertEqual(captured["owner"], "mechanical-engineer")
+            self.assertEqual(captured["input_versions"], {})
+            self.assertEqual(inspection["next"], "resolve capability applicability before execution")
             changed = dict(request, request_id="other", input=dict(length=2, unit="in"))
             self.assertEqual(
                 operations.prepare(self.store, "length", changed)["status"], "BLOCKED"
             )
+
+    def test_stage_refuses_applicable_existing_capability(self):
+        request = dict(request_id="existing", input={}, conditions={})
+        with self.store.transaction() as state:
+            state["jobs"]["existing"] = dict(
+                request_id="existing", operation="status", session=self.store.session,
+                status="BLOCKED", request=request,
+            )
+        view = dict(revision=None, errors=[], capability_resolution={
+            "status": "PASS", "selected": {"kind": "existing-function", "id": "status"},
+        })
+        with patch.object(procedure, "inspect", return_value=view):
+            with self.assertRaisesRegex(ValueError, "reuse applicable capability status"):
+                procedure.stage(self.store, "existing", {})
+
+    def test_inspect_does_not_apply_read_only_capability_to_extra_input(self):
+        request = dict(request_id="status-extra", input={"unknown": True}, conditions={})
+        with self.store.transaction() as state:
+            state["jobs"]["status-extra"] = dict(
+                request_id="status-extra", operation="status", session=self.store.session,
+                project=self.store.key, actor=self.store.actor, status="BLOCKED", request=request,
+            )
+        inspection = procedure.inspect(self.store, "status-extra")
+        self.assertIsNone(inspection["capability_resolution"]["selected"])
+        self.assertEqual(inspection["capability_resolution"]["status"], "UNKNOWN")
 
     def test_compiled_resource(self):
         source = dict(
