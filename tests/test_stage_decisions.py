@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from harness import capabilities, dispatch, operations, procedure, registry
-from harness.planning import plan
+from harness.planning import affected_stages, plan
 from harness.state import Store, digest
 from test_planning import case, route, stage
 
@@ -217,7 +218,10 @@ class StageDecisions(unittest.TestCase):
     def start_cad(self, stage_id, operation, job):
         effect = self.effect(job)
         ref = self.authorize(stage_id, operation, job, [effect])
-        self.assertEqual(self.prepared(operation, job, ref)["status"], "PENDING")
+        prepared = self.prepared(operation, job, ref)
+        self.assertEqual(prepared["status"], "PENDING")
+        self.assertEqual(prepared["stage_readiness"], "READY")
+        self.assertEqual(prepared["next"], "run this operation under its recorded stage authorization")
         payload = self.handoff(operation, job, ref, effect)
         handoff = operations.stage_check(self.store, payload)
         self.assertEqual(handoff["status"], "AUTHORIZED")
@@ -858,6 +862,80 @@ class StageDecisions(unittest.TestCase):
         with patch.object(operations, "project_file", side_effect=counted):
             operations.stage_observed_impact(self.store, self.store.snapshot(), {"stage_ref": ref})
         self.assertEqual(reads, ["shared-evidence.json"])
+
+    def test_changed_catalog_alias_requires_exact_resource_change_before_impact(self):
+        resource = {"id": "R-ROOT", "rev": 1, "kind": "protocol", "goal": "Old provision"}
+        pin = dict(kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                   source_revision="catalog-old", resource_sha256=digest(resource))
+        roots = {("fixture", "resource", "R-ROOT", 1, "catalog-old"): pin}
+
+        def run(exact_resource, dependents):
+            calls = []
+
+            @contextmanager
+            def coordinator(*args, **kwargs):
+                def call(context, tool, parameters):
+                    calls.append((tool, parameters))
+                    if tool == "list_kbs":
+                        return {"aliases": [{"kb": "fixture", "revision": "catalog-new",
+                                             "tools": ["impact"], "impact_kinds": ["resource"]}]}
+                    if tool == "get":
+                        return {"kb": "fixture", "source_revision": "catalog-new",
+                                "result": exact_resource}
+                    if tool == "impact":
+                        return {"kb": "fixture", "result": {
+                            "root": {"kb": "fixture", "kind": "resource", "id": "R-ROOT", "revision": 1},
+                            "dependents": dependents, "outcome": "complete",
+                            "page": {"offset": 0, "has_more": False},
+                        }}
+                    raise AssertionError(tool)
+                yield call, {}
+
+            with patch("mcp_catalog.coordinator", side_effect=coordinator):
+                changes, impacts = operations.stage_kb_impacts(self.store, roots)
+            return changes, impacts, calls
+
+        unchanged, impacts, calls = run(resource, [])
+        self.assertEqual(unchanged, [])
+        self.assertEqual(impacts, [])
+        self.assertEqual([tool for tool, _ in calls], ["list_kbs", "get"])
+
+        changed_resource = dict(resource, goal="Revised provision")
+        dependent = {"kb": "fixture", "kind": "resource", "id": "R-DEPENDENT", "revision": 2}
+        changes, impacts, calls = run(changed_resource, [dependent])
+        self.assertEqual([tool for tool, _ in calls], ["list_kbs", "get", "impact"])
+        self.assertEqual(changes[0]["unknown"], False)
+        route_record = {
+            "source_refs": ["root"], "input_versions": {},
+            "stages": [
+                {"id": "target", "prerequisites": [], "required_observations": ["root"]},
+                {"id": "dependent", "prerequisites": [], "required_observations": ["dependent"]},
+                {"id": "successor", "prerequisites": ["target"], "required_observations": ["successor"]},
+                {"id": "independent", "prerequisites": [], "required_observations": ["independent"]},
+            ],
+        }
+        evidence = {"root": pin, "dependent": dependent, "successor": {"sha256": "a" * 64},
+                    "independent": {"sha256": "b" * 64}}
+        affected = {row["stage"]: row["status"] for row in affected_stages(route_record, evidence, changes, impacts)}
+        self.assertEqual(affected, {"target": "REOPEN", "dependent": "REOPEN", "successor": "REOPEN"})
+        eligible_route = {"route": route_record, "evidence": evidence, "stage_sources": ["root"]}
+        with patch.object(operations, "stage_kb_impacts", return_value=(changes, impacts)) as impact_check:
+            with self.assertRaisesRegex(ValueError, "stage affected by changed knowledge evidence: dependent"):
+                operations.check_stage_inputs(
+                    self.store, {}, eligible_route, route_record["stages"][1], state=self.store.snapshot(),
+                )
+            impact_check.assert_called_once()
+        with patch.object(operations, "stage_kb_impacts", return_value=(changes, impacts)):
+            operations.check_stage_inputs(
+                self.store, {}, eligible_route, route_record["stages"][3], state=self.store.snapshot(),
+            )
+        self.assertEqual(
+            {row["stage"] for row in affected_stages(route_record, evidence, changes,
+                                                       [dict(result=dict(root=impacts[0]["result"]["root"],
+                                                                         dependents=[], outcome="complete",
+                                                                         page={"has_more": False}))])},
+            {"target", "successor"},
+        )
 
     def test_stage_inputs_reuse_path_digest_and_follow_recorded_impact(self):
         path = self.project / "shared-evidence.json"

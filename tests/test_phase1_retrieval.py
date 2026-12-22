@@ -12,9 +12,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import operations
+from harness import operations, reporting
 from harness.cli import control
-from harness.state import Store
+from harness.state import Store, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "kb"))
@@ -721,6 +721,29 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertIn("unavailable", result["required_evidence"][0]["reason"])
         self.assertEqual([tool for tool, _, _ in calls], ["list_kbs"])
 
+    def test_question_maps_through_required_provision_to_answer_or_missing(self):
+        self.evidence_fixture()
+        answered, _ = self.measured_evidence(
+            "search", {"roof-joint": self.item(record_id="exact", claim_field="statement_text")},
+        )
+        questions = [{"id": "Q-ROOF-JOINT", "question": "What does the target sheet state?",
+                      "evidence_requirement": "roof-joint"}]
+        evidence_row = next(row for row in answered["required_evidence"] if row["id"] == "roof-joint")
+        results, sections = reporting.answers_from_evidence(questions, answered["required_evidence"],
+                                                            procedure_revision="procedure-R1")
+        self.assertEqual(results[0]["status"], "ANSWERED")
+        self.assertEqual(results[0]["answer"], evidence_row["provisions"][0]["claim"])
+        self.assertEqual(results[0]["source"], "edition, Section 2")
+        self.assertEqual(sections[0]["data"]["answers"], [results[0]["answer"]])
+
+        missing, _ = self.measured_evidence(
+            "search", {"roof-joint": self.item(record_id="not-present", claim_field="statement_text")},
+        )
+        unresolved, missing_sections = reporting.answers_from_evidence(questions, missing["required_evidence"])
+        self.assertEqual(unresolved[0]["status"], "ABSENT")
+        self.assertIn("complete applicable lookup", unresolved[0]["reason"])
+        self.assertEqual(missing_sections, [])
+
     def test_required_evidence_continuation_preserves_first_valid_cursor(self):
         calls = []
         pages = [
@@ -776,6 +799,68 @@ class Phase1Retrieval(unittest.TestCase):
                     "kind": "statement", "mode": "exact", "page_size": 10,
                 })
                 self.assertEqual(len(calls), 1)
+
+    def test_prepare_reuses_only_integrity_checked_same_session_lookup_cursor(self):
+        spec = self.item(record_id="missing", exact_aliases=["later alias"])
+        contract = {"operation": "search", "term": "fixture", "source": "synthetic",
+                    "aliases": ["fixture"], "evidence_requirements": {"target": spec}}
+        request = {"request_id": "prior", "input": {"object": "roof target", "input_revision": "R1"},
+                   "conditions": {"view": "whole target"}}
+        first_args = {"detail": "references", "sources": ["fixture"], "term": "missing",
+                      "kind": "statement", "mode": "exact", "page_size": 10}
+        page = {"offset": 0, "snapshot": "snapshot-a", "has_more": True, "next_offset": 17}
+        attempt = {"method": "exact-id", "arguments": first_args, "page": page,
+                   "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}]}
+        evidence = {"required_evidence": [{"id": "target", "status": "UNKNOWN", "attempts": [attempt],
+                                           "next_lookup": {"tool": "search_kbs", "arguments": dict(
+                                               first_args, offset=17, snapshot="snapshot-a")}}]}
+        prior = dict(request_id="prior", operation="search", project=self.store.key, actor=self.store.actor,
+                     session=self.store.session, status="BLOCKED", request=dict(request),
+                     revision="method-R1", input_digest=digest(request["input"]),
+                     evidence_contract_digest=digest(contract), evidence=evidence)
+        prior["fingerprint"] = digest([self.store.key, self.store.session, "search", prior["request"]])
+        prior["evidence_receipt_digest"] = digest(evidence)
+        state = self.store.snapshot()
+        state["jobs"]["prior"] = prior
+        cursors = operations.prior_lookup_receipts(
+            self.store, state, "search", request, "method-R1", digest(contract),
+        )
+        self.assertEqual(cursors["target"]["request_id"], "prior")
+        self.assertEqual(cursors["target"]["source_revision"], "r1")
+
+        calls = []
+        responses = [
+            {"outcome": "complete", "page": {"offset": 17, "snapshot": "snapshot-a", "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-b", "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+        ]
+
+        def call(context, tool, args):
+            calls.append((tool, args))
+            return responses.pop(0)
+
+        resumed = operations.recall_required_item(
+            call, "target", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+            prior_lookup=cursors["target"],
+        )
+        self.assertEqual(calls[0][1].get("offset"), 17)
+        self.assertEqual(calls[0][1].get("snapshot"), "snapshot-a")
+        self.assertEqual(resumed["attempts"][0]["continued_from"], "prior")
+        self.assertEqual(resumed["status"], "ABSENT")
+
+        altered = dict(state)
+        altered["jobs"] = dict(state["jobs"])
+        altered["jobs"]["prior"] = dict(prior, fingerprint="0" * 64)
+        self.assertEqual(operations.prior_lookup_receipts(
+            self.store, altered, "search", request, "method-R1", digest(contract),
+        ), {})
+        changed_receipt = dict(state)
+        changed_receipt["jobs"] = dict(state["jobs"])
+        changed_receipt["jobs"]["prior"] = dict(prior, evidence=dict(evidence, tampered=True))
+        self.assertEqual(operations.prior_lookup_receipts(
+            self.store, changed_receipt, "search", request, "method-R1", digest(contract),
+        ), {})
 
     def test_pinned_resource_uses_exact_get_and_source_after_prior_validation(self):
         source_revision = "a" * 64

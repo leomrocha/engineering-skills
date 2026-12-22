@@ -331,7 +331,7 @@ def verified_candidate(store, state, operation, job, data, conditions, input_ver
 
     require(job.get("operation") == operation, "operation differs")
     require(job.get("status") == "VERIFIED" and "result" in job, "verified result unavailable")
-    require(not operations.rejected_result(job), "recorded engineering verdict rejects result reuse")
+    require(not operations.rejected_result(job, state), "recorded engineering verdict rejects result reuse")
     require(job.get("input_digest") == digest(data), "input digest differs")
     request = job["request"]
     require(request["input"] == data, "input differs")

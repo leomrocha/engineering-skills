@@ -534,6 +534,9 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
     architecture = operation == 'review architecture' and not SOFTWARE_CHANGE_SUBJECT.search(subject or '')
     direct_archive_answer = (operation == 'search project archive' and mode == 'local-retrieval'
                              and bounded_answer)
+    bounded_discussion = mode == 'discussion' and operation in {
+        'discuss engineering input', 'review engineering input', 'review architecture',
+    } and bounded_answer and not SOFTWARE_CHANGE_SUBJECT.search(subject or '')
     wanted = []
     if role:
         wanted.append((role, 'first-line' if mode == 'wait' else 'full'))
@@ -543,9 +546,11 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
                 sections = SOFTWARE_ARCHITECTURE_SECTIONS
             elif skill == 'knowledge-search' and mode == 'local-retrieval':
                 sections = ('follow-a-compact-retrieval-route',)
+            elif skill == 'engineering-discussion' and bounded_discussion:
+                sections = ('general-engineering-practice',)
             elif skill == 'engineering-controlled-language' and bounded_answer and (direct_archive_answer or architecture):
                 sections = ('draft-and-review-in-english',)
-            elif skill == 'engineering-writing' and bounded_answer and (direct_archive_answer or architecture):
+            elif skill == 'engineering-writing' and bounded_answer and (direct_archive_answer or architecture or bounded_discussion):
                 sections = ('check-before-delivery',)
             else:
                 sections = ('full',)

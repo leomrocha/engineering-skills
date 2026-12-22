@@ -27,12 +27,12 @@ Pass the route references and mandatory obligation IDs when delegating. The rece
 
 When the client has not installed `engineering-controlled-language` and cannot resolve it from a verified project binding, use this standalone fallback:
 
-1. Answer the requested deliverable in its requested mode and scope. Name the component, action, condition and result.
-2. Trace material claims to evidence at the same scope. Preserve source locators, revisions, quantities, units, dependencies, action order, significant negation, executable syntax and exact quotations.
+1. Answer in the requested mode and scope. Name the component, action, condition and result.
+2. Trace claims to evidence at the same scope. Preserve source locators, revisions, quantities, units, dependencies, action order, significant negation, executable syntax and exact quotations.
 3. Distinguish source claims, observations, assumptions, calculations, recommendations, owner decisions and executed actions.
 4. Use literal, active English. Define terms needed to understand the answer. Preserve requested structure, fields, numbering and units.
-5. Keep authorization with the owner. A persona-only request waits without a review. Do not add a lookup or action outside the request.
-6. The outer Discussion skill owns the request and revision and performs one bounded review of the rendered answer. Match every requested deliverable to the passage that supplies it. For a routine reply, review it in context. Nested skills contribute to the same review.
+5. Keep authorization with the owner. A persona-only request waits without review. Do not add a lookup or action outside the request.
+6. The outer Discussion skill owns the request and revision and performs one bounded review of the rendered answer. Match every requested deliverable to the passage that supplies it. Review routine replies in context; nested skills contribute to the same review.
 
 ## Handoff to an encoded procedure
 

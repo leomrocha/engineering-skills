@@ -32,7 +32,7 @@ When the client has not installed `engineering-controlled-language` and cannot r
 3. Distinguish source claims, observations, assumptions, calculations, recommendations, owner decisions and executed actions.
 4. Use literal, active English. Define terms needed to understand the answer. Preserve requested structure, fields, numbering and units.
 5. Keep authorization with the owner. A persona-only request waits without a review. Do not add a lookup or action outside the request.
-6. The outer Writing skill owns the request and revision and performs one bounded review of the rendered answer. Match every requested deliverable to the passage that supplies it. For a routine reply, review it in context. Nested skills contribute to the same review.
+6. The outer Writing skill owns the request and revision and performs one bounded review of the rendered answer. Match every requested deliverable to the passage that supplies it. Review routine replies in context; nested skills contribute to the same review.
 
 ## Format the content
 

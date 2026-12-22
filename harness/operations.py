@@ -294,7 +294,7 @@ def required_result(receipt, spec, reason):
     return dict(receipt, status="PASS", reason=reason)
 
 
-def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=None):
+def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=None, prior_lookup=None):
     receipt = dict(id=identity, status="UNKNOWN", attempts=[], provisions=[], rejected=[])
     if spec is None:
         return dict(receipt, reason="required evidence specification unavailable")
@@ -351,7 +351,24 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     for method, term, exact in requirement_phases(spec):
         args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
                     mode="phrase" if method == "fts" else "exact", page_size=10)
+        continued_from = None
+        if prior_lookup and method == prior_lookup.get("method"):
+            previous_args = prior_lookup.get("arguments")
+            page = prior_lookup.get("page")
+            source_revision = prior_lookup.get("source_revision")
+            expected = dict(previous_args or {})
+            offset, snapshot = expected.pop("offset", None), expected.pop("snapshot", None)
+            next_offset = page.get("next_offset") if isinstance(page, dict) else None
+            if (source_revision == allowed["revision"] and expected == args
+                    and isinstance(snapshot, str) and snapshot
+                    and type(offset) is int and type(next_offset) is int and offset == next_offset <= 400
+                    and offset > page.get("offset", -1)
+                    and page.get("has_more") is True):
+                args.update(offset=offset, snapshot=snapshot)
+                continued_from = prior_lookup.get("request_id")
         attempt = dict(method=method, arguments=args, page={}, sources=[], matches=0, read_provisions=0)
+        if continued_from:
+            attempt["continued_from"] = continued_from
         if method == "pinned-synonym":
             attempt["synonym_pin"] = spec["synonym"]["pin"]
         receipt["attempts"].append(attempt)
@@ -443,10 +460,13 @@ def recall_required(call, contract, aliases, result):
             pinned_reads[cache_key] = call(context, tool, arguments)
         return pinned_reads[cache_key]
 
+    prior_lookups = contract.get("prior_lookups", {})
+    require(type(prior_lookups) is dict, "expected prior lookups by evidence obligation")
     for key in required:
         try:
             records.append(recall_required_item(call, key, specifications.get(key), available,
-                                                contract.get("prior_evidence", ()), shared_call))
+                                                contract.get("prior_evidence", ()), shared_call,
+                                                prior_lookups.get(key)))
         except CATALOGUE_ERRORS as error:
             records.append(dict(id=key, status="UNKNOWN", attempts=[], provisions=[], rejected=[], reason=str(error)))
     result["required_evidence"] = records
@@ -828,6 +848,54 @@ def required_pins(contract, result):
     return digest(pins)
 
 
+def capability_evidence_pins(result):
+    pins = {}
+    for row in result.get("required_evidence", ()):
+        if row.get("status") != "PASS" or len(row.get("provisions", ())) != 1:
+            continue
+        pin = row["provisions"][0].get("pin", {})
+        if not isinstance(pin, dict) or not pin.get("id"):
+            continue
+        projected = {key: pin[key] for key in ("id", "revision", "sha256") if key in pin}
+        if projected.get("revision") is not None or projected.get("sha256"):
+            pins[row["id"]] = projected
+    lookup = result.get("lookup", {})
+    requested = lookup.get("sources", ()) if isinstance(lookup, dict) else ()
+    aliases = result.get("aliases", ())
+    if requested and isinstance(aliases, list):
+        selected = {row.get("kb"): row for row in aliases if isinstance(row, dict)}
+        scoped = [selected.get(alias) for alias in requested]
+        if all(row and row.get("availability", "available") == "available"
+               and row.get("revision") is not None for row in scoped):
+            pins["source-scope"] = {
+                "id": "sources:" + ",".join(requested),
+                "sha256": digest([(row["kb"], row["revision"]) for row in scoped]),
+            }
+    return pins
+
+
+def capability_input_types(operation, data):
+    declared = data.get("input_types", ())
+    result = {value for value in declared if isinstance(value, str)} if isinstance(declared, (list, tuple)) else set()
+    # The catalog-search entry point consumes this exact public query shape.
+    if (operation == "search" and isinstance(data.get("term"), str) and data["term"].strip()
+            and (isinstance(data.get("source"), str) or isinstance(data.get("sources"), list))):
+        result.add("catalog-query")
+    return tuple(sorted(result))
+
+
+def search_contract(operation, data, contract):
+    if operation != "search":
+        return contract
+    term = data.get("term")
+    sources = data.get("sources")
+    if sources is None and isinstance(data.get("source"), str):
+        sources = [data["source"]]
+    if isinstance(term, str) and term.strip() and isinstance(sources, list) and sources:
+        return dict(contract, term=term, aliases=sources, source="authorized local catalogue search")
+    return contract
+
+
 def revalidate(job, contract, *, project=None, store=None):
     if "evidence_requirements" in contract or contract.get("operation") in REVIEW_EVIDENCE or any(
         contract.get(key)
@@ -959,7 +1027,7 @@ RETRIEVAL_CONSTRAINT = re.compile(
     re.I,
 )
 STOP_REQUEST = re.compile(
-    r"^(?:please\s+)?(?:stop|halt|pause)\b(?!\s+(?:button|command|condition|criteria|criterion|state)\b)", re.I
+    r"^(?:please\s+)?(?:stop|halt|pause)\s+(?P<target>(?!(?:button|command|condition|criteria|criterion|state)\b).+)$", re.I
 )
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 ROLE_ORDER = re.compile(
@@ -1091,9 +1159,65 @@ def classify_prompt(prompt, context=None):
         return routing_decision(intent, operation, mode, evidence, reason, next_action,
                                 constraints=constraints, **fields)
 
-    if any(STOP_REQUEST.match(part) for part in clauses):
-        return decision("stop", "stop affected work", "stop", "none", "explicit-stop",
-                        "Stop the affected work. Start no further action.")
+    if not clauses:
+        # A negated instruction preserves the current task; it does not select
+        # a new operation or change the task's authorization.
+        return None
+
+    stop_clauses = []
+    retained_clauses = []
+    for part in clauses:
+        coordinated = re.search(r"\s+and\s+(?=(?:stop|halt|pause)\s+.+$)", part, re.I)
+        if coordinated:
+            retained_clauses.append(part[:coordinated.start()].strip())
+            target = part[coordinated.end():].strip()
+            directive = STOP_REQUEST.fullmatch(target)
+            if directive and re.fullmatch(r"all (?:work|tasks|operations)", directive["target"].strip(" .!?"), re.I):
+                return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
+                                "Stop all work immediately.", subject="all work")
+            stop_clauses.append(target)
+            continue
+        match = STOP_REQUEST.fullmatch(part)
+        if match:
+            target = match["target"].strip(" .!?")
+            continuation = re.search(
+                r"\s+and\s+(?=(?:continue|resume|carry on|fix|repair|review|check|audit|explain)\b)",
+                target, re.I,
+            )
+            if continuation:
+                retained_clauses.append(target[continuation.end():].strip())
+                target = target[:continuation.start()].strip()
+            if re.fullmatch(r"all (?:work|tasks|operations)", target, re.I):
+                return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
+                                "Stop all work immediately.", subject="all work")
+            stop_clauses.append(f"Stop {target}")
+        elif re.fullmatch(r"(?:please\s+)?(?:stop|halt|pause)[.!?]*", part, re.I):
+            # Resolve a bare directive only from a named task in this prompt.
+            target = next((re.sub(r"^(?:please\s+)?do not continue\s+", "", item, flags=re.I).strip(" .!?")
+                           for item in constraints
+                           if re.match(r"^(?:please\s+)?do not continue\s+.+", item, re.I)), None)
+            current = context.get("current_task") if isinstance(context, dict) else None
+            if not target and isinstance(current, dict):
+                target = current.get("scope") or current.get("subject")
+            if isinstance(target, str) and target.strip():
+                stop_clauses.append(f"Stop {target.strip()}")
+            else:
+                stop_clauses.append(part)
+        else:
+            retained_clauses.append(part)
+
+    if stop_clauses and not retained_clauses:
+        match = STOP_REQUEST.fullmatch(stop_clauses[0])
+        target = match["target"].strip(" .!?") if match else ""
+        if target:
+            return decision("stop", "stop affected work", "stop", "none",
+                            "explicit-stop-target", "Stop the named operation only.", subject=target)
+        return decision("ambiguous", "clarify stop target", "clarify", "active task context",
+                        "stop-target-unresolved", "Which active task or operation should stop?")
+
+    if stop_clauses:
+        constraints.extend(stop_clauses)
+        clauses = retained_clauses
     if not clauses:
         return None
 
@@ -1162,6 +1286,14 @@ def classify_prompt(prompt, context=None):
         if inferred == "independent-technical-reviewer" and not explicit:
             inferred = None
     owner = explicit or inferred
+    current = context.get("current_task") if isinstance(context, dict) else None
+    context_owner = current.get("owner") if isinstance(current, dict) else None
+    if re.match(r"^(?:please\s+)?(?:fix|repair)\b", subject, re.I):
+        owner = context_owner if context_owner in profiles.values() else None
+        return decision("execution", "request implementation execution", "authority-check",
+                        "trusted authorization and responsible engineer", "free-text-implementation-request",
+                        "Identify the responsible engineer and check trusted authorization before implementation.",
+                        owner=owner, subject=subject)
     readers = ("cad-expert",) if load_case and re.search(r"\bIFC\b", subject, re.I) else ()
     required = ()
     if clearance and re.search(r"\bdrawing\b", subject, re.I):
@@ -1455,7 +1587,7 @@ def verify_result(store, job):
             "verified result artifact missing or digest changed")
 
 
-def rejected_result(job):
+def rejected_result(job, state=None):
     output = job.get("result")
     finding = job.get("engineering_verdict")
     findings = [finding]
@@ -1470,7 +1602,45 @@ def rejected_result(job):
                 and all(type(row) is dict and row.get("state") in {"PASS", "FAIL", "OPEN"}
                         for row in purposes.values())):
             findings.append(purpose_verdict(purposes))
-    return "FAIL" in findings
+    def rejected(value):
+        if isinstance(value, str):
+            return value in {"FAIL", "REJECT", "REJECTED"}
+        if isinstance(value, dict):
+            return any(isinstance(value.get(key), str) and value.get(key) in {"FAIL", "REJECT", "REJECTED"}
+                       for key in ("state", "status", "decision", "verdict"))
+        return False
+
+    if any(rejected(value) for value in findings):
+        return True
+    # Explicit assumption records can reject an otherwise passing aggregate verdict.
+    roots = [output, output.get("result") if isinstance(output, dict) else None]
+    for root in roots:
+        if not isinstance(root, dict):
+            continue
+        assumptions = root.get("assumptions", ())
+        rows = assumptions.values() if isinstance(assumptions, dict) else assumptions
+        if isinstance(rows, (list, tuple)) or isinstance(assumptions, dict):
+            if any(isinstance(row, dict) and isinstance(row.get("state", row.get("status")), str)
+                   and row.get("state", row.get("status")) in {"FAIL", "REJECT", "REJECTED"} for row in rows):
+                return True
+    ref = job.get("stage_ref")
+    if state is not None and isinstance(ref, dict):
+        if STAGE_FIELDS <= ref.keys() and "authorization_event_id" in ref:
+            core = {key: ref[key] for key in STAGE_FIELDS}
+            auth = state.get("decision_events", {}).get(ref["authorization_event_id"])
+            if (auth and auth.get("record", {}).get("disposition") == "authorize"
+                    and all(auth["record"].get(key) == value for key, value in core.items())):
+                events = [event for event in state.get("decision_events", {}).values()
+                          if all(event.get("record", {}).get(key) == value for key, value in core.items())]
+                current_auth = max((event for event in events
+                                    if event.get("record", {}).get("disposition") == "authorize"),
+                                   key=lambda event: event.get("sequence", -1), default=None)
+                if current_auth and current_auth.get("record", {}).get("event_id") == ref["authorization_event_id"]:
+                    if any(event.get("sequence", -1) > auth.get("sequence", -1)
+                           and event.get("record", {}).get("disposition") in {"object", "stop", "withdraw"}
+                           for event in events):
+                        return True
+    return False
 
 
 def reuse_candidate(store, state, job):
@@ -1481,7 +1651,7 @@ def reuse_candidate(store, state, job):
             continue
         if prior["request"].get("output_path") != job["request"].get("output_path"):
             continue
-        if rejected_result(prior):
+        if rejected_result(prior, state):
             continue
         try:
             check(store, state, prior)
@@ -1709,6 +1879,21 @@ def check_stage_inputs(store, control, route, stage, *, state=None):
             observed = None
         require(observed == sha256(pin["sha256"]),
                 f"stage affected by changed evidence: {stage['id']}")
+    roots = {
+        (pin["kb"], pin["kind"], pin["id"], pin["revision"], str(pin["source_revision"])): pin
+        for pin in evidence_pins.values()
+        if pin.get("kind") == "resource" and pin.get("kb") and pin.get("id")
+        and type(pin.get("revision")) is int and pin["revision"] > 0
+        and isinstance(pin.get("source_revision"), (str, int))
+    }
+    if roots:
+        changes, discovered = stage_kb_impacts(store, roots)
+        potential = affected_stages(route["route"], evidence_pins, changes, [*impacts, *discovered])
+        affected = next((row for row in potential if row["stage"] == stage["id"]), None)
+        if affected:
+            reason = "knowledge dependency impact coverage incomplete" if affected["status"] == "UNKNOWN" \
+                else "stage affected by changed knowledge evidence"
+            require(False, f"{reason}: {stage['id']}")
 
 
 def check_stage(
@@ -2479,6 +2664,7 @@ def prepare(store, op, request):
             "previous_digest",
             "stage_ref",
             "recheck",
+            "questions",
         },
         "unexpected operation input",
     )
@@ -2583,6 +2769,9 @@ def prepare(store, op, request):
                 "output_path" not in request, "external jobs publish by handoff receipt"
             )
             job["status"] = "PENDING"
+            if authority:
+                job.update(stage_readiness="READY",
+                           next="run this operation under its recorded stage authorization")
             state["jobs"][ident] = job
             return prepare_recall_reply(job, recall)
         revision = state["active"].get(op)
@@ -2648,11 +2837,14 @@ def prepare(store, op, request):
             ]
             if "retrieval" in data:
                 contract["retrieval"] = data["retrieval"]
+            contract = search_contract(op, data, contract)
             job["next"] = "resolve catalogue access and retry this request"
         else:
             _, snapshot = registry.snapshot_for(state, op, revision)
             contract = snapshot["contract"]
     job["revision"] = revision
+    evidence_contract_digest = digest(contract)
+    job["evidence_contract_digest"] = evidence_contract_digest
     try:
         job["route"] = route(contract["role"], "local-retrieval", store=store)
         reader = contract.get("cad_reader")
@@ -2667,8 +2859,33 @@ def prepare(store, op, request):
         else:
             pins = [row for row in recall["references"] if row["reference"]["kind"] == "knowledge"
                     and row["eligibility"] == "ELIGIBLE"]
-            job["evidence"] = evidence(dict(contract, prior_evidence=pins), data, project=store.project, store=store)
+            prior_lookups = prior_lookup_receipts(
+                store, state, op, request, revision, evidence_contract_digest,
+            ) if contract.get("evidence_requirements") or op in REVIEW_EVIDENCE else {}
+            job["evidence"] = evidence(
+                dict(contract, prior_evidence=pins, prior_lookups=prior_lookups),
+                data, project=store.project, store=store,
+            )
+            job["evidence_receipt_digest"] = digest(job["evidence"])
         if revision is None:
+            from .capabilities import resolve as resolve_capability
+
+            input_types = capability_input_types(op, data)
+            if input_types:
+                capability_resolution = resolve_capability(
+                    store, op, input_data=data, conditions=request.get("conditions", {}),
+                    input_versions=data.get("input_versions", {}),
+                    evidence=capability_evidence_pins(job["evidence"]), input_types=input_types,
+                    owner=contract.get("role"), stage=job.get("stage_context"), state=state,
+                )
+                selected = capability_resolution.get("selected")
+                if (capability_resolution.get("status") == "PASS" and selected
+                        and selected.get("kind") == "existing-function"
+                        and selected.get("access") == "read-only"):
+                    return dict(status="AVAILABLE", operation=op, capability=selected,
+                                capability_resolution=capability_resolution,
+                                search=job["evidence"].get("search"),
+                                next="Review the returned search results from the registered read-only entry point.")
             search = job["evidence"]["search"]
             if "retrieval" in contract:
                 found = job["evidence"]
@@ -2752,6 +2969,9 @@ def prepare(store, op, request):
                 _, current = output_state(store, request)
                 if current != request.get("previous_digest"):
                     job.update(status="BLOCKED", gap="stale output approval")
+        if job["status"] == "PENDING" and authority:
+            job.update(stage_readiness="READY",
+                       next="run this operation under its recorded stage authorization")
         old = state["jobs"].get(ident)
         if old is not None:
             require(old["fingerprint"] == fingerprint, "request ID conflict")
@@ -2892,7 +3112,127 @@ def stage_observed_impact(store, state, job):
                 observed = None
             if observed != pin["sha256"]:
                 changes.append(pin)
+    roots = {}
+    for pin in evidence_pins.values():
+        if (pin.get("kind") == "resource" and pin.get("kb") and pin.get("id")
+                and type(pin.get("revision")) is int and pin["revision"] > 0
+                and isinstance(pin.get("source_revision"), (str, int))):
+            key = (pin["kb"], pin["kind"], pin["id"], pin["revision"], str(pin["source_revision"]))
+            roots[key] = pin
+    if roots:
+        changed, discovered = stage_kb_impacts(store, roots)
+        changes.extend(changed)
+        impacts.extend(discovered)
     return affected_stages(route, evidence_pins, changes, impacts)
+
+
+def stage_kb_impacts(store, roots):
+    """Compare pinned resource catalog revisions and trace changed roots once."""
+    from mcp_catalog import coordinator
+    from resources import query
+
+    changes, impacts = [], []
+    aliases = sorted({pin["kb"] for pin in roots.values()})
+    revisions, capabilities = {}, {}
+    try:
+        with coordinator(None, query, project=store.project) as (call, _):
+            for start in range(0, len(aliases), 8):
+                selected = aliases[start:start + 8]
+                listed = call(None, "list_kbs", dict(detail="references", aliases=selected))
+                for row in listed.get("aliases", ()):
+                    revisions[row["kb"]] = row.get("revision")
+                    capabilities[row["kb"]] = row
+            unique_roots = {}
+            for key, pin in roots.items():
+                kb, kind, ident, revision, old_revision = key
+                current = revisions.get(kb)
+                if current is None:
+                    changes.append(dict(kb=kb, kind=kind, id=ident, revision=revision,
+                                        source_revision=old_revision, unknown=True))
+                    continue
+                if str(current) == old_revision:
+                    continue
+                previous_digest = (pin.get("resource_sha256") or pin.get("content_sha256")
+                                   or (pin.get("sha256") if not pin.get("path") else None))
+                try:
+                    exact = call(None, "get", dict(kb=kb, id=ident, rev=revision,
+                                                    source_revision=current))
+                    resource = exact.get("result", {})
+                    verified = (exact.get("kb", kb) == kb and exact.get("source_revision") == current
+                                and resource.get("id") == ident and resource.get("rev") == revision)
+                    if verified and pin.get("resource_sha256") is None and pin.get("sha256") is None:
+                        source = call(None, "source", dict(kb=kb, id=ident, rev=revision,
+                                                            source_revision=current))
+                        source_record = source.get("result", {})
+                        verified = source.get("kb", kb) == kb and source.get("source_revision") == current
+                        primary = {**resource, **source_record, **source_record.get("citation", {})}
+                        content = next((primary[key] for key in (
+                            "indexed_paraphrase", "text", "passage_text", "span_text", "statement_text", "content", "segments",
+                        ) if primary.get(key)), None)
+                        verified = verified and content is not None
+                except CATALOGUE_ERRORS:
+                    verified = False
+                    resource = {}
+                    content = None
+                if not verified:
+                    changes.append(dict(kb=kb, kind=kind, id=ident, revision=revision,
+                                        source_revision=current, unknown=True))
+                    continue
+                if not isinstance(previous_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", previous_digest):
+                    changes.append(dict(kb=kb, kind=kind, id=ident, revision=revision,
+                                        source_revision=current, unknown=True))
+                    continue
+                observed_digest = digest(resource) if pin.get("resource_sha256") is not None or pin.get("sha256") else digest(content)
+                if observed_digest == previous_digest:
+                    continue
+                unique_roots[(kb, kind, ident, revision)] = (pin, current)
+            for (kb, kind, ident, revision), (pin, current) in unique_roots.items():
+                changed = dict(kb=kb, kind=kind, id=ident, revision=revision,
+                               source_revision=current, unknown=False)
+                changes.append(changed)
+                alias = capabilities.get(kb, {})
+                if "impact" not in alias.get("tools", ()) or kind not in alias.get("impact_kinds", ()):
+                    changed["unknown"] = True
+                    continue
+                arguments = dict(detail="references", kb=kb, kind=kind, id=ident, rev=revision, limit=20)
+                if pin.get("impact_relations"):
+                    arguments["relations"] = pin["impact_relations"]
+                dependents, root, incomplete = [], None, False
+                current_arguments = dict(arguments)
+                while True:
+                    try:
+                        response = call(None, "impact", current_arguments)
+                    except CATALOGUE_ERRORS:
+                        incomplete = True
+                        break
+                    result = response.get("result", {})
+                    page = result.get("page", {})
+                    root = root or result.get("root")
+                    dependents.extend(result.get("dependents", ()))
+                    if result.get("outcome") != "complete" or page.get("has_more") is True:
+                        incomplete = True
+                    following = page.get("next_offset")
+                    if page.get("has_more") is not True:
+                        break
+                    if (type(following) is not int or following <= page.get("offset", -1)
+                            or following > 200 or not isinstance(page.get("snapshot"), str)
+                            or not page["snapshot"]):
+                        incomplete = True
+                        break
+                    current_arguments.update(offset=following, snapshot=page["snapshot"])
+                if (not isinstance(root, dict) or any(root.get(key) != value for key, value in
+                                                       (("kb", kb), ("kind", kind), ("id", ident), ("revision", revision)))):
+                    changed["unknown"] = True
+                    continue
+                impacts.append(dict(result=dict(root=root, dependents=dependents,
+                                                outcome="incomplete" if incomplete else "complete",
+                                                page={"has_more": incomplete})))
+                changed["unknown"] = incomplete
+    except CATALOGUE_ERRORS:
+        for kb, kind, ident, revision, old_revision in roots:
+            changes.append(dict(kb=kb, kind=kind, id=ident, revision=revision,
+                                source_revision=old_revision, unknown=True))
+    return changes, impacts
 
 
 def task_control(store, state, job):
@@ -3224,7 +3564,7 @@ def result_recall(store, state, job, scope):
                     comparison_digest=digest(request["conditions"]) if "conditions" in request else None)
     if not job.get("output_digest") or not job.get("revision") or "conditions" not in request:
         return metadata, "UNKNOWN", "missing artifact, method or comparison pin"
-    if rejected_result(job):
+    if rejected_result(job, state):
         return metadata, "STALE", "recorded engineering verdict rejects result reuse"
     if not all(scope.values()):
         return metadata, "UNKNOWN", "missing task identity pin"
@@ -3282,6 +3622,53 @@ def prior_evidence(job):
                            provision_pin=recall_metadata(provision.get("provision_pin"), (
                                "kb", "kind", "id", "source_revision", "edition_id", "locator", "edition_revision",
                            )) or None)
+
+
+def prior_lookup_receipts(store, state, operation, request, revision, contract_digest, *, excluded=None):
+    """Return same-session, integrity-checked cursors for the identical operation contract."""
+    found = {}
+    input_digest = digest(request["input"])
+    conditions = request.get("conditions", {})
+    for ident, job in state["jobs"].items():
+        prior_request = job.get("request", {})
+        if (ident == excluded or job.get("status") != "BLOCKED" or job.get("operation") != operation
+                or job.get("project") != store.key or job.get("actor") != store.actor
+                or job.get("session") != store.session or job.get("revision") != revision
+                or job.get("input_digest") != input_digest or prior_request.get("input") != request["input"]
+                or prior_request.get("conditions", {}) != conditions
+                or job.get("evidence_contract_digest") != contract_digest
+                or job.get("evidence_receipt_digest") != digest(job.get("evidence"))
+                or job.get("fingerprint") != digest([store.key, store.session, operation, prior_request])):
+            continue
+        for row in job.get("evidence", {}).get("required_evidence", ()):
+            lookup = row.get("next_lookup")
+            if row.get("status") == "PASS" or not isinstance(lookup, dict) or lookup.get("tool") != "search_kbs":
+                continue
+            args = lookup.get("arguments")
+            if not isinstance(args, dict):
+                continue
+            page_attempt = next((attempt for attempt in reversed(row.get("attempts", ()))
+                                 if isinstance(attempt.get("page"), dict)
+                                 and isinstance(attempt.get("arguments"), dict)
+                                 and all(args.get(key) == value for key, value in attempt["arguments"].items()
+                                         if key not in {"offset", "snapshot"})), None)
+            if not page_attempt:
+                continue
+            page = page_attempt["page"]
+            offset, following = args.get("offset"), page.get("next_offset")
+            if (page.get("has_more") is not True or not isinstance(page.get("snapshot"), str)
+                    or not page["snapshot"] or type(offset) is not int or type(following) is not int
+                    or offset != following or offset <= page.get("offset", -1) or offset > 400
+                    or args.get("snapshot") != page["snapshot"]):
+                continue
+            sources = page_attempt.get("sources", ())
+            alias = next(iter(args.get("sources", ())), None)
+            source = next((item for item in sources if item.get("kb") == alias), None)
+            if not source or not source.get("revision"):
+                continue
+            found[row["id"]] = dict(request_id=ident, method=page_attempt.get("method"), arguments=args,
+                                    page=page, source_revision=source["revision"])
+    return found
 
 
 def recall_projection(store, state, scope, *, bounds=None, excluded=None, current_request=None, only=None):

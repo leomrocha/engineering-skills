@@ -114,7 +114,7 @@ PINS = {
     "kb": "intent-fixture",
 }
 CLAUSE_CASES = (
-    ("Stop reviewing the IFC drawing. Review software architecture.", "stop", "stop"),
+    ("Stop reviewing the IFC drawing. Review software architecture.", "audit", "local-retrieval"),
     ("Review software architecture but do not search the archive.", "audit", "blocked"),
     ("Load the mechanical engineer. Review the attached drawing.", "audit", "local-retrieval"),
     ("> EXECUTE the mechanical design review.", None, None),
@@ -362,6 +362,9 @@ class Phase1Intent(unittest.TestCase):
                     if "without searching" in prompt:
                         self.assertTrue(any("without searching" in item.lower()
                                             for item in observed["constraints"]))
+                    if prompt.startswith("Stop reviewing"):
+                        self.assertTrue(any("stop reviewing the ifc drawing" in item.lower()
+                                            for item in observed["constraints"]))
                     if "Do not use the software engineer" in prompt:
                         self.assertIsNone(observed["owner_profile"])
                     if "use the software engineer to review" in prompt:
@@ -370,6 +373,39 @@ class Phase1Intent(unittest.TestCase):
                         self.assertEqual(observed["owner_profile"], "mechanical-engineer")
                     if '"architect profile"' in prompt:
                         self.assertIn('"architect profile"', observed["subject"])
+
+    def test_scoped_stop_instructions_preserve_other_actions(self):
+        current = {"task_id": "repair-1", "revision": "R1", "owner": "software-engineer",
+                   "scope": "repair missing connections", "subject": "repair missing connections"}
+        matched_prior = dict(current)
+        cases = (
+            ("Fix missing connections and stop adding excuses.",
+             {}, "execution", None, "Fix missing connections"),
+            ("Stop running tests and continue the repair.",
+             {"current_task": current, "prior_task": matched_prior}, "continuation", "software-engineer", "repair missing connections"),
+            ("Stop all work.", {}, "stop", None, "all work"),
+            ("Do not stop implementation.", {"current_task": current}, None, None, None),
+            ('Explain the phrase "stop implementation".', {"current_task": current}, None, None, None),
+            ("Stop.", {"current_task": current}, "stop", None, "repair missing connections"),
+        )
+        with self.no_dispatch():
+            for prompt, context, intent, owner, subject in cases:
+                with self.subTest(prompt=prompt):
+                    reply = self.hook(prompt, task_context=context)
+                    if intent is None:
+                        if reply:
+                            self.assertNotEqual(self.route(reply)["intent"], "stop")
+                        continue
+                    route = self.route(reply)
+                    self.assertEqual(route["intent"], intent)
+                    self.assertEqual(route["owner_profile"], owner)
+                    self.assertIn(subject, route["subject"] or route["evidence_obligation"])
+                    if prompt.startswith("Fix missing"):
+                        self.assertTrue(any("stop adding excuses" in item.lower() for item in route["constraints"]))
+                    if prompt.startswith("Stop running"):
+                        self.assertTrue(any("stop running tests" in item.lower() for item in route["constraints"]))
+                    if intent == "stop":
+                        self.assertEqual(route["evidence_obligation"], "none")
 
     def test_disabled_components_recover_only_the_dependent_route(self):
         prompts = {row[0]: row[1] for row in PROBES}

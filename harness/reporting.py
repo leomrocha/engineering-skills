@@ -200,6 +200,41 @@ def answer(data):
     return f"{question} — {text(replies[0])} ({source})"
 
 
+def answers_from_evidence(questions, evidence, *, procedure_revision=None):
+    """Project named source claims to answers and retain unresolved evidence gaps."""
+    require(type(questions) is list, "questions: expected a list")
+    require(type(evidence) is list, "required evidence: expected a list")
+    rows = {text(row["id"]): row for row in evidence
+            if type(row) is dict and isinstance(row.get("id"), str)}
+    results, sections = [], []
+    for index, question in enumerate(questions):
+        require(type(question) is dict and question.keys() == {"id", "question", "evidence_requirement"},
+                f"questions[{index}]: expected id, question and evidence_requirement")
+        ident, wording, requirement = (text(question[key]) for key in ("id", "question", "evidence_requirement"))
+        record = rows.get(requirement)
+        base = dict(id=ident, question=wording, evidence_requirement=requirement,
+                    procedure_revision=procedure_revision)
+        if not record or record.get("status") != "PASS":
+            results.append(dict(base, status=record.get("status", "UNKNOWN") if record else "UNKNOWN",
+                                reason=record.get("reason", "matching evidence receipt unavailable") if record else
+                                "matching evidence receipt unavailable",
+                                next_lookup=record.get("next_lookup") if record else None))
+            continue
+        claims = {text(row["claim"]): row for row in record.get("provisions", ()) if row.get("claim") is not None}
+        if len(claims) != 1:
+            results.append(dict(base, status="UNKNOWN", reason="verified provision lacks one named claim field"))
+            continue
+        claim, provision = next(iter(claims.items()))
+        pin = provision.get("pin", {})
+        locator = ", ".join(value for value in (pin.get("edition_id"), pin.get("locator")) if value)
+        if not locator:
+            results.append(dict(base, status="UNKNOWN", reason="verified claim lacks an edition or locator"))
+            continue
+        results.append(dict(base, status="ANSWERED", answer=claim, source=locator, pin=pin))
+        sections.append(dict(kind="answer", data=dict(question=wording, locator=locator, answers=[claim])))
+    return results, sections
+
+
 def comparison(data):
     """Compare two measurements at one identical stage with compatible semantics."""
     keys = "input operation format stage property unit conditions"
@@ -1120,7 +1155,30 @@ def report(request, *, settings=None, store=None, state=None):
     route = operations.route(role, "discussion", store=store, state=state)
     skill = operations.package.resolve(operations.package.manifest(), "engineering-format", None)
     digests = dict(route["skill_digests"], **{skill["id"]: digest(skill["content"])})
-    sections = entries(request["sections"])
+    raw_sections = request.get("sections", [])
+    require(type(raw_sections) is list, "sections: expected a list")
+    sections = list(entries(raw_sections)) if raw_sections else []
+    question_results = []
+    questions = request.get("questions")
+    if questions is None and store is not None:
+        job = state["jobs"].get(request_id)
+        if (job and job.get("session") == store.session and job.get("project") == store.key
+                and job.get("actor") == store.actor):
+            questions = job.get("request", {}).get("questions")
+    if questions is not None:
+        evidence = request.get("required_evidence")
+        revision = request.get("procedure_revision")
+        if evidence is None and store is not None:
+            job = state["jobs"].get(request_id)
+            if (job and job.get("session") == store.session and job.get("project") == store.key
+                    and job.get("actor") == store.actor):
+                evidence = job.get("evidence", {}).get("required_evidence", [])
+                revision = job.get("revision")
+        question_results, answer_sections = answers_from_evidence(
+            questions, evidence or [], procedure_revision=revision,
+        )
+        sections.extend(answer_sections)
+    require(sections or questions is not None, "supply report sections or named questions")
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = []
@@ -1158,6 +1216,15 @@ def report(request, *, settings=None, store=None, state=None):
             errors.append(dict(section=i, kind=kind, reason=str(error)))
             output.append(dict(markdown="", gap=str(error)))
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
+    unresolved = [row for row in question_results if row.get("status") != "ANSWERED"]
+    if unresolved:
+        gap_text = "\n\n".join(
+            f"Unresolved question {row['id']}: {row.get('reason', 'evidence unavailable')}"
+            + (f" Next lookup: {row['next_lookup']['tool']} {row['next_lookup'].get('arguments', {})}."
+               if isinstance(row.get("next_lookup"), dict) else ".")
+            for row in unresolved
+        )
+        markdown = "\n\n".join(filter(None, (markdown, gap_text)))
     draft = None
     if markdown:
         language = runpy.run_path(
@@ -1176,10 +1243,11 @@ def report(request, *, settings=None, store=None, state=None):
         status="BLOCKED"
         if errors
         else "REVIEW"
-        if any(o.get("complete") is False for o in output)
+        if unresolved or any(o.get("complete") is False for o in output)
         else "RENDERED",
         route=digests,
         sections=output,
+        question_results=question_results,
         markdown=markdown,
         gaps=errors,
         draft=draft,

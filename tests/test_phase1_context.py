@@ -318,6 +318,10 @@ class Phase1Context(unittest.TestCase):
             operation="review architecture", subject="review architecture",
         )
         architecture_sections = {ref["skill_id"]: ref["section"] for ref in ordinary_architecture}
+        self.assertEqual(
+            {ref["section"] for ref in ordinary_architecture if ref["skill_id"] == "engineering-discussion"},
+            {"general-engineering-practice"},
+        )
         self.assertEqual(architecture_sections["engineering-writing"], "check-before-delivery")
         self.assertEqual(architecture_sections["engineering-controlled-language"], "draft-and-review-in-english")
         mixed_change = PACKAGE.compact_references(
@@ -672,7 +676,7 @@ class Phase1Context(unittest.TestCase):
             self.assertIn("require_vpn", source)
             self.assertIn("saved", source.lower())
             self.assertIn("effective", source.lower())
-            self.assertIn("previews", source.lower())
+            self.assertRegex(source.lower(), r"\b(?:preview results|previews)\b")
         self.assertIn("/eng_sk_help harness", help_skill)
 
     def lifecycle_fixture(self):

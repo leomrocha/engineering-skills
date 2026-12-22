@@ -2,15 +2,17 @@
 
 from copy import deepcopy
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import reporting
+from harness import cli, reporting
 from harness.state import Store
 
 
@@ -135,6 +137,81 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("Before", result["markdown"])
         self.assertIn("After", result["markdown"])
         self.assertEqual(result["sections"][1]["markdown"], "")
+
+    def test_report_connects_question_to_exact_evidence_or_gap(self):
+        store = Store(self.project)
+        evidence = [
+            {"id": "roof-joint", "status": "PASS", "provisions": [{
+                "pin": {"kb": "fixture", "kind": "statement", "id": "joint-1", "revision": 1,
+                        "edition_id": "drawing-edition", "locator": "Sheet 48547, detail 3"},
+                "claim": "The target sheet shows the roof joint.",
+                "content_sha256": "a" * 64,
+            }]},
+            {"id": "brace-material", "status": "UNKNOWN", "reason": "target brace material is not recorded",
+             "next_lookup": {"tool": "search_kbs", "arguments": {"term": "brace material"}}},
+        ]
+        with store.transaction() as state:
+            state["jobs"]["roof-review"] = {
+                "request_id": "roof-review", "operation": "review engineering input", "status": "BLOCKED",
+                "session": store.session, "project": store.key, "actor": store.actor,
+                "revision": "procedure-R1", "evidence": {"required_evidence": evidence},
+                "request": {"questions": [
+                    {"id": "Q-ROOF-JOINT", "question": "What does the target sheet show at the roof joint?",
+                     "evidence_requirement": "roof-joint"},
+                    {"id": "Q-BRACE-MATERIAL", "question": "What material forms the target brace?",
+                     "evidence_requirement": "brace-material"},
+                ]},
+            }
+        result = reporting.report({
+            "request_id": "roof-review", "original_request": "Answer the two named roof questions.",
+            "sections": [],
+        }, store=store)
+        self.assertIn("The target sheet shows the roof joint.", result["markdown"])
+        self.assertIn("Sheet 48547, detail 3", result["markdown"])
+        self.assertEqual([row["status"] for row in result["question_results"]], ["ANSWERED", "UNKNOWN"])
+        self.assertEqual(result["question_results"][0]["procedure_revision"], "procedure-R1")
+        self.assertEqual(result["question_results"][1]["next_lookup"]["tool"], "search_kbs")
+
+    def test_unresolved_question_only_report_renders_explicit_gap(self):
+        store = Store(self.project)
+        result = reporting.report({
+            "request_id": "missing-job", "original_request": "Answer the named question.",
+            "sections": [], "questions": [{"id": "Q-MISSING", "question": "Which revision applies?",
+                                              "evidence_requirement": "revision"}],
+        }, store=store)
+        self.assertEqual(result["status"], "REVIEW")
+        self.assertIn("Unresolved question Q-MISSING", result["markdown"])
+        self.assertEqual(result["question_results"][0]["status"], "UNKNOWN")
+
+    def test_cli_report_consumes_validated_delivery_envelope(self):
+        store = Store(self.project)
+        envelope = {
+            "completed": ["target-1"], "remaining": [],
+            "readback": {"operation_id": "operation-7", "status": "completed",
+                         "row_measurements": {"pitches": [12.0]}},
+            "report_request": {
+                "request_id": "operation-7", "original_request": "Report the question result.",
+                "sections": [], "questions": [{"id": "Q-7", "question": "Which revision applies?",
+                                                  "evidence_requirement": "revision"}],
+            },
+        }
+        with patch("sys.stdin", io.StringIO(json.dumps(envelope))):
+            result = cli.invoke(store, SimpleNamespace(action="report"))
+        self.assertIn("Unresolved question Q-7", result["markdown"])
+        envelope["readback"]["status"] = "failed"
+        with patch("sys.stdin", io.StringIO(json.dumps(envelope))):
+            with self.assertRaisesRegex(ValueError, "completed readback"):
+                cli.invoke(store, SimpleNamespace(action="report"))
+        envelope["readback"]["status"] = "completed"
+        envelope["report_request"]["request_id"] = "other-operation"
+        with patch("sys.stdin", io.StringIO(json.dumps(envelope))):
+            with self.assertRaisesRegex(ValueError, "report request operation ID differs"):
+                cli.invoke(store, SimpleNamespace(action="report"))
+        envelope["report_request"]["request_id"] = "operation-7"
+        envelope["remaining"] = ["target-2"]
+        with patch("sys.stdin", io.StringIO(json.dumps(envelope))):
+            with self.assertRaisesRegex(ValueError, "remaining targets"):
+                cli.invoke(store, SimpleNamespace(action="report"))
 
     def test_lookup_permission_and_partial_markdown_recovery(self):
         self.control("/eng_sk_skills disable knowledge-search")

@@ -343,9 +343,12 @@ class Phase1Capabilities(unittest.TestCase):
         with patch.object(operations, "evidence", return_value={"search": {"matches": []}}):
             prepared = operations.prepare(
                 self.store, TEST_OPERATION,
-                dict(request_id="rejected-length", input=data, conditions=conditions),
+                dict(request_id="rejected-length", input=data, conditions=conditions,
+                     questions=[{"id": "Q-1", "question": "Does the fixture fit?",
+                                 "evidence_requirement": "fit-evidence"}]),
             )
             self.assertEqual(prepared["status"], "PENDING")
+            self.assertEqual(prepared["request"]["questions"][0]["id"], "Q-1")
             result = operations.run(self.store, "rejected-length")
         self.assertEqual((result["status"], result["revision"]), ("VERIFIED", revision))
         rejected_output = {"operation": "purpose", "result": {
@@ -393,6 +396,33 @@ class Phase1Capabilities(unittest.TestCase):
         )
         self.assertEqual(successful["selected"]["kind"], "verified-result")
 
+    def test_explicit_rejected_assumption_and_stage_objection_block_reuse(self):
+        candidate = {"result": {"engineering_verdict": "PASS", "assumptions": [
+            {"id": "bearing-capacity", "state": "REJECTED"},
+        ]}}
+        self.assertTrue(operations.rejected_result(candidate))
+        ref = {"project": "P", "route_id": "R", "route_revision": 1,
+               "stage_id": "S", "artifact_revision": 1, "authorization_event_id": "A"}
+        candidate = {"stage_ref": ref, "result": {"engineering_verdict": "PASS"}}
+        state = {"decision_events": {
+            "A": {"sequence": 1, "record": {
+                "event_id": "A", "project": "P", "route_id": "R", "route_revision": 1,
+                "stage_id": "S", "artifact_revision": 1, "disposition": "authorize",
+            }},
+            "O": {"sequence": 2, "record": {
+                "event_id": "O", "project": "P", "route_id": "R", "route_revision": 1,
+                "stage_id": "S", "artifact_revision": 1, "disposition": "object",
+            }},
+        }}
+        self.assertTrue(operations.rejected_result(candidate, state))
+        self.assertFalse(operations.rejected_result(candidate, {"decision_events": {}}))
+        newer = deepcopy(state)
+        newer["decision_events"]["A2"] = {"sequence": 3, "record": {
+            "event_id": "A2", "project": "P", "route_id": "R", "route_revision": 1,
+            "stage_id": "S", "artifact_revision": 1, "disposition": "authorize",
+        }}
+        self.assertFalse(operations.rejected_result(candidate, newer))
+
     def test_prepare_selects_registered_read_only_operation_before_helper_search(self):
         with patch.object(operations, "evidence", side_effect=AssertionError("helper search ran")):
             result = operations.prepare(
@@ -403,6 +433,62 @@ class Phase1Capabilities(unittest.TestCase):
         self.assertEqual(result["capability"]["access"], "read-only")
         self.assertNotIn("capability_resolution", result)
         self.assertNotIn("registered-status", self.store.snapshot()["jobs"])
+
+    def test_prepare_derives_catalog_query_type_from_real_search_input(self):
+        self.assertEqual(operations.capability_input_types(
+            "search", {"term": "bearing fit", "sources": ["fixture"]}), ("catalog-query",))
+        self.assertEqual(operations.capability_input_types(
+            "search", {"term": "bearing fit"}), ())
+        from contextlib import contextmanager
+
+        calls = []
+
+        @contextmanager
+        def coordinator(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append((tool, parameters))
+                if tool == "list_kbs":
+                    return {"aliases": [{"kb": "fixture", "revision": "catalog-R1",
+                                         "availability": "available"}]}
+                if tool == "search_kbs":
+                    return {"outcome": "complete", "sources": [{"kb": "fixture", "revision": "catalog-R1",
+                                                                    "outcome": "complete"}], "matches": []}
+                raise AssertionError(tool)
+            yield call, {}
+
+        with patch("mcp_catalog.coordinator", side_effect=coordinator):
+            result = operations.prepare(self.store, "search", {
+                "request_id": "catalog-query-input", "input": {
+                    "term": "bearing fit", "sources": ["fixture"],
+                },
+            })
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual(result["capability"]["id"], "catalog-search")
+        self.assertEqual(result["capability_resolution"]["selected"]["id"], "catalog-search")
+        self.assertEqual(result["search"]["outcome"], "complete")
+        self.assertEqual([tool for tool, _ in calls], ["list_kbs", "search_kbs"])
+        self.assertEqual(calls[1][1]["term"], "bearing fit")
+        pin = result["capability_resolution"]["selected"]
+        self.assertEqual(pin["status"], "PASS")
+
+    def test_prepare_selects_typed_registered_catalog_operation(self):
+        evidence = {
+            "evidence_status": "PASS",
+            "required_evidence": [{"id": "resource-pin", "status": "PASS",
+                                   "provisions": [{"pin": {"id": "R-TEST", "revision": 1}}]}],
+            "search": {"outcome": "complete", "sources": [], "matches": []},
+        }
+        request = dict(request_id="typed-impact", input={
+            "kb": "fixture", "kind": "resource", "id": "R-TEST", "revision": 1,
+            "input_types": ["resource-reference"],
+        }, conditions={})
+        with patch.object(operations, "evidence", return_value=evidence):
+            result = operations.prepare(self.store, "dependency-expansion", request)
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual(result["capability"]["id"], "catalog-dependency-expansion")
+        self.assertEqual(result["capability"]["entry_point"], "catalog impact")
+        self.assertEqual(result["capability_resolution"]["status"], "PASS")
+        self.assertNotIn("typed-impact", self.store.snapshot()["jobs"])
 
     def test_fallback_precedence_generic_stage_and_modeling_order(self):
         self.activate()
