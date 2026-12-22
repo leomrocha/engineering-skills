@@ -1629,6 +1629,17 @@ def reviewer_attestation(store, control, record):
     return dict(actor=reviewer["actor"], digest=digest(matching))
 
 
+def observed_path_digest(store, path, observed):
+    if path not in observed:
+        try:
+            observed[path] = digest(project_file(store, path).read_bytes())
+        except (OSError, ValueError) as error:
+            observed[path] = error
+    if isinstance(observed[path], (OSError, ValueError)):
+        raise observed[path]
+    return observed[path]
+
+
 def check_stage_inputs(store, control, route, stage, *, state=None):
     if "capability" in stage:
         from .capabilities import plan_reference
@@ -1650,16 +1661,34 @@ def check_stage_inputs(store, control, route, stage, *, state=None):
             type(current) is dict and all(current.get(k) == v for k, v in pins.items()),
             "stage input revision changed",
         )
-    for ident in set(stage.get("required_observations", [])) | (
-        set(route["route"].get("source_refs", [])) - set(route["stage_sources"])
-    ):
+    observed_paths = {}
+    required = set(stage.get("required_observations", []))
+    shared = set(route["route"].get("source_refs", [])) - set(route["stage_sources"])
+    evidence_pins = route["evidence"]
+    for ident in required | shared:
         pin = route["evidence"][ident]
         if pin.get("path"):
-            require(
-                digest(project_file(store, pin["path"]).read_bytes())
-                == sha256(pin["sha256"]),
-                f"evidence changed: {ident}",
-            )
+            path = pin["path"]
+            if observed_path_digest(store, path, observed_paths) != sha256(pin["sha256"]):
+                require(False, f"evidence changed: {ident}")
+    # Stored impact pins may identify changed local roots owned by another stage.
+    # Inspect only those explicit roots, then block only recorded dependents.
+    impact_roots = [pin for pin in evidence_pins.values()
+                    if isinstance(pin.get("impact"), dict) and pin.get("path") and pin.get("sha256")]
+    impacts = [pin["impact"] for pin in evidence_pins.values()
+               if isinstance(pin.get("impact"), dict)]
+    from .planning import affected_stages
+
+    for pin in impact_roots:
+        potential = affected_stages(route["route"], evidence_pins, [pin], impacts)
+        if not any(row["stage"] == stage["id"] for row in potential):
+            continue
+        try:
+            observed = observed_path_digest(store, pin["path"], observed_paths)
+        except (OSError, ValueError):
+            observed = None
+        require(observed == sha256(pin["sha256"]),
+                f"stage affected by changed evidence: {stage['id']}")
 
 
 def check_stage(
@@ -2537,6 +2566,15 @@ def prepare(store, op, request):
             state["jobs"][ident] = job
             return prepare_recall_reply(job, recall)
         revision = state["active"].get(op)
+        if (revision is None and op in {"status", "inventory"}
+                and (data or request.get("conditions") or "output_path" in request
+                     or "stage_ref" in request)):
+            job["gap"] = (
+                f"{op} is a registered read-only entry point and accepts no operation input, "
+                "conditions, output path, or stage reference"
+            )
+            state["jobs"][ident] = job
+            return prepare_recall_reply(job, recall)
         if (revision is None and runner == "local" and op in {"status", "inventory"}
                 and not data and not request.get("conditions")
                 and "output_path" not in request and "stage_ref" not in request):
@@ -2549,6 +2587,9 @@ def prepare(store, op, request):
             if capability.get("status") == "PASS" and selected and selected.get("kind") == "existing-function":
                 return dict(status="AVAILABLE", operation=op, capability=selected,
                             next="Use the registered read-only entry point: " + selected["entry_point"])
+            job["gap"] = f"no eligible registered read-only entry point for {op}"
+            state["jobs"][ident] = job
+            return prepare_recall_reply(job, recall)
         if revision is None:
             contract = dict(
                 operation=op, role=discipline(op) or "independent-technical-reviewer",
@@ -2825,12 +2866,11 @@ def stage_observed_impact(store, state, job):
             impacts.append(pin["impact"])
         if pin.get("path") and pin.get("sha256"):
             path = pin["path"]
-            if path not in observed_paths:
-                try:
-                    observed_paths[path] = digest(project_file(store, path).read_bytes())
-                except (OSError, ValueError):
-                    observed_paths[path] = None
-            if observed_paths[path] != pin["sha256"]:
+            try:
+                observed = observed_path_digest(store, path, observed_paths)
+            except (OSError, ValueError):
+                observed = None
+            if observed != pin["sha256"]:
                 changes.append(pin)
     return affected_stages(route, evidence_pins, changes, impacts)
 

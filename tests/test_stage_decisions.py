@@ -859,6 +859,80 @@ class StageDecisions(unittest.TestCase):
             operations.stage_observed_impact(self.store, self.store.snapshot(), {"stage_ref": ref})
         self.assertEqual(reads, ["shared-evidence.json"])
 
+    def test_stage_inputs_reuse_path_digest_and_follow_recorded_impact(self):
+        path = self.project / "shared-evidence.json"
+        self.write(path.name, {"value": "before"})
+        expected = digest(path.read_bytes())
+        dependent_digest = digest(b"dependent artifact")
+        downstream_digest = digest(b"downstream artifact")
+        self.write(path.name, {"value": "after"})
+        route_record = {
+            "route": {
+                "source_refs": ["dependent"],
+                "input_versions": {},
+                "stages": [
+                    dict(id="dependent", prerequisites=[], required_observations=["dependent"]),
+                    dict(id="downstream", prerequisites=[], required_observations=["downstream"]),
+                    dict(id="independent", prerequisites=[], required_observations=[]),
+                ],
+            },
+            "evidence": {
+                "source": dict(
+                    path=path.name,
+                    sha256=expected,
+                    impact={"result": {"root": {"sha256": expected},
+                                       "dependents": [{"sha256": dependent_digest}],
+                                       "outcome": "complete"}},
+                ),
+                "dependent": {"sha256": dependent_digest},
+                "chain": dict(
+                    impact={"result": {"root": {"sha256": dependent_digest},
+                                       "dependents": [{"sha256": downstream_digest}],
+                                       "outcome": "complete"}},
+                ),
+                "downstream": {"sha256": downstream_digest},
+            },
+            "stage_sources": ["dependent"],
+        }
+        original = operations.project_file
+        reads = []
+
+        def counted(store, name):
+            if name == path.name:
+                reads.append(name)
+            return original(store, name)
+
+        with patch.object(operations, "project_file", side_effect=counted):
+            with self.assertRaisesRegex(ValueError, "stage affected by changed evidence"):
+                operations.check_stage_inputs(self.store, self.control, route_record,
+                                              route_record["route"]["stages"][0])
+        self.assertEqual(reads, [path.name])
+        with patch.object(operations, "project_file", side_effect=counted):
+            with self.assertRaisesRegex(ValueError, "stage affected by changed evidence"):
+                operations.check_stage_inputs(self.store, self.control, route_record,
+                                              route_record["route"]["stages"][1])
+        self.assertEqual(reads, [path.name, path.name])
+        reads.clear()
+        with patch.object(operations, "project_file", side_effect=counted):
+            operations.check_stage_inputs(self.store, self.control, route_record,
+                                          route_record["route"]["stages"][2])
+        self.assertEqual(reads, [])
+
+    def test_status_extra_input_is_blocked_with_reason(self):
+        result = operations.prepare(
+            self.store, "status", {"request_id": "status-extra", "input": {"detail": True}}
+        )
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("accepts no operation input", result["gap"])
+
+    def test_status_without_eligible_entry_point_is_blocked(self):
+        with patch.object(capabilities, "resolve", return_value={"status": "UNKNOWN", "selected": None}):
+            result = operations.prepare(
+                self.store, "status", {"request_id": "status-unavailable", "input": {}}
+            )
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("no eligible registered read-only entry point", result["gap"])
+
     def test_mcp_rechecks_prepared_stage_and_legacy_job(self):
         (self.project / "measure.py").write_text(
             'import json\nprint(json.dumps({"result": 2}))\n'
