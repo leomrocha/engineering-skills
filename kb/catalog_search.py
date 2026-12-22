@@ -157,6 +157,151 @@ def _page_receipt(result, databases, catalog, args, before):
     return result
 
 
+REFERENCE_LIMIT = 20
+REFERENCE_DEFAULT = 10
+SEARCH_WIRE_LIMIT = 16_384
+INVENTORY_WIRE_LIMIT = 8_192
+COMPACT_ALIAS_LIMIT = 8
+SEARCH_OFFSET_LIMIT = 400
+EXACT_REFERENCE_TOOLS = {
+    'resource': 'get', 'statement': 'statement_source', 'passage': 'passage_source',
+    'media': 'media_record', 'discovery': 'discovery_record', 'private': 'private_record_exact',
+    'fact': 'fact_record',
+}
+REFERENCE_FIELDS = (
+    'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
+    'statement_id', 'passage_id', 'status', 'valid_from', 'valid_until', 'span_sha256',
+    'missing_definitions', 'language', 'source_revision', 'publication_date', 'page_number', 'source_kind',
+)
+SOURCE_STATE_FIELDS = (
+    'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
+    'has_more', 'index', 'indexes', 'index_cause', 'revision', 'cache_identity', 'action',
+)
+
+
+def compact_search_sources(args):
+    aliases = args.get('sources')
+    if (type(aliases) is not list or not 1 <= len(aliases) <= COMPACT_ALIAS_LIMIT
+            or any(not isinstance(alias, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', alias)
+                   for alias in aliases) or len(aliases) != len(set(aliases))):
+        return None
+    if args.get('access', 'local') != 'local' or args.get('public_query') or args.get('dbpedia_resource'):
+        return None
+    return aliases
+
+
+def compact_search_scope_gap(args):
+    aliases = args.get('sources')
+    exact = [alias for alias in aliases[:64] if isinstance(alias, str) and len(alias) <= 80] if isinstance(aliases, list) else []
+    return dict(detail='references', outcome='incomplete', sources=[], matches=[], selected=[],
+                requested_count=len(aliases) if isinstance(aliases, list) else 0,
+                diagnostic='explicit-local-alias-selection-required',
+                next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)),
+                page=dict(offset=args.get('offset', 0), page_size=args.get('page_size', REFERENCE_DEFAULT),
+                          snapshot=None, next_offset=None, has_more=False))
+
+
+def reference_row(hit, versions=None):
+    kind = hit['kind']
+    record = hit.get('record') or {}
+    citation = record.get('citation') or {}
+    reference = {name: hit[name] for name in ('kb', 'kind', 'id', 'revision')}
+    metadata = {name: record[name] for name in REFERENCE_FIELDS if record.get(name) is not None}
+    if kind == 'resource' and record.get('kind'):
+        metadata['kind'] = record['kind']
+    for name in ('edition_id', 'locator', 'status', 'document_id', 'statement_id', 'publication_date'):
+        if citation.get(name) is not None:
+            metadata[name] = citation[name]
+    if metadata:
+        reference['metadata'] = metadata
+    if versions is not None:
+        reference['source_revision'] = versions.get(hit['kb'])
+    for name in ('bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
+                 'path_incomplete', 'valid_until_passed'):
+        if name in hit:
+            reference[name] = hit[name]
+    tool = EXACT_REFERENCE_TOOLS[kind]
+    arguments = dict(kb=hit['kb'], id=hit['id'])
+    if kind == 'discovery':
+        arguments = dict(kb=hit['kb'], source_id=record.get('source_id') or hit['id'])
+        if metadata.get('edition_id'):
+            arguments['edition_id'] = metadata['edition_id']
+        if type(metadata.get('page_number')) is int and metadata['page_number'] > 0:
+            arguments['page'] = metadata['page_number']
+        arguments.update(record_id=hit['id'], limit=1000)
+    if kind in {'resource', 'private'} and hit['revision'] is not None:
+        arguments['rev' if kind == 'resource' else 'revision'] = hit['revision']
+    if reference.get('source_revision'):
+        arguments['source_revision'] = reference['source_revision']
+    reference['expand'] = dict(tool=tool, arguments=arguments)
+    return reference
+
+
+def reference_state(state):
+    row = {name: state[name] for name in SOURCE_STATE_FIELDS if name in state}
+    if state.get('reason') and not state.get('outcome', '').startswith('complete'):
+        row['reason'] = state.get('availability', 'source-read-incomplete')
+    return row
+
+
+def compact_page(base, rows, key, *, wire_limit, offset_limit=None, allow_continue=True,
+                 diagnostic_tool=None, wrap=None):
+    """Emit the longest entire prefix permitted by the final serialized tool result."""
+    from resource_mcp import result_bytes
+
+    def measured(value):
+        return result_bytes(wrap(value) if wrap else value)
+
+    prior = base['page']
+    offset = prior['offset']
+    for count in range(len(rows), -1, -1):
+        more = count < len(rows) or prior.get('has_more', False)
+        after = offset + count
+        at_end = more and offset_limit is not None and (offset >= offset_limit or after > offset_limit)
+        response = dict(base, **{key: rows[:count]})
+        response['page'] = dict(prior, has_more=more, next_offset=(
+            after if count and more and allow_continue and not at_end else None
+        ))
+        if at_end:
+            response['diagnostic'] = 'offset-limit'
+            response['next_lookup'] = dict(action='narrow authorized query', tool=diagnostic_tool)
+        elif more and not allow_continue:
+            response['next_lookup'] = dict(action='restart at offset 0 after repairing source coverage',
+                                           tool=diagnostic_tool)
+        if count == 0 and rows:
+            break
+        if measured(response) <= wire_limit:
+            return response
+    item = rows[0] if rows else {}
+    if measured(dict(base, **{key: []})) > wire_limit and base.get('root'):
+        item = base['root']
+    lookup = item.get('expand') or dict(tool=diagnostic_tool, arguments={})
+    locator = {name: item[name] for name in ('kb', 'kind', 'id', 'revision') if name in item}
+    diagnostic = dict(detail='references', outcome='incomplete', diagnostic='reference-envelope-limit',
+                      blocked_reference=locator, next_lookup=lookup, **{key: []},
+                      page=dict(prior, has_more=False, next_offset=None, snapshot=None))
+    if measured(diagnostic) <= wire_limit:
+        return diagnostic
+    diagnostic.update(blocked_reference={'identity_sha256': _token(locator)},
+                      next_lookup=dict(tool=diagnostic_tool, action='narrow query or use the known exact identity'))
+    return diagnostic
+
+
+def compact_search_result(result):
+    states = result['sources']
+    versions = {row['kb']: row.get('revision') for row in states}
+    rows = [reference_row(hit, versions) for hit in result['matches']]
+    clean = result['outcome'] == 'complete' and result['page'].get('snapshot') is not None
+    result.update(detail='references', sources=[reference_state(row) for row in states],
+                  linked=[], links=[], link_expansion='deferred')
+    if not clean:
+        result['page']['snapshot'] = None
+    if result.get('gaps'):
+        result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id') if k in row} for row in result['gaps']]
+    return compact_page(result, rows, 'matches', wire_limit=SEARCH_WIRE_LIMIT,
+                        offset_limit=SEARCH_OFFSET_LIMIT, allow_continue=clean, diagnostic_tool='search_kbs')
+
+
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
     """Search the selected sources, or every catalog source and provider when the request names no source.
 
@@ -164,6 +309,18 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     a gap with the reason of the time limit, and search_kbs returns the reply with the outcome incomplete.
     A call with a source list runs every query to the end.
     """
+    compact = args.get('detail') == 'references'
+    if args.get('detail', 'full') not in {'full', 'references'}:
+        raise ValueError('unsupported search detail')
+    if compact:
+        if compact_search_sources(args) is None:
+            return compact_search_scope_gap(args)
+        args = dict(args, page_size=args.get('page_size', REFERENCE_DEFAULT))
+        if type(args['page_size']) is not int or not 1 <= args['page_size'] <= REFERENCE_LIMIT:
+            raise ValueError(f'compact page_size must be from 1 to {REFERENCE_LIMIT}')
+        if args.get('offset') and 'snapshot' not in args:
+            raise ValueError('compact continuation requires a search snapshot, restart at offset 0')
+        providers = None
     deadline = [None]
 
     def expired():
@@ -182,7 +339,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 databases = {name: db for name, db in databases.items() if name != alias}
                 catalog = {**catalog, alias: {'error': str(exc)}}
         result = search_bounded(databases,catalog,args,dispatch,records,providers,observe)
-        return _page_receipt(result, databases, catalog, args, before)
+        result = _page_receipt(result, databases, catalog, args, before)
+        return compact_search_result(result) if compact else result
     if 'snapshot' in args:
         raise ValueError('search snapshot requires page_size')
     if args.get('annotation_filters'):
@@ -364,8 +522,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     for alias in selected:
         info=catalog.get(alias,{})
         if alias not in databases:
-            states.append(dict(kb=alias,outcome='unavailable',match_count=0,
-                               reason=info.get('error','unknown KB alias')))
+            state = dict(kb=alias, outcome='unavailable', match_count=0,
+                         reason=info.get('error', 'unknown KB alias'))
+            if args.get('detail') == 'references':
+                state['availability'] = info.get('_availability', 'unavailable' if info else 'absent')
+            states.append(state)
             continue
         db=databases[alias]
         if stopped():
@@ -601,6 +762,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
     if cancel_event is not None and cancel_event.is_set():
         linked,links=[],[dict(outcome='incomplete',reason='search cancelled')]
+    elif args.get('detail') == 'references':
+        linked, links = [], []
     else:
         linked,links=expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=200,
                             max_edges=500,deadline=deadline,cancel_event=cancel_event)
@@ -1119,7 +1282,7 @@ def impact_kinds(info):
 
 
 def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=IMPACT_NODES,
-           max_edges=IMPACT_EDGES, today=None):
+           max_edges=IMPACT_EDGES, today=None, wrap=None):
     """List the records that depend on one record through stored links, level by level, read-only."""
     from datetime import date
 
@@ -1141,9 +1304,15 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     depth = args.get('depth')
     if depth is not None and (type(depth) is not int or depth < 1):
         raise ValueError('depth must be a positive integer')
-    limit = args.get('limit', 80)
-    if type(limit) is not int or not 1 <= limit <= IMPACT_NODES:
-        raise ValueError(f'limit must be an integer from 1 to {IMPACT_NODES}')
+    compact = args.get('detail') == 'references'
+    maximum = REFERENCE_LIMIT if compact else IMPACT_NODES
+    limit = args.get('limit', REFERENCE_DEFAULT if compact else 80)
+    if type(limit) is not int or not 1 <= limit <= maximum:
+        raise ValueError(f'limit must be an integer from 1 to {maximum}')
+    if compact and kind == 'resource' and 'rev' not in args:
+        raise ValueError('compact resource impact requires the exact root revision')
+    if compact:
+        args = dict(args, limit=limit)
     offset = args.get('offset', 0)
     if type(offset) is not int or not 0 <= offset <= IMPACT_NODES:
         raise ValueError(f'offset must be an integer from 0 to {IMPACT_NODES}')
@@ -1153,11 +1322,17 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         raise ValueError('database revision unavailable, restart impact')
     tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
     selected, predicates = _impact_relations(db, tables, args.get('relations'))
-    today = today or date.today().isoformat()
+    today = today or (date.fromisoformat(args['as_of']).isoformat() if 'as_of' in args else date.today().isoformat())
     result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
                             offset, max_nodes, max_edges, today, observe)
     if before != catalog_revision(db, catalog[alias])[0]:
         raise ValueError('database changed, restart impact')
+    if compact:
+        versions = {alias: before}
+        rows = [reference_row(row, versions) for row in result['dependents']]
+        result.update(detail='references', root=reference_row(result['root'], versions), dependents=[])
+        return compact_page(result, rows, 'dependents', wire_limit=SEARCH_WIRE_LIMIT,
+                            offset_limit=IMPACT_NODES, diagnostic_tool='impact', wrap=wrap)
     return result
 
 

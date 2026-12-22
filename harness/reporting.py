@@ -594,27 +594,565 @@ RENDERERS = {
 }
 
 
-def report(request):
-    """Run the same route as the operator launcher, then a bounded writing check."""
-    route = operations.route(
-        request.get("role", "independent-technical-reviewer"), "local-retrieval"
+ASSESSMENT = {"OPEN", "PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE"}
+TOLERANCE = {"UNDEFINED", "DEFINED", "NOT_APPLICABLE"}
+STAGE = {"OPEN", "PENDING", "READY", "RUNNING", "CLAIMED", "DONE", "VERIFIED",
+         "FAILED", "BLOCKED", "STOPPED", "CANCELLED", "UNKNOWN", "INTERRUPTED",
+         "HANDED_OFF", "QUARANTINED", "STALE", "NOT_APPLICABLE"}
+COMMON_FIELDS = {
+    "scope": "text", "source": "pointer", "conditions": "context",
+    "material_uncertainty": "text", "quotation": "text", "competing_evidence": "pointers",
+    "claim_type": {"observation", "measurement", "calculation", "physical-assessment", "inspection",
+                   "source-claim", "owner-decision", "executed-action", "model-interpretation",
+                   "proposal", "diagnostic"},
+}
+VIEW_FIELDS = {
+    "result": {
+        "object": "text", "feature": "text", "quantity": "number", "unit": "text", "relationship": "text",
+        "assessment.status": ASSESSMENT, "assessment.finding": "text", "assessment.source": "pointer",
+        "assessment.object": "text", "assessment.feature": "text", "assessment.conditions": "context",
+        "assessment.scope": "text", "assessment.unit": "text", "assessment.owner": "text",
+        "tolerance.status": TOLERANCE, "tolerance.value": "number", "tolerance.unit": "text",
+        "tolerance.source": "pointer", "tolerance.object": "text", "tolerance.feature": "text",
+        "tolerance.conditions": "context", "tolerance.scope": "text", "tolerance.owner": "text",
+    },
+    "progress": {"receipt_id": "text", "stage": "text", "stage_state": STAGE,
+                 "check_state": STAGE, "approval_state": STAGE, "next_intervention": "text"},
+    "decision": {"option_id": "text", "alternatives": "options", "supporting_evidence": "pointers",
+                 "owner": "text", "owner_decision": "text", "authorized_changes": "texts",
+                 "next_intervention": "text", "model_interpretation": "text"},
+    "inspection": {"object": "text", "observed": "observation", "expected": "observation",
+                   "unit": "text", "finding": "text"},
+    "diagnostic": {"affected_input": "text", "failure_code": "text", "recovery_reference": "pointer",
+                   "unaffected": "texts", "finding": "text"},
+}
+VIEW_SECTIONS = {
+    "result": {"measurement", "result"}, "progress": {"progress"}, "decision": {"decision"},
+    "inspection": {"inspection"}, "diagnostic": {"diagnostic"},
+}
+APPLICABILITY_FIELDS = ("object", "feature", "conditions", "scope", "paired_revision", "view",
+                        "datum", "frame", "comparison_scope", "intended_claim", "owner")
+for field in APPLICABILITY_FIELDS:
+    rule = "context" if field == "conditions" else "text"
+    if field not in COMMON_FIELDS:
+        VIEW_FIELDS["result"].setdefault(field, rule)
+    for group in ("assessment", "tolerance"):
+        VIEW_FIELDS["result"].setdefault(f"{group}.{field}", rule)
+ALL_FIELDS = {**COMMON_FIELDS, **{key: rule for fields in VIEW_FIELDS.values() for key, rule in fields.items()}}
+GROUPS = {"assessment", "tolerance"}
+
+
+def at(record, field):
+    group, separator, leaf = field.partition(".")
+    value = record.get(group)
+    return value.get(leaf) if separator and isinstance(value, dict) else value if not separator else None
+
+
+def source_pointer(value, locator):
+    require(type(value) is dict, f"{locator}: expected source pointer")
+    require(all(type(value.get(k)) is str and value[k].strip() and value[k].isprintable()
+                for k in ("kind", "id", "locator")), f"{locator}: source requires kind, ID and locator")
+    revision = value.get("revision")
+    matched = (
+        type(revision) is int and revision >= 0
+        or type(revision) is str and bool(revision.strip()) and revision.isprintable()
+        or type(value.get("digest")) is str and re.fullmatch(r"[a-f0-9]{64}", value["digest"])
     )
+    require(matched, f"{locator}: source requires a revision or SHA-256 digest")
+    if "digest" in value:
+        require(type(value["digest"]) is str and re.fullmatch(r"[a-f0-9]{64}", value["digest"]),
+                f"{locator}.digest: expected SHA-256")
+    return value
+
+
+def validate_field(rule, value, locator):
+    try:
+        if isinstance(rule, set):
+            require(type(value) is str and value in rule, "invalid state or claim type")
+        elif rule == "text":
+            text(value)
+        elif rule == "number":
+            require(type(value) in (float, int) and float("-inf") < value < float("inf"),
+                    "expected finite number")
+        elif rule == "context":
+            if type(value) is dict:
+                require(value and all(type(v) in (str, int, float, bool) for v in value.values()),
+                        "expected named operating conditions")
+                for name, item in value.items():
+                    text(name)
+                    text(str(item))
+            else:
+                text(value)
+        elif rule == "pointer":
+            source_pointer(value, locator)
+        elif rule in {"texts", "pointers", "options"}:
+            require(type(value) is list, "expected list")
+            if rule == "options":
+                require(value, "supply at least one decision alternative")
+            for i, item in enumerate(value):
+                item_locator = f"{locator}[{i}]"
+                if rule == "pointers":
+                    source_pointer(item, item_locator)
+                elif rule == "options":
+                    require(type(item) is dict and type(item.get("id")) is str, "expected option ID")
+                    text(item["id"])
+                    if "description" in item:
+                        text(item["description"])
+                    for name in ("supporting_evidence", "competing_evidence"):
+                        if name in item:
+                            validate_field("pointers", item[name], f"{item_locator}.{name}")
+                else:
+                    text(item)
+        elif rule == "observation":
+            require(type(value) is dict and type(value.get("value")) in (str, float, int),
+                    "expected observed or expected fact")
+            text(str(value["value"]))
+            text(value["unit"])
+            source_pointer(value["source"], f"{locator}.source")
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"{locator}: {error}") from error
+
+
+def visibility_rules(value, locator, fields):
+    require(type(value) is list, f"{locator}: expected visibility array")
+    for i, row in enumerate(value):
+        where = f"{locator}[{i}]"
+        require(type(row) is dict and {"field", "action"} <= row.keys()
+                and row.keys() <= {"field", "action", "when"}, f"{where}: invalid visibility rule")
+        field = row["field"]
+        require(type(field) is str and (field in fields or field in GROUPS and
+                any(key.startswith(field + ".") for key in fields)), f"{where}.field: unknown field {field!r}")
+        require(row["action"] in ("show", "hide"), f"{where}.action: expected show or hide")
+        if "when" in row:
+            condition = row["when"]
+            require(type(condition) is dict and condition.keys() == {"field", "equals"},
+                    f"{where}.when: expected field and equals")
+            key, expected = condition["field"], condition["equals"]
+            require(type(key) is str and isinstance(fields.get(key), set), f"{where}.when.field: expected enum field")
+            require(type(expected) is str and expected in fields[key],
+                    f"{where}.when.equals: invalid enum value {expected!r}")
+    return value
+
+
+def validate_settings(value, scope):
+    keys = {"version", "visibility"} | ({"reports"} if scope == "project" else set())
+    require(type(value) is dict and type(value.get("version")) is int and value["version"] == 1
+            and "visibility" in value and value.keys() <= keys, f"{scope}: invalid visibility settings")
+    visibility_rules(value["visibility"], f"{scope}.visibility", ALL_FIELDS)
+    reports = value.get("reports", {})
+    require(type(reports) is dict, f"{scope}.reports: expected report map")
+    for name, row in reports.items():
+        text(name)
+        locator = f"{scope}.reports[{name!r}]"
+        require(type(row) is dict and row.keys() == {"visibility"}, f"{locator}: expected visibility")
+        visibility_rules(row["visibility"], f"{locator}.visibility", ALL_FIELDS)
+    return value
+
+
+def visibility_layers(request, settings, fields):
+    settings = settings or {}
+    require(type(settings) is dict and settings.keys() <= {"global", "project"}, "settings: unknown scope")
+    layers = []
+    for scope in ("global", "project"):
+        if scope in settings:
+            value = validate_settings(settings[scope], scope)
+            layers.append(value["visibility"])
+            if scope == "project" and request.get("report_id") in value.get("reports", {}):
+                layers.append(value["reports"][request["report_id"]]["visibility"])
+    layers.append(visibility_rules(request.get("visibility", []), "request.visibility", fields))
+    return layers
+
+
+def read_settings(store):
+    """Load optional owner-owned visibility files without writing to the project or journal."""
+    import json
+    import os
+    from pathlib import Path
+    import stat
+    from .state import unique_object
+
+    root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    require(root.is_absolute(), "global report visibility requires an absolute config directory")
+    filename = "report-visibility.json"
+    files = {"global": root / "engineering-skills" / filename,
+             "project": store.project / ".engineering-skills" / filename}
+    settings = {}
+    for scope, path in files.items():
+        try:
+            require(path.resolve() == path, f"{scope}: unsafe report visibility path")
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == int(store.actor)
+                    and not info.st_mode & 0o022, f"{scope}: unsafe report visibility ownership or permissions")
+            try:
+                value = json.load(stream, object_pairs_hook=unique_object)
+            except (UnicodeError, ValueError) as error:
+                raise ValueError(f"{scope}: invalid report visibility JSON") from error
+            settings[scope] = validate_settings(value, scope)
+    return settings
+
+
+def project_fields(data, fields, layers, requested, protected, *, hidden=()):
+    leaves = {}
+    for key in fields:
+        value = at(data, key)
+        if value is None:
+            continue
+        shown = key not in hidden and (not requested or key in requested)
+        for rules in layers:
+            winner = None
+            for row in rules:
+                exact = row["field"] == key
+                if not exact and row["field"] != key.partition(".")[0]:
+                    continue
+                condition = row.get("when")
+                if condition and at(data, condition["field"]) != condition["equals"]:
+                    continue
+                if winner is None or exact >= winner[0]:
+                    winner = (exact, row["action"])
+            if winner is not None:
+                shown = winner[1] == "show"
+        if shown or key in requested or key in protected:
+            leaves[key] = value
+    return leaves
+
+
+def source_label(source):
+    pin = source.get("revision", source.get("digest"))
+    return f"{source['id']} ({pin}), {source['locator']}"
+
+
+def context_label(value):
+    return ", ".join(f"{key} = {item}" for key, item in value.items()) if type(value) is dict else value
+
+
+def fixed_prose(value, vocabulary):
+    if not vocabulary:
+        return value
+    pattern = r"(?<!\w)(?:" + "|".join(re.escape(key) for key in vocabulary) + r")(?!\w)"
+    return re.sub(pattern, lambda match: vocabulary[match[0]], value)
+
+
+def protected_fields(view, data, requested):
+    fields = {"material_uncertainty", "competing_evidence", "quotation"}
+    if view == "result":
+        if not requested or "quantity" in requested:
+            fields.add("unit")
+        if requested != {"quantity"} or data.get("material_uncertainty") or data.get("scope"):
+            fields.update({"conditions", "scope"})
+        if data.get("material_uncertainty") or at(data, "assessment.status") in {"PASS", "FAIL"}:
+            fields.add("source")
+    elif view == "inspection":
+        fields.update({"scope", "source", "conditions", "observed", "expected"})
+    elif view == "decision":
+        fields.update({"scope", "source", "supporting_evidence", "owner", "model_interpretation",
+                       "owner_decision", "authorized_changes", "competing_evidence"})
+    elif view == "progress":
+        fields.update({"receipt_id", "stage", "stage_state", "scope"})
+    elif view == "diagnostic":
+        fields.update({"affected_input", "failure_code", "recovery_reference", "scope"})
+    return fields
+
+
+def validate_typed_data(data, fields, locator):
+    require(type(data) is dict, f"{locator}: expected structured data")
+    for key, value in data.items():
+        where = f"{locator}.{key}"
+        if key in GROUPS:
+            require(type(value) is dict and "status" in value, f"{where}: expected group with status")
+            for leaf, item in value.items():
+                name = f"{key}.{leaf}"
+                require(name in fields, f"{locator}.{name}: unknown field")
+                validate_field(fields[name], item, f"{locator}.{name}")
+        else:
+            require(key in fields, f"{where}: unknown field")
+            validate_field(fields[key], value, where)
+
+
+OWNER_APPROVAL_SOURCES = {"owner-decision", "owner-approved", "owner-approval"}
+ASSESSMENT_SOURCES = {"engineering-assessment", "assessment", "inspection-report", "test-report",
+                      "verification-report", "engineering-review", "check"}
+TOLERANCE_SOURCES = {"standard", "code", "engineering-drawing", "drawing", "specification",
+                     "engineering-specification", "manufacturer-specification", "datasheet",
+                     "requirements", "requirement"}
+
+
+def evidence_name(value):
+    return re.sub(r"[\s_-]+", "-", value.strip().casefold()) if isinstance(value, str) else None
+
+
+def assessment_gap(data):
+    assessment, tolerance = data.get("assessment", {}), data.get("tolerance", {})
+    status = assessment.get("status", "UNKNOWN")
+    if status not in {"PASS", "FAIL"}:
+        return "Physical acceptability cannot be determined. The applicable feature tolerance or assessment evidence is missing."
+    if tolerance.get("status") != "DEFINED" or "value" not in tolerance or tolerance.get("unit") != data["unit"]:
+        return "Physical acceptability cannot be determined. The feature tolerance or its units do not match."
+    if not all(row.get("source") for row in (assessment, tolerance)):
+        return "Physical acceptability cannot be determined. The assessment or tolerance lacks a pinned source."
+    if data.get("competing_evidence"):
+        return "Physical acceptability cannot be determined. The report retains competing evidence."
+    source_roles = (
+        (assessment, ASSESSMENT_SOURCES, {"physical-assessment", "owner-decision"}),
+        (tolerance, TOLERANCE_SOURCES, {"tolerance", "source-claim", "owner-decision"}),
+    )
+    for record, allowed_sources, allowed_claims in source_roles:
+        source = record["source"]
+        kind = evidence_name(source["kind"])
+        claim_type = evidence_name(source.get("claim_type"))
+        if kind in OWNER_APPROVAL_SOURCES:
+            if not (record.get("owner") or source.get("owner")):
+                return "Physical acceptability cannot be determined. The owner authorization lacks an identified owner."
+        elif kind not in allowed_sources:
+            return "Physical acceptability cannot be determined. A source does not establish a physical assessment or applicable tolerance."
+        if "claim_type" in source and claim_type not in allowed_claims:
+            return "Physical acceptability cannot be determined. The source claim type does not establish a physical assessment or applicable tolerance."
+    for key in APPLICABILITY_FIELDS:
+        if key in data:
+            if any(row.get(key) != data[key] for row in (assessment, tolerance)):
+                return f"Physical acceptability cannot be determined. The assessment or tolerance differs in {key.replace('_', ' ')}."
+        elif assessment.get(key) != tolerance.get(key):
+            return f"Physical acceptability cannot be determined. The assessment and tolerance differ in {key.replace('_', ' ')}."
+    if assessment.get("unit", data["unit"]) != data["unit"] or tolerance["value"] < 0:
+        return "Physical acceptability cannot be determined. The assessment units or tolerance value are incompatible."
+    observed = abs(data["quantity"]) <= tolerance["value"]
+    if (status == "PASS") != observed:
+        return "Physical acceptability cannot be determined. The reported assessment conflicts with the measured difference and applicable tolerance."
+    return None
+
+
+def measurement_markdown(data, visible, requested, vocabulary):
+    for field in ("object", "quantity", "unit", "source"):
+        require(field in data, f"measurement.{field}: required field missing")
+    tolerance = data.get("tolerance", {})
+    if tolerance.get("status") == "DEFINED":
+        require({"value", "unit"} <= tolerance.keys(), "measurement.tolerance: defined tolerance requires value and unit")
+    quantity = f"{data['quantity']} {data['unit']}"
+    if requested == {"quantity"} and not any(key in visible for key in ("scope", "conditions", "material_uncertainty", "competing_evidence", "quotation")):
+        return quantity, None
+    physical = any(key.startswith("assessment.") or key == "assessment" for key in requested)
+    assessment_requested = physical or at(data, "assessment.status") in {"PASS", "FAIL"}
+    gap = assessment_gap(data) if assessment_requested else None
+    blocks = []
+    if physical:
+        blocks.append(gap or f"Physical assessment {data['assessment']['status']}. "
+                      + fixed_prose(data["assessment"].get("finding", ""), vocabulary))
+        if gap:
+            if "assessment.status" in requested and "assessment.status" in visible:
+                blocks.append("Supplied assessment status — " + visible["assessment.status"])
+            if "assessment.finding" in requested and "assessment.finding" in visible:
+                blocks.append("Supplied assessment finding — " + fixed_prose(visible["assessment.finding"], vocabulary))
+    if "quantity" in visible or physical:
+        subject = fixed_prose(data["object"], vocabulary)
+        relation = data.get("relationship", "differ by")
+        context = f" in the {context_label(data['conditions'])}" if "conditions" in visible else ""
+        blocks.append(f"{subject} {relation} {quantity}{context}." if "object" in visible or physical else quantity)
+    if assessment_requested and not gap:
+        if not physical:
+            blocks.append(f"Physical assessment {data['assessment']['status']}. "
+                          + fixed_prose(data["assessment"].get("finding", ""), vocabulary))
+        blocks.append("Assessment evidence — " + source_label(data["assessment"]["source"]))
+        blocks.append("Tolerance evidence — " + source_label(tolerance["source"]))
+        if physical and "tolerance.value" not in visible:
+            blocks.append(f"Applicable tolerance — {tolerance['value']} {tolerance['unit']}")
+    elif gap and not physical:
+        blocks.append(gap)
+    elif not physical:
+        fields = [key for key in ("assessment.status", "assessment.finding", "assessment.source") if key in visible]
+        if fields:
+            blocks.append("Assessment — " + "; ".join(
+                source_label(visible[key]) if key.endswith(".source") else fixed_prose(visible[key], vocabulary)
+                for key in fields
+            ))
+    tolerance_fields = [key for key in ("tolerance.status", "tolerance.value", "tolerance.unit", "tolerance.source")
+                        if key in visible]
+    if tolerance_fields:
+        value = f"{tolerance['value']} {tolerance['unit']}" if "tolerance.value" in visible else ""
+        if "tolerance.unit" in visible and "tolerance.value" not in visible:
+            value = tolerance["unit"]
+        fields = ([tolerance["status"]] if "tolerance.status" in visible else []) + ([value] if value else [])
+        if "tolerance.source" in visible:
+            fields.append(source_label(tolerance["source"]))
+        if fields:
+            blocks.append("Tolerance — " + " · ".join(fields))
+    already_rendered = {"assessment.status", "assessment.finding", "assessment.source",
+                        "tolerance.status", "tolerance.value", "tolerance.unit", "tolerance.source"}
+    for key, value in visible.items():
+        group, _, leaf = key.partition(".")
+        if group in GROUPS and key not in already_rendered:
+            blocks.append(f"{group.capitalize()} {leaf.replace('_', ' ')} — {context_label(value)}")
+    if physical and "assessment.source" in requested and "assessment.source" in visible and gap:
+        blocks.append("Supplied assessment source — " + source_label(visible["assessment.source"]))
+    for key in ("scope", "source", "material_uncertainty", "quotation", "competing_evidence"):
+        if key in visible:
+            blocks.append(render_field(key, visible[key], vocabulary))
+    if not physical:
+        rendered_by_measurement = {"object", "unit", "conditions"} if "quantity" in visible else set()
+        for key in dict.fromkeys(("object", "unit", "relationship", "claim_type", *APPLICABILITY_FIELDS)):
+            if key != "scope" and key in requested and key in visible and key not in rendered_by_measurement:
+                blocks.append(render_field(key, visible[key], vocabulary))
+    return "\n\n".join(filter(None, blocks)), gap
+
+
+def render_field(key, value, vocabulary):
+    label = key.replace("_", " ").capitalize()
+    if key == "quotation":
+        return "> " + value
+    if key in {"source", "recovery_reference"}:
+        return f"{label} — {source_label(value)}"
+    if key in {"supporting_evidence", "competing_evidence"}:
+        return f"{label} — " + "; ".join(source_label(item) for item in value)
+    if key in {"observed", "expected"}:
+        return f"{label} — {value['value']} {value['unit']} ({source_label(value['source'])})"
+    if key == "alternatives":
+        blocks = []
+        for option in value:
+            blocks.append(f"- {option['id']}" + (f" — {fixed_prose(option['description'], vocabulary)}"
+                          if option.get("description") else ""))
+            for name in ("supporting_evidence", "competing_evidence"):
+                if option.get(name):
+                    blocks.append("  " + render_field(name, option[name], vocabulary))
+        return "\n".join(blocks)
+    if type(value) is list:
+        value = ", ".join(value)
+    if type(value) is dict:
+        value = context_label(value)
+    if key in {"finding", "model_interpretation", "next_intervention"}:
+        value = fixed_prose(value, vocabulary)
+    return f"{label} — {value}"
+
+
+REQUIRED_VIEW_FIELDS = {
+    "progress": ("receipt_id", "stage", "stage_state"),
+    "decision": ("alternatives",),
+    "inspection": ("observed", "expected", "scope"),
+    "diagnostic": ("affected_input", "failure_code", "recovery_reference"),
+}
+
+
+def render_typed(view, data, fields, layers, requested, vocabulary, locator):
+    validate_typed_data(data, fields, locator)
+    protected = protected_fields(view, data, requested)
+    if "tolerance.value" in requested:
+        protected.add("tolerance.unit")
+    selected = set(requested)
+    selected.update(key for key in fields if key.partition(".")[0] in requested & GROUPS)
+    hidden = set()
+    if view == "result":
+        hidden.add("source")
+        for group, state in (("assessment", "OPEN"), ("tolerance", "UNDEFINED")):
+            if at(data, f"{group}.status") == state:
+                hidden.update(key for key in fields if key.startswith(f"{group}."))
+    visible = project_fields(data, fields, layers, selected, protected, hidden=hidden)
+    if view == "result":
+        rendered, gap = measurement_markdown(data, visible, requested, vocabulary)
+    else:
+        for field in REQUIRED_VIEW_FIELDS[view]:
+            require(field in data, f"{locator}.{field}: required field missing")
+        if view == "inspection":
+            left, right = data["observed"], data["expected"]
+            compatible = all(left.get(key) == right.get(key) for key in ("unit", "scope", "conditions"))
+            if not compatible:
+                mismatch = "Observed and expected facts use different units, scope or conditions."
+                visible.pop("finding", None)
+            else:
+                mismatch = None
+        else:
+            mismatch = None
+        rendered = "\n\n".join(render_field(key, item, vocabulary) for key, item in visible.items())
+        if mismatch:
+            rendered = "\n\n".join(filter(None, (rendered, mismatch)))
+        gap = None
+    require(rendered or not requested, f"{locator}: requested fields do not have a supplied value")
+    return dict(markdown=rendered, record=data, visible_fields=visible, assessment_gap=gap)
+
+
+def lookup_gap(section, store, state):
+    lookup = section.get("required_lookup")
+    if lookup is None:
+        return
+    require(type(lookup) is dict and "source" in lookup and lookup.keys() <= {"source", "evidence"},
+            "required_lookup: expected source and optional supplied evidence")
+    source = lookup["source"]
+    if isinstance(source, dict):
+        source_pointer(source, "required_lookup.source")
+        label = source_label(source)
+    else:
+        label = text(source)
+    evidence = lookup.get("evidence")
+    if evidence is not None:
+        source_pointer(evidence, "required_lookup.evidence")
+        matches = (all(evidence.get(key) == source.get(key) for key in ("kind", "id", "revision", "digest", "locator")
+                       if key in source) if isinstance(source, dict) else evidence["id"] == source)
+        require(matches, f"required source {label}: supplied evidence identity differs")
+        return
+    if store is not None:
+        try:
+            operations.components.require_skills(store, state, operations.components.KNOWLEDGE_SEARCH)
+        except ValueError as error:
+            raise ValueError(f"required source {label}: {error}; supply the applicable evidence") from error
+    raise ValueError(f"required source {label}: supply the applicable evidence")
+
+
+def report(request, *, settings=None, store=None, state=None):
+    """Render supplied evidence and isolate section failures without retrieving sources."""
+    require(type(request) is dict, "request: expected report object")
+    request_id = text(request.get("request_id"))
+    original_request = text(request.get("original_request"))
+    if "report_id" in request:
+        text(request["report_id"])
+    view = request.get("view")
+    typed = "view" in request
+    if typed:
+        require(type(view) is str and view in VIEW_FIELDS, "request.view: unknown report view")
+    fields = {**VIEW_FIELDS[view], **COMMON_FIELDS} if typed else {}
+    requested = set(unique(request.get("requested_fields", [])))
+    require(not requested - (fields.keys() | ({"assessment", "tolerance"} if view == "result" else set())),
+            f"request.requested_fields: unknown fields {sorted(requested - fields.keys() - GROUPS)!r}")
+    layers = visibility_layers(request, settings, fields)
+    role = request.get("role", "independent-technical-reviewer")
+    if store is not None:
+        state = store.snapshot() if state is None else state
+        operations.components.require_skills(store, state, "engineering-format")
+    route = operations.route(role, "discussion", store=store, state=state)
+    skill = operations.package.resolve(operations.package.manifest(), "engineering-format", None)
+    digests = dict(route["skill_digests"], **{skill["id"]: digest(skill["content"])})
     sections = entries(request["sections"])
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = []
+    quotations = []
     for i, section in enumerate(sections):
         kind = kinds[i]
+        locator = f"sections[{i}]"
         try:
-            if kind == "comparison" and "capabilities" in kinds:
-                require("capabilities" in kinds[:i], "inventory precedes comparison")
-            if (
-                kind == "claim"
-                and section["data"].get("kind") == "proposal"
-                and "comparison" in kinds
-            ):
-                require("comparison" in kinds[:i], "compare before recommending")
-            result = RENDERERS[kind](section["data"])
+            require(type(section) is dict and type(kind) is str, f"{locator}.kind: expected section kind")
+            lookup_gap(section, store, state)
+            if typed:
+                require(kind in VIEW_SECTIONS[view], f"{locator}.kind: unsupported {view} section {kind!r}")
+                vocabulary = section.get("vocabulary", {})
+                require(type(vocabulary) is dict, f"{locator}.vocabulary: expected replacement map")
+                for previous, replacement in vocabulary.items():
+                    text(previous)
+                    text(replacement)
+                result = render_typed(view, section["data"], fields, layers, requested, vocabulary, f"{locator}.data")
+                if "quotation" in result["visible_fields"]:
+                    quotations.append(result["visible_fields"]["quotation"])
+            else:
+                if kind == "comparison" and "capabilities" in kinds:
+                    require("capabilities" in kinds[:i], "inventory precedes comparison")
+                if (
+                    kind == "claim"
+                    and section["data"].get("kind") == "proposal"
+                    and "comparison" in kinds
+                ):
+                    require("comparison" in kinds[:i], "compare before recommending")
+                result = RENDERERS[kind](section["data"])
+                if kind == "claim" and section["data"].get("kind") == "passage":
+                    quotations.append(section["data"]["answer"])
             output.append(dict(markdown=result) if type(result) is str else result)
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             errors.append(dict(section=i, kind=kind, reason=str(error)))
@@ -622,15 +1160,16 @@ def report(request):
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
     draft = None
     if markdown:
-        check = runpy.run_path(
+        language = runpy.run_path(
             str(operations.ROOT / "skills/engineering-controlled-language/check.py")
-        )["review"]
-        draft = check(
+        )
+        draft = language["review"](
             dict(
                 text=markdown,
-                request_id=text(request["request_id"]),
+                request_id=request_id,
                 owner="engineering-writing",
-                original_request=text(request["original_request"]),
+                original_request=original_request,
+                **({"protected": language["quotation_spans"](markdown, quotations)} if quotations else {}),
             )
         )
     return dict(
@@ -639,10 +1178,19 @@ def report(request):
         else "REVIEW"
         if any(o.get("complete") is False for o in output)
         else "RENDERED",
-        route=route["skill_digests"],
+        route=digests,
         sections=output,
         markdown=markdown,
         gaps=errors,
         draft=draft,
         scope="Checks supplied records only. Review sources, engineering interpretation and prose separately.",
     )
+
+
+def emit_markdown(result, stdout, stderr):
+    status = 1 if result["status"] == "BLOCKED" else 0
+    if result["markdown"]:
+        print(result["markdown"], file=stdout)
+    for gap in result["gaps"]:
+        print(f'Section {gap["section"] + 1} ({gap["kind"]}) — {gap["reason"]}', file=stderr)
+    return status

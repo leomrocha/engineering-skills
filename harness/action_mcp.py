@@ -67,10 +67,8 @@ def serve(store):
                 action = name.removeprefix("eng_sk_")
                 if action == "inspect":
                     require(args == {}, "unexpected arguments")
-                    with store.transaction() as state:
-                        value = dict(
-                            policy=resolve(store, state), active=state["active"]
-                        )
+                    state = store.snapshot()
+                    value = dict(policy=resolve(store, state), active=state["active"])
                 else:
                     allowed = (
                         {"request_id", "response_mode"}
@@ -85,7 +83,7 @@ def serve(store):
                     require(mode in ("compact", "full"), "unknown response mode")
                     key = args["request_id"]
                     if action in ("execute", "resume"):
-                        value = operations.run(store, key, resume=action == "resume")
+                        value = operations.run(store, key, resume=action == "resume", via_mcp=True)
                     else:
                         value = operations.job_action(
                             store, "status" if action == "summary" else action, key

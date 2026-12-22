@@ -2,6 +2,10 @@
   "id": "engineering-skills",
   "version": "0.5.31",
   "format_version": 1,
+  "route_sections": {
+    "path": "contracts/route-sections.json",
+    "sha256": "d4453d85c8496d41b34077cb2e41de10a7f0ce4e08f93874cf429c8cfa8dd768"
+  },
   "files": [
     ".env",
     "LICENSE",
@@ -17,12 +21,14 @@
     "benchmarks/opensees-result.json",
     "benchmarks/opensees_axial.py",
     "benchmarks/wheel-SHA256SUMS",
+    "contracts/capabilities.json",
     "contracts/catalogue-lookup.json",
     "contracts/config.example.json",
     "contracts/config.json",
     "contracts/engineering-commands.json",
     "contracts/engineering-plan.json",
     "contracts/package.md",
+    "contracts/route-sections.json",
     "docs/controlled-language.md",
     "docs/external-catalog-sources.md",
     "docs/kb-discovery-index.md",
@@ -36,6 +42,7 @@
     "docs/procedure.md",
     "harness/__init__.py",
     "harness/action_mcp.py",
+    "harness/capabilities.py",
     "harness/cli.py",
     "harness/commands.py",
     "harness/components.py",

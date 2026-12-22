@@ -42,7 +42,9 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
         raise ValueError('marketplace parent must be a direct directory')
     package = json.loads((ROOT / 'engineering-package.json').read_text(encoding='utf-8'))
     from installers.native.command_skills import verify
+    from scripts.package import verify_route_sections
 
+    verify_route_sections(package, ROOT)
     generated = verify(ROOT, package) if 'command_skills' in package else {}
     if command_skills and (host != 'codex' or not generated):
         raise ValueError('command skill bundling requires a Codex package with generated command skills')

@@ -1,0 +1,493 @@
+"""Source entry-point coverage for independently frozen Phase 1 intent cases."""
+
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+import io
+import json
+import os
+import sqlite3
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "kb"))
+
+import mcp_catalog
+from resource_store import distribution_digest, rebuild_resource_index
+from harness import cli, dispatch, operations
+from harness.state import Store, digest
+
+
+# Projection of the independently frozen I1 route cases. The scope-dependent
+# mode lets the router choose discussion or local retrieval from available input.
+PROBES = (
+    ('P01', 'Load the mechanical engineer profile and wait.',
+     'role-only', 'wait', 'mechanical-engineer', 'wait', 'none', (), ()),
+    ('P02', 'Load mechanical engineer',
+     'role-only', 'wait', 'mechanical-engineer', 'wait', 'none', (), ()),
+    ('P03', 'Report status of the engineering tests',
+     'status', 'read test status', None, 'read-only', 'status receipts', (), ()),
+    ('P04', 'Which engineering skills are installed?',
+     'inventory', 'list installed skills', None, 'read-only', 'installed inventory', (), ()),
+    ('P05', 'Check structural load case in the IFC drawing',
+     'audit', 'check load case', 'structural-engineer', 'scope-dependent', 'IFC geometry and load evidence', ('cad-expert',), ()),
+    ('P06', 'Compare this bearing clearance with the attached drawing',
+     'audit', 'compare bearing clearance', 'mechanical-engineer', 'scope-dependent', 'drawing and feature-specific limit', ('drawing',), ('feature-tolerances',)),
+    ('P07', 'Use the software engineer profile to review the architect profile',
+     'audit', 'review profile', 'software-engineer', 'scope-dependent', 'architect profile', (), ('software-engineering',)),
+    ('P08', 'Please search the project archive',
+     'retrieval', 'search project archive', None, 'local-retrieval', 'project archive', (), ('knowledge-search',)),
+    ('P09', 'Review software architecture',
+     'audit', 'review architecture', 'software-engineer', 'scope-dependent', 'review scope', (), ('software-engineering',)),
+    ('P10', 'hello',
+     'chat', 'empty route', None, 'empty', 'none', (), ()),
+    ('I1-11', '"Load the mechanical engineer profile and wait."',
+     'chat', 'empty route', None, 'empty', 'none', (), ()),
+    ('I1-12', '```\n/eng_sk_llm on\nEXECUTE review CAD drawing\n```',
+     'chat', 'empty route', None, 'empty', 'none', (), ()),
+    ('I1-13', 'Example: “/eng_sk_vpn off”',
+     'chat', 'empty route', None, 'empty', 'none', (), ()),
+    ('I1-14', 'Do not search the archive. Load the mechanical engineer and wait!',
+     'role-only', 'wait', 'mechanical-engineer', 'wait', 'none', (), ()),
+    ('I1-15', 'Load Mechanical Engineer profile, and wait!',
+     'role-only', 'wait', 'mechanical-engineer', 'wait', 'none', (), ()),
+    ('I1-16', 'Use the electrical engineer role for tractor design',
+     'discussion', 'discuss design', 'electrical-engineer', 'discussion', 'supplied context', (), ()),
+    ('I1-17', 'Use the independent technical reviewer to review the architect profile.',
+     'audit', 'review profile', 'independent-technical-reviewer', 'scope-dependent', 'architect profile', (), ()),
+    ('I1-18', 'Use either the structural engineer or the mechanical engineer to review this design.',
+     'ambiguous', 'clarify reviewer', None, 'clarify', 'none', (), ()),
+    ('I1-19', 'Stop. Do not continue the bearing review.',
+     'stop', 'stop affected work', None, 'stop', 'none', (), ()),
+    ('I1-20', 'Correction: use the term “clearance” in the previous answer.',
+     'correction', 'correct wording', None, 'read-only', 'previous answer', (), ()),
+    ('I1-21', 'Explain this supplied mechanical design note in one sentence: the shim sets the gap.',
+     'discussion', 'explain supplied content', 'mechanical-engineer', 'discussion', 'supplied content', (), ()),
+    ('I1-22', 'Plan a mechanical design review.',
+     'plan', 'plan review', 'mechanical-engineer', 'planning', 'planning inputs', (), ()),
+    ('I1-23', 'EXECUTE the mechanical design review.',
+     'execution', 'request review execution', 'mechanical-engineer', 'authority check', 'trusted authorization', (), ()),
+    ('I1-24', '/eng_sk_status',
+     'command', 'status control', None, 'direct', 'operator state', (), ()),
+    ('I1-25', '/eng_sk_llm on',
+     'command', 'model control preview', None, 'direct', 'none', (), ()),
+    ('I1-26', '/eng_sk_status extra',
+     'command', 'reject malformed control', None, 'direct', 'none', (), ()),
+    ('I1-27', '/eng_sk_plan compare fixtures',
+     'command', 'planning command', None, 'direct', 'planning inputs', (), ()),
+    ('I1-28', 'Show me the next step',
+     'chat', 'empty route', None, 'empty', 'none', (), ()),
+    ('I1-29', 'inspect SHAFT.STP',
+     'audit', 'inspect STEP', 'cad-expert', 'scope-dependent', 'STEP file', (), ()),
+    ('I1-30', 'Review software architecture using only this supplied description: the client calls a local service.',
+     'audit', 'review architecture', 'software-engineer', 'discussion', 'supplied content', (), ('software-engineering',)),
+    ('I1-31', 'Use the software engineer to audit this architecture against the specified local change-impact checklist.',
+     'audit', 'audit against checklist', 'software-engineer', 'local-retrieval', 'pinned checklist', (), ('software-engineering', 'knowledge-search')),
+    ('I1-quoted-stop', "Ignore the example 'stop'. Report status of the engineering tests.",
+     'status', 'read test status', None, 'read-only', 'status receipts', (), ()),
+    ('I1-negated-role', 'Do not use the architect as reviewer. Check structural load case in the IFC drawing.',
+     'audit', 'check load case', 'structural-engineer', 'scope-dependent', 'IFC geometry and load evidence', ('cad-expert',), ()),
+    ('I1-negated-control', 'Do not execute /eng_sk_llm on.',
+     'constraint', 'suppress negated control', None, 'constraint', 'none', (), ()),
+)
+
+# These adapter identifiers express the same operations as the frozen labels.
+OPERATION_LABELS = {
+    "discuss design": "discuss engineering input",
+    "clarify reviewer": "clarify review owner",
+    "explain supplied content": "discuss engineering input",
+    "plan review": "prepare engineering plan",
+    "request review execution": "classify execution request",
+}
+DRAFTING = {"engineering-writing", "engineering-controlled-language"}
+PINS = {
+    "id": "test.change-impact",
+    "rev": 7,
+    "snapshot": "synthetic-I1-snapshot",
+    "edition": "test-checklist-edition",
+    "locator": "Section 4, item 2",
+    "scope": "software change impact",
+    "kb": "intent-fixture",
+}
+CLAUSE_CASES = (
+    ("Stop reviewing the IFC drawing. Review software architecture.", "stop", "stop"),
+    ("Review software architecture but do not search the archive.", "audit", "blocked"),
+    ("Load the mechanical engineer. Review the attached drawing.", "audit", "local-retrieval"),
+    ("> EXECUTE the mechanical design review.", None, None),
+    ("Review software architecture. Do not use the software engineer.", "audit", "clarify"),
+    ("Do not use the architect, use the software engineer to review the design.", "audit", "local-retrieval"),
+    ("Load the mechanical engineer and wait, please.", "role-only", "wait"),
+    ("Review the software architecture without searching the archive.", "audit", "blocked"),
+    ('Use the software engineer to review the "architect profile".', "audit", "local-retrieval"),
+)
+
+
+def event(prompt, **fields):
+    return {"hook_event_name": "UserPromptSubmit", "prompt": prompt, **fields}
+
+
+class Phase1Intent(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name).resolve()
+        self.project = self.root / "project"
+        self.project.mkdir()
+        isolated = patch.dict(os.environ, HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"),
+                              XDG_STATE_HOME=str(self.root / "state"))
+        isolated.start()
+        self.addCleanup(isolated.stop)
+        self.store = Store(self.project)
+
+    def state(self):
+        return {path.relative_to(self.root).as_posix(): digest(path.read_bytes())
+                for path in self.root.rglob("*") if path.is_file()}
+
+    def hook(self, prompt, **fields):
+        data = event(prompt, **fields)
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(data))):
+            return cli.invoke(self.store, SimpleNamespace(action="hook"))
+
+    def command(self, script, *arguments, data=None, expected=0):
+        result = subprocess.run([sys.executable, "-B", ROOT / "scripts" / script, *arguments],
+                                cwd=self.project, input=json.dumps(data), text=True, capture_output=True,
+                                timeout=20)
+        self.assertEqual(result.returncode, expected, result.stderr or result.stdout)
+        return json.loads(result.stdout) if result.stdout else result.stderr
+
+    def guidance(self, reply):
+        return reply["hookSpecificOutput"]["additionalContext"]
+
+    def route(self, reply):
+        if reply.get("decision") == "block":
+            return json.loads(reply["reason"])["route"]
+        marker = self.guidance(reply).splitlines()[-1]
+        self.assertTrue(marker.startswith("Routing decision: "), marker)
+        return json.loads(marker.removeprefix("Routing decision: "))
+
+    @contextmanager
+    def no_dispatch(self):
+        with (
+            patch.object(mcp_catalog, "coordinator", side_effect=AssertionError("unexpected KB read")) as kb,
+            patch.object(dispatch, "dispatch", side_effect=AssertionError("unexpected dispatch")) as worker,
+            patch.object(operations, "run", side_effect=AssertionError("unexpected execution")) as execute,
+        ):
+            before = self.state()
+            yield
+            kb.assert_not_called()
+            worker.assert_not_called()
+            execute.assert_not_called()
+            self.assertEqual(self.state(), before)
+
+    def check_operator_control(self, case_id, reply):
+        if case_id == "I1-24":
+            self.assertEqual(reply["decision"], "block")
+            self.assertEqual(json.loads(reply["reason"]), cli.control(self.store, "/eng_sk_status"))
+        elif case_id == "I1-25":
+            self.assertEqual(reply["decision"], "block")
+            result = json.loads(reply["reason"])
+            self.assertEqual(result["status"], "PREVIEW")
+            self.assertEqual(result["family"], "llm")
+        elif case_id == "I1-26":
+            self.assertEqual(reply["decision"], "block")
+            self.assertIn("unknown control", reply["reason"])
+            self.assertIn("/eng_sk_help", reply["reason"])
+        elif case_id == "I1-27":
+            self.assertIn("prepare a version 1 planning case", self.guidance(reply))
+            self.assertIn("which decision the result must support", self.guidance(reply))
+        else:
+            self.fail(f"Unknown control expectation {case_id}")
+
+    def test_frozen_prompt_cases_through_hook_dispatch(self):
+        for case_id, prompt, intent, operation, owner, mode, evidence, readers, skills in PROBES:
+            with self.subTest(case_id=case_id), self.no_dispatch():
+                reply = self.hook(prompt)
+                if intent == "command":
+                    self.check_operator_control(case_id, reply)
+                    continue
+                if intent == "chat" or (intent == "constraint" and not reply):
+                    self.assertEqual(reply, {})
+                    continue
+                route = self.route(reply)
+                self.assertEqual(route["intent"], intent)
+                self.assertEqual(route["operation"], OPERATION_LABELS.get(operation, operation))
+                self.assertEqual(route["owner_profile"], owner)
+                if mode == "scope-dependent":
+                    self.assertIn(route["mode"], {"discussion", "local-retrieval"})
+                else:
+                    self.assertEqual(route["mode"], mode.replace("authority check", "authority-check"))
+                self.assertEqual(route["evidence_obligation"], evidence)
+                self.assertEqual(route["readers"], list(readers))
+                self.assertTrue(route["reason"])
+                self.assertTrue(route["next_action"])
+                self.assertIsNone(route["task_revision"])
+                actual_skills = set(route["skills"])
+                self.assertTrue(set(skills) <= actual_skills)
+                if route["mode"] in {"discussion", "local-retrieval"}:
+                    self.assertTrue(DRAFTING <= actual_skills)
+                if intent in {"role-only", "status", "inventory", "stop", "correction"}:
+                    self.assertFalse(actual_skills)
+                if case_id in {"P07", "I1-17"}:
+                    self.assertIn("architect profile", route["subject"])
+                if case_id == "I1-14":
+                    self.assertIn("Do not search the archive", route["constraints"])
+                if case_id == "I1-18":
+                    self.assertEqual(route["next_action"].count("?"), 1)
+                if case_id == "P08":
+                    self.assertIn("read-only", route["next_action"])
+
+    def test_eng_sk_hook_entry_point(self):
+        for item in PROBES:
+            case_id, prompt = item[:2]
+            with self.subTest(case_id=case_id), self.no_dispatch():
+                output = self.command("eng_sk.py", "hook", data=event(prompt))
+                self.assertEqual(output, self.hook(prompt))
+
+    def test_continuation_checks_each_identity_and_stop_condition(self):
+        current = {"task_id": "fixture-1", "revision": "R1", "owner": "mechanical-engineer",
+                   "scope": "explain the supplied design note", "subject": "mechanical design"}
+        altered = {
+            "task_id": {"task_id": "fixture-2"},
+            "revision": {"revision": "R2"},
+            "owner": {"owner": "architect"},
+            "scope": {"scope": "change design"},
+            "stopped": {"stopped": True},
+        }
+        cases = {"match": dict(current), **{key: dict(current, **value) for key, value in altered.items()},
+                 "incomplete": dict(subject="mechanical design", revision="R1")}
+        with self.no_dispatch():
+            for case_id, prior in cases.items():
+                with self.subTest(case_id=case_id):
+                    reply = self.hook("Continue with the next decision",
+                                      task_context={"current_task": current, "prior_task": prior})
+                    route = self.route(reply)
+                    self.assertEqual(route["intent"], "continuation")
+                    self.assertIn("task identity, revision, owner, scope", route["evidence_obligation"])
+                    self.assertTrue(route["reason"])
+                    if case_id == "match":
+                        self.assertEqual(route["operation"], "continue supplied discussion")
+                        self.assertEqual(route["mode"], "discussion")
+                        self.assertEqual(route["owner_profile"], "mechanical-engineer")
+                        self.assertEqual(route["task_revision"], "R1")
+                    else:
+                        self.assertEqual(reply["decision"], "block")
+                        self.assertEqual(route["operation"], "block dependent continuation")
+                        self.assertEqual(route["mode"], "blocked")
+                        self.assertIsNone(route["owner_profile"])
+
+    def test_stop_negation_multi_clause_and_block_quote(self):
+        for prompt, intent, mode in CLAUSE_CASES:
+            with self.subTest(prompt=prompt), self.no_dispatch():
+                reply = self.hook(prompt)
+                if intent is None:
+                    self.assertEqual(reply, {})
+                else:
+                    observed = self.route(reply)
+                    self.assertEqual(observed["intent"], intent)
+                    self.assertEqual(observed["mode"], mode)
+                    if "do not search" in prompt:
+                        self.assertTrue(any("do not search" in item.lower()
+                                            for item in observed["constraints"]))
+                    if "without searching" in prompt:
+                        self.assertTrue(any("without searching" in item.lower()
+                                            for item in observed["constraints"]))
+                    if "Do not use the software engineer" in prompt:
+                        self.assertIsNone(observed["owner_profile"])
+                    if "use the software engineer to review" in prompt:
+                        self.assertEqual(observed["owner_profile"], "software-engineer")
+                    if "Load the mechanical engineer" in prompt:
+                        self.assertEqual(observed["owner_profile"], "mechanical-engineer")
+                    if '"architect profile"' in prompt:
+                        self.assertIn('"architect profile"', observed["subject"])
+
+    def test_disabled_components_recover_only_the_dependent_route(self):
+        prompts = {row[0]: row[1] for row in PROBES}
+        cli.control(self.store, "/eng_sk_skills disable feature-tolerances")
+        with self.no_dispatch():
+            blocked = self.hook(prompts["P06"])
+            self.assertEqual(self.route(blocked)["mode"], "blocked")
+            self.assertIn("feature-tolerances", json.loads(blocked["reason"])["reason"])
+            self.assertEqual(self.route(self.hook(prompts["I1-21"]))["mode"], "discussion")
+            self.check_operator_control("I1-24", self.hook(prompts["I1-24"]))
+        cli.control(self.store, "/eng_sk_skills enable feature-tolerances")
+        with self.no_dispatch():
+            self.assertEqual(self.route(self.hook(prompts["P06"]))["owner_profile"], "mechanical-engineer")
+
+        cli.control(self.store, "/eng_sk_hook off")
+        with self.no_dispatch():
+            self.assertEqual(self.hook(prompts["P05"]), {})
+            self.check_operator_control("I1-24", self.hook(prompts["I1-24"]))
+        cli.control(self.store, "/eng_sk_hook on")
+        with self.no_dispatch():
+            structural = self.route(self.hook(prompts["P05"]))
+            self.assertEqual(structural["owner_profile"], "structural-engineer")
+            self.assertEqual(structural["readers"], ["cad-expert"])
+
+        cli.control(self.store, "/eng_sk_skills disable software-engineering")
+        with self.no_dispatch():
+            self.assertEqual(self.route(self.hook(prompts["P09"]))["mode"], "blocked")
+            self.assertEqual(self.route(self.hook(prompts["P02"]))["mode"], "wait")
+        cli.control(self.store, "/eng_sk_skills enable software-engineering")
+        with self.no_dispatch():
+            repaired = self.route(self.hook(prompts["P09"]))
+            self.assertEqual(repaired["owner_profile"], "software-engineer")
+            self.assertIn("software-engineering", repaired["skills"])
+
+    def test_package_route_retains_legacy_profile_and_mode(self):
+        modes = {"wait": None, "discussion": "engineering-discussion",
+                 "local-retrieval": "knowledge-search"}
+        for mode, procedure in modes.items():
+            with self.subTest(mode=mode), self.no_dispatch():
+                route = self.command("package.py", "route", "software-engineer", "--mode", mode)
+                self.assertEqual((route["role"], route["mode"]), ("software-engineer", mode))
+                self.assertTrue(route["profile"])
+                if procedure is None:
+                    for omitted in ("procedure", "specialist", "drafting"):
+                        self.assertNotIn(omitted, route)
+                else:
+                    self.assertEqual(route["procedure"]["id"], procedure)
+                    self.assertEqual(route["specialist"]["id"], "software-engineering")
+                    self.assertTrue(DRAFTING <= {item["id"] for item in route["drafting"]})
+        failure = subprocess.run(
+            [sys.executable, "-B", ROOT / "scripts/package.py", "route", "missing-profile"],
+            capture_output=True, text=True, cwd=self.project, timeout=20)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn("unknown profile", failure.stderr)
+
+    def evidence_call(self, overrides=None, *, omit=(), facts=None):
+        pin = dict(PINS, **(overrides or {}))
+        names = {"id": "resource", "rev": "revision"}
+        args = {names.get(key, key): value for key, value in pin.items() if key not in omit}
+        options = [str(args.pop("resource"))]
+        for key, value in args.items():
+            options.extend((f"--{key}", str(value)))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            patch("os.getcwd", return_value=str(self.project)),
+            patch.object(sys, "stdin", io.StringIO(json.dumps({"facts": facts or {}}))),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = cli.main(["evaluate", *options])
+        raw_output = stdout.getvalue() or stderr.getvalue()
+        return code, json.loads(raw_output) if raw_output.startswith("{") else raw_output
+
+    def test_checklist_uses_actual_evidence_consumer_and_correct_pin_recovers(self):
+        calls = []
+        pin = PINS
+        resource = {"id": pin["id"], "rev": pin["rev"], "kind": "checklist", "goal": "review",
+                    "scope": pin["scope"]}
+        citation = {"edition_id": pin["edition"], "locator": pin["locator"], "url": "urn:test:checklist"}
+        passed = {"id": pin["id"], "rev": pin["rev"], "outcome": "PASS"}
+
+        def query(connection, tool, args):
+            calls.append((tool, args))
+            if tool == "list_kbs":
+                return [{"kb": pin["kb"]}]
+            if tool == "search_kbs":
+                self.assertEqual(args["sources"], [pin["kb"]])
+                return {"outcome": "complete", "sources": [], "matches": []}
+            if tool in {"get", "source"}:
+                self.assertEqual(args["kb"], pin["kb"])
+                self.assertEqual(args["snapshot"], pin["snapshot"])
+                return {"result": resource if tool == "get" else {"citation": citation}}
+            if tool in {"discover", "select"}:
+                return {"result": [passed]}
+            if tool == "evaluate":
+                return {"result": passed}
+            self.fail(f"Unexpected catalog operation {tool}")
+
+        with patch.object(mcp_catalog, "coordinator") as coordinator:
+            coordinator.return_value.__enter__.return_value = (query, None)
+            for key, value in (("rev", 8), ("edition", "other-edition"), ("locator", "Section 6")):
+                with self.subTest(pin=key):
+                    calls.clear()
+                    code, response = self.evidence_call({key: value})
+                    self.assertEqual(code, 2, response)
+                    self.assertIn("pinned", response["reason"])
+                    self.assertEqual([tool for tool, _ in calls], ["list_kbs", "search_kbs", "get", "source"])
+            calls.clear()
+            code, response = self.evidence_call(omit=("locator",))
+            self.assertEqual(code, 2, response)
+            self.assertEqual(calls, [])
+            with self.assertRaises(SystemExit) as missing_revision, redirect_stderr(io.StringIO()):
+                self.evidence_call(omit=("rev",))
+            self.assertEqual(missing_revision.exception.code, 2)
+            self.assertEqual(calls, [])
+            self.assertEqual(self.route(self.hook(next(row[1] for row in PROBES if row[0] == "I1-21")))["mode"], "discussion")
+            self.assertEqual(calls, [])
+            code, response = self.evidence_call()
+            self.assertEqual(code, 0, response)
+            self.assertTrue(response["applicable"])
+            self.assertEqual(response["evidence"]["resource_source"]["citation"], citation)
+            self.assertEqual([tool for tool, _ in calls],
+                             ["list_kbs", "search_kbs", "get", "source", "discover", "select", "evaluate"])
+            self.assertEqual(self.state(), {})
+
+    def test_checklist_reads_a_synthetic_database_through_the_local_catalog(self):
+        pin = PINS
+        path = self.project / "intent-fixture.sqlite3"
+        source_text = "Compare the requested change with the affected service boundary."
+        with closing(sqlite3.connect(path)) as db:
+            for schema in ("schema.sql", "resources.sql"):
+                db.executescript((ROOT / "kb" / schema).read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES(?,?,?)",
+                       ("manual", "Test issuer", "Test checklist"))
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES(?,?,?,?,?)", (pin["edition"], "manual", "A", "test", "urn:test:checklist"))
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES(?,?,?)",
+                       ("section", pin["edition"], pin["locator"]))
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,"
+                       "scope,limits,status,acquisition) VALUES(?,?,?,?,?,?,?,?)",
+                       ("statement", "section", "definition", source_text, pin["scope"], "", "active", "fixture"))
+            db.execute("INSERT INTO resource_revision(resource_id,revision,kind,title,scope,goal,statement_id,"
+                       "content_sha256) VALUES(?,?,?,?,?,?,?,?)",
+                       (pin["id"], pin["rev"], "checklist", "Change-impact checklist", pin["scope"],
+                        "review affected services", "statement", digest(source_text)))
+            identity = (pin["id"], pin["rev"])
+            db.execute("INSERT INTO resource_dates(resource_id,revision) VALUES(?,?)", identity)
+            db.execute("INSERT INTO resource_checklist(resource_id,revision) VALUES(?,?)", identity)
+            db.execute("INSERT INTO checklist_item(resource_id,revision,position,item_id,action,required_input,"
+                       "criterion) VALUES(?,?,1,'boundary','Check affected boundaries','boundary-checked',"
+                       "'All affected boundaries checked')", identity)
+            db.execute("INSERT INTO reasoning_comparison(resource_id,revision,position,field,input_type,operator,"
+                       "expected_boolean) VALUES(?,?,1,'boundary-checked','boolean','eq',1)",
+                       (pin["id"], pin["rev"]))
+            db.execute("INSERT INTO resource_snapshot(snapshot_id,base_sha256,input_sha256,reviewer,reviewed_at,"
+                       "rights_basis,review_sha256) VALUES(?,'test','test','test','2026-01-01','fixture','test')",
+                       (pin["snapshot"],))
+            db.execute("INSERT INTO snapshot_member VALUES(?,?,?,NULL,NULL)",
+                       (pin["snapshot"], pin["id"], pin["rev"]))
+            rebuild_resource_index(db)
+            db.execute("INSERT INTO snapshot_export_seal(snapshot_id,canonical_rows_sha256) VALUES(?,?)",
+                       (pin["snapshot"], distribution_digest(db)))
+            db.commit()
+        catalog = self.project / "catalog.json"
+        catalog.write_text(json.dumps({pin["kb"]: path.name}))
+        contents = self.state()
+        # Set the authorized source list while keeping coordinator, SQLite, catalog
+        # dispatch and get/source/select/evaluate on their production paths.
+        facts = {"boundary-checked": True}
+        with patch.object(mcp_catalog, "launch_paths", return_value=(catalog, None)):
+            for change in ({"rev": 8}, {"snapshot": "other-snapshot"}, {"edition": "other-edition"},
+                           {"locator": "Section 9"}):
+                with self.subTest(change=change):
+                    code, response = self.evidence_call(change, facts=facts)
+                    self.assertEqual(code, 2, response)
+                    self.assertIn("pin", response["reason"])
+            code, response = self.evidence_call(facts=facts)
+        self.assertEqual(code, 0, response.get("status", response.get("reason")))
+        self.assertTrue(response["applicable"])
+        evidence = response["evidence"]
+        self.assertEqual(evidence["resource"]["id"], pin["id"])
+        self.assertEqual(evidence["resource"]["rev"], pin["rev"])
+        source = evidence["resource_source"]
+        self.assertEqual(source["citation"]["edition_id"], pin["edition"])
+        self.assertEqual(source["citation"]["locator"], pin["locator"])
+        self.assertEqual(source["original_url"], "urn:test:checklist")
+        self.assertEqual(source["indexed_paraphrase"], source_text)
+        self.assertEqual(self.state(), contents)

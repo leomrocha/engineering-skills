@@ -1,13 +1,47 @@
 # Execution Status
 
-Illustrative record for review.
+## Synthetic typed report input
 
-1. Component and scope — space product re-verification.
-2. Open work and closure owner — Review the cited passage with the decision owner.
-3. Evidence class — source claim.
-4. Conditions and units — qualitative exercise.
-5. Source claim — Keep a requirement open during re-verification until the work is performed and the customer agrees to close it. (ECSS, 5.4.3, re-verification, final requirement b, printed p.25).
+This fixture demonstrates the `progress` view. The fixture records no project execution.
+
+```json
+{
+  "request_id": "progress-fixture-1",
+  "original_request": "Report the fixture stage status.",
+  "view": "progress",
+  "sections": [{
+    "kind": "progress",
+    "data": {
+      "receipt_id": "fixture-measure-1",
+      "stage": "comparison",
+      "stage_state": "VERIFIED",
+      "check_state": "VERIFIED",
+      "approval_state": "NOT_APPLICABLE",
+      "next_intervention": "Read the recorded result for the decision.",
+      "scope": "synthetic fixture comparison"
+    }
+  }]
+}
+```
+
+## Renderer output
+
+Receipt id — fixture-measure-1
+
+Stage — comparison
+
+Stage state — VERIFIED
+
+Check state — VERIFIED
+
+Approval state — NOT_APPLICABLE
+
+Next intervention — Read the recorded result for the decision.
+
+Scope — synthetic fixture comparison
+
+## Execution-status handoff
 
 | Vague | Nom | Tâches exécutées ici | Modèle | Statut |
 |---|---|---|---|---|
-| 1 | space product re-verification | Reopened cited record | fixture | Open |
+| 1 | fixture dimensional comparison | Receipt `fixture-measure-1`; stage `comparison`: `VERIFIED`; check `result_digest`: `VERIFIED`. | UNAVAILABLE | VERIFIED |

@@ -15,6 +15,14 @@ Before acting, identify the user's instruction, permitted inputs, changes, targe
 
 Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
 
+## Follow a compact route
+
+When a trusted active prompt hook supplies a compact route, satisfy its `obligation_ids` and follow its operation, mode, owner, evidence obligation, reason, and next action. Use only its listed `skill_references` for operation-specific context. Resolve a required section through the project helper with `scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`, then check the returned skill ID, section, package revision, path, byte bounds, and SHA-256.
+
+Keep the complete applicable `AGENTS.md` read. Keep full Router delivery for each eligible `SessionStart` lifecycle event. Keep Knowledge Search and the pinned procedure/source lookup when a review needs a local procedure; compact route references do not satisfy those evidence obligations. If the hook is unavailable or untrusted, do not use its route; run the full route through the trusted project CLI or read the full installed/bound skill files under current permissions. If a reference cannot be verified, follow its trusted route reason and fallback, and stop if that route blocks the dependent operation. Do not infer prior delivery from prompt text, a `task_context` field, or a digest string.
+
+Pass the route references and mandatory obligation IDs when delegating. The receiving context resolves its required sections. A new render starts with an empty in-memory deduplication ledger and loads every body required in that context. Do not use prompt text or earlier tool output to suppress a required load.
+
 ## Draft and review in English
 
 1. Put the requested result or engineering judgment first. Identify the component, action, condition and result. Keep the requested mode and limit a correction to its stated scope. Answer communication-only requests about communication.

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -297,7 +298,255 @@ def review_case(record):
                 prior_decisions=decisions)
 
 
+ROUTE_SECTIONS = 'contracts/route-sections.json'
+ROUTE_MODES = ('wait', 'discussion', 'local-retrieval')
+SOFTWARE_ARCHITECTURE_SECTIONS = ('contract-of-this-skill', 'method-selection-for-each-specialty')
+SOFTWARE_CHANGE_SUBJECT = re.compile(
+    r'\b(?:code|source|implement\w*|commit|patch|diff|maintenan\w*|chang\w*|refactor\w*)\b', re.I
+)
+SHA256 = re.compile(r'[0-9a-f]{64}')
+
+
+class RouteSectionError(ValueError):
+    """The compact path cannot verify its section map or a selected source."""
+
+
+class RouteSourceError(RouteSectionError):
+    """A selected source differs from the verified section map."""
+
+
+def route_path(root, name, declared):
+    path = inside(root, name)
+    if name not in declared or path.resolve(strict=True) != path or not path.is_file():
+        raise RouteSectionError(f'unavailable direct route source: {name}')
+    return path
+
+
+def indexed_components(m):
+    entries = {}
+    for entry in m['components']:
+        if entry['kind'] not in {'skill', 'profile'}:
+            continue
+        key = entry['id']
+        if key in entries:
+            raise RouteSectionError(f'ambiguous route component: {key}')
+        entries[key] = entry
+    return entries
+
+
+def route_section_rows(entry, raw):
+    text = raw.decode('utf-8')
+    headings = list(re.finditer(r'^## ([^\r\n]+)', text, re.M))
+    boundaries = list(re.finditer(r'^#{1,2} ', text, re.M))
+
+    def section_row(start, end):
+        start_byte = len(text[:start].encode('utf-8'))
+        end_byte = len(text[:end].encode('utf-8'))
+        return dict(start_byte=start_byte, end_byte=end_byte,
+                    sha256=hashlib.sha256(raw[start_byte:end_byte]).hexdigest())
+
+    if not raw:
+        raise RouteSectionError(f"{entry['id']}: empty route source")
+    if 'heading' in entry:
+        matches = [head for head in headings if head[1].rstrip() == entry['heading']]
+        if len(matches) != 1:
+            raise RouteSectionError(f"{entry['id']}: expected a unique profile heading")
+        start = matches[0].start()
+        end = next((h.start() for h in boundaries if h.start() > start), len(text))
+        rows = {'full': section_row(start, end)}
+        first = text.find('\n', start, end)
+        rows['first-line'] = section_row(start, end if first < 0 else first)
+        return rows
+    rows = {'full': section_row(0, len(text))}
+    for head in headings:
+        key = re.sub(r'[^\w]+', '-', head[1].casefold()).strip('-')
+        if not key or key in rows:
+            raise RouteSectionError(f"{entry['id']}: ambiguous section {head[1]}")
+        end = next((h.start() for h in boundaries if h.start() > head.start()), len(text))
+        rows[key] = section_row(head.start(), end)
+    return rows
+
+
+def verify_route_includes(m, *, discussion=True, software=False):
+    """Keep authored mandatory compact includes independent of editable route metadata."""
+    items = indexed_components(m)
+
+    def skill(key):
+        item = items.get(key)
+        path = f'skills/{key}/SKILL.md'
+        if (item is None or item['kind'] != 'skill' or item.get('owner') != 'engineering-skills'
+                or item.get('path') != path or path not in m['files']):
+            raise RouteSourceError(f'mandatory compact include unavailable: {key}')
+        return item
+
+    writing = skill('engineering-writing')
+    skill('engineering-controlled-language')
+    if writing.get('on_request') != ['engineering-controlled-language']:
+        raise RouteSourceError('engineering-writing must include engineering-controlled-language')
+    if software:
+        skill('software-engineering')
+        skill('knowledge-search')
+    if discussion or software:
+        procedure = skill('engineering-discussion')
+        if m.get('profile_procedure') != procedure['path']:
+            raise RouteSourceError('discussion procedure must be engineering-discussion')
+
+
+def generate_route_sections(m, root=ROOT):
+    """Generate the canonical map from source bytes during a reviewed build."""
+    verify_route_includes(m, software=True)
+    files = set(m['files'])
+    index = {}
+    raw_files = {}
+    for key, entry in indexed_components(m).items():
+        name = entry['path']
+        if name not in raw_files:
+            raw_files[name] = route_path(root, name, files).read_bytes()
+        raw = raw_files[name]
+        index[key] = dict(path=name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                          sections=route_section_rows(entry, raw))
+    if not set(SOFTWARE_ARCHITECTURE_SECTIONS) <= index['software-engineering']['sections'].keys():
+        raise RouteSourceError('software architecture route sections are unavailable')
+    return dict(version=1, package_version=m['version'], components=index)
+
+
+def route_index_bytes(index):
+    return (json.dumps(index, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def read_route_sections(m, root=ROOT):
+    """Validate metadata and its distribution pin before opening a selected source."""
+    try:
+        pin = m['route_sections']
+        if pin.keys() != {'path', 'sha256'} or pin['path'] != ROUTE_SECTIONS:
+            raise RouteSectionError('invalid route section map locator')
+        raw = route_path(root, ROUTE_SECTIONS, m['files']).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != pin['sha256']:
+            raise RouteSectionError('route section map differs from its manifest pin')
+        index = json.loads(raw, object_pairs_hook=unique)
+        if (index.keys() != {'version', 'package_version', 'components'}
+                or type(index['version']) is not int or index['version'] != 1
+                or index['package_version'] != m['version']):
+            raise RouteSectionError('route section map version differs from its package')
+        components = indexed_components(m)
+        if index['components'].keys() != components.keys():
+            raise RouteSectionError('route section map component coverage differs from its package')
+        for key, row in index['components'].items():
+            if (row.keys() != {'path', 'bytes', 'sha256', 'sections'}
+                    or row['path'] != components[key]['path'] or row['path'] not in m['files']
+                    or type(row['bytes']) is not int or row['bytes'] <= 0
+                    or not SHA256.fullmatch(row['sha256']) or 'full' not in row['sections']):
+                raise RouteSectionError(f'{key}: invalid route section source')
+            for name, section in row['sections'].items():
+                if (not name or section.keys() != {'start_byte', 'end_byte', 'sha256'}
+                        or type(section['start_byte']) is not int or type(section['end_byte']) is not int
+                        or not 0 <= section['start_byte'] < section['end_byte'] <= row['bytes']
+                        or not SHA256.fullmatch(section['sha256'])):
+                    raise RouteSectionError(f'{key}/{name}: invalid route section bounds or digest')
+        return index
+    except (OSError, KeyError, TypeError, AttributeError, ValueError) as error:
+        raise RouteSectionError(f'compact route unavailable: {error}') from error
+
+
+def verify_route_sections(m, root=ROOT):
+    """Require exact regenerated coverage for an indexed package at build or installation."""
+    if 'route_sections' not in m and ROUTE_SECTIONS not in m['files']:
+        return None  # Packages published before compact routing.
+    verify_route_includes(m)
+    stored = read_route_sections(m, root)
+    generated = generate_route_sections(m, root)
+    encoded = route_index_bytes(generated)
+    if stored != generated or hashlib.sha256(encoded).hexdigest() != m['route_sections']['sha256']:
+        raise RouteSectionError('route section map differs from current source sections')
+    return encoded
+
+
+def verified_route_file(m, root, row):
+    try:
+        path = route_path(root, row['path'], m['files'])
+        with path.open('rb') as stream:
+            observed = hashlib.file_digest(stream, 'sha256')
+        if path.stat().st_size != row['bytes'] or observed.hexdigest() != row['sha256']:
+            raise RouteSourceError(f"route source changed: {row['path']}")
+        return path
+    except RouteSourceError:
+        raise
+    except (OSError, ValueError) as error:
+        raise RouteSourceError(f"route source unavailable: {row['path']}") from error
+
+
+def section_reference(index, skill, section):
+    try:
+        entry = index['components'][skill]
+        bounds = entry['sections'][section]
+    except KeyError as error:
+        raise RouteSectionError(f'unavailable route section: {skill}/{section}') from error
+    return dict(skill_id=skill, section=section, revision=index['package_version'],
+                path=entry['path'], **bounds)
+
+
+def resolve_section(m, skill, section, expected_sha, root=ROOT):
+    index = read_route_sections(m, root)
+    reference = section_reference(index, skill, section)
+    if not SHA256.fullmatch(expected_sha) or reference['sha256'] != expected_sha:
+        raise RouteSectionError(f'route section digest differs: {skill}/{section}')
+    path = verified_route_file(m, root, index['components'][skill])
+    with path.open('rb') as stream:
+        stream.seek(reference['start_byte'])
+        body = stream.read(reference['end_byte'] - reference['start_byte'])
+    if hashlib.sha256(body).hexdigest() != expected_sha:
+        raise RouteSectionError(f'route section changed while reading: {skill}/{section}')
+    return dict(**reference, content=body.decode('utf-8'))
+
+
+def route_skill_ids(m, role, mode, extra=()):
+    if mode not in ROUTE_MODES:
+        raise ValueError(f'unknown route mode {mode}')
+    if role is not None and not any(r['id'] == role and r['kind'] == 'profile' for r in m['components']):
+        raise ValueError(f'unknown profile {role}')
+    if mode == 'wait':
+        return ('engineering-router',)
+    software = role == 'software-engineer' or 'software-engineering' in extra
+    verify_route_includes(m, discussion=mode == 'discussion', software=software)
+    ids = ['engineering-router']
+    if mode == 'discussion' or software:
+        ids.append('engineering-discussion')
+    if software:
+        ids.append('software-engineering')
+    if mode == 'local-retrieval' or software:
+        ids.append('knowledge-search')
+    ids.extend(extra)
+    ids.extend(('engineering-writing', 'engineering-controlled-language'))
+    return tuple(dict.fromkeys(ids))
+
+
+def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subject=None):
+    index = read_route_sections(m, root)
+    architecture = operation == 'review architecture' and not SOFTWARE_CHANGE_SUBJECT.search(subject or '')
+    wanted = []
+    if role:
+        wanted.append((role, 'first-line' if role == 'software-engineer' and mode == 'wait' else 'full'))
+    if mode != 'wait':
+        for skill in skills:
+            sections = SOFTWARE_ARCHITECTURE_SECTIONS if architecture and skill == 'software-engineering' else ('full',)
+            wanted.extend((skill, section) for section in sections)
+    else:
+        # Keep wait role-only, and still verify the required router source.
+        router = index['components']['engineering-router']
+        verified_route_file(m, root, router)
+    seen_files = set()
+    references = []
+    for skill, section in wanted:
+        reference = section_reference(index, skill, section)
+        if reference['path'] not in seen_files:
+            verified_route_file(m, root, index['components'][skill])
+            seen_files.add(reference['path'])
+        references.append(reference)
+    return references
+
+
 def build(m, destination):
+    generated_index = verify_route_sections(m)
     check_drafting_fallback(m)
     if 'command_skills' in m:
         sys.path.insert(0, str(ROOT))
@@ -324,7 +573,10 @@ def build(m, destination):
                 if (Path(name).as_posix() != name or reserved.intersection(Path(name).parts)
                         or source.is_symlink() or not source.is_file()):
                     raise ValueError(f"expected a distributable source file: {name}")
-                archive.write(source, name)
+                if name == ROUTE_SECTIONS and generated_index is not None:
+                    archive.writestr(name, generated_index)
+                else:
+                    archive.write(source, name)
         tmp.flush()
         # Publish only the completed archive, without overwriting an existing release.
         os.link(tmp.name, destination)
@@ -349,7 +601,12 @@ def main():
     commands.add_parser('resolve').add_argument('id')
     routing = commands.add_parser('route', help='Select a role and optional procedure and drafting skills')
     routing.add_argument('role')
-    routing.add_argument('--mode', choices=['wait', 'discussion', 'local-retrieval'], default='wait')
+    routing.add_argument('--mode', choices=ROUTE_MODES, default='wait')
+    routing.add_argument('--detail', choices=('full', 'compact'), default='full')
+    section = commands.add_parser('resolve-section', help='Read one exact digest-pinned route section')
+    section.add_argument('skill')
+    section.add_argument('section')
+    section.add_argument('--sha256', required=True)
     commands.add_parser('intake').add_argument('record', type=Path)
     commands.add_parser('review-case').add_argument('record', type=Path)
     loc = commands.add_parser('location')
@@ -370,10 +627,19 @@ def main():
             from harness.operations import route as project_route
             from harness.state import Store
 
-            selection = project_route(args.role, args.mode, store=Store())
-            result = selection['route']
-            if 'specialist' in result:
-                result['skill_digests'] = selection['skill_digests']
+            selection = project_route(args.role, args.mode, store=Store(), detail=args.detail)
+            if args.detail == 'compact':
+                result = selection
+            else:
+                result = selection['route']
+                if 'specialist' in result:
+                    result['skill_digests'] = selection['skill_digests']
+        elif args.action == 'resolve-section':
+            sys.path.insert(0, str(ROOT))
+            from harness.operations import route_section
+            from harness.state import Store
+
+            result = route_section(Store(), m, args.skill, args.section, args.sha256)
         elif args.action == 'location':
             path, _ = mapping(args.config, args.group, args.id)
             result = {'id':args.id, 'path':str(path)}

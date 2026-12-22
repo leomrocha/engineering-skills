@@ -1,0 +1,446 @@
+"""Exercise the source launcher and Engineering Format report projection."""
+
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from harness import reporting
+from harness.state import Store
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LAUNCHER = ROOT / "scripts" / "eng_sk.py"
+RENDERER = ROOT / "skills" / "engineering-format" / "render.py"
+MEASUREMENT = "Four roof support contacts differ by 0.576 mm in the nominal model."
+
+
+def pointer(ident, *, kind="project", revision="R1", locator="Section 2"):
+    return dict(kind=kind, id=ident, revision=revision, locator=locator)
+
+
+def rule(field, action, when=None):
+    value = dict(field=field, action=action)
+    if when:
+        value["when"] = dict(field=when[0], equals=when[1])
+    return value
+
+
+def section(kind, data, **metadata):
+    return dict(kind=kind, data=data, **metadata)
+
+
+def legacy(label):
+    return section("answer", dict(question=label, locator="§2", answers=["Measured clearance is 3 mm."]))
+
+
+def measurement(**overrides):
+    data = dict(object="Four roof support contacts", quantity=0.576, unit="mm",
+                conditions="nominal model", source=pointer("fixture-model"),
+                assessment=dict(status="OPEN"), tolerance=dict(status="UNDEFINED"))
+    return section("measurement", dict(data, **overrides))
+
+
+def request(*sections, view=None, **options):
+    structure = dict(request_id="report-check", original_request="Report the supplied observations",
+                     sections=list(sections), **options)
+    if view is not None:
+        structure["view"] = view
+    return structure
+
+
+HIDE_OPEN = rule("assessment", "hide", ("assessment.status", "OPEN"))
+HIDE_UNDEFINED = rule("tolerance", "hide", ("tolerance.status", "UNDEFINED"))
+
+
+class ReportProjectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.project = self.root / "project"
+        self.project.mkdir()
+        self.home = self.root / "home"
+        self.config = self.root / "config"
+        self.environment = dict(os.environ, HOME=str(self.home), CODEX_HOME=str(self.home / ".codex"),
+                                XDG_STATE_HOME=str(self.root / "state"), XDG_CONFIG_HOME=str(self.config))
+        for key in ("ENGINEERING_SKILLS_BINDING", "ENGINEERING_SKILLS_RUNTIME"):
+            self.environment.pop(key, None)
+        self.global_file = self.config / "engineering-skills" / "report-visibility.json"
+        self.project_file = self.project / ".engineering-skills" / "report-visibility.json"
+
+    def run_process(self, program, *args, data=None, raw=None, code=0, environment=None):
+        value = raw if raw is not None else (json.dumps(data) if data is not None else "")
+        result = subprocess.run(
+            [sys.executable, "-B", str(program), *args], input=value,
+            cwd=self.project, env=environment or self.environment,
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def report(self, data, *, rendered="markdown", code=0, environment=None):
+        args = ("--view", rendered) if rendered else ()
+        return self.run_process(LAUNCHER, "report", *args, data=data, code=code, environment=environment)
+
+    def write(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value), encoding="utf-8")
+        path.chmod(0o600)
+
+    def control(self, command):
+        return json.loads(self.run_process(LAUNCHER, "control", command).stdout)
+
+    def file_bytes(self):
+        return {path.relative_to(self.root): path.read_bytes()
+                for path in self.root.rglob("*") if path.is_file()}
+
+    def standalone(self, data, *, code=0):
+        record = self.project / "report-input.json"
+        self.write(record, data)
+        return self.run_process(RENDERER, "report", record.name, code=code)
+
+    def test_exact_measurement_and_one_value_are_shared(self):
+        data = request(measurement(), view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])
+        before = deepcopy(data)
+        direct = reporting.report(data)
+        self.assertEqual(direct["markdown"], MEASUREMENT)
+        self.assertEqual(self.report(data).stdout, MEASUREMENT + "\n")
+        self.assertEqual(self.standalone(data).stdout, MEASUREMENT + "\n")
+        self.assertEqual(data, before)
+        self.assertEqual(direct["sections"][0]["record"], before["sections"][0]["data"])
+        number_only = dict(data, requested_fields=["quantity"])
+        self.assertEqual(self.report(number_only).stdout, "0.576 mm\n")
+        self.assertFalse((self.root / "state").exists())
+
+    def test_legacy_default_explicit_json_and_partial_keep_shape(self):
+        data = request(legacy("Before"), legacy("After"))
+        expected = reporting.report(data)
+        default = self.report(data, rendered=None)
+        explicit = self.report(data, rendered="json")
+        self.assertEqual(default.stderr, "")
+        self.assertEqual(json.loads(default.stdout), expected)
+        self.assertEqual(default.stdout, explicit.stdout)
+        problem = section("answer", dict(question="Fail", locator="§2", answers=[]))
+        partial = self.report(request(legacy("Before"), problem, legacy("After")), rendered=None, code=1)
+        self.assertEqual(partial.stderr, "")
+        result = json.loads(partial.stdout)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["gaps"][0]["section"], 1)
+        self.assertIn("Before", result["markdown"])
+        self.assertIn("After", result["markdown"])
+        self.assertEqual(result["sections"][1]["markdown"], "")
+
+    def test_lookup_permission_and_partial_markdown_recovery(self):
+        self.control("/eng_sk_skills disable knowledge-search")
+        complete = request(measurement(), view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])
+        self.assertEqual(self.report(complete).stdout, MEASUREMENT + "\n")
+        self.assertEqual(self.standalone(complete).stdout, MEASUREMENT + "\n")
+        source = pointer("required-feature-evidence")
+        dependent = dict(measurement(object="Dependent contact"), required_lookup={"source": source})
+        affected = dict(complete, sections=[
+            measurement(object="First support"), dependent, measurement(object="Independent support"),
+        ])
+        before = self.file_bytes()
+        denied = self.report(affected, code=1)
+        self.assertEqual(denied.stdout.count("First support"), 1)
+        self.assertEqual(denied.stdout.count("Independent support"), 1)
+        self.assertNotIn("Dependent contact", denied.stdout)
+        self.assertIn("Section 2", denied.stderr)
+        self.assertIn("required-feature-evidence", denied.stderr)
+        self.assertIn("disabled", denied.stderr)
+        self.assertEqual(self.file_bytes(), before)
+        self.control("/eng_sk_skills enable knowledge-search")
+        awaiting = self.report(affected, code=1)
+        self.assertIn("supply the applicable evidence", awaiting.stderr)
+        self.assertEqual(awaiting.stdout, denied.stdout)
+        dependent["required_lookup"]["evidence"] = dict(source, revision="wrong")
+        self.assertIn("identity differs", self.report(affected, code=1).stderr)
+        dependent["required_lookup"]["evidence"] = source
+        recovered = self.report(affected)
+        self.assertEqual(recovered.stdout.count("Dependent contact"), 1)
+        self.assertEqual(recovered.stderr, "")
+
+    def test_four_settings_layers_and_reversal_preserve_bytes(self):
+        store_env = patch.dict(os.environ, self.environment, clear=True)
+        with store_env:
+            store = Store(self.project)
+            with store.transaction() as state:
+                state["generation"] = 1
+        data = request(measurement(), view="result", report_id="contact",
+                       visibility=[rule("assessment", "hide"), HIDE_UNDEFINED])
+        global_rules = dict(version=1, visibility=[rule("assessment", "show"), HIDE_UNDEFINED])
+        project_rules = dict(version=1, visibility=[rule("assessment", "hide")],
+                             reports={"contact": dict(visibility=[rule("assessment", "show")])})
+        self.write(self.global_file, global_rules)
+        self.write(self.project_file, project_rules)
+        expected = reporting.report(data, settings={"global": global_rules, "project": project_rules})["markdown"]
+        self.assertEqual(self.standalone(data).stdout, expected + "\n")
+        before = self.file_bytes()
+        self.assertEqual(self.report(data).stdout, MEASUREMENT + "\n")
+        without_request = dict(data, visibility=[])
+        self.assertIn("Assessment — OPEN", self.report(without_request).stdout)
+        malformed = self.report(dict(data, view="unavailable"), code=2)
+        self.assertEqual(malformed.stdout, "")
+        self.assertEqual(self.report(data).stdout, MEASUREMENT + "\n")
+        self.assertEqual(self.file_bytes(), before)
+        self.write(self.project_file, dict(project_rules, reports={}))
+        self.assertEqual(self.report(without_request).stdout, MEASUREMENT + "\n")
+        self.project_file.unlink()
+        self.assertIn("Assessment — OPEN", self.report(without_request).stdout)
+        self.global_file.unlink()
+        self.assertEqual(self.report(without_request).stdout, MEASUREMENT + "\n")
+
+    def test_specificity_independent_enums_and_exact_requested_leaf(self):
+        data = request(measurement(assessment=dict(status="OPEN", finding="Specific finding")),
+                       view="result")
+        for visibility in (
+            [HIDE_OPEN, rule("assessment.finding", "show")],
+            [rule("assessment.finding", "show"), HIDE_OPEN],
+        ):
+            with self.subTest(visibility=visibility):
+                result = reporting.report(dict(data, visibility=[*visibility, HIDE_UNDEFINED]))
+                self.assertIn("Specific finding", result["markdown"])
+                self.assertNotIn("OPEN", result["sections"][0]["visible_fields"].values())
+        result = reporting.report(dict(data, visibility=[
+            rule("assessment.finding", "hide"), rule("assessment.finding", "show"),
+            rule("assessment.finding", "hide", ("assessment.status", "UNKNOWN")), HIDE_UNDEFINED,
+        ]))
+        self.assertIn("Specific finding", result["markdown"])
+        self.assertNotIn("Tolerance", result["markdown"])
+        for assessment in ("OPEN", "UNKNOWN", "NOT_APPLICABLE"):
+            for tolerance in ("UNDEFINED", "NOT_APPLICABLE", "DEFINED"):
+                fields = dict(status=tolerance, **({"value": 0.5, "unit": "mm"} if tolerance == "DEFINED" else {}))
+                with self.subTest(assessment=assessment, tolerance=tolerance):
+                    value = request(measurement(assessment=dict(status=assessment), tolerance=fields),
+                                    view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])
+                    visible = reporting.report(value)["sections"][0]["visible_fields"]
+                    self.assertEqual("assessment.status" in visible, assessment != "OPEN")
+                    self.assertEqual("tolerance.status" in visible, tolerance != "UNDEFINED")
+        leaf = request(measurement(tolerance=dict(status="DEFINED", value=0.5, unit="mm")),
+                       view="result", requested_fields=["tolerance.value"],
+                       visibility=[rule("tolerance", "hide"), rule("tolerance.value", "hide")])
+        self.assertIn("Tolerance — 0.5 mm", self.report(leaf).stdout)
+
+    def test_physical_gap_cannot_be_hidden(self):
+        hidden = [rule(key, "hide") for key in (
+            "assessment", "tolerance", "quantity", "unit", "scope", "source", "conditions", "material_uncertainty",
+        )]
+        data = request(measurement(scope="roof model", material_uncertainty="Support material is unknown."),
+                       view="result", report_id="contact", requested_fields=["assessment.status"], visibility=hidden)
+        self.write(self.global_file, dict(version=1, visibility=hidden))
+        self.write(self.project_file, dict(version=1, visibility=hidden,
+                                          reports={"contact": dict(visibility=hidden)}))
+        result = self.report(data).stdout
+        self.assertIn("Physical acceptability cannot be determined", result)
+        self.assertIn("applicable feature tolerance", result)
+        for expected in ("0.576 mm", "nominal model", "roof model", "fixture-model", "Support material is unknown"):
+            self.assertIn(expected, result)
+
+    def test_physical_verdict_requires_matching_feature_and_limit_source(self):
+        scope = dict(object="Four roof support contacts", feature="contact offset",
+                     conditions="nominal model", scope="roof model")
+        source = pointer("engineering-assessment", kind="test report")
+        limit = pointer("feature-specification", kind="standard")
+        physical = dict(source=source, unit="mm", finding="Specified contact limit applies.", **scope)
+        tolerance = dict(status="DEFINED", source=limit, value=0.6, unit="mm", **scope)
+
+        def evaluate(assessment, limit_record, **top_level):
+            item = measurement(assessment=assessment, tolerance=limit_record, **top_level)
+            return self.report(request(item, view="result", requested_fields=["assessment.status"])).stdout
+
+        for status, value in (("PASS", 0.6), ("FAIL", 0.5)):
+            with self.subTest(status=status):
+                rendered = evaluate(dict(physical, status=status), dict(tolerance, value=value), **scope)
+                self.assertIn(f"Physical assessment {status}", rendered)
+                self.assertIn("engineering-assessment", rendered)
+                self.assertIn("feature-specification", rendered)
+        without_feature = {key: value for key, value in scope.items() if key != "feature"}
+        failures = [
+            (dict(physical, status="PASS"), dict(tolerance, feature="other contact"), without_feature),
+            *[(dict(physical, status="PASS"), dict(tolerance, source=pointer("probe", kind=kind)), scope)
+              for kind in ("tool-result", "proposal", "model-interpretation")],
+            (dict(physical, status="PASS"), dict(tolerance, value=0.5), scope),
+            (dict(physical, status="PASS"), dict(tolerance, unit="m"), scope),
+            (dict(physical, status="PASS"), dict(tolerance, scope="other floor"), scope),
+            *[(dict(physical, status="PASS", **{key: "original"}),
+               dict(tolerance, **{key: "different"}), dict(scope, **{key: "original"}))
+              for key in ("paired_revision", "datum", "owner")],
+            (dict(physical, status="PASS"), tolerance,
+             dict(scope, competing_evidence=[pointer("opposing-evidence", kind="test report")])),
+        ]
+        for assessment, limit_record, top_level in failures:
+            with self.subTest(limit=limit_record):
+                result = evaluate(assessment, limit_record, **top_level)
+                self.assertIn("Physical acceptability cannot be determined", result)
+                self.assertNotIn("Physical assessment PASS", result)
+                self.assertIn("0.576 mm", result)
+
+    def test_explicit_report_leaves_outweigh_visibility(self):
+        first = measurement(assessment=dict(status="OPEN", finding="Review the contact geometry."),
+                            tolerance=dict(status="UNDEFINED", owner="Design owner"))
+        for field, expected in (
+            ("assessment.status", "OPEN"),
+            ("assessment.finding", "Review the contact geometry."),
+            ("tolerance.owner", "Design owner"),
+        ):
+            with self.subTest(field=field):
+                data = request(first, view="result", requested_fields=[field],
+                               visibility=[HIDE_OPEN, HIDE_UNDEFINED, rule(field, "hide")])
+                self.assertIn(expected, self.report(data).stdout)
+
+    def test_inspection_conflict_preserves_supplied_material_uncertainty(self):
+        source = pointer("inspection-source")
+        data = dict(scope="roof model", material_uncertainty="Thermal drift not measured.",
+                    observed=dict(value=1.0, unit="m", source=source),
+                    expected=dict(value=1.0, unit="mm", source=source),
+                    finding="Observation passes.")
+        rendered = self.report(request(section("inspection", data), view="inspection",
+                                       visibility=[rule("material_uncertainty", "hide")])).stdout
+        self.assertIn("Thermal drift not measured.", rendered)
+        self.assertIn("different units", rendered)
+        self.assertNotIn("Observation passes.", rendered)
+
+    def test_empty_decision_keeps_independent_option_and_exits_blocked(self):
+        decision = section("decision", dict(alternatives=[dict(id="option-A", description="Retain member")]))
+        missing = section("decision", dict(alternatives=[]))
+        result = self.report(request(missing, decision, view="decision"), code=1)
+        self.assertIn("option-A", result.stdout)
+        self.assertIn("Section 1", result.stderr)
+        self.assertIn("alternatives", result.stderr)
+
+    def test_progress_decision_inspection_and_diagnostic_fields(self):
+        source = pointer("original")
+        conflicting = pointer("alternative")
+        observations = dict(value=4.5, unit="mm", source=source)
+        rows = [
+            ("progress", dict(receipt_id="receipt-1", stage="layout", stage_state="RUNNING",
+                              approval_state="UNKNOWN"), "receipt-1"),
+            ("decision", dict(alternatives=[dict(id="option-A", description="Retain member",
+                                                 supporting_evidence=[source], competing_evidence=[conflicting])],
+                              owner="owner-1", authorized_changes=["Move bracket"],
+                              model_interpretation="Model indicates a gap.", next_intervention="Review limit"),
+             "Model interpretation"),
+            ("inspection", dict(observed=observations, expected=dict(observations, value=4.0),
+                                scope="roof model"), "4.5 mm"),
+            ("diagnostic", dict(affected_input="fixture-2", failure_code="SOURCE_UNAVAILABLE",
+                                recovery_reference=source, unaffected=["fixture-1"]), "SOURCE_UNAVAILABLE"),
+        ]
+        for view, data, expected in rows:
+            with self.subTest(view=view):
+                result = self.report(request(section(view, data), view=view)).stdout
+                self.assertIn(expected, result)
+        decision = self.report(request(section("decision", rows[1][1]), view="decision")).stdout
+        self.assertIn("option-A", decision)
+        self.assertIn("alternative", decision)
+        self.assertIn("Move bracket", decision)
+
+    def test_bad_inputs_enum_rules_and_settings_use_expected_channels(self):
+        command = (LAUNCHER, "report", "--view", "markdown")
+        for raw in ("{broken", "[]", json.dumps(request(view="wrong")), json.dumps(request(view="result") | {"sections": {}})):
+            with self.subTest(raw=raw):
+                result = self.run_process(*command, raw=raw, code=2)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
+        invalid_cli = self.run_process(LAUNCHER, "report", "--view", "text", code=2)
+        self.assertEqual(invalid_cli.stdout, "")
+        for malformed in (
+            rule("invented", "show"), rule("tolerance", "only"),
+            rule("assessment", "hide", ("assessment.status", "open")),
+            rule("assessment", "hide", ("invented", "OPEN")),
+            dict(field="assessment", action="hide", when={"field": "assessment.status"}),
+        ):
+            with self.subTest(rule=malformed):
+                failed = self.report(request(measurement(), view="result", visibility=[malformed]), code=2)
+                self.assertEqual(failed.stdout, "")
+                self.assertIn("visibility[0]", failed.stderr)
+        self.write(self.project_file, dict(version=2, visibility=[]))
+        self.assertIn("invalid visibility settings", self.report(request(measurement(), view="result"), code=2).stderr)
+
+    def test_non_report_commands_keep_json_output_and_exit_status(self):
+        normal = self.run_process(LAUNCHER, "inspect")
+        self.assertIn("policy", json.loads(normal.stdout))
+        self.assertEqual(normal.stderr, "")
+        unavailable = self.run_process(
+            LAUNCHER, "prepare", "verify-bytes", code=1,
+            data=dict(request_id="bytes", input=dict(path="missing.json", sha256="1" * 64)),
+        )
+        self.assertEqual(json.loads(unavailable.stdout)["status"], "UNKNOWN")
+        self.assertEqual(unavailable.stderr, "")
+        invalid = self.run_process(LAUNCHER, "status", "missing", code=2)
+        self.assertEqual(invalid.stdout, "")
+        self.assertEqual(json.loads(invalid.stderr)["status"], "BLOCKED")
+
+    def test_invalid_source_sections_do_not_hide_independent_result(self):
+        valid = measurement(object="Independent support")
+        for key in ("kind", "id", "revision", "locator"):
+            with self.subTest(missing_pointer_field=key):
+                incomplete = pointer("incomplete")
+                del incomplete[key]
+                data = request(measurement(source=incomplete), valid, view="result")
+                failed = self.report(data, code=1)
+                self.assertEqual(failed.stdout.count("Independent support"), 1)
+                self.assertIn("Section 1", failed.stderr)
+                self.assertIn("source", failed.stderr)
+
+    def test_settings_home_fallback_and_unsafe_paths(self):
+        fallback = self.home / ".config" / "engineering-skills" / "report-visibility.json"
+        self.write(fallback, dict(version=1, visibility=[HIDE_OPEN, HIDE_UNDEFINED]))
+        environment = dict(self.environment)
+        del environment["XDG_CONFIG_HOME"]
+        data = request(measurement(), view="result")
+        self.assertEqual(self.report(data, environment=environment).stdout, MEASUREMENT + "\n")
+        self.project_file.parent.mkdir()
+        self.project_file.symlink_to(fallback)
+        self.assertIn("unsafe report visibility path", self.report(data, code=2).stderr)
+        self.project_file.unlink()
+        self.write(self.project_file, dict(version=1, visibility=[]))
+        self.project_file.chmod(0o622)
+        self.assertIn("ownership or permissions", self.report(data, code=2).stderr)
+        self.project_file.chmod(0o600)
+        self.assertEqual(self.report(data, environment=environment).stdout, MEASUREMENT + "\n")
+
+    def test_permission_denial_and_recovery_for_both_renderers(self):
+        data = request(measurement(), view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])
+        for operation, restore, expected in (
+            ("/eng_sk_harness off", "/eng_sk_harness on", "harness off"),
+            *[(f"/eng_sk_skills disable {name}", f"/eng_sk_skills enable {name}", name)
+              for name in ("engineering-format", "engineering-writing",
+                           "engineering-controlled-language", "engineering-router")],
+        ):
+            with self.subTest(operation=operation):
+                self.control(operation)
+                for denied in (self.report(data, code=2), self.standalone(data, code=2)):
+                    self.assertEqual(denied.stdout, "")
+                    self.assertIn(expected, denied.stderr)
+                self.control(restore)
+                self.assertEqual(self.report(data).stdout, MEASUREMENT + "\n")
+
+    def test_vocabulary_scope_quotation_competing_source_and_legacy_template(self):
+        first = measurement(quotation="Four roof support contacts.",
+                            competing_evidence=[pointer("opposing-evidence")])
+        first["vocabulary"] = {"roof support": "roof bearing"}
+        second = measurement()
+        data = request(first, second, view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])
+        rendered = self.report(data).stdout
+        self.assertIn("Four roof bearing contacts differ", rendered)
+        self.assertIn("> Four roof support contacts.", rendered)
+        self.assertIn(MEASUREMENT, rendered)
+        self.assertIn("opposing-evidence", rendered)
+        template_input = self.project / "legacy-template.json"
+        fields = dict(result="Keep the fixture.", component="Roof contact", detail="Measure at nominal position",
+                      classification="assumption", conditions="Nominal model, mm", claim="Fixture geometry",
+                      issuer="Project register", locator="Section 2")
+        self.write(template_input, fields)
+        output = self.run_process(RENDERER, "requirement", template_input.name).stdout
+        self.assertIn("# Requirement", output)
+        self.assertIn("Source claim — Fixture geometry (Project register, Section 2).", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

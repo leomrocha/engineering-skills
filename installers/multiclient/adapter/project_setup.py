@@ -178,6 +178,20 @@ def write_lock_entries(path: Path, entries: dict) -> None:
     atomic_write(path, (json.dumps(lock, indent=2) + '\n').encode())
 
 
+def verify_compact_runtime(runtime, manifest=None):
+    if manifest is None:
+        manifest = json.loads((runtime / 'engineering-package.json').read_text())
+    if 'route_sections' not in manifest and 'contracts/route-sections.json' not in manifest.get('files', ()):
+        return
+    from runpy import run_path
+
+    # Load the verifier beside this trusted adapter, never from the runtime under review.
+    verifier = HERE.parents[2] / 'scripts/package.py'
+    if not verifier.is_file() or verifier.resolve() != verifier:
+        raise ValueError('trusted route section verifier is unavailable')
+    run_path(str(verifier))['verify_route_sections'](manifest, runtime)
+
+
 def plan_stage(args) -> None:
     client = MAP['clients'].get(args.client)
     if not client:
@@ -206,6 +220,7 @@ def plan_stage(args) -> None:
     if len(selected) != len(set(selected)) or set(selected) - known:
         raise ValueError('unknown or repeated selected skill')
     _, files = read_manifest(runtime)
+    verify_compact_runtime(runtime, manifest)
     runtime_sha = digest_files(runtime, files)
     runtime_rel = Path('.engineering-skills') / 'runtime' / f"{manifest['version']}-{runtime_sha[:12]}"
     binding = project / '.engineering-skills' / 'binding.json'
@@ -332,6 +347,7 @@ def apply_stage(args) -> None:
     source, runtime = stage / 'runtime', project / plan['runtime_relative']
     if tree_hash(source) != plan['runtime_tree_sha256']:
         raise ValueError('staged runtime digest changed')
+    verify_compact_runtime(source)
     if plan.get('code_binding_version') != 1:
         raise ValueError('stage a code-only install with this adapter')
     instruction_rel = checked_relative(plan['instruction_file'])

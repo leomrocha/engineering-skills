@@ -288,8 +288,9 @@ def require_planning(store, state):
 def plan_request(store, value):
     from .planning import case_request, plan
 
-    require_planning(store, store.snapshot())
-    return plan(case_request(store.project, value))
+    state = store.snapshot()
+    require_planning(store, state)
+    return plan(case_request(store.project, value), store=store, state=state)
 
 
 def hook_reply(result):
@@ -368,27 +369,19 @@ def invoke(store, args):
     if action == "hook":
         return prompt_hook(store, read())
     if action == "evaluate":
-        return operations.evaluate_resource(
-            store,
-            dict(
-                id=args.resource,
-                kb=args.kb,
-                rev=args.revision,
-                snapshot=args.snapshot,
-                scope=args.scope,
-            ),
-            read(),
-        )
+        pin = dict(id=args.resource, kb=args.kb, rev=args.revision,
+                   snapshot=args.snapshot, scope=args.scope)
+        edition, locator = getattr(args, "edition", None), getattr(args, "locator", None)
+        if edition is not None or locator is not None:
+            require(edition is not None and locator is not None, "supply both --edition and --locator")
+            pin.update(edition=edition, locator=locator)
+        return operations.evaluate_resource(store, pin, read())
     if action == "report":
-        from .reporting import report
+        from .reporting import read_settings, report
 
-        state = store.snapshot()
-        require(policy.resolve(store, state)["harness"], "harness off")
-        components.require_skills(store, state, components.ROUTER, "engineering-format", components.KNOWLEDGE_SEARCH,
-                                  "engineering-writing", "engineering-controlled-language")
-        return report(read())
+        return report(read(), settings=read_settings(store), store=store)
     if action == "route":
-        return operations.route(args.role, args.mode, store=store)
+        return operations.route(args.role, args.mode, store=store, detail=getattr(args, "detail", "full"))
     if action == "confirm-vpn":
         with store.transaction() as state:
             policy.confirm(store, state, args.scope)
@@ -429,13 +422,16 @@ def invoke(store, args):
             to_inactive=inactive,
         )
     if action == "inspect":
-        with store.transaction() as state:
-            return dict(
-                policy=policy.resolve(store, state),
-                active=state["active"],
-                history=state["history"],
-                jobs={key: v["status"] for key, v in state["jobs"].items()},
-            )
+        from .capabilities import inventory
+
+        state = store.snapshot()
+        return dict(
+            policy=policy.resolve(store, state),
+            active=state["active"],
+            history=state["history"],
+            jobs={key: row["status"] for key, row in state["jobs"].items()},
+            capabilities=inventory(store, state),
+        )
     if action in ("prepare", "execute"):
         job = operations.prepare(store, args.operation, read())
         if action == "execute" and job["status"] == "PENDING":
@@ -443,6 +439,10 @@ def invoke(store, args):
         return job
     if action == "resume":
         return operations.run(store, args.request_id, resume=True)
+    if action == "status":
+        require(not (args.since or args.reference) or args.detail == "task", "use --detail task")
+        return operations.job_action(store, action, args.request_id, detail=args.detail,
+                                     since=args.since, reference=args.reference)
     return operations.job_action(store, action, args.request_id)
 
 
@@ -468,7 +468,8 @@ def main(argv=None):
         "stage-result",
     ):
         commands.add_parser(action)
-    commands.add_parser("report", help="check and render supplied evidence on stdin")
+    cmd = commands.add_parser("report", help="check and render supplied evidence on stdin")
+    cmd.add_argument("--view", choices=("json", "markdown"), default="json")
     commands.add_parser(
         "plan", help="compare decision routes from JSON on stdin"
     ).add_argument("case", nargs="?", help="project-relative JSON case")
@@ -478,11 +479,14 @@ def main(argv=None):
     evaluate.add_argument("--revision", type=int, required=True)
     evaluate.add_argument("--snapshot", required=True)
     evaluate.add_argument("--scope", required=True)
+    evaluate.add_argument("--edition")
+    evaluate.add_argument("--locator")
     route = commands.add_parser("route")
     route.add_argument("role")
     route.add_argument(
         "--mode", choices=("wait", "discussion", "local-retrieval"), default="wait"
     )
+    route.add_argument("--detail", choices=("full", "compact"), default="full")
     cad = commands.add_parser("stage-cad")
     cad.add_argument("operation")
     cad.add_argument("--manifest", required=True)
@@ -500,7 +504,13 @@ def main(argv=None):
         cmd.add_argument("--previous", required=action == "rollback")
     for action in ("prepare", "execute"):
         commands.add_parser(action).add_argument("operation")
-    for action in ("status", "resume", "recover", "cancel"):
+    status = commands.add_parser("status")
+    status.add_argument("request_id")
+    status.add_argument("--detail", choices=("task",))
+    view = status.add_mutually_exclusive_group()
+    view.add_argument("--since")
+    view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
+    for action in ("resume", "recover", "cancel"):
         commands.add_parser(action).add_argument("request_id")
     args = parser.parse_args(argv)
     try:
@@ -511,6 +521,10 @@ def main(argv=None):
             action_mcp.serve(store)
             return 0
         value = invoke(store, args)
+        if args.action == "report" and args.view == "markdown":
+            from .reporting import emit_markdown
+
+            return emit_markdown(value, sys.stdout, sys.stderr)
         print(json.dumps(value, ensure_ascii=False, allow_nan=False))
         if args.action == "evaluate":
             return 0 if value["applicable"] else 1

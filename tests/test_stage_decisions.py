@@ -761,7 +761,17 @@ class StageDecisions(unittest.TestCase):
         )
         receipt = registry.stage(self.store, contract)
         registry.activate(self.store, "measure", receipt["revision"], None, "reviewer")
-        ref = self.authorize("local", "measure", "after-worker")
+        self.event(
+            "local",
+            "auth-after-worker",
+            "authorize",
+            operation="measure",
+            request_id="after-worker",
+            input_digest=digest(self.sample),
+            effects=[],
+            write={"path": "result.json"},
+        )
+        ref = self.ref("local", "auth-after-worker")
         request = dict(
             request_id="after-worker",
             input=self.sample,

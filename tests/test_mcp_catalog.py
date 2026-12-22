@@ -79,7 +79,9 @@ class Catalog(unittest.TestCase):
     def test_impact_tool_lists_dependents_through_the_catalog_dispatch(self):
         from resource_mcp import tools_list, validate_arguments
         schema = next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name'] == 'impact')
-        self.assertEqual(len(CATALOG_TOOLS), 18)
+        exact_record_tools = {"fact_record", "private_record_exact"}
+        self.assertTrue(exact_record_tools <= CATALOG_TOOLS.keys())
+        self.assertEqual(len(CATALOG_TOOLS.keys() - exact_record_tools), 18)
         self.assertEqual(schema['inputSchema']['properties']['relations']['type'], 'array')
         self.assertEqual(schema['inputSchema']['properties']['depth']['type'], 'integer')
         self.assertEqual(schema['inputSchema']['required'], ['kb', 'kind', 'id'])

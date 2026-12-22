@@ -290,6 +290,8 @@ class Work(unittest.TestCase):
                 )
 
     def test_design_and_archive_routing(self):
+        task = {"task_id": "tractor-design", "revision": "A", "owner": "mechanical-engineer",
+                "scope": "discuss tractor design", "subject": "tractor design"}
         for prompt, context, expected in (
             (
                 "We are back to tractor design. Check MCP archives.",
@@ -305,7 +307,7 @@ class Work(unittest.TestCase):
             ),
             (
                 "Continue with the next decision",
-                {"subject": "tractor design", "revision": "A"},
+                {"current_task": task, "prior_task": dict(task)},
                 "mechanical-engineer",
             ),
             ("Revise the model", None, "cad-expert"),

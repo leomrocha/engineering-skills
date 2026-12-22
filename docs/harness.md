@@ -65,6 +65,16 @@ The plan lists added command skills and any conflicting names. Reload the client
 
 `/eng_sk_hook session status` reports the configured owner, effective permission, registration, host trust, expected router digest and recovery instruction. `/eng_sk_hook session on` and `off` control router injection for either the plugin-owned or project-owned SessionStart hook. `/eng_sk_hook session attach` and `detach` preview changes only to the project-owned hook; confirm the displayed plan in the trusted project terminal. The project-owned hook is the preferred route for the current Engineering Skills installation.
 
+### Follow compact prompt routes
+
+The public `eng_sk route ROLE --mode MODE` command keeps full output as its default. Use `--detail compact` when a caller needs operation-specific context references. A compact route gives the selected operation, mode, owner, skill IDs, mandatory obligation IDs, package version, digest, and section references. Each section reference gives a skill ID, section, package revision, source path, byte bounds, and SHA-256. Resolve one requested section with `uv run --offline --no-sync python -B .engineering-skills/run.py scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. The resolver returns text only after it verifies the section digest against the package section map and current source bytes.
+
+The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
+
+Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
+
+The adapters do not return a receipt that proves a recipient saw a rendered body. Do not treat prompt text, `task_context`, a digest string, or a prior hook response as delivery evidence. A renderer can deduplicate controlled text only within one render and only when its in-memory ledger records text that renderer appended to that output. Start every later render with an empty ledger. When a hook is unavailable or untrusted, do not use its route; run the full route through the trusted project CLI or read the full installed/bound skill files, then bypass compact deduplication. The host must still enforce trust and permissions.
+
 The Codex CLI `0.179.0` local verification observed zero router-body injections from untrusted project and plugin handlers. Trusted host delivery and desktop delivery are `UNKNOWN`. A direct adapter check does not establish host delivery. Open Codex `/hooks`, inspect and trust the exact definition, and review it again after its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after local plugin files change. Record delivery only when a model request contains the router text and expected digest. The local handler reads the router and returns context without making a model request; the router text consumes context tokens. If verified context is absent, load Engineering Router manually or include it in the first task prompt.
 
 See [ChatGPT command guidance](chatgpt-controls.md) for portable command entries and the manual terminal handoff.
@@ -76,6 +86,90 @@ Use `eng_sk stage-cad cad-projection --manifest PATH` or `eng_sk stage-cad cad-p
 Use `eng_sk rollback OPERATION --to-inactive --previous CURRENT --reviewer REVIEWER` for a first activation. The journal drops the active pointer and retains procedure history and prior results. For a replacement, provide its actual predecessor revision instead of `--to-inactive`. The current digest and independent reviewer are required for both commands.
 
 Execute or resume a prepared request through the action service with optional `response_mode: compact`. Use `eng_sk_summary` by request ID to read the same compact result. Use `eng_sk_status` for the full record.
+
+## Read task status and scoped recall
+
+The operator can read a request's existing status with `eng_sk status REQUEST_ID`. The command retains the original full job record. The operator can request the task-scoped recall projection with `--detail task`:
+
+```sh
+eng_sk status REQUEST_ID --detail task
+```
+
+The task projection identifies `request_id`, current job `status`, recall `scope`, a `receipt_revision` cursor, up to 20 `references`, `diagnostics` and `more_references`. Each reference carries its original `kind`, `id`, `revision` and digest, project and scope, provenance, recording time, `eligibility`, `reason` and `authority`. Recall kinds include working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, decision routes, decisions, stage results, procedure revisions and authorized project-log references. The projection preserves competing records as separate references. It reports `ELIGIBLE`, `STALE` or `UNKNOWN` for reuse eligibility; an old decision can remain visible with `UNKNOWN` or `STALE`. The projection assigns `authority: NONE` to candidate records. A recalled decision's `permission` field reports its recorded disposition; the recall result itself grants no permission.
+
+The status command scopes records to the current project and session owner and matches the request's object, purpose, stage and input digest where those values exist. A verified case result is `ELIGIBLE` only when its method revision, input digest, comparison conditions and result artifact digest still match. Missing pins or an unreadable artifact produce `UNKNOWN`; changed pins, method revision, input or comparison conditions produce `STALE`. The projection keeps an unavailable or malformed optional recall namespace in `diagnostics` and preserves independently verifiable references. Reading task status does not update the journal.
+
+Use the returned `receipt_revision` to request references recorded after that view:
+
+```sh
+eng_sk status REQUEST_ID --detail task --since RECEIPT_REVISION
+```
+
+The command returns `change_status: "CHANGED"` with the later references, or `change_status: "NO_CHANGES"` when the cursor remains valid and no later reference exists. It returns `change_status: "UNKNOWN"` with a reason when the cursor is unavailable or invalid. Each result contains at most 20 references and reports `more_references` when more remain. Keep the same request ID and task scope when comparing receipt revisions.
+
+Expand one reference by its exact kind, ID, revision and original digest:
+
+```sh
+eng_sk status REQUEST_ID --detail task --reference KIND ID REVISION DIGEST
+```
+
+The command returns `status: "FOUND"` and the matching `record` only when all four identity fields match a reference in the current task projection. It returns `status: "UNKNOWN"` with the supplied reference and a reason when the exact original identity or digest is unavailable. Use the digest from the projected `reference` object.
+
+The prompt route and `prepare` operation also read scoped recall directly. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
+
+## Authorize a stage and check a repeated result
+
+Use `eng_sk plan CASE.json` to read the current stage routes and their digests. The operator records `choose` with the exact returned `plan_digest`, `route_id`, `route_revision`, `route_digest`, `artifact_revision` and `scope`. The choice event also names the project, case path, stage ID and a new `event_id`. The launcher rereads the case and plan and rejects a stale route or a changed case.
+
+The operator records a separate `authorize` event for a stage operation. The event names the exact project, route and stage identity, `scope`, operation, request ID, SHA-256 `input_digest` and a new `event_id`. A local operation can use `effects: []`; a CAD operation declares its authorized effects and target bindings. The operator places the returned `authorization_event_id` beside the route and stage identity in the request's `stage_ref`:
+
+```json
+{
+  "project": "PROJECT_ID",
+  "route_id": "ROUTE_ID",
+  "route_revision": 1,
+  "artifact_revision": "ARTIFACT_REVISION",
+  "stage_id": "STAGE_ID",
+  "scope": "ROUTE_SCOPE",
+  "event_id": "authorize-REQUEST_ID",
+  "disposition": "authorize",
+  "operation": "OPERATION_ID",
+  "request_id": "REQUEST_ID",
+  "input_digest": "SHA256_OF_EXACT_INPUT",
+  "effects": []
+}
+```
+
+The operator submits the route choice and authorization event as separate JSON inputs to the `decide` command:
+
+```sh
+eng_sk decide < choose-event.json
+eng_sk decide < authorize-event.json
+```
+
+The `prepare` and execution paths recheck the current case, route, actor, session, journal authority, request ID, input digest, authorization event and dependency pins. A stop, withdrawal, changed route, changed dependency, disabled component or changed project policy blocks the affected stage. The launcher checks an authorized local output path and its `previous_digest` before running and again before publication. If the worker returns after its authority changes, the launcher retains the receipt and quarantines the candidate output. The previous target remains the current file.
+
+The operator records `stop` against the affected stage to pause its queued work and invalidate its authorization. The task view reports the affected stages under `impact` and reports the next action under `control`. For a narrower scope, the operator withdraws the prior authorization by naming its exact `authorization_event_id`, revises the case and route, records a new `choose`, then authorizes the revised stage. The operator uses `eng_sk cancel REQUEST_ID` to cancel one prepared request. The operator uses `eng_sk resume REQUEST_ID` to reconcile an interrupted local publication under its original request identity.
+
+When a designated reviewer rejects a comparison, the reviewer records `disposition: "object"` with the exact stage identity and scope, reviewer `role`, current `review_record_id`, `comparison` and `evidence_pin`. The launcher checks the current reviewer record and requires its comparison and evidence pin to match. The objection invalidates affected queued stage effects.
+
+The harness compares a repeated operation by its request fingerprint, procedure revision, input digest, conditions and evidence. Reusing the same request ID with changed request content returns `request ID conflict`. A matching verified local result returns its recorded result after the launcher rechecks the active procedure and result digest. A matching stable failure returns its stored cause and recovery reference. The operator resumes a transient failure under its original request ID when its prepared request still matches. For a fresh attempt, the prior receipt must belong to the same operation and have status `FAILED` or `VERIFIED`; the operator supplies a new request ID and a nonempty `recheck` reason with the prior request ID:
+
+```json
+{
+  "request_id": "RECHECK_REQUEST_ID",
+  "input": {"value": 3},
+  "conditions": {"object": "fixture", "purpose": "conversion", "stage": "output", "input_revision": "R2"},
+  "recheck": {"reason": "input revision R2 replaces the failed R1 input", "previous_request_id": "FAILED_REQUEST_ID"}
+}
+```
+
+The `verify-bytes` operation compares one project file with a supplied SHA-256 and returns `PASS`, `FAIL` or `UNKNOWN`. The `compare-measurement` operation returns the numeric `delta`, comparison identity and applicable limit. Its identity contains `object`, `paired_revision`, `view`, `units`, `datum`, `frame`, `feature`, `comparison_scope` and `intended_claim`. Without a matching digest-pinned limit record, it reports `limit: "UNDEFINED"` and no physical assessment. With an applicable approved or source-pinned limit, it reports `PASS` when `abs(delta) <= limit` and `FAIL` otherwise. Both operations read the supplied project evidence without writing a job or journal entry.
+
+```sh
+printf '%s\n' '{"request_id":"byte-check-1","input":{"path":"result.json","sha256":"EXPECTED_SHA256"}}' | eng_sk execute verify-bytes
+printf '%s\n' '{"request_id":"compare-1","input":{"measurement":{"object":"fixture","paired_revision":"A/B","view":"orthographic","units":"mm","datum":"centerline","frame":"local","feature":"bore","comparison_scope":"diameter","intended_claim":"dimensional agreement","delta":0.576}}}' | eng_sk execute compare-measurement
+```
 
 A `stage_findings` report section accepts a stage with `required_findings`, source records, and separate `draft` and `report` artifacts. Each finding cites its source kind, ID, revision and locator. Each artifact supplies its ID, text and structured findings with text quotes. The tool records the exact supplied artifacts and reports omissions, contradictory values and attribution errors independently.
 

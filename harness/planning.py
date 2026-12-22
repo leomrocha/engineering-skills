@@ -84,6 +84,78 @@ def evidence_current(pin, request, scope, original_purpose):
     )
 
 
+COMPARISON_FIELDS = ("object", "paired_revision", "view", "units", "datum", "frame",
+                     "feature", "comparison_scope", "intended_claim")
+
+
+def comparison_identity(record):
+    return {key: text(record[key]) for key in COMPARISON_FIELDS}
+
+
+def dependency_keys(pin):
+    keys = set()
+    if all(key in pin for key in ("kb", "id", "revision")):
+        keys.add(("source", pin["kb"], pin["id"], pin["revision"]))
+    if pin.get("sha256"):
+        keys.add(("artifact", pin["sha256"]))
+    if pin.get("decision_id") is not None and pin.get("decision_revision") is not None:
+        keys.add(("decision", pin["decision_id"], pin["decision_revision"]))
+    if pin.get("input_name") is not None and pin.get("input_revision") is not None:
+        keys.add(("input", pin["input_name"], pin["input_revision"]))
+    if pin.get("stage_id") is not None:
+        keys.add(("stage", pin["stage_id"]))
+    return keys
+
+
+def affected_stages(route, evidence, changes, impacts=()):
+    """Follow explicit dependency pins and propagate affected coverage through the route."""
+    changed = set().union(*(dependency_keys(pin) for pin in changes))
+    incomplete = set().union(*(dependency_keys(pin) for pin in changes if pin.get("unknown")))
+    edges = {}
+    for impact in impacts:
+        result = impact.get("result", impact)
+        root = dependency_keys(result.get("root", {}))
+        reached = set().union(*(dependency_keys(pin) for pin in result.get("dependents", ())))
+        partial = result.get("outcome") != "complete" or result.get("page", {}).get("has_more")
+        for key in root:
+            edges.setdefault(key, []).append((reached, partial))
+    pending = list(changed)
+    while pending:
+        source = pending.pop()
+        outgoing = edges.get(source, ())
+        if any(partial for _, partial in outgoing):
+            incomplete.add(source)
+        for reached, _ in outgoing:
+            extended = reached - changed
+            changed.update(extended)
+            pending.extend(extended)
+            if source in incomplete:
+                uncertain = reached - incomplete
+                incomplete.update(uncertain)
+                pending.extend(uncertain)
+    stages = {row["id"]: row for row in route["stages"]}
+    ordered = stage_graph(stages, list(stages))
+    assigned = {key for row in stages.values() for key in row["required_observations"]}
+    route_pins = set(route.get("source_refs", ())) - assigned
+    assigned_inputs = {name for stage in stages.values() for name in stage.get("input_versions", {})}
+    common_inputs = {name: revision for name, revision in route.get("input_versions", {}).items()
+                     if name not in assigned_inputs}
+    affected = {}
+    for key, stage in ordered.items():
+        names = route_pins | set(stage["required_observations"])
+        pins = set().union(*(dependency_keys(evidence[name]) for name in names if name in evidence))
+        inputs = dict(common_inputs, **stage.get("input_versions", {}))
+        pins.update(("input", name, revision) for name, revision in inputs.items())
+        pins.add(("stage", key))
+        predecessors = [affected[name] for name in stage["prerequisites"] if name in affected]
+        if pins & changed or predecessors:
+            unknown = bool(pins & incomplete) or any(row["status"] == "UNKNOWN" for row in predecessors)
+            affected[key] = dict(stage=key, status="UNKNOWN" if unknown else "REOPEN",
+                                 reason="recorded impact coverage incomplete" if unknown
+                                 else "pinned dependency changed")
+    return list(affected.values())
+
+
 def stage_record(raw, request):
     stage = dict(raw)
     for field in STAGE_TEXT.split():
@@ -95,6 +167,18 @@ def stage_record(raw, request):
         f"stage {stage['id']} uses an incompatible artifact revision",
     )
     stage["artifact_revision"] = request["revision"]
+    if "write" in stage:
+        from .registry import relative
+        from .operations import sha256
+
+        write = stage["write"]
+        require(type(write) is dict and "path" in write
+                and not write.keys() - {"path", "previous_digest", "output_digest"},
+                "invalid stage write scope")
+        require(relative(write["path"]).suffix == ".json", "stage output must be JSON")
+        for key in ("previous_digest", "output_digest"):
+            if write.get(key) is not None:
+                sha256(write[key])
     return stage
 
 
@@ -144,7 +228,8 @@ def require_review(stages, targets, route, request):
     return [*targets[:-1], ident]
 
 
-def route_record(raw, request, evidence, common, mandatory, *, original_purpose=None):
+def route_record(raw, request, evidence, common, mandatory, *, original_purpose=None,
+                 store=None, state=None):
     route = dict(raw)
     if original_purpose is None:
         original_purpose = request["purpose"]
@@ -245,6 +330,20 @@ def route_record(raw, request, evidence, common, mandatory, *, original_purpose=
             )
             preceding.add(key)
         traced = {key: traced[key] for key in order}
+    capability_stages = [stage for stage in traced.values() if "capability" in stage]
+    if capability_stages:
+        from . import capabilities
+
+        entries = capabilities.load()
+        for stage in capability_stages:
+            try:
+                binding = capabilities.plan_reference(stage["capability"], stage, evidence, store=store,
+                                                      state=state, entries=entries)
+            except (ValueError, KeyError, TypeError, OSError) as error:
+                raise ValueError(f"stage {stage['id']}: {error}") from error
+            stage["required_observations"] = list(dict.fromkeys([
+                *stage["required_observations"], *(pin["id"] for pin in binding["evidence"].values()),
+            ]))
     pins = sorted(
         set(identifiers(route.get("source_refs", [])))
         | {pin for stage in traced.values() for pin in stage["required_observations"]}
@@ -291,7 +390,7 @@ def route_record(raw, request, evidence, common, mandatory, *, original_purpose=
     return route
 
 
-def revise(edit, available, raw_routes, request, evidence, common, mandatory):
+def revise(edit, available, raw_routes, request, evidence, common, mandatory, *, store=None, state=None):
     key = text(edit["route_id"])
     original = available[key]
     require(original["revision"] == edit["previous_revision"], "stale route revision")
@@ -362,7 +461,8 @@ def revise(edit, available, raw_routes, request, evidence, common, mandatory):
         request = dict(request, purpose=purpose)
         parent["purpose"] = purpose
     return route_record(
-        parent, request, evidence, common, mandatory, original_purpose=original_purpose
+        parent, request, evidence, common, mandatory, original_purpose=original_purpose,
+        store=store, state=state,
     )
 
 
@@ -523,7 +623,7 @@ def compare(request, alternatives):
     return comparisons, recommendation
 
 
-def plan(request):
+def plan(request, *, store=None, state=None):
     """Return a versioned proposal from the request. Perform no downstream work."""
     require(
         type(request) is dict
@@ -552,7 +652,7 @@ def plan(request):
     for key, candidate in raw.items():
         try:
             available[key] = route_record(
-                candidate, request, evidence, common, mandatory
+                candidate, request, evidence, common, mandatory, store=store, state=state,
             )
         except (ValueError, KeyError, TypeError) as error:
             unavailable.append(dict(id=key, prerequisite=str(error)))
@@ -561,7 +661,7 @@ def plan(request):
     if "edit" in request:
         try:
             revised = revise(
-                request["edit"], available, raw, request, evidence, common, mandatory
+                request["edit"], available, raw, request, evidence, common, mandatory, store=store, state=state
             )
             prior_route = available[revised["id"]]
             available[revised["id"]] = revised

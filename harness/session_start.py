@@ -100,6 +100,22 @@ def unbound_project(directory):
     return projects[-1] if projects else directory
 
 
+def render_required(references, load, *, host_context=""):
+    """Append each verified controlled body once during this rendering."""
+    emitted = set()
+    parts = [host_context] if host_context else []
+    for version, skill, section, sha256 in references:
+        identity = version, skill, section, sha256
+        if identity in emitted:
+            continue
+        require(VERSION.fullmatch(version) and SHA.fullmatch(sha256), "invalid controlled context pin")
+        body = load(identity)
+        require(digest(body) == sha256, f"controlled context differs from verified pin: {skill}/{section}")
+        parts.append(body.decode("utf-8"))
+        emitted.add(identity)
+    return "\n".join(parts)
+
+
 def context(root, raw, owner, version, router_sha, helper_sha):
     require(owner in {"plugin", "project"} and VERSION.fullmatch(version)
             and SHA.fullmatch(router_sha) and SHA.fullmatch(helper_sha), "invalid startup pins")
@@ -118,8 +134,7 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     if not router_host_enabled(store.project, (root / ROUTER, runtime / ROUTER), directory,
                                root if owner == "plugin" else None):
         return None
-    router = direct_bytes(runtime / ROUTER)
-    require(digest(router) == router_sha, "router differs from the reviewed build")
+    router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
-    return {"hookSpecificOutput": {"hookEventName": EVENT,
-                                  "additionalContext": marker + "\n" + router.decode("utf-8")}}
+    body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
+    return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}

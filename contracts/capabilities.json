@@ -1,0 +1,380 @@
+{
+  "version": 1,
+  "capabilities": [
+    {
+      "id": "status",
+      "operation": "status",
+      "trigger": "Read current engineering status",
+      "owner_profile": null,
+      "inputs": [
+        "project-state"
+      ],
+      "outputs": [
+        "status-record"
+      ],
+      "components": [],
+      "evidence": [],
+      "prerequisites": [],
+      "entry_point": "eng_sk control /eng_sk_status",
+      "checks": [
+        "status-receipt"
+      ],
+      "invalidation_keys": [
+        "project-identity"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "installed-inventory",
+      "operation": "inventory",
+      "trigger": "List installed engineering skills",
+      "owner_profile": null,
+      "inputs": [
+        "project-state"
+      ],
+      "outputs": [
+        "component-inventory"
+      ],
+      "components": [],
+      "evidence": [],
+      "prerequisites": [],
+      "entry_point": "eng_sk control /eng_sk_skills list",
+      "checks": [
+        "installation-verification"
+      ],
+      "invalidation_keys": [
+        "component-policy",
+        "installation-revision"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "catalog-search",
+      "operation": "search",
+      "trigger": "Search an authorized local knowledge catalogue",
+      "owner_profile": "research-clerk",
+      "inputs": [
+        "catalog-query"
+      ],
+      "outputs": [
+        "catalog-results",
+        "resource-reference"
+      ],
+      "components": [
+        "knowledge-search"
+      ],
+      "evidence": [
+        "source-scope"
+      ],
+      "prerequisites": [],
+      "entry_point": "catalog search_kbs",
+      "checks": [
+        "source-coverage",
+        "source-identity"
+      ],
+      "invalidation_keys": [
+        "catalog-snapshot",
+        "source-scope"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "catalog-dependency-expansion",
+      "operation": "dependency-expansion",
+      "trigger": "Read dependencies of a pinned local knowledge record",
+      "owner_profile": "knowledge-base-curator",
+      "inputs": [
+        "resource-reference"
+      ],
+      "outputs": [
+        "dependency-graph"
+      ],
+      "components": [
+        "knowledge-search"
+      ],
+      "evidence": [
+        "resource-pin"
+      ],
+      "prerequisites": [],
+      "entry_point": "catalog impact",
+      "checks": [
+        "resource-revision",
+        "source-coverage"
+      ],
+      "invalidation_keys": [
+        "catalog-snapshot",
+        "resource-revision"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "pinned-compatibility",
+      "operation": "compatibility",
+      "trigger": "Evaluate a pinned requirement against supplied facts",
+      "owner_profile": "independent-technical-reviewer",
+      "inputs": [
+        "resource-reference",
+        "observations"
+      ],
+      "outputs": [
+        "compatibility-result"
+      ],
+      "components": [
+        "engineering-router",
+        "knowledge-search",
+        "engineering-writing",
+        "engineering-controlled-language"
+      ],
+      "evidence": [
+        "resource-pin"
+      ],
+      "prerequisites": [
+        "catalog-search"
+      ],
+      "entry_point": "eng_sk evaluate",
+      "checks": [
+        "source-identity",
+        "applicability"
+      ],
+      "invalidation_keys": [
+        "resource-revision",
+        "observations"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "cad-ifc-reader",
+      "operation": "cad-ifc-section",
+      "trigger": "Read IFC section geometry for the engineering decision owner",
+      "owner_profile": "cad-expert",
+      "inputs": [
+        "ifc-model"
+      ],
+      "outputs": [
+        "section-geometry"
+      ],
+      "components": [
+        "engineering-router",
+        "cad-ocs-engineering"
+      ],
+      "evidence": [
+        "model-pin"
+      ],
+      "prerequisites": [],
+      "entry_point": "project CAD reader ifc-section",
+      "checks": [
+        "source-revision",
+        "section-frame"
+      ],
+      "invalidation_keys": [
+        "model-revision",
+        "reader-revision",
+        "frame"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "project-runner"
+      }
+    },
+    {
+      "id": "cad-projection-reader",
+      "operation": "cad-projection",
+      "trigger": "Compare bounded CAD geometry in a specified projection",
+      "owner_profile": "cad-expert",
+      "inputs": [
+        "cad-geometry"
+      ],
+      "outputs": [
+        "projection-result"
+      ],
+      "components": [
+        "engineering-router",
+        "cad-ocs-engineering",
+        "knowledge-search",
+        "engineering-writing",
+        "engineering-controlled-language"
+      ],
+      "evidence": [
+        "model-pin"
+      ],
+      "prerequisites": [],
+      "entry_point": "eng_sk execute cad-projection",
+      "checks": [
+        "view",
+        "frame",
+        "source-revision"
+      ],
+      "invalidation_keys": [
+        "model-revision",
+        "reader-revision",
+        "view",
+        "frame"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "trusted-control"
+      }
+    },
+    {
+      "id": "cad-fit-reader",
+      "operation": "cad-fit",
+      "trigger": "Compare feature fit with applicable tolerances",
+      "owner_profile": "mechanical-engineer",
+      "inputs": [
+        "cad-geometry",
+        "feature-limits"
+      ],
+      "outputs": [
+        "fit-result"
+      ],
+      "components": [
+        "engineering-router",
+        "cad-ocs-engineering",
+        "feature-tolerances"
+      ],
+      "evidence": [
+        "model-pin",
+        "feature-limit"
+      ],
+      "prerequisites": [],
+      "entry_point": "project CAD reader fit",
+      "checks": [
+        "datum",
+        "frame",
+        "feature-limit"
+      ],
+      "invalidation_keys": [
+        "model-revision",
+        "reader-revision",
+        "feature-limit",
+        "datum",
+        "frame"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "project-runner"
+      }
+    },
+    {
+      "id": "planning",
+      "operation": "plan",
+      "trigger": "Prepare a proposal against supplied planning evidence",
+      "owner_profile": "independent-technical-reviewer",
+      "inputs": [
+        "planning-case"
+      ],
+      "outputs": [
+        "planning-proposal"
+      ],
+      "components": [
+        "engineering-router",
+        "engineering-discussion",
+        "knowledge-search",
+        "engineering-writing",
+        "engineering-controlled-language"
+      ],
+      "evidence": [
+        "planning-input"
+      ],
+      "prerequisites": [],
+      "entry_point": "eng_sk plan",
+      "checks": [
+        "endpoint",
+        "stage-scope"
+      ],
+      "invalidation_keys": [
+        "case-revision",
+        "stage-conditions"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "planned-operation",
+      "operation": "prepare",
+      "trigger": "Check a request against an active procedure and trusted operation controls",
+      "owner_profile": "independent-technical-reviewer",
+      "inputs": [
+        "operation-request"
+      ],
+      "outputs": [
+        "preparation-receipt"
+      ],
+      "components": [
+        "engineering-router"
+      ],
+      "evidence": [
+        "procedure-pin"
+      ],
+      "prerequisites": [],
+      "entry_point": "eng_sk prepare",
+      "checks": [
+        "procedure-verification",
+        "execution-authority"
+      ],
+      "invalidation_keys": [
+        "procedure-revision",
+        "project-policy",
+        "request-input"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "trusted-control"
+      }
+    },
+    {
+      "id": "report-rendering",
+      "operation": "report",
+      "trigger": "Render a report from supplied evidence records",
+      "owner_profile": "independent-technical-reviewer",
+      "inputs": [
+        "report-request",
+        "evidence-records"
+      ],
+      "outputs": [
+        "engineering-report"
+      ],
+      "components": [
+        "engineering-router",
+        "engineering-format",
+        "knowledge-search",
+        "engineering-writing",
+        "engineering-controlled-language"
+      ],
+      "evidence": [
+        "report-records"
+      ],
+      "prerequisites": [],
+      "entry_point": "eng_sk report",
+      "checks": [
+        "report-fields",
+        "source-coverage"
+      ],
+      "invalidation_keys": [
+        "report-request",
+        "source-revisions"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    }
+  ]
+}

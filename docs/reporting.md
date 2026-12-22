@@ -1,6 +1,81 @@
 # Check an engineering report
 
-The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report` in the package checkout. The command reads one JSON object from standard input. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records and the request. The command reads no database, starts no model and grants no action authority.
+The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
+
+## Render typed report views
+
+A typed report request contains `request_id`, `original_request`, `view`, `sections`, and optional `report_id`, `requested_fields` and `visibility`. The `view` selects `result`, `progress`, `decision`, `inspection` or `diagnostic`. Each section contains a supported `kind` and structured `data`. The reporter validates every supplied field against that view and reports the section locator for an unknown field, enum value, missing required value or invalid source pointer.
+
+| View | Section kinds | Required fields |
+|---|---|---|
+| `result` | `measurement`, `result` | Measurement `object`, finite `quantity`, `unit` and pinned `source`. |
+| `progress` | `progress` | `receipt_id`, `stage` and `stage_state`. |
+| `decision` | `decision` | `alternatives`; each option has an `id` and may include a description and supporting or competing evidence pointers. |
+| `inspection` | `inspection` | `observed`, `expected` and `scope`; each observation has a value, unit and pinned source. |
+| `diagnostic` | `diagnostic` | `affected_input`, `failure_code` and pinned `recovery_reference`. |
+
+Every source pointer has `kind`, `id`, `locator`, and either a nonnegative `revision` or a SHA-256 `digest`. Progress fields use registered stage states. Measurement `assessment.status` accepts `OPEN`, `PASS`, `FAIL`, `UNKNOWN` or `NOT_APPLICABLE`; `tolerance.status` accepts `UNDEFINED`, `DEFINED` or `NOT_APPLICABLE`. A `DEFINED` tolerance needs a numeric value and unit.
+
+The following input uses a synthetic fixture pointer. Its `OPEN` assessment and `UNDEFINED` tolerance stay hidden by default. The result view emits the measured relationship with its conditions:
+
+```json
+{
+  "request_id": "measurement-1",
+  "original_request": "Report the nominal support-position difference.",
+  "view": "result",
+  "sections": [{
+    "kind": "measurement",
+    "data": {
+      "object": "Four roof support contacts",
+      "quantity": 0.576,
+      "unit": "mm",
+      "source": {"kind": "fixture", "id": "support-check", "revision": "R1", "locator": "fixture:case-1"},
+      "conditions": "nominal model",
+      "assessment": {"status": "OPEN"},
+      "tolerance": {"status": "UNDEFINED"}
+    }
+  }]
+}
+```
+
+The typed result says: `Four roof support contacts differ by 0.576 mm in the nominal model.` This sentence reports the measurement and operating condition. It does not report physical acceptability.
+
+## Apply report visibility settings
+
+The operator can provide visibility rules in the request's `visibility` array, the project file `.engineering-skills/report-visibility.json`, or the owner file `$XDG_CONFIG_HOME/engineering-skills/report-visibility.json` (default `~/.config/engineering-skills/report-visibility.json`). Each file uses `{"version":1,"visibility":[]}`. The project file can also contain `reports`, a map from `report_id` to an object with `visibility`.
+
+The reporter applies rules in this order: global owner rules, project rules, the selected report's rules, and request rules. A later layer takes precedence. A rule names a registered field or group, uses `show` or `hide`, and can include `when` with a registered enum field and exact value. Within one layer, an exact leaf rule takes precedence over a group rule; the last rule at equal specificity takes precedence. The renderer hides an empty assessment group when `assessment.status` is `OPEN` and an empty tolerance group when `tolerance.status` is `UNDEFINED`. An explicit request for a registered field restores it. The renderer keeps fields required to interpret the requested conclusion, including applicable scope, units, source evidence and material uncertainty.
+
+```json
+{
+  "version": 1,
+  "visibility": [
+    {"field": "assessment.status", "action": "show"},
+    {"field": "tolerance", "when": {"field": "tolerance.status", "equals": "UNDEFINED"}, "action": "show"}
+  ]
+}
+```
+
+The `show` rules expose the supplied status values. They do not create an assessment or tolerance. A physical verdict needs a matching numeric result, applicable tolerance, matching applicability fields, matching units and pinned evidence. Assessment evidence needs an accepted assessment source such as an engineering assessment, inspection report, test report or a named owner decision. Tolerance evidence needs an accepted source such as a standard, code, drawing, specification or named owner decision. An owner decision needs an identified owner. When a source supplies `claim_type`, the type must match the assessment or tolerance claim. The reporter returns an evidence gap when a source, scope, unit, value or reported verdict fails those checks. A measurement record alone supplies the numeric result; it does not establish physical acceptability.
+
+## Supply required lookup evidence
+
+A section can declare `required_lookup` with a required `source` identity and optional supplied `evidence` pointer. The reporter accepts supplied evidence only when its identity matches the required source. When evidence is absent, the reporter marks that section `BLOCKED` with the required source and preserves independent sections. The reporter performs no implicit catalog query. The caller retrieves the source through an authorized Knowledge Search workflow and resubmits the pinned provision.
+
+```json
+{
+  "kind": "measurement",
+  "required_lookup": {
+    "source": {"kind": "standard", "id": "LIMIT-1", "revision": 2, "locator": "section 4.1"},
+    "evidence": {"kind": "standard", "id": "LIMIT-1", "revision": 2, "locator": "section 4.1"}
+  },
+  "data": {"object": "fixture", "quantity": 0.2, "unit": "mm", "source": {"kind": "fixture", "id": "measurement-1", "revision": 1, "locator": "fixture:measurement"}}
+}
+```
+
+## Read report results and exit status
+
+`report --view markdown` writes successful section text once to standard output and section errors to standard error. It returns exit status `0` for `RENDERED` or `REVIEW`, and `1` for `BLOCKED`; valid independent sections remain in the Markdown output when one section fails. Invalid input or visibility settings return exit status `2`. The default JSON view returns the structured report, section gaps and draft review on standard output and keeps legacy JSON behavior. Use the `harness.reporting.emit_markdown` output as a display view; retain the structured report when a caller needs review checks or section diagnostics.
 
 ## Pipeline example
 
@@ -51,4 +126,4 @@ Each section supplies a `kind` and a `data` object. The [fixture suite](../tests
 
 ## Result and scope
 
-The command returns `markdown`, individual sections, input gaps and the complete local draft review. `RENDERED` records output generation. `REVIEW` identifies an open endpoint. `BLOCKED` reports a failed section with exit status 1 and preserves independent sections. Invalid requests return exit status 2. A reviewer checks the returned wording signals, actor, domain, assumptions, original sources, translation meaning and engineering consequences. The operator must establish the provenance and completeness of the input records. A receipt hash checks byte consistency only.
+The JSON view returns `markdown`, individual sections, input gaps and the complete local draft review. `RENDERED` records output generation. `REVIEW` identifies an open endpoint. `BLOCKED` reports a failed section with exit status 1 and preserves independent sections in the Markdown view. Invalid requests return exit status 2. A reviewer checks the returned wording signals, actor, domain, assumptions, original sources, translation meaning and engineering consequences. The operator establishes the provenance and completeness of the input records. A receipt hash checks byte consistency only.

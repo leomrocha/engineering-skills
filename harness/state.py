@@ -74,6 +74,48 @@ def save(path, data):
             tmp.unlink(missing_ok=True)
 
 
+def stage_publication(path, data):
+    """Write and sync a private candidate on the target filesystem."""
+    fd, name = tempfile.mkstemp(prefix=".eng-sk-", suffix=".pending", dir=path.parent)
+    candidate = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+            info = os.fstat(stream.fileno())
+        return dict(candidate=candidate.name, device=info.st_dev, inode=info.st_ino,
+                    digest=digest(data))
+    except BaseException:
+        candidate.unlink(missing_ok=True)
+        raise
+
+
+def publication_matches(path, receipt):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        return (stat.S_ISREG(info.st_mode) and info.st_dev == receipt["device"]
+                and info.st_ino == receipt["inode"] and digest(stream.read()) == receipt["digest"])
+
+
+def publish_candidate(path, receipt):
+    name = Path(text(receipt["candidate"]))
+    require(name.name == str(name) and name.name.startswith(".eng-sk-") and name.suffix == ".pending",
+            "invalid prepared publication locator")
+    candidate = path.with_name(name.name)
+    require(publication_matches(candidate, receipt), "prepared output file missing or changed")
+    os.replace(candidate, path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 STAGE_JOURNAL = (
     "decision_routes",
     "decision_active",
@@ -197,3 +239,49 @@ class Store:
             yield state
             if digest(state) != before:
                 save(path, encode(state))
+RECALL_KEYS = ("object", "purpose", "stage", "input_revision")
+
+
+def recall_scope(data, *, purpose=None, stage=None, revision=None):
+    """Select the identity fields of a task, without interpreting its title."""
+    return dict(object=data.get("object"), purpose=data.get("purpose", purpose),
+                stage=data.get("stage", stage), input_revision=data.get("input_revision", revision))
+
+
+def recall_metadata(value, keys):
+    if not isinstance(value, dict):
+        return {}
+    return {key: value[key] for key in keys if key in value and
+            (value[key] is None or type(value[key]) in (str, int, float, bool))}
+
+
+def reference_identity(kind, ident, revision, original):
+    return dict(kind=kind, id=ident, revision=revision, digest=digest(original))
+
+
+def recall_pointer_key(ref):
+    return digest([ref["kind"], ref["id"], ref["revision"]])
+
+
+def recall_namespace(state):
+    optional = state.get("phase1", {"version": 1, "references": {}})
+    if (type(optional) is not dict or type(optional.get("version")) is not int
+            or optional["version"] != 1 or type(optional.get("references")) is not dict):
+        return {}, "unsupported or malformed phase1 references"
+    return optional["references"], None
+
+
+def store_reference(store, state, ref, original, scope, source):
+    """Register one verified local pointer within a caller's existing transaction."""
+    require(ref == reference_identity(ref["kind"], ref["id"], ref["revision"], original),
+            "original reference digest differs")
+    refs, error = recall_namespace(state)
+    require(error is None, error)
+    key = recall_pointer_key(ref)
+    pointer = dict(reference=ref, project=store.key, session=store.session,
+                   scope=recall_metadata(scope, RECALL_KEYS), source=source)
+    if key in refs:
+        require(refs[key] == pointer, "local reference identity conflict")
+    else:
+        state.setdefault("phase1", {"version": 1, "references": {}})["references"][key] = pointer
+    return pointer

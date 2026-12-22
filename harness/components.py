@@ -66,7 +66,7 @@ def effective(store, state, group, key):
     return configured_rules(store).get((group, key), (requested(state, store, group, key), None))[0]
 
 
-def installed_cad(project, *, selected=None, errors=None):
+def installed_cad(project, *, selected=None, errors=None, include_path=False):
     """Read CAD skill manifests attributed by local installation registries."""
     registries = (
         ("project", project / "skills-lock.json", project / ".agents/skills", "tree_sha256"),
@@ -122,6 +122,8 @@ def installed_cad(project, *, selected=None, errors=None):
                 continue
             result[key] = dict(owner=key, version=package.get("version", row[pin]),
                                access="HARNESS" if key == CAD_OWNER else "HOST_ONLY")
+            if include_path:
+                result[key]["manifest_path"] = path
     return result
 
 
