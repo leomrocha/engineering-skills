@@ -255,6 +255,33 @@ def route_fields(selected):
             fields.add("next_action")
     if mode == "wait" and "acknowledge-role-and-wait" in selected.get("obligation_ids", ()):
         obligations.add("role.wait")
+    # These are route-scope obligations, not evidence-read observations. Map
+    # only fields present in the parsed route; do not infer that a requested
+    # lookup actually ran.
+    evidence = selected.get("evidence_obligation")
+    intent = selected.get("intent")
+    readers = selected.get("readers", ())
+    skills = selected.get("skills", ())
+    if intent == "status" and evidence == "status receipts" and mode == "read-only":
+        obligations.add("status.receipts-only")
+    if intent == "inventory" and evidence == "installed inventory" and mode == "read-only":
+        obligations.add("inventory.installed-only")
+    if (isinstance(owner, str) and mode in {"discussion", "local-retrieval"}
+            and selected.get("reason") != "explicit-review-owner"):
+        obligations.add("owner.by-decision")
+    if any(reader in {"cad-expert", "drawing"} for reader in readers):
+        obligations.add("reader.by-format")
+    if "feature-tolerances" in skills:
+        obligations.add("tolerance.by-feature")
+    if selected.get("reason") == "explicit-review-owner" and isinstance(owner, str):
+        obligations.add("owner.explicit")
+    if (selected.get("reason") == "explicit-review-owner" and isinstance(subject, str) and subject
+            and isinstance(selected.get("next_action"), str)):
+        obligations.add("subject.preserved")
+    if intent == "retrieval" and evidence == "project archive" and mode == "local-retrieval":
+        obligations.add("archive.read-only")
+    if intent == "audit" and evidence == "review scope" and mode == "local-retrieval":
+        obligations.add("evidence.by-scope")
     return fields, obligations
 
 

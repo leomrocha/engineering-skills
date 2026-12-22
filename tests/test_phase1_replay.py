@@ -122,6 +122,43 @@ class Phase1ReplayTests(unittest.TestCase):
         self.assertEqual(replay.route_observation({"hookSpecificOutput": {"additionalContext":
             "Routing decision: {broken"}}), ("malformed", None))
 
+    def test_explicit_non_wait_route_fields_map_only_route_obligations(self):
+        cases = [
+            ({"intent": "status", "mode": "read-only", "evidence_obligation": "status receipts"},
+             {"status.receipts-only"}),
+            ({"intent": "inventory", "mode": "read-only", "evidence_obligation": "installed inventory"},
+             {"inventory.installed-only"}),
+            ({"intent": "audit", "mode": "local-retrieval", "owner_profile": "structural-engineer",
+              "readers": ["cad-expert"]}, {"owner.by-decision", "reader.by-format"}),
+            ({"intent": "audit", "mode": "local-retrieval", "owner_profile": "mechanical-engineer",
+              "readers": ["drawing"], "skills": ["feature-tolerances"]},
+             {"owner.by-decision", "reader.by-format", "tolerance.by-feature"}),
+            ({"intent": "audit", "mode": "local-retrieval", "reason": "explicit-review-owner",
+              "owner_profile": "software-engineer", "subject": "the architect profile",
+              "next_action": "Preserve the named profile as the review subject."},
+             {"owner.explicit", "subject.preserved"}),
+            ({"intent": "retrieval", "mode": "local-retrieval", "evidence_obligation": "project archive"},
+             {"archive.read-only"}),
+            ({"intent": "audit", "mode": "local-retrieval", "evidence_obligation": "review scope"},
+             {"evidence.by-scope"}),
+        ]
+        for route, expected in cases:
+            with self.subTest(route=route):
+                fields, obligations = replay.route_fields(route)
+                self.assertEqual(obligations, expected)
+                self.assertEqual(replay.score({"E": sorted(expected), "P": [], "F": []}, obligations)["missing"], [])
+
+        wrong_scope = {"intent": "status", "mode": "read-only", "evidence_obligation": "project archive"}
+        self.assertNotIn("status.receipts-only", replay.route_fields(wrong_scope)[1])
+        no_reader = {"intent": "audit", "mode": "local-retrieval", "owner_profile": "mechanical-engineer",
+                     "skills": ["feature-tolerances"]}
+        fields, obligations = replay.route_fields(no_reader)
+        self.assertEqual(obligations, {"owner.by-decision", "tolerance.by-feature"})
+        self.assertNotIn("reader.drawing", fields)
+        no_subject = {"intent": "audit", "mode": "local-retrieval", "reason": "explicit-review-owner",
+                      "owner_profile": "software-engineer", "next_action": "Review the supplied profile."}
+        self.assertNotIn("subject.preserved", replay.route_fields(no_subject)[1])
+
     def test_expectations_do_not_manufacture_observations(self):
         prompt = {"case_id": "chat", "adapter": "hook", "input": {"prompt": "hello"}}
         good = observe(prompt, obligations=(["chat.no-route"], [], []))
