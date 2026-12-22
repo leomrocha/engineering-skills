@@ -123,6 +123,22 @@ class Phase1Retrieval(unittest.TestCase):
 
     def test_public_schemas_tools_caps_and_legacy_results(self):
         self.catalog({"fixture": self.database("fixture", 25, body="fixture needle " + "文" * 800)})
+        init = {"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "I4"}}}
+        listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+        proc = subprocess.run(
+            [sys.executable, "-B", ROOT / "kb/resources.py", "mcp", "--config", self.config,
+             "--data-root", self.root / "no-canonical-databases"], cwd=self.project,
+            input=b"\n".join((wire(init), wire({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                              wire(listing))) + b"\n", capture_output=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        advertised = next(json.loads(line)["result"]["tools"] for line in proc.stdout.splitlines()
+                          if json.loads(line).get("id") == 1)
+        advertised = {item["name"]: item["inputSchema"] for item in advertised}
+        for name in ("list_kbs", "search_kbs", "impact"):
+            self.assertIn("detail", advertised[name]["properties"])
         schema = {item["name"]: item["inputSchema"] for item in tools_list(mcp_catalog.CATALOG_TOOLS)}
         self.assertTrue({"detail", "aliases", "limit", "offset", "snapshot"} <= set(schema["list_kbs"]["properties"]))
         self.assertIn("detail", schema["impact"]["properties"])

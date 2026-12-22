@@ -528,7 +528,12 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
         wanted.append((role, 'first-line' if role == 'software-engineer' and mode == 'wait' else 'full'))
     if mode != 'wait':
         for skill in skills:
-            sections = SOFTWARE_ARCHITECTURE_SECTIONS if architecture and skill == 'software-engineering' else ('full',)
+            if skill == 'software-engineering' and architecture:
+                sections = SOFTWARE_ARCHITECTURE_SECTIONS
+            elif skill == 'knowledge-search' and mode == 'local-retrieval':
+                sections = ('follow-a-compact-retrieval-route',)
+            else:
+                sections = ('full',)
             wanted.extend((skill, section) for section in sections)
     else:
         # Keep wait role-only, and still verify the required router source.

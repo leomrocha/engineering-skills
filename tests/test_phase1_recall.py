@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import operations, registry
+from harness import cli, operations, registry
 from harness.planning import plan
 from harness.state import Store, digest, reference_identity, store_reference
 import test_phase1_retrieval as retrieval
@@ -164,6 +164,10 @@ class RecallTests(unittest.TestCase):
         state["jobs"]["original"] = original
         self.write(state)
         before = self.journal.read_bytes()
+        event = dict(hook_event_name="UserPromptSubmit", prompt=prompt)
+        with patch.object(self.store, "snapshot", wraps=self.store.snapshot) as snapshot:
+            cli.prompt_hook(self.store, event)
+        self.assertEqual(snapshot.call_count, 1)
         current = dict(request_id="original", project=self.store.key, receipt_digest=digest(original))
 
         def hook(selector):

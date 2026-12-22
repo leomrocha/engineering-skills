@@ -271,6 +271,20 @@ class Phase1Context(unittest.TestCase):
         )
         self.assertIn("engineering-discussion", mixed["skills"])
 
+        retrieval = PACKAGE.compact_references(
+            self.manifest, None, "local-retrieval", ("knowledge-search",),
+            operation="search project archive", subject="project archive",
+        )
+        self.assertEqual(
+            [ref["section"] for ref in retrieval if ref["skill_id"] == "knowledge-search"],
+            ["follow-a-compact-retrieval-route"],
+        )
+        for ref in retrieval:
+            source = (ROOT / ref["path"]).read_bytes()
+            self.assertEqual(
+                sha(source[ref["start_byte"]:ref["end_byte"]]), ref["sha256"]
+            )
+
         cli.control(self.store, "/eng_sk_skills disable engineering-discussion")
         blocked = hook_response()
         self.assertEqual(blocked["mode"], "blocked")

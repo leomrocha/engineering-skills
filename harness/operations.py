@@ -1278,11 +1278,11 @@ def refresh_route_digest(route):
         route["digest"] = digest({key: value for key, value in route.items() if key != "digest"})
 
 
-def prompt_route(store, prompt, context=None):
+def prompt_route(store, prompt, context=None, *, state=None):
     selected = classify_prompt(prompt, context)
     if selected is None:
         return {}
-    state = store.snapshot()
+    state = store.snapshot() if state is None else state
     if not resolve(store, state)["harness"]:
         return {}
     role = selected["owner_profile"]

@@ -336,7 +336,7 @@ def prompt_hook(store, event):
         if not active:
             return {}
         try:
-            return operations.prompt_route(store, prompt, event.get("task_context"))
+            return operations.prompt_route(store, prompt, event.get("task_context"), state=state)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
     if command.host or command.effect == "write":
