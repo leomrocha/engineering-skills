@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "d4453d85c8496d41b34077cb2e41de10a7f0ce4e08f93874cf429c8cfa8dd768"
+    "sha256": "97842211fc1f04acd4a961b37e77d1399a2306a0f72974066653a7265337826d"
   },
   "files": [
     ".env",
@@ -2567,7 +2567,23 @@
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py"
   ],
-  "command_skills": ["eng_sk_harness", "eng_sk_llm", "eng_sk_vpn", "eng_sk_providers", "eng_sk_services", "eng_sk_models", "eng_sk_refresh", "eng_sk_routing", "eng_sk_usage", "eng_sk_plan", "eng_sk_help", "eng_sk_status", "eng_sk_skills", "eng_sk_mcp", "eng_sk_hook"],
+  "command_skills": [
+    "eng_sk_harness",
+    "eng_sk_llm",
+    "eng_sk_vpn",
+    "eng_sk_providers",
+    "eng_sk_services",
+    "eng_sk_models",
+    "eng_sk_refresh",
+    "eng_sk_routing",
+    "eng_sk_usage",
+    "eng_sk_plan",
+    "eng_sk_help",
+    "eng_sk_status",
+    "eng_sk_skills",
+    "eng_sk_mcp",
+    "eng_sk_hook"
+  ],
   "components": [
     {
       "id": "mechanical-engineer",

@@ -46,6 +46,11 @@ class Work(unittest.TestCase):
         )
         return json.loads(proc.stderr if expected == 2 else proc.stdout)
 
+    def routing_decision(self, response):
+        context = response["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(context.count("Routing decision: "), 1)
+        return json.loads(context.rsplit("Routing decision: ", 1)[1])
+
     def test_plan_input_paths_and_no_effects(self):
         from test_planning import pump
 
@@ -323,10 +328,16 @@ class Work(unittest.TestCase):
                         task_context=context,
                     ),
                 )
-                content = result["hookSpecificOutput"]["additionalContext"]
-                self.assertIn(expected, content)
-                if expected == "in wait mode":
-                    self.assertNotIn("list_kbs", content)
+                route = self.routing_decision(result)
+                if expected == "selected local-retrieval":
+                    self.assertEqual(route["mode"], "local-retrieval")
+                    self.assertEqual(route["evidence_obligation"], "project archive")
+                    self.assertIn("knowledge-search", route["skills"])
+                elif expected == "in wait mode":
+                    self.assertEqual(route["mode"], "wait")
+                    self.assertNotIn("knowledge-search", route["skills"])
+                else:
+                    self.assertEqual(route["owner_profile"], expected)
 
     def test_subject_relevance_and_page_coverage(self):
         contract = dict(
@@ -545,9 +556,10 @@ class Work(unittest.TestCase):
         with patch.object(operations, "evidence") as evidence:
             reply = operations.prompt_route(self.store, "check MCP archives")
         evidence.assert_not_called()
-        self.assertIn(
-            "Use Knowledge Search", reply["hookSpecificOutput"]["additionalContext"]
-        )
+        route = self.routing_decision(reply)
+        self.assertEqual(route["mode"], "local-retrieval")
+        self.assertEqual(route["evidence_obligation"], "project archive")
+        self.assertIn("knowledge-search", route["skills"])
 
     def test_hooks(self):
         for prompt in (
@@ -568,7 +580,10 @@ class Work(unittest.TestCase):
             "hook",
             data=dict(prompt="review CAD drawing", hook_event_name="UserPromptSubmit"),
         )
-        self.assertIn("Knowledge", value["hookSpecificOutput"]["additionalContext"])
+        route = self.routing_decision(value)
+        self.assertEqual(route["mode"], "local-retrieval")
+        self.assertEqual(route["evidence_obligation"], "review scope")
+        self.assertIn("knowledge-search", route["skills"])
         self.assertEqual(list(self.project.iterdir()), [])
         self.assertEqual(self.cli("route", "architect")["route"]["mode"], "wait")
 

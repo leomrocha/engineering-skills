@@ -1184,7 +1184,7 @@ MAX_HOOK_REFERENCES = 8
 
 
 def route_obligations(selected):
-    obligations = ["read-project-instructions", "preserve-trusted-authorization"]
+    obligations = ["apply-project-instructions", "preserve-trusted-authorization"]
     if selected["mode"] == "wait":
         obligations.append("acknowledge-role-and-wait")
     elif selected["mode"] in {"discussion", "local-retrieval"}:
@@ -1242,9 +1242,9 @@ def hook_fallback(selected, reason, *, permitted):
         fallback = f"eng_sk route {owner} --mode {mode} --detail full"
         if owner == "software-engineer" and mode in {"discussion", "local-retrieval"}:
             include = "Engineering Discussion" if mode == "local-retrieval" else "Knowledge Search"
-            fallback += f". Read the full installed {include} instructions under the current policy."
+            fallback += f". Apply {include} under the current policy."
     elif permitted and mode == "local-retrieval":
-        fallback = "Read the full installed Knowledge Search and drafting instructions under the current policy."
+        fallback = "Use Knowledge Search for permitted local evidence retrieval."
     else:
         fallback = "Resolve the blocked requirement before routing the affected request."
     obligations = route_obligations(selected)
@@ -1321,13 +1321,7 @@ def prompt_route(store, prompt, context=None):
         )
     if len(selected.get("skill_references", ())) > MAX_HOOK_REFERENCES:
         return hook_fallback(selected, "compact-reference-limit", permitted=True)
-    guidance = ["Engineering Router selected " + (f"{role} in " if role else "") + f"{mode} mode.",
-                "Required obligations: " + ", ".join(selected["obligation_ids"]) + ".",
-                selected["next_action"]]
-    if mode == "local-retrieval":
-        guidance.append("Use Knowledge Search with list_kbs and the applicable alias.")
-    if selected["skills"]:
-        guidance.append("Apply required skills: " + ", ".join(selected["skills"]) + ".")
+    guidance = ["Follow the routing decision, its required obligations and next action. Apply its referenced skills and retrieve required evidence."]
     if mode in {"discussion", "local-retrieval"} and selected.get("subject"):
         scope, current_request = prompt_recall_scope(store, state, selected, context)
         projection = recall_projection(store, state, scope, current_request=current_request)
@@ -1335,7 +1329,7 @@ def prompt_route(store, prompt, context=None):
         references = [{key: row[key] for key in ("reference", "eligibility", "reason")}
                       for kind in kinds for row in projection["references"] if row["reference"]["kind"] == kind]
         if references:
-            guidance = ["Read the required referenced procedure sections before using this route."]
+            guidance = ["Apply the referenced procedure to this request and retrieve its exact source evidence."]
         for candidate in references:
             selected.setdefault("recall", []).append(candidate)
             refresh_route_digest(selected)

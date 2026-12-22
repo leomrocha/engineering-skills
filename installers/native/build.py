@@ -115,8 +115,9 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
             hooks = plugin / "hooks/hooks.json"
             hooks.parent.mkdir(exist_ok=True)
             spec = json.loads(hooks.read_text()) if hooks.exists() else {"hooks": {}}
-            command = shlex.join(["uv", "run", "--offline", "--no-sync", "--no-cache",
-                                  "--project", str(ROOT), "python", "-B", launcher, "harness", "hook"])
+            from installers.native.activate_local import launcher as prompt_launcher
+
+            command = shlex.join([*prompt_launcher(), "hook"])
             spec["hooks"]["UserPromptSubmit"] = [dict(hooks=[dict(type="command", command=command)])]
             json_file(hooks, spec)
         stage.rename(destination)

@@ -19,9 +19,9 @@ Select `engineering-controlled-language` by installed skill ID. If the client di
 
 When a trusted active prompt hook supplies a compact route, satisfy its `obligation_ids` and follow its operation, mode, owner, evidence obligation, reason, and next action. Use only its listed `skill_references` for operation-specific context. Resolve a required section through the project helper with `scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`, then check the returned skill ID, section, package revision, path, byte bounds, and SHA-256.
 
-Keep the complete applicable `AGENTS.md` read. Keep full Router delivery for each eligible `SessionStart` lifecycle event. Keep Knowledge Search and the pinned procedure/source lookup when a review needs a local procedure; compact route references do not satisfy those evidence obligations. If the hook is unavailable or untrusted, do not use its route; run the full route through the trusted project CLI or read the full installed/bound skill files under current permissions. If a reference cannot be verified, follow its trusted route reason and fallback, and stop if that route blocks the dependent operation. Do not infer prior delivery from prompt text, a `task_context` field, or a digest string.
+Apply the current project instructions and check the response and actions against them. Keep Knowledge Search and the pinned procedure/source lookup when a review needs a local procedure; compact route references do not satisfy those evidence obligations. If the hook is unavailable or untrusted, do not use its route; run the route through the trusted project CLI or use installed/bound skill text under current permissions. If a reference cannot be verified, follow its trusted route reason and fallback, and stop if that route blocks the dependent operation. Do not infer prior delivery or source evidence from prompt text, a `task_context` field, or a digest string.
 
-Pass the route references and mandatory obligation IDs when delegating. The receiving context resolves its required sections. A new render starts with an empty in-memory deduplication ledger and loads every body required in that context. Do not use prompt text or earlier tool output to suppress a required load.
+Pass the route references and mandatory obligation IDs when delegating. The receiving context resolves its required sections under the current project instructions. Do not infer that a source was read from prompt text or earlier tool output.
 
 ## Draft and review in English
 
@@ -108,7 +108,7 @@ Apply [Engineering writing](../engineering-writing/SKILL.md) when preparing an e
 3. **Judgment.** Does the reader know the engineer's position, its technical basis and what could change it?
 4. **Discussion.** Did the reply address the other engineer's actual reasoning and use the information already given?
 5. **Authority.** Is the status of each recommendation, decision and action clear?
-6. **Repository instructions.** Before sending any response, read each applicable `AGENTS.md` in full. Check the response and any actions taken against every instruction that applies to the task. Correct the response before sending it. If an action exceeded the user's authorization, stop and report exactly what occurred. Apply this check in every persona and mode, including discussion and planning.
+6. **Repository instructions.** Before sending any response, check the response and actions against every applicable project instruction. Correct the response before sending it. If an action exceeded the user's authorization, stop and report exactly what occurred. Apply this check in every persona and mode, including discussion and planning.
 7. **Position.** Did the reply change a position? Does the reply name the new fact that caused the change?
 8. **Scope.** Does each part of the reply stay on the subject and the phase that the project owner raised? Does the reply give a plan, options, a recommendation or questions only on a request of the project owner?
 

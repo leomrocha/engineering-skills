@@ -79,44 +79,41 @@ def skill_hash(files):
 
 
 def launcher():
+    interpreter = ROOT / ".venv/bin/python"
+    require(interpreter.is_absolute() and interpreter.is_file(), "shared project Python is unavailable")
+    return [str(interpreter), "-B", str(ROOT / "installers/native/launch.py"), "harness"]
+
+
+def legacy_launcher():
     uv = shutil.which("uv")
-    require(uv and Path(uv).is_absolute(), "uv unavailable")
-    return [
-        uv,
-        "run",
-        "--offline",
-        "--no-sync",
-        "--no-cache",
-        "--project",
-        str(ROOT),
-        "python",
-        "-B",
-        str(ROOT / "installers/native/launch.py"),
-        "harness",
-    ]
+    require(uv and Path(uv).is_absolute(), "legacy managed uv command is unavailable")
+    return [uv, "run", "--offline", "--no-sync", "--no-cache", "--project", str(ROOT),
+            "python", "-B", str(ROOT / "installers/native/launch.py"), "harness"]
 
 
-def hook_ownership(project, command):
+def hook_ownership(project, command, *, allow_legacy=False):
     handler = {"type": "command", "command": f"cd {shlex.quote(str(project))} && {command} hook"}
     argv = shlex.split(command)
-    launch_path = Path(argv[9])
+    if argv == launcher():
+        launch_path = Path(argv[2])
+    elif allow_legacy and argv == legacy_launcher():
+        launch_path = Path(argv[9])
+    else:
+        require(False, "unrecognized native prompt launcher")
     return dict(schema=1, owner="engineering-skills native installer", project=str(project),
                 user=os.getuid(), event="UserPromptSubmit", handler=handler,
                 launcher_sha256=digest(launch_path.read_bytes()))
 
 
-def verify_hook_ownership(project, record):
+def verify_hook_ownership(project, record, *, allow_legacy=False):
     argv = shlex.split(record["handler"]["command"])
     prefix = argv[3:-1]
-    require(argv[:3] == ["cd", str(project), "&&"] and argv[-1] == "hook" and len(prefix) == 11,
+    require(argv[:3] == ["cd", str(project), "&&"] and argv[-1] == "hook",
             "invalid project hook command")
-    launch_root = Path(prefix[6])
-    launch_path = launch_root / "installers/native/launch.py"
+    expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy)
+    launch_path = ROOT / "installers/native/launch.py"
     require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file()
-            and prefix[:6] == launcher()[:6]
-            and prefix[7:] == ["python", "-B", str(launch_path), "harness"],
-            "invalid project hook launcher")
-    require(record == hook_ownership(project, shlex.join(prefix)), "project hook ownership differs from its launcher")
+            and record == expected, "project hook ownership differs from its launcher")
 
 
 def session_handler(root, owner, pins, *, interpreter=None):
@@ -208,14 +205,16 @@ def changes(home, project, source, stamp, session_project=None):
         "esac\n"
         'if [ "$session_selected" = true ]; then set -- --session "$session_id" "$@"; fi\n'
     )
-    launch = "exec " + command + ' "$@"\n'
-    previous, prior, current = (MARK + (body + launch).encode()
-                                for body in (old_script, prior_script, script))
-    require(
-        before is None or before in (previous, prior, current),
-        "unmanaged eng_sk executable",
-    )
-    yield binary, current, 0o700
+    def managed_scripts(command):
+        launch = "exec " + command + ' "$@"\n'
+        return tuple(MARK + (body + launch).encode()
+                     for body in (old_script, prior_script, script))
+
+    current_versions = managed_scripts(command)
+    if before is not None and before not in current_versions:
+        legacy = managed_scripts(shlex.join(legacy_launcher()))
+        require(before in legacy, "unmanaged eng_sk executable")
+    yield binary, current_versions[-1], 0o700
     if project:
         require(
             project.is_dir() and project.resolve() == project, "choose a direct project"
@@ -224,8 +223,12 @@ def changes(home, project, source, stamp, session_project=None):
         ownership = hook_ownership(project, command)
         owner_path = project / HOOK_OWNER
         owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
-        prior_owner, _ = direct(owner_path)
-        require(prior_owner in (None, owner_data), "unmanaged native hook ownership record")
+        prior_owner, prior_owner_mode = direct(owner_path)
+        prior_record = None
+        if prior_owner is not None:
+            require(prior_owner_mode == 0o600, "invalid native hook ownership mode")
+            prior_record = json.loads(prior_owner, object_pairs_hook=unique_object)
+            verify_hook_ownership(project, prior_record, allow_legacy=True)
         config = {"hooks": {ownership["event"]: [{"hooks": [ownership["handler"]]}]}}
         prior, _ = direct(target)
         data = (json.dumps(config, indent=2) + "\n").encode()
@@ -235,8 +238,10 @@ def changes(home, project, source, stamp, session_project=None):
 
             config = json.loads(prior, object_pairs_hook=unique_object)
             if prior_owner is not None:
-                require(prior_owner == owner_data and len(handler_positions(config, ownership["handler"])) == 1,
+                previous_handler = prior_record["handler"]
+                require(len(handler_positions(config, previous_handler)) == 1,
                         "use the host controls menu to recover the managed prompt hook")
+                prompt_update = add_hook(prior, ownership["event"], ownership["handler"], previous_handler), direct(target)[1]
             else:
                 startup_raw, startup_mode = direct(project / SESSION_OWNER)
                 require(startup_raw is not None and startup_mode == 0o600

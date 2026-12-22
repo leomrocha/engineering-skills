@@ -170,7 +170,7 @@ class Phase1Context(unittest.TestCase):
         self.assertEqual(row["package_version"], self.manifest["version"])
         self.assertEqual(row["digest"], sha(canonical({key: value for key, value in row.items() if key != "digest"})))
         self.assertEqual(row["obligation_ids"][:2],
-                         ["read-project-instructions", "preserve-trusted-authorization"])
+                         ["apply-project-instructions", "preserve-trusted-authorization"])
         found = row["skill_references"]
         self.assertLessEqual(len(found), REFERENCE_CAP)
         for ref in found:
@@ -415,7 +415,7 @@ class Phase1Context(unittest.TestCase):
                 blocked = self.read_route(self.hook("Review software architecture"))
                 self.assertEqual(blocked["mode"], "blocked")
                 self.assertNotIn("--detail full", blocked["fallback"])
-                self.assertIn("read-project-instructions", blocked["obligation_ids"])
+                self.assertIn("apply-project-instructions", blocked["obligation_ids"])
                 self.assertTrue(self.hook("/eng_sk_status")["reason"])
                 self.assertEqual(self.read_route(self.hook("Load mechanical engineer"))["mode"], "wait")
                 source.write_bytes(original + b"\nchanged\n")
@@ -457,7 +457,7 @@ class Phase1Context(unittest.TestCase):
                 self.assertEqual(len(reply), 1 if "hookSpecificOutput" in reply else 2)
                 route = self.read_route(reply)
                 self.assertEqual(route["obligation_ids"][:2],
-                                 ["read-project-instructions", "preserve-trusted-authorization"])
+                                 ["apply-project-instructions", "preserve-trusted-authorization"])
                 if len(subject) > 1000:
                     self.assertEqual(route["reason"], "compact-byte-limit")
                     self.assertIn("--detail full", route["fallback"])
@@ -547,11 +547,24 @@ class Phase1Context(unittest.TestCase):
             with self.subTest(path=relative):
                 source = (ROOT / relative).read_text().lower()
                 self.assertIn("compact", source)
-                self.assertIn("resolve-section", source)
-                self.assertIn("agents.md", source)
-                self.assertRegex(source, r"full[^.\n]*router|router[^.\n]*full")
-                self.assertIn("fallback", source)
-                self.assertIn("task_context", source)
+                reference = "skill references" if relative.endswith("engineering-router/SKILL.md") else "section"
+                self.assertIn(reference, source)
+                self.assertIn("trusted", source)
+                self.assertIn("evidence", source)
+                failure_check = (
+                    "stop the dependent operation"
+                    if relative.endswith("engineering-router/SKILL.md")
+                    else "fallback"
+                )
+                self.assertIn(failure_check, source)
+                self.assertNotRegex(
+                    source,
+                    r"(?i)(?:read|keep)[^.]*`?AGENTS\.md`?[^.]*\b(?:in full|complete)\b",
+                )
+                self.assertNotRegex(
+                    source,
+                    r"(?i)\b(?:full|complete)\b[^.\n]*\brouter\b|\brouter\b[^.\n]*\b(?:full|complete)\b",
+                )
         source = (ROOT / "docs/harness.md").read_text()
         self.assertIn("--detail compact", source)
         self.assertIn("4,096", source)
