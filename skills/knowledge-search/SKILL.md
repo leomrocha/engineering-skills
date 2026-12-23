@@ -138,6 +138,8 @@ The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engin
 
 6. A local MCP client can launch `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py mcp`, call `list_kbs`, and use the tools that the selected alias advertises. For an authorized project write, use `private-init` or `private-add` with an explicit private database path outside the installation. A private reference pins `id`, `rev` and `snapshot`. Choose PROJECT for a project decision and PRIVATE for a private note. Use `private-impact` on a successor snapshot to inspect the affected decisions. Keep private inputs and files out of common handoffs. See the `kb/RESOURCES.md` file under the path recorded as `runtime_path` in the project binding.
 
+For reconstruction, use one entry in the existing project record for each consequential choice. Name the target feature and parameter, source revision and locator, supported use, excluded use and remaining unknowns. Keep observations, historical or experimental variants, inferences and owner decisions distinct. An analogy can supply a method while excluding its dimensions or fit. If a lookup fails, record the failure immediately in the authorized private project log. Recover the exact missing claim from existing records, the original source or a permitted local lookup. Reuse matching answers and pass the same entry to the worker.
+
 For an independent systems reviewer, use the [systems review handoff](references/systems-review.md) to distinguish the authority of a source and select the applicable verification or budget check.
 
 ## Find source statements and replay older rules

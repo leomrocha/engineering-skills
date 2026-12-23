@@ -1162,6 +1162,11 @@ SUPPLIED_ONLY = re.compile(r"\b(?:using\s+only|from\s+only|supplied|provided)\b"
 LOCAL_PROCEDURE = re.compile(r"\b(?:checklist|procedure|standards?|code requirements?)\b", re.I)
 TASK_MATCH_FIELDS = ("task_id", "revision", "owner", "scope")
 DRAFTING = ("engineering-writing", "engineering-controlled-language")
+RECONSTRUCTION = "request CAD reconstruction correction execution"
+RECONSTRUCTION_SECTIONS = {
+    "engineering-discussion": "handoff-to-an-encoded-procedure",
+    "knowledge-search": "follow-an-encoded-procedure",
+}
 
 
 def routing_decision(intent, operation, mode, evidence, reason, next_action, *,
@@ -1410,6 +1415,21 @@ def classify_prompt(prompt, context=None):
     owner = explicit or inferred
     current = context.get("current_task") if isinstance(context, dict) else None
     context_owner = current.get("owner") if isinstance(current, dict) else None
+    # Keep the task title stable across retries with different supporting instructions.
+    if (re.match(r"^(?:please\s+)?(?:execute|fix|repair|reconstruct|rebuild)\b", start, re.I)
+            and re.search(r"\b(?:IFC|CAD)\b", start, re.I)
+            and re.search(r"\b(?:reconstruct(?:ion|ing)?|repair|correction|rebuild|fix)\b", start, re.I)
+            and discipline(start) == "cad-expert"
+            and not any(RETRIEVAL_CONSTRAINT.match(action) for action in constraint_actions(constraints))):
+        return decision(
+            "execution", RECONSTRUCTION, "authority-check",
+            "project instructions, CAD source and reconstruction procedure",
+            "free-text-implementation-request",
+            "Check trusted authorization before any edit. Use both procedure sections. "
+            "Treat unpinned references as leads only. Recover missing evidence from permitted project records. "
+            "Apply source exclusions before repeating edits and compare delivery against independent requirements.",
+            owner=explicit or "cad-expert", subject=start, skills=tuple(RECONSTRUCTION_SECTIONS),
+        )
     if re.match(r"^(?:please\s+)?(?:fix|repair)\b", subject, re.I):
         owner = context_owner if context_owner in profiles.values() else None
         return decision("execution", "request implementation execution", "authority-check",
@@ -1483,7 +1503,9 @@ MAX_HOOK_REFERENCES = 8
 
 def route_obligations(selected):
     obligations = ["apply-project-instructions", "preserve-trusted-authorization"]
-    if selected["mode"] == "wait":
+    if selected["operation"] == RECONSTRUCTION and selected["mode"] == "authority-check":
+        obligations.extend(("verify-required-context", "satisfy-evidence-obligation", "use-permitted-local-evidence"))
+    elif selected["mode"] == "wait":
         obligations.append("acknowledge-role-and-wait")
     elif selected["mode"] in {"discussion", "local-retrieval"}:
         obligations.extend(("verify-required-context", "apply-engineering-drafting"))
@@ -1590,7 +1612,8 @@ def render_prompt_route(store, selected, context=None, *, state=None):
     if selected is None:
         return {}
     state = store.snapshot() if state is None else state
-    if not resolve(store, state)["harness"]:
+    effective = resolve(store, state)
+    if not effective["harness"]:
         return {}
     role = selected["owner_profile"]
     mode = selected["mode"]
@@ -1606,6 +1629,19 @@ def render_prompt_route(store, selected, context=None, *, state=None):
         else:
             components.require_skills(store, state, components.ROUTER, *selected["skills"])
             selected["obligation_ids"] = route_obligations(selected)
+            if mode == "authority-check" and selected["operation"] == RECONSTRUCTION:
+                require("local" in effective["locations"], "local harness unavailable")
+                manifest = package.manifest()
+                index = package.read_route_sections(manifest)
+                references = []
+                for skill, section in RECONSTRUCTION_SECTIONS.items():
+                    reference = package.section_reference(index, skill, section)
+                    raw = package.verified_route_bytes(manifest, package.ROOT, index["components"][skill])
+                    if digest(raw[reference["start_byte"]:reference["end_byte"]]) != reference["sha256"]:
+                        raise package.RouteSourceError("reconstruction section changed")
+                    references.append(reference)
+                selected.update(detail="compact", package_version=manifest["version"], skill_references=references)
+                selected["digest"] = digest(selected)
     except package.RouteSourceError:
         return hook_fallback(selected, "compact-source-unverified", permitted=False)
     except package.RouteSectionError:
@@ -1628,7 +1664,8 @@ def render_prompt_route(store, selected, context=None, *, state=None):
         )
     if len(selected.get("skill_references", ())) > MAX_HOOK_REFERENCES:
         return hook_fallback(selected, "compact-reference-limit", permitted=True)
-    if mode in {"discussion", "local-retrieval"} and selected.get("subject"):
+    if (mode in {"discussion", "local-retrieval"} or (mode == "authority-check" and selected["operation"] == RECONSTRUCTION)) \
+            and selected.get("subject"):
         scope, current_request = prompt_recall_scope(store, state, selected, context)
         projection = recall_projection(store, state, scope, current_request=current_request)
         kinds = ("case-memory", "decision", "failure", "knowledge", "decision-route", "stage-result", "working-state")

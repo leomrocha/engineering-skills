@@ -17,7 +17,7 @@ C4Container
     }
     System_Ext(service, "Optional model service", "Requires permission and configuration")
     Rel(owner, host, "Requests work")
-    Rel(host, launcher, "Invokes project commands")
+    Rel(host, launcher, "Requests a prompt route or invokes project commands")
     Rel(host, kb, "Queries configured collections")
     Rel(launcher, state, "Retrieves and records task results")
     Rel(launcher, worker, "Runs authorized operations")
@@ -35,6 +35,8 @@ C4Container
 | [Task operations](../../harness/operations.py) and [planning](../../harness/planning.py) | Use scoped recall, current inputs and the authority for the exact operation. Reuse an eligible result. Explain competing receipts and the policy or decision that applies. | `status REQUEST_ID --detail task` reads state. Use the existing job's recovery action for an authorized retry. Invalidate dependent stages only. |
 | [Launcher](../../scripts/eng_sk.py), [policy](../../harness/policy.py) and [dispatch](../../harness/dispatch.py) | Before effects check project and session controls, required evidence and destination. Treat external research, provider use and file writes as separate permissions. | Record the actual operation and effect. Preserve the affected request ID after a failure. Continue eligible independent work. |
 | [Reporting](../reporting.md) and [Verified Improvement](../../skills/verified-improvement/SKILL.md) | Supply explicit evidence and observed results. Select the requested view. Keep private records with their owner. | Report outcomes, conflicts, failed actions and correction references. A rendered report establishes only the information it contains. |
+
+**Reconstruction.** Follow the [prompt route](../harness.md#follow-compact-prompt-routes) and reuse the existing feature record. Separate the permitted use of a method from any excluded dimensions. Check the artifact against an independent requirement. A recall candidate can guide a lookup. It grants no permission to edit.
 
 **Example.** A corrected drawing limit leaves a still-applicable inspection value intact. Follow the link from the revised requirement to the dependent comparison, use [Feature Tolerances](../../skills/feature-tolerances/SKILL.md), then report the new verdict against its revision. Preserve the earlier result and distinguish a successful calculation from owner acceptance.
 
