@@ -73,6 +73,14 @@ A section can declare `required_lookup` with a required `source` identity and op
 }
 ```
 
+## Report a multi-source investigation
+
+An operation can store a parent `investigation` beside its required evidence. The report keeps each child question and evidence group, then displays the stored parent disposition, typed values, applicability, conflicts, missing groups and affected actions. The report does not recompute the operation's comparison. A required group with no evidence remains missing even when another group passed.
+
+The comparison helper accepts numeric claims with a named quantity, unit, scope, conditions and pinned source. It compares values only when all four basis fields match exactly. A different numeric value on that basis produces a conflict with both claim IDs and source pins. Different basis fields produce an applicability gap; the report retains both claims. Text wording alone remains a visible interpretation gap and does not establish a physical contradiction. The helper does not convert units. Repeated pins to the same source identity count once in `independent_source_count`.
+
+The parent disposition reports `PASS`, `UNKNOWN` or `CONFLICT`. A conflict remains visible alongside any missing coverage. Each missing group names its reason, affected action and available next lookup. The operation retains the same disposition for its action checks; the report presents that stored result and the original child evidence.
+
 ## Read report results and exit status
 
 `report --view markdown` writes successful section text once to standard output and section errors to standard error. It returns exit status `0` for `RENDERED` or `REVIEW`, and `1` for `BLOCKED`; valid independent sections remain in the Markdown output when one section fails. Invalid input or visibility settings return exit status `2`. The default JSON view returns the structured report, section gaps and draft review on standard output and keeps legacy JSON behavior. Use the `harness.reporting.emit_markdown` output as a display view; retain the structured report when a caller needs review checks or section diagnostics.

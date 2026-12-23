@@ -1,6 +1,7 @@
 """Route known operations through the package, its live catalogue and a reviewed procedure."""
 
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -272,6 +273,8 @@ def requirement_phases(spec):
         yield "fts", text(term), None
     bibliography = spec.get("bibliography", [])
     require(isinstance(bibliography, list) and len(bibliography) <= 8, "expected up to eight bibliography IDs")
+    require(not spec.get("require_bibliography") or bibliography,
+            "required bibliography needs at least one source ID")
     for identity in dict.fromkeys(bibliography):
         yield "bibliography", text(identity), identity
 
@@ -354,10 +357,13 @@ def read_provision(call, hit, spec, source_revision):
     expected = spec.get("matching", {})
     require(type(expected) is dict and expected.keys() <= {
         "scope", "edition_id", "datum", "source_revision", "access", "locator",
+        "quantity", "unit", "conditions",
     }, "unsupported applicability field")
     observed = dict(primary, source_revision=source_revision, access=primary.get("access_scope", "local"))
     if "datum" not in observed and isinstance(primary.get("conditions"), dict):
         observed["datum"] = primary["conditions"].get("datum")
+    if "unit" not in observed:
+        observed["unit"] = primary.get("units")
     for key, value in expected.items():
         require(value is not None, f"expected applicability value unavailable: {key}")
         if observed.get(key) != value:
@@ -445,12 +451,14 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     # that did not finish coverage, or from a completed phase whose result was
     # CONFLICT. Revalidate those pins above, then finish the recorded lookup
     # before deciding whether the provisions pass, conflict, or support absence.
-    if eligible and not prior_lookup:
+    require_bibliography = spec.get("require_bibliography") is True
+    if eligible and not prior_lookup and not require_bibliography:
         receipt.update(provisions=eligible, attempts=[dict(method="verified-prior-exact", read_provisions=len(eligible))])
         return required_result(receipt, spec, "prior exact provision reverified")
     record_id = spec.get("record_id")
     revision = spec.get("revision")
-    if spec["kind"] == "resource" and record_id is not None and type(revision) is int and revision > 0:
+    if (spec["kind"] == "resource" and record_id is not None and type(revision) is int and revision > 0
+            and not require_bibliography):
         hit = dict(kb=kb, kind="resource", id=text(record_id), revision=revision,
                    source_revision=allowed["revision"])
         attempt = dict(method="pinned-exact", operation="read_provision", arguments=hit,
@@ -477,6 +485,10 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     complete = True
     queried = False
     next_lookup = None
+    bibliography = list(dict.fromkeys(spec.get("bibliography", [])))
+    found_bibliography = {
+        row["pin"]["id"] for row in eligible if row.get("pin", {}).get("id") in bibliography
+    }
     for method, term, exact in requirement_phases(spec):
         args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
                     mode="phrase" if method == "fts" else "exact", page_size=10)
@@ -600,6 +612,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                 else:
                     attempt["read_provisions"] += 1
                     eligible.append(provision)
+                    if method == "bibliography" and provision["pin"]["id"] == exact:
+                        found_bibliography.add(exact)
         except CATALOGUE_ERRORS as error:
             attempt.update(outcome="failed", failure=dict(
                 operation="search_kbs", failed_step="search-page-read",
@@ -613,13 +627,21 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if not complete:
                 return dict(receipt, reason="applicable source coverage is incomplete",
                             next_lookup=next_lookup)
-            return required_result(receipt, spec, "exact provision verified")
+            if not require_bibliography:
+                return required_result(receipt, spec, "exact provision verified")
     if eligible:
         receipt["provisions"] = eligible
         if not complete:
             return dict(receipt, reason="applicable source coverage is incomplete",
                         next_lookup=next_lookup)
-        return required_result(receipt, spec, "reverified exact provisions remain applicable")
+        missing_bibliography = [identity for identity in bibliography if identity not in found_bibliography]
+        if require_bibliography and missing_bibliography:
+            missing = missing_bibliography[0]
+            return dict(receipt, reason=f"required bibliography provision unavailable: {missing}",
+                        next_lookup=dict(tool="search_kbs", arguments=dict(
+                            detail="references", sources=[kb], term=text(missing), kind=spec["kind"],
+                            mode="exact", page_size=10)))
+        return required_result(receipt, spec, "all required bibliography provisions verified")
     if complete and queried and (not spec.get("require_bibliography") or spec.get("bibliography")):
         return dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision")
     return dict(receipt, reason="applicable source coverage is incomplete",
@@ -735,6 +757,164 @@ def catalogue_evidence(call, contract, data, result):
                 applicable=False,
                 evaluation=dict(id=pin["id"], rev=pin["rev"], outcome="NOT_APPLICABLE"),
             )
+
+
+def validate_investigation_contract(contract):
+    """Validate the parent question and typed claims registered for an investigation."""
+    investigation = contract.get("investigation")
+    if investigation is None:
+        return None
+    require(type(investigation) is dict and
+            investigation.keys() == {"id", "question_id", "required_groups", "claims"},
+            "expected an investigation ID, parent question, required groups and claims")
+    text(investigation["id"])
+    text(investigation["question_id"])
+    groups = investigation["required_groups"]
+    claims = investigation["claims"]
+    specifications = contract.get("evidence_requirements")
+    require(type(groups) is list and groups and type(claims) is list and claims,
+            "investigation needs required groups and typed claims")
+    require(type(specifications) is dict, "investigation needs existing evidence requirements")
+    group_ids, question_ids = set(), set()
+    for index, group in enumerate(groups):
+        require(type(group) is dict and group.keys() <= {
+            "id", "question_id", "scope", "permitted_uses", "affects",
+        } and group.keys() >= {"id", "question_id", "scope", "permitted_uses"},
+            f"investigation required_groups[{index}] has invalid fields")
+        ident, question_id, scope = (text(group[key]) for key in ("id", "question_id", "scope"))
+        require(ident in specifications and ident not in group_ids,
+                f"investigation group {ident} lacks a unique existing evidence requirement")
+        require(question_id not in question_ids, "duplicate investigation child question ID")
+        uses = group["permitted_uses"]
+        require(type(uses) is list and uses and all(isinstance(use, str) and use.strip() for use in uses),
+                f"investigation group {ident} needs permitted uses")
+        if "affects" in group:
+            text(group["affects"])
+        group_ids.add(ident)
+        question_ids.add(question_id)
+    require(group_ids <= set(specifications),
+            "investigation groups must use existing evidence requirement IDs")
+    seen_claims = set()
+    for index, claim in enumerate(claims):
+        require(type(claim) is dict and claim.keys() <= {
+            "evidence_requirement", "field", "quantity", "unit", "conditions", "impact",
+        } and claim.keys() >= {"evidence_requirement", "field", "quantity", "unit", "conditions"},
+            f"investigation claims[{index}] has invalid fields")
+        ident = text(claim["evidence_requirement"])
+        field = text(claim["field"])
+        require(ident in group_ids and specifications[ident].get("claim_field") == field,
+                f"investigation claim {index} must use its group's registered claim field")
+        for key in ("quantity", "unit", "conditions"):
+            text(claim[key])
+        matching = specifications[ident].get("matching", {})
+        require(type(matching) is dict and all(matching.get(key) == claim[key]
+                                                for key in ("quantity", "unit", "conditions")),
+                f"investigation claim {index} basis must match its exact source requirement")
+        group = next(row for row in groups if row["id"] == ident)
+        require(matching.get("scope") == group["scope"],
+                f"investigation claim {index} scope must match its exact source requirement")
+        if "impact" in claim:
+            text(claim["impact"])
+        claim_key = (ident, field, claim["quantity"], claim["unit"], claim["conditions"])
+        require(claim_key not in seen_claims, "duplicate investigation claim declaration")
+        seen_claims.add(claim_key)
+    return investigation
+
+
+def investigation_result(contract, result, procedure_revision=None):
+    """Carry grouped retrieval, typed claims and one disposition into the consumer."""
+    declaration = validate_investigation_contract(contract)
+    if declaration is None:
+        return
+    require(procedure_revision is None or isinstance(procedure_revision, str),
+            "invalid investigation procedure revision")
+    rows = {row["id"]: row for row in result.get("required_evidence", ())}
+    groups = declaration["required_groups"]
+    require(set(rows) == {group["id"] for group in groups},
+            "retrieved evidence IDs differ from registered investigation groups")
+    children, missing, claims, comparable, untyped = [], [], [], [], []
+    for group in groups:
+        ident = group["id"]
+        row = rows[ident]
+        provisions = row.get("provisions", ())
+        covered = row.get("status") in {"PASS", "CONFLICT"} and bool(provisions)
+        pins = [dict(pin=provision["pin"], content_sha256=provision["content_sha256"])
+                for provision in provisions]
+        if covered:
+            children.append(dict(id=ident, question_id=group["question_id"],
+                                 status=row.get("status", "UNKNOWN"), provision_pins=pins,
+                                 **({"reason": row["reason"]} if row.get("reason") else {})))
+        if not covered:
+            missing.append(dict(id=ident, status=row.get("status", "UNKNOWN"),
+                                reason=row.get("reason", "required evidence is incomplete"),
+                                next_lookup=row.get("next_lookup"),
+                                impact=group.get("affects", "unknown"), provision_pins=pins))
+    for claim_index, declaration_row in enumerate(declaration["claims"]):
+        group = next(row for row in groups if row["id"] == declaration_row["evidence_requirement"])
+        evidence_row = rows[group["id"]]
+        provisions = evidence_row.get("provisions", ())
+        for index, provision in enumerate(provisions):
+            require(provision.get("claim") is not None,
+                    f"investigation evidence {group['id']} lacks typed field {declaration_row['field']}")
+            pin = provision["pin"]
+            source = dict(pin, digest=provision["content_sha256"])
+            claim = dict(
+                id=f"{group['id']}:{declaration_row['field']}:{pin['kind']}:{pin['id']}:{pin.get('revision')}:{claim_index}:{index}",
+                value=provision["claim"],
+                unit=declaration_row["unit"],
+                quantity=declaration_row["quantity"],
+                applicability=dict(scope=group["scope"], conditions=declaration_row["conditions"]),
+                source=source,
+                impact=declaration_row.get("impact", group.get("affects", "unknown")),
+            )
+            claims.append(claim)
+            if type(claim["value"]) in (int, float) and math.isfinite(claim["value"]):
+                comparable.append(claim)
+            else:
+                untyped.append(claim)
+    declared_group_ids = {row["evidence_requirement"] for row in declaration["claims"]}
+    for group in groups:
+        row = rows[group["id"]]
+        if row.get("status") == "CONFLICT" and group["id"] not in declared_group_ids:
+            untyped.append(dict(
+                id=f"{group['id']}:untyped-conflict",
+                source=[dict(provision["pin"], digest=provision["content_sha256"])
+                        for provision in row.get("provisions", ())],
+                impact=group.get("affects", "unknown"),
+            ))
+    from . import reporting
+
+    comparison = reporting.compare_investigation_claims(comparable)
+    disposition = comparison["disposition"]
+    if untyped:
+        disposition["gaps"].append(dict(
+            reason="unstructured claim text has no registered comparison rule",
+            claim_ids=[row["id"] for row in untyped],
+            sources=[row["source"] for row in untyped],
+            impact="; ".join(dict.fromkeys(row["impact"] for row in untyped)),
+        ))
+        if disposition["status"] != "CONFLICT":
+            disposition["status"] = "UNKNOWN"
+    if missing:
+        disposition["gaps"].extend(dict(group_id=row["id"], reason=row["reason"], impact=row["impact"])
+                                   for row in missing)
+        if disposition["status"] != "CONFLICT":
+            disposition["status"] = "UNKNOWN"
+    parent = dict(
+        id=declaration["id"],
+        question_id=declaration["question_id"],
+        procedure_revision=procedure_revision,
+        required_groups=groups,
+        children=children,
+        missing_groups=missing,
+        claims=claims,
+        typed_values=comparison["typed_values"],
+        applicability=comparison["applicability"],
+        disposition=disposition,
+    )
+    result["investigation"] = parent
+    result["evidence_status"] = disposition["status"]
+    result["missing_required_evidence"] = [row["id"] for row in missing]
 
 
 def catalogue_method(call, hit, scope, data):
@@ -897,7 +1077,7 @@ def inspect_pages(call, result, retrieval, available, data):
             offset, snapshot = following, page["snapshot"]
 
 
-def evidence(contract, data, *, project=None, store=None):
+def evidence(contract, data, *, project=None, store=None, procedure_revision=None):
     from mcp_catalog import coordinator
     from resources import query
 
@@ -972,13 +1152,29 @@ def evidence(contract, data, *, project=None, store=None):
             )
             else "unresolved"
         )
+    if contract.get("investigation") is not None:
+        investigation_result(contract, result, procedure_revision)
     return result
 
 
 def required_pins(contract, result):
     pins = {}
     if "evidence_requirements" in contract or contract.get("operation") in REVIEW_EVIDENCE:
-        require(result.get("evidence_status") == "PASS", "required evidence did not pass")
+        if contract.get("investigation") is not None:
+            investigation = result.get("investigation")
+            require(type(investigation) is dict and not investigation["missing_groups"]
+                    and investigation["disposition"]["status"] == "PASS",
+                    "investigation evidence coverage or disposition did not pass")
+            pins["investigation"] = dict(
+                id=investigation["id"],
+                question_id=investigation["question_id"],
+                procedure_revision=investigation["procedure_revision"],
+                required_groups=investigation["required_groups"],
+                claims=investigation["claims"],
+                disposition=investigation["disposition"],
+            )
+        else:
+            require(result.get("evidence_status") == "PASS", "required evidence did not pass")
         pins["obligations"] = [{
             "id": item["id"],
             "provisions": [{key: row[key] for key in ("pin", "provision_pin", "content_sha256") if key in row}
@@ -1096,7 +1292,7 @@ def revalidate(job, contract, *, project=None, store=None):
     ):
         prepared = list(prior_evidence(job))
         current = evidence(dict(contract, prior_evidence=prepared), job["request"]["input"],
-                           project=project, store=store)
+                           project=project, store=store, procedure_revision=job.get("revision"))
         require(
             required_pins(contract, current) == job["evidence_digest"],
             "required knowledge changed",
@@ -4038,7 +4234,7 @@ def prepare(store, op, request):
                 job["evidence_receipt_digest"] = digest(job["evidence"])
             job["evidence"] = evidence(
                 dict(contract, prior_evidence=pins, prior_lookups=prior_lookups),
-                data, project=store.project, store=store,
+                data, project=store.project, store=store, procedure_revision=revision,
             )
             if retry_valid:
                 old_rows = {

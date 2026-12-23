@@ -661,7 +661,8 @@ class Phase1Retrieval(unittest.TestCase):
         self.catalog({"fixture": path, "unavailable": self.project / "missing.sqlite3"})
         return path
 
-    def measured_evidence(self, operation, specifications, aliases=("fixture",), *, extras=None):
+    def measured_evidence(self, operation, specifications, aliases=("fixture",), *, extras=None,
+                          procedure_revision=None):
         events = []
         raw_coordinator = mcp_catalog.coordinator
 
@@ -681,12 +682,15 @@ class Phase1Retrieval(unittest.TestCase):
             contract["evidence_requirements"] = specifications
         with (patch.object(mcp_catalog, "launch_paths", return_value=(self.config, None)),
               patch.object(mcp_catalog, "coordinator", side_effect=observed)):
-            result = operations.evidence(contract, {}, store=self.store)
+            result = operations.evidence(contract, {}, store=self.store,
+                                         procedure_revision=procedure_revision)
         return result, events
 
     def item(self, **fields):
-        return dict(kb="fixture", kind="statement", matching={"scope": "applicable",
-                                                                "edition_id": "edition"}, **fields)
+        specification = dict(kb="fixture", kind="statement",
+                             matching={"scope": "applicable", "edition_id": "edition"})
+        specification.update(fields)
+        return specification
 
     def test_real_evidence_consumer_exact_authored_synonym_and_fts(self):
         self.evidence_fixture()
@@ -799,6 +803,161 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["required_evidence"][0]["status"], "UNKNOWN")
         self.assertIn("unavailable", result["required_evidence"][0]["reason"])
         self.assertEqual([tool for tool, _, _ in calls], ["list_kbs"])
+
+    def test_required_bibliography_follows_alias_and_reverified_provision(self):
+        self.evidence_fixture()
+        alias_spec = self.item(exact_aliases=["authored exact alias"])
+        first, _ = self.measured_evidence("search", {"source-scope": alias_spec})
+        provision, = first["required_evidence"][0]["provisions"]
+        prior = dict(obligation="source-scope", pin=provision["pin"],
+                     content_sha256=provision["content_sha256"])
+        required = self.item(exact_aliases=["authored exact alias"], bibliography=["conflict-a"],
+                             require_bibliography=True)
+        for prior_evidence in ([], [prior]):
+            with self.subTest(reused_prior=bool(prior_evidence)):
+                result, calls = self.measured_evidence(
+                    "search", {"source-scope": required},
+                    extras={"prior_evidence": prior_evidence},
+                )
+                row, = result["required_evidence"]
+                self.assertEqual(row["status"], "PASS", row)
+                self.assertEqual([attempt["method"] for attempt in row["attempts"]],
+                                 ["authored-alias", "bibliography"])
+                self.assertEqual({pin["id"] for pin in (item["pin"] for item in row["provisions"])},
+                                 {"exact", "conflict-a"})
+                self.assertEqual(sum(tool == "search_kbs" for tool, _, _ in calls), 2)
+
+    def test_investigation_uses_typed_disposition_for_operation_and_report(self):
+        self.evidence_fixture()
+        requirements = {
+            "source-scope": self.item(record_id="exact", claim_field="value",
+                                       matching={"scope": "applicable", "edition_id": "edition",
+                                                 "quantity": "force", "unit": "N",
+                                                 "conditions": "load case A"}),
+            "later-source": self.item(record_id="conflict-a", claim_field="value",
+                                       matching={"scope": "applicable", "edition_id": "edition",
+                                                 "quantity": "force", "unit": "N",
+                                                 "conditions": "load case A"}),
+        }
+        investigation = {
+            "id": "INV-LOAD-1", "question_id": "Q-INV-LOAD",
+            "required_groups": [
+                {"id": "source-scope", "question_id": "Q-LOAD-A", "scope": "applicable",
+                 "permitted_uses": ["check the load operation"], "affects": "load verification"},
+                {"id": "later-source", "question_id": "Q-LOAD-B", "scope": "applicable",
+                 "permitted_uses": ["check the load operation"], "affects": "load verification"},
+            ],
+            "claims": [
+                {"evidence_requirement": "source-scope", "field": "value", "quantity": "force",
+                 "unit": "N", "conditions": "load case A"},
+                {"evidence_requirement": "later-source", "field": "value", "quantity": "force",
+                 "unit": "N", "conditions": "load case A"},
+            ],
+        }
+
+        source_values = {"exact": 4.0, "conflict-a": 5.0}
+
+        def exact_provision(_call, hit, _spec, source_revision):
+            return dict(
+                pin=dict(kb=hit["kb"], kind=hit["kind"], id=hit["id"], revision=hit["revision"],
+                         source_revision=source_revision, edition_id="edition", locator="Section 2"),
+                content="typed source value", content_sha256=("a" if hit["id"] == "exact" else "b") * 64,
+                claim=source_values[hit["id"]],
+            )
+
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            result, _ = self.measured_evidence(
+                "search", requirements, extras={"investigation": investigation},
+                procedure_revision="procedure-R4",
+            )
+        parent = result["investigation"]
+        self.assertEqual(parent["procedure_revision"], "procedure-R4")
+        self.assertEqual(parent["disposition"]["status"], "CONFLICT")
+        self.assertEqual(parent["disposition"]["conflicts"][0]["values"], [4.0, 5.0])
+        contract = {"evidence_requirements": requirements, "investigation": investigation}
+        with self.assertRaisesRegex(ValueError, "investigation evidence coverage or disposition"):
+            operations.required_pins(contract, result)
+        source_values["conflict-a"] = 4.0
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            matching, _ = self.measured_evidence(
+                "search", requirements, extras={"investigation": investigation},
+                procedure_revision="procedure-R4",
+            )
+        self.assertEqual(matching["investigation"]["disposition"]["status"], "PASS")
+        self.assertTrue(operations.required_pins(contract, matching))
+        source_values["conflict-a"] = 5.0
+        questions = [
+            {"id": "Q-LOAD-A", "question": "What does source A state?",
+             "evidence_requirement": "source-scope"},
+            {"id": "Q-LOAD-B", "question": "What does source B state?",
+             "evidence_requirement": "later-source"},
+        ]
+        report_result = reporting.report({
+            "request_id": "INV-LOAD-1", "original_request": "Compare the two load values.",
+            "sections": [], "questions": questions,
+            "required_evidence": result["required_evidence"], "investigation": parent,
+            "procedure_revision": "procedure-R4",
+        })
+        self.assertIn("Investigation INV-LOAD-1: CONFLICT", report_result["markdown"])
+        self.assertIn("Material conflict", report_result["markdown"])
+        self.assertFalse(report_result["gaps"])
+
+        partial_requirements = dict(requirements, **{
+            "later-source": self.item(record_id="unavailable", claim_field="value",
+                                       matching={"scope": "applicable", "edition_id": "edition",
+                                                 "quantity": "force", "unit": "N",
+                                                 "conditions": "load case A"}),
+        })
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            partial, _ = self.measured_evidence(
+                "search", partial_requirements, extras={"investigation": investigation},
+                procedure_revision="procedure-R4",
+            )
+        self.assertEqual([row["id"] for row in partial["investigation"]["children"]], ["source-scope"])
+        self.assertEqual([row["id"] for row in partial["investigation"]["missing_groups"]], ["later-source"])
+        self.assertEqual(partial["investigation"]["disposition"]["status"], "UNKNOWN")
+        partial_report = reporting.report({
+            "request_id": "INV-LOAD-1", "original_request": "Report the partial investigation.",
+            "sections": [], "investigation": partial["investigation"],
+        })
+        self.assertIn("Missing evidence group later-source", partial_report["markdown"])
+        self.assertFalse(partial_report["gaps"])
+
+    def test_exact_provision_rejects_mismatched_registered_units(self):
+        hit = dict(kb="fixture", kind="resource", id="load-record", revision=1,
+                   source_revision="catalog-r1")
+        specification = dict(
+            kb="fixture", kind="resource", claim_field="value",
+            matching={"scope": "applicable", "quantity": "force", "unit": "N",
+                      "conditions": "load case A"},
+        )
+        calls = []
+
+        def exact_call(_context, tool, arguments):
+            calls.append((tool, arguments))
+            record = dict(id="load-record", rev=1, scope="applicable", quantity="force",
+                          unit="N", conditions="load case A", value=4.0,
+                          statement_text="Recorded load value.")
+            if tool == "get":
+                return dict(kb="fixture", source_revision="catalog-r1", result=record)
+            if tool == "source":
+                return dict(kb="fixture", source_revision="catalog-r1",
+                            result={"citation": {"edition_id": "edition", "locator": "Section 2"}})
+            self.fail(f"unexpected tool {tool}")
+
+        provision = operations.read_provision(exact_call, hit, specification, "catalog-r1")
+        self.assertEqual(provision["claim"], 4.0)
+        self.assertEqual([tool for tool, _ in calls], ["get", "source"])
+        wrong_unit_call = exact_call
+
+        def mismatched_call(context, tool, arguments):
+            reply = wrong_unit_call(context, tool, arguments)
+            if tool == "get":
+                reply["result"]["unit"] = "mm"
+            return reply
+
+        with self.assertRaisesRegex(ValueError, "incompatible unit"):
+            operations.read_provision(mismatched_call, hit, specification, "catalog-r1")
 
     def test_question_maps_through_required_provision_to_answer_or_missing(self):
         self.evidence_fixture()

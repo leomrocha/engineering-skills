@@ -139,6 +139,7 @@ def stage(store, contract, *, bundle=None):
         require(policy["harness"], "harness off")
     for key in ("entry", "owner", "source", "role", "operation", "term"):
         text(contract[key])
+    operations.validate_investigation_contract(contract)
 
     def require_stage_skills(state):
         operations.route(contract["role"], "local-retrieval", store=store, state=state)

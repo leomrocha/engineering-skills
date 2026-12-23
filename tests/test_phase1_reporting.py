@@ -550,6 +550,62 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertNotIn("file:", private_result["markdown"])
         self.assertEqual(private_result["gaps"][0]["structured_differences"][0]["left"], "[withheld]")
 
+    def test_investigation_comparison_keeps_conflicts_and_incomparable_basis(self):
+        def claim(ident, value, *, conditions="load case A", source="drawing-A"):
+            return dict(id=ident, value=value, unit="mm", quantity="pin diameter",
+                        applicability=dict(scope="fastener 1", conditions=conditions),
+                        source=dict(kb="project-kb", kind="drawing", id=source,
+                                    revision="R1", locator=f"Detail {source}"),
+                        impact="selecting the clearance")
+
+        result = reporting.compare_investigation_claims([
+            claim("claim-1", 8.0), claim("claim-2", 10.0, source="drawing-B"),
+            claim("claim-3", 8.0, conditions="load case B", source="drawing-C"),
+        ])
+        self.assertEqual(result["disposition"]["status"], "CONFLICT")
+        self.assertEqual(result["disposition"]["conflicts"][0]["claim_ids"], ["claim-1", "claim-2"])
+        self.assertEqual(result["disposition"]["gaps"][0]["claim_ids"], ["claim-1", "claim-2", "claim-3"])
+        self.assertEqual(result["disposition"]["independent_source_count"], 3)
+        self.assertEqual(result["typed_values"][0]["source"]["locator"], "Detail drawing-A")
+
+    def test_investigation_reuses_one_source_and_reports_missing_impact(self):
+        same = dict(id="claim-1", value=8.0, unit="mm", quantity="pin diameter",
+                    applicability=dict(scope="fastener 1", conditions="load case A"),
+                    source=dict(kb="project-kb", kind="drawing", id="drawing-A",
+                                revision="R1", locator="Detail 1"), impact="clearance")
+        repeated = dict(same, id="claim-2")
+        comparison = reporting.compare_investigation_claims([same, repeated])
+        self.assertEqual(comparison["disposition"]["status"], "PASS")
+        self.assertEqual(comparison["disposition"]["independent_source_count"], 1)
+        investigation = dict(id="parent-1", required_groups=[
+            dict(id="group-1", question_id="Q-1", scope="fastener 1", permitted_uses=["clearance"]),
+            dict(id="group-2", question_id="Q-2", scope="fastener 1", permitted_uses=["clearance"]),
+        ], children=[
+            dict(id="group-1", question_id="Q-1", status="PASS",
+                 provision_pins=[dict(pin=same["source"])])],
+            missing_groups=[dict(id="group-2", status="UNKNOWN", reason="later page not read",
+                                 impact="material choice", provision_pins=[],
+                                 next_lookup=dict(tool="search_kbs"))],
+            claims=[dict(id="text-claim", value="The opening is 8 mm.",
+                         source=dict(locator="Drawing A, detail 1"))],
+            disposition=dict(status="UNKNOWN", conflicts=[], gaps=[], action=[], independent_source_count=1))
+        report = reporting.investigation_summary(investigation)
+        self.assertIn("Detail 1", report)
+        self.assertIn("later page not read", report)
+        self.assertIn("Affects: material choice", report)
+        self.assertIn("Next lookup: search_kbs", report)
+        self.assertIn("The opening is 8 mm.", report)
+
+    def test_unstructured_claim_disagreement_remains_visible_as_text(self):
+        notes = reporting.investigation_question_notes([dict(
+            id="Q-1", status="CONFLICT", claims=[
+                dict(claim="The opening is 8 mm.", pin=dict(locator="Drawing A, detail 1")),
+                dict(claim="The opening is 10 mm.", pin=dict(locator="Drawing B, detail 4")),
+            ])])
+        self.assertIn("text alone does not establish a physical contradiction", notes)
+        self.assertIn("The opening is 8 mm.", notes)
+        self.assertIn("The opening is 10 mm.", notes)
+
     def test_empty_decision_keeps_independent_option_and_exits_blocked(self):
         decision = section("decision", dict(alternatives=[dict(id="option-A", description="Retain member")]))
         missing = section("decision", dict(alternatives=[]))
