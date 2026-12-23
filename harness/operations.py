@@ -8,7 +8,7 @@ import stat
 import sys
 import time
 
-from . import components, registry
+from . import components, incidents, registry
 from .policy import resolve
 from .state import (
     RECALL_KEYS, Store, digest, encode, recall_metadata, recall_namespace,
@@ -20,6 +20,77 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "kb"))
 import package
+
+
+def operation_incident(store, job, status, *, attempt_id=None, output_digest=None,
+                       expected=None, actual=None, failure_code=None, elapsed_s=None,
+                       goal_id=None, goal_revision=None):
+    """Append one observed operation transition and retain bounded retry links."""
+    fields = dict(request_id=job["request_id"], operation=job["operation"],
+                  status=status, input_digest=job["input_digest"])
+    stage_id = (job.get("stage_ref") or {}).get("stage_id")
+    if stage_id is not None:
+        fields["stage_id"] = stage_id
+    output_digest = output_digest or job.get("output_digest")
+    if output_digest is not None:
+        fields["output_digest"] = output_digest
+    attempt_id = attempt_id or job.get("claim") or job.get("handoff_id")
+    if attempt_id is not None:
+        fields["attempt_id"] = attempt_id
+    if goal_id is not None and goal_revision is not None:
+        fields.update(goal_id=goal_id, goal_revision=goal_revision)
+    if expected is not None:
+        fields["expected"] = expected
+    if actual is not None:
+        fields["actual"] = actual
+    if failure_code is not None:
+        fields["failure_code"] = failure_code
+    if elapsed_s is not None:
+        fields["elapsed_s"] = elapsed_s
+    refs = job.get("operation_incident_refs", {})
+    retry_of = refs.get("failure_event_id")
+    if retry_of:
+        fields["retry_of"] = retry_of
+    event_id = incidents.emit(store, "operation", **fields)
+    if event_id:
+        links = dict(refs)
+        if status in {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}:
+            links.setdefault("failure_event_id", event_id)
+            if isinstance(job.get("recovery_reference"), dict):
+                job["recovery_reference"].setdefault("failure_event_id", event_id)
+        if retry_of and status == "VERIFIED":
+            links["recovery_event_id"] = event_id
+        links["last_event_id"] = event_id
+        job["operation_incident_refs"] = links
+    return event_id
+
+
+def persist_prepare_blocked(store, state, job, previous):
+    """Persist a blocked prepare transition once, retaining its incident links."""
+    if previous and previous.get("operation_incident_refs"):
+        job["operation_incident_refs"] = dict(previous["operation_incident_refs"])
+    state["jobs"][job["request_id"]] = job
+    if previous and previous.get("status") == "BLOCKED" and previous.get("gap") == job.get("gap"):
+        return job
+    operation_incident(
+            store, job, "BLOCKED",
+            attempt_id=digest([store.key, job["request_id"], job["prepared_at"]]),
+            expected="PENDING", actual="BLOCKED", failure_code="prepare_blocked",
+            **operation_goal_fields(store, state, job["request_id"]),
+        )
+    return job
+
+
+def operation_goal_fields(store, state, request_id, guard=None):
+    if guard:
+        return dict(goal_id=guard[0], goal_revision=guard[1])
+    matches = [goal for goal in state.get("decision_goals", {}).values()
+               if goal.get("status") == "ACTIVE"
+               and goal.get("session") == store.session
+               and any(ref.get("request_id") == request_id for ref in goal.get("request_refs", []))]
+    if len(matches) == 1:
+        return dict(goal_id=matches[0]["goal_id"], goal_revision=matches[0]["revision"])
+    return {}
 
 
 def route(role, mode, *, store=None, state=None, detail="full"):
@@ -3535,7 +3606,26 @@ def stage_result(store, request):
                     request.get("engineering_verdict"),
                 )
         if row["status"] == "QUARANTINED":
+            operation_incident(
+                store, job, "QUARANTINED", attempt_id=row["handoff_id"],
+                output_digest=request.get("result_digest"), expected="current authorized result",
+                actual="QUARANTINED", failure_code="stage_result_quarantined",
+                **operation_goal_fields(store, state, job["request_id"]),
+            )
             return dict(reply, status=row["status"], current=False, reason=row["gap"])
+        incident_status = (request["software_status"]
+                           if request["software_status"] in {"FAILED", "NO_EFFECT", "UNKNOWN"}
+                           else "VERIFIED" if job["status"] == "VERIFIED" else row["status"])
+        operation_incident(
+            store, job, incident_status, attempt_id=row["handoff_id"],
+            output_digest=request.get("result_digest"), expected="PASS" if incident_status == "VERIFIED" else "current result",
+            actual=request["software_status"],
+            failure_code=("stage_result_" + request["software_status"].casefold()
+                          if incident_status in {"FAILED", "NO_EFFECT", "UNKNOWN"} else None),
+            **operation_goal_fields(store, state, job["request_id"]),
+        )
+        if provided and incident_status == "VERIFIED":
+            remember_verified_result(store, state, job)
         return dict(reply, status=row["status"], current=True)
 
 
@@ -3849,7 +3939,7 @@ def prepare(store, op, request):
                 f"{op} is a registered read-only entry point and accepts no operation input, "
                 "conditions, output path, or stage reference"
             )
-            state["jobs"][ident] = job
+            job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
             return prepare_recall_reply(job, recall)
         if (revision is None and runner == "local" and op in {"status", "inventory"}
                 and not data and not request.get("conditions")
@@ -3864,7 +3954,7 @@ def prepare(store, op, request):
                 return dict(status="AVAILABLE", operation=op, capability=selected,
                             next="Use the registered read-only entry point: " + selected["entry_point"])
             job["gap"] = f"no eligible registered read-only entry point for {op}"
-            state["jobs"][ident] = job
+            job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
             return prepare_recall_reply(job, recall)
         if revision is None:
             contract = dict(
@@ -4109,7 +4199,12 @@ def prepare(store, op, request):
             require(old["fingerprint"] == fingerprint, "request ID conflict")
             if old["status"] != "BLOCKED":
                 return prepare_recall_reply(old, recall)
-        state["jobs"][ident] = job
+        if job["status"] == "BLOCKED":
+            job = persist_prepare_blocked(store, state, job, old)
+        else:
+            if old and old.get("operation_incident_refs"):
+                job["operation_incident_refs"] = dict(old["operation_incident_refs"])
+            state["jobs"][ident] = job
     reply = dict(job, receipt=reused) if job.get("reuse") else job
     return prepare_recall_reply(reply, recall)
 
@@ -4745,6 +4840,11 @@ def finish_local(store, state, job, snapshot, output, checks):
         else output.get("engineering_verdict"),
     )
     job["next_stage"] = stage_next(store, state, job)
+    operation_incident(
+        store, job, "VERIFIED", output_digest=job["output_digest"],
+        expected="VERIFIED", actual="VERIFIED", elapsed_s=job.get("elapsed_s"),
+        **operation_goal_fields(store, state, job["request_id"]),
+    )
     remember_verified_result(store, state, job)
 
 
@@ -5002,6 +5102,14 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                     active.update(status="FAILED", gap=str(exc),
                                   stable_failure=stable_failure,
                                   recovery_reference=dict(id=ident, action="resume"))
+                if active["status"] in {"FAILED", "INTERRUPTED", "QUARANTINED"}:
+                    operation_incident(
+                        store, active, active["status"], attempt_id=job.get("claim"),
+                        output_digest=active.get("output_digest"), expected="VERIFIED",
+                        actual=active["status"], failure_code=type(exc).__name__.casefold(),
+                        elapsed_s=time.time() - job.get("started", time.time()),
+                        **operation_goal_fields(store, state, ident, goal_guard),
+                    )
             return active
 
 
@@ -5413,6 +5521,11 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
                                    conflicts=child_conflicts,
                                    remaining=[row["id"] for row in [*targets, *checks]
                                               if row["status"] != "PASS"])
+    incidents.emit(
+        store, "goal", goal_id=goal["goal_id"], goal_revision=goal["revision"],
+        request_id=request_id, status=primary["goal_summary"]["status"],
+        remaining_count=len(primary["goal_summary"]["remaining"]),
+    )
     primary_conflict = current_job_conflict(store, final, primary)
     if primary_conflict:
         primary["receipt_conflict"] = primary_conflict
@@ -5630,7 +5743,8 @@ def current_job_conflict(store, state, job):
 def remember_verified_result(store, state, job):
     if not all(job_recall_scope(job).values()) or recall_namespace(state)[1]:
         return
-    ref = reference_identity("case-memory", job["request_id"], job.get("receipt_revision", job["revision"]), job)
+    revision = job.get("receipt_revision", job.get("revision") or 1)
+    ref = reference_identity("case-memory", job["request_id"], revision, job)
     refs, _ = recall_namespace(state)
     existing = refs.get(recall_pointer_key(ref))
     if existing is None:
@@ -5858,6 +5972,10 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
         status = job.get("status", "UNKNOWN")
         revision = job.get("receipt_revision", job.get("revision") or 1)
         fields = recall_metadata(job, ("operation", "status", "input_digest"))
+        incident_refs = recall_metadata(job.get("operation_incident_refs"),
+                                        ("failure_event_id", "recovery_event_id", "last_event_id"))
+        if incident_refs:
+            fields["operation_incident_refs"] = incident_refs
         clock = job.get("completed", job.get("started", job.get("prepared_at")))
         add("working-state", ident, revision, job, original_scope, "jobs", fields, timestamp=clock)
         ref = job.get("stage_ref")

@@ -2565,7 +2565,12 @@
     "tests/test_software_engineering_skill.py",
     "tests/fixtures/extract_fixture.html",
     "tests/fixtures/image_only.pdf",
-    "tests/test_ocr.py"
+    "tests/test_ocr.py",
+    "harness/workflow_usage.py",
+    "tests/test_incidents.py",
+    "tests/test_execution_incidents.py",
+    "tests/test_workflow_usage.py",
+    "harness/incidents.py"
   ],
   "command_skills": [
     "eng_sk_harness",

@@ -13,6 +13,7 @@ C4Container
         Container(launcher, "Project launcher", "Python", "Resolves the bound runtime and local controls")
         Container(kb, "Knowledge reader", "MCP", "Reads permitted source records")
         ContainerDb(state, "Private task state", "Local records", "Holds job and evidence references")
+        ContainerDb(capture, "Optional incident log", "Owner-private Markdown", "Stores selected workflow events under _local")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
     }
     System_Ext(service, "Optional model service", "Requires permission and configuration")
@@ -20,11 +21,13 @@ C4Container
     Rel(host, launcher, "Requests a prompt route or invokes project commands")
     Rel(host, kb, "Queries configured collections")
     Rel(launcher, state, "Retrieves and records task results")
+    Rel(host, launcher, "Submits eligible host events for capture")
+    Rel(launcher, capture, "Appends events when owner capture is enabled")
     Rel(launcher, worker, "Runs authorized operations")
     Rel(launcher, service, "Dispatches only on a permitted route")
 ```
 
-**Figure 1.** The client can retrieve a source without starting an operation. The launcher owns the checks on its execution path. Its state covers requests that pass through it.
+**Figure 1.** The client can retrieve a source without starting an operation. The launcher owns the checks on its execution path. Private incident capture is optional and records selected events only when the owner enables it. Its state and capture log cover requests and events that pass through it.
 
 ## Trace a task
 
@@ -34,6 +37,7 @@ C4Container
 | [Knowledge Search](../../skills/knowledge-search/SKILL.md) | Call `list_kbs`, choose an available alias, expand the relevant references and inspect the original provision. For an encoded procedure follow its selection and evaluation rules. | Keep source revision, edition, locator, conditions and coverage. Distinguish an unavailable reader, an unfinished search and a complete lookup with no match. |
 | [Task operations](../../harness/operations.py) and [planning](../../harness/planning.py) | Use scoped recall, current inputs and the authority for the exact operation. Reuse an eligible result. Explain competing receipts and the policy or decision that applies. | `status REQUEST_ID --detail task` reads state. Use the existing job's recovery action for an authorized retry. Invalidate dependent stages only. |
 | [Launcher](../../scripts/eng_sk.py), [policy](../../harness/policy.py) and [dispatch](../../harness/dispatch.py) | Before effects check project and session controls, required evidence and destination. Treat external research, provider use and file writes as separate permissions. | Record the actual operation and effect. Preserve the affected request ID after a failure. Continue eligible independent work. |
+| [Workflow usage](../harness.md#capture-workflow-evidence) | Configure `.engineering-skills/capture.json` to select an existing owner-private `_local/` Markdown destination. Run `workflow-usage` with at most one request or goal filter. | The aggregate report reads incident events and dispatch journal state without model calls or recovery. Report `missing_coverage` and diagnostics; missing events do not establish that activity did not occur. Use task `status` and its recovery reference for individual recovery. |
 | [Reporting](../reporting.md) and [Verified Improvement](../../skills/verified-improvement/SKILL.md) | Supply explicit evidence and observed results. Select the requested view. Keep private records with their owner. | Report outcomes, conflicts, failed actions and correction references. A rendered report establishes only the information it contains. |
 
 **Reconstruction.** Follow the [prompt route](../harness.md#follow-compact-prompt-routes) and reuse the existing feature record. Separate the permitted use of a method from any excluded dimensions. Check the artifact against an independent requirement. A recall candidate can guide a lookup. It grants no permission to edit.

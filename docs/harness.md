@@ -2,6 +2,28 @@
 
 The local operator runs `scripts/eng_sk.py` from the package or the project binding. The CLI controls authorization. A host that gives a model unrestricted access to the operator shell, user state or project configuration can bypass this boundary. Restrict those paths and the shell in the host. The knowledge service continues to answer read-only queries.
 
+## Capture workflow evidence
+
+The operator can record selected host submissions, router outcomes, interaction signals and operation outcomes in one owner-private Markdown file under the project’s existing `_local/` directory. This capture is optional and disabled when the configuration is absent or invalid. Create `.engineering-skills/capture.json` with owner-only permissions and point it at an existing owner-private, single-link Markdown file:
+
+```json
+{"enabled":true,"path":"_local/workflow-evidence.md"}
+```
+
+Set `enabled` to `false` to stop capture while retaining the file. The launcher appends complete framed events; it does not create the destination or store prompt text. Keep the configuration and destination private. Capture records identifiers and operational metadata, so review them before sharing.
+
+Read aggregate evidence with the installed command:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage
+python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --request-id REQUEST_ID
+python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id GOAL_ID
+```
+
+The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
+
+Use `status REQUEST_ID --detail task` to inspect one launcher request and its recorded recovery reference. Use the indicated `recover`, `resume` or other task action separately when authorized. A workflow-usage report is aggregate evidence; it does not change task status or execute recovery.
+
 ## Installation and controls
 
 Use the [project installer](../installers/multiclient/README.md) to preview managed files and digests before setup or upgrade. It supports adoption of compatible skills, recovery and disable. After setup run the commands below from the project root. For a source checkout, replace `.engineering-skills/run.py scripts/eng_sk.py` with `scripts/eng_sk.py`.

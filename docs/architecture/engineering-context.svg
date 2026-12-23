@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="650" viewBox="0 0 840 650" role="img" aria-labelledby="title description">
   <title id="title">ENGINEERING SKILLS    /    PROJECT CONTEXT</title>
-  <desc id="description">The operator asks for a decision or authorized action. Engineering Skills consults permitted knowledge and invokes configured project tools.</desc>
+  <desc id="description">The operator asks for a decision or authorized action. Engineering Skills consults permitted knowledge, invokes configured project tools, and can append selected events to an owner-private log when capture is enabled.</desc>
   <defs>
     <marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5 0 10Z" fill="#435973"/></marker>
     <style>
@@ -26,8 +26,8 @@
     <rect width="440" height="124" rx="12" fill="#154367" stroke="#154367" stroke-width="1.5"/>
     <text class="tag" x="220" y="25">SYSTEM</text>
     <text class="title" x="220" y="55">Engineering Skills</text>
-    <text class="body" x="220" y="83">Selects procedures and supports</text>
-    <text class="body" x="220" y="105">authorized project operations.</text>
+    <text class="body" x="220" y="83">Selects procedures and captures private events</text>
+    <text class="body" x="220" y="105">Supports authorized project operations.</text>
   </g>
   <g transform="translate(24 502)" class="light">
     <rect width="380" height="124" rx="12" fill="#e4f2fb" stroke="#6da0bf" stroke-width="1.5"/>

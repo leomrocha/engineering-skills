@@ -42,6 +42,12 @@ The first command reports the local configuration. The second shows the request'
 
 If a command is absent from the chat menu, check the [operator controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#installation-and-controls). The launcher provides a terminal path independent of menu discovery. If evidence is missing, check which collection the project exposes and whether the reader reached the original source. Preserve existing results while resolving the affected input.
 
+## Read workflow evidence
+
+A project owner can enable optional incident capture in the private `.engineering-skills/capture.json` file. The owner selects an existing private Markdown file under `_local/`; the launcher records selected submission, route, interaction and operation events there. The launcher makes no model request to capture or summarize those events.
+
+Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report identifies missing coverage and log diagnostics. Missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](../harness.md#capture-workflow-evidence).
+
 ## Know where work runs
 
 The local controls, record lookup and typed report renderer run without asking another language model. The hosting chat uses its own model. Optional model dispatch requires a configured route and permission. It can send the selected request to an eligible service. Check the effective policy, destination and recorded use before relying on that route. Launcher records cover operations that use the launcher. A client can perform other actions outside it.

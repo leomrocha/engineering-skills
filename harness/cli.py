@@ -490,7 +490,11 @@ def invoke(store, args):
     if action == "plan":
         return plan_request(store, read() if args.case is None else args.case)
     if action == "hook":
-        return prompt_hook(store, read())
+        event = read()
+        from . import incidents
+
+        captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
+        return captured if captured is not None else prompt_hook(store, event)
     if action == "evaluate":
         pin = dict(id=args.resource, kb=args.kb, rev=args.revision,
                    snapshot=args.snapshot, scope=args.scope)
@@ -599,6 +603,10 @@ def main(argv=None):
     parser.add_argument("--session")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("menu", help="view engineering controls and preview a local change")
+    usage_cmd = commands.add_parser("workflow-usage", help="read aggregate workflow incident and dispatch evidence")
+    usage_filter = usage_cmd.add_mutually_exclusive_group()
+    usage_filter.add_argument("--request-id")
+    usage_filter.add_argument("--goal-id")
     cmd = commands.add_parser("control")
     cmd.add_argument("command")
     cmd.add_argument(
@@ -665,10 +673,17 @@ def main(argv=None):
         store = Store(session=args.session)
         if args.action == "menu":
             return menu(store)
-        if args.action == "mcp":
+        if args.action == "workflow-usage":
+            state = store.snapshot()
+            require(policy.resolve(store, state)["harness"], "harness off")
+            from . import workflow_usage
+
+            value = workflow_usage.report(store, state, request_id=args.request_id, goal_id=args.goal_id)
+        elif args.action == "mcp":
             action_mcp.serve(store)
             return 0
-        value = invoke(store, args)
+        else:
+            value = invoke(store, args)
         value = operations.expose_conflict_notice(value)
         if args.action == "report" and args.view == "markdown":
             from .reporting import emit_markdown
