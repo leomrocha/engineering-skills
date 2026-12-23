@@ -455,8 +455,17 @@ def invoke(store, args):
         )
     if action in ("prepare", "execute"):
         job = operations.prepare(store, args.operation, read())
-        if action == "execute" and job["status"] == "PENDING":
-            return operations.run(store, job["request_id"])
+        if action == "execute":
+            if job["status"] == "PENDING":
+                return operations.run(store, job["request_id"])
+            if job["status"] == "AVAILABLE":
+                handlers = {
+                    "eng_sk control /eng_sk_status": "/eng_sk_status",
+                    "eng_sk control /eng_sk_skills list": "/eng_sk_skills list",
+                }
+                entry_point = job.get("capability", {}).get("entry_point")
+                if entry_point in handlers:
+                    return control(store, handlers[entry_point])
         return job
     if action == "resume":
         return operations.run(store, args.request_id, resume=True)

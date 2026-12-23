@@ -151,6 +151,7 @@ class RecallTests(unittest.TestCase):
                 patch.object(operations, "stage_eligibility") as eligibility:
             operations.task_control(self.store, {}, pending, observations=observations)
         self.assertIs(eligibility.call_args.kwargs["observations"], observations)
+        self.assertIs(eligibility.call_args.kwargs["current_job"], pending)
 
         active = self.job("claimed", status="CLAIMED")
         control = operations.recorded_task_control(active)
@@ -197,6 +198,31 @@ class RecallTests(unittest.TestCase):
         reply = operations.prepare_recall_reply(
             dict(late_error, control=supplied_control), dict(references=[], diagnostics=[]))
         self.assertEqual(reply["control"], supplied_control)
+
+    def test_check_reuses_policy_and_passes_job_to_stage_authority(self):
+        policy = {"harness": True}
+        request = {"input": {"value": 1}}
+        job = dict(
+            policy_revision="policy-r1", runner="local", operation="audit",
+            request_id="prepared", input_digest=digest(request["input"]), request=request,
+            revision="method-A", route="local-route",
+        )
+        snapshot = {"host": "host-A", "contract": {"role": "audit", "cad_reader": False}}
+        observations = {}
+        state = {"active": {"audit": "method-A"}}
+        with patch.object(operations, "check_identity"), \
+                patch.object(operations, "resolve", return_value=policy) as resolve, \
+                patch.object(operations, "operation_policy", return_value="policy-r1"), \
+                patch.object(operations, "stage_eligibility") as eligibility, \
+                patch.object(operations, "output_authority"), \
+                patch.object(registry, "snapshot_for", return_value=("method-A", snapshot)), \
+                patch.object(registry, "host", return_value="host-A"), \
+                patch.object(operations, "route", return_value="local-route"), \
+                patch.object(operations.components, "require_reader"):
+            self.assertIs(operations.check(self.store, state, job, observations=observations), snapshot)
+        resolve.assert_called_once_with(self.store, state)
+        self.assertIs(eligibility.call_args.kwargs["observations"], observations)
+        self.assertIs(eligibility.call_args.kwargs["current_job"], job)
 
     def test_empty_snapshot_and_hook_are_read_only(self):
         self.assertFalse(self.store.base.exists())

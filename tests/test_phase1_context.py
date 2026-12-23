@@ -324,6 +324,19 @@ class Phase1Context(unittest.TestCase):
         )
         self.assertEqual(architecture_sections["engineering-writing"], "check-before-delivery")
         self.assertEqual(architecture_sections["engineering-controlled-language"], "draft-and-review-in-english")
+        discussion_skills = PACKAGE.route_skill_ids(self.manifest, "mechanical-engineer", "discussion")
+        ordinary_discussion = PACKAGE.compact_references(
+            self.manifest, "mechanical-engineer", "discussion", discussion_skills,
+            operation="discuss engineering input", subject="discuss this engineering input",
+        )
+        discussion_sections = {ref["skill_id"]: ref["section"] for ref in ordinary_discussion}
+        self.assertEqual(discussion_sections["engineering-discussion"], "general-engineering-practice")
+        self.assertEqual(discussion_sections["engineering-writing"], "check-before-delivery")
+        self.assertEqual(discussion_sections["engineering-controlled-language"], "draft-and-review-in-english")
+        discussion_bytes = sum(ref["end_byte"] - ref["start_byte"] for ref in ordinary_discussion)
+        full_discussion_bytes = sum(self.index["components"][skill]["bytes"]
+                                    for skill in discussion_sections)
+        self.assertLess(discussion_bytes, full_discussion_bytes)
         mixed_change = PACKAGE.compact_references(
             self.manifest, None, "discussion",
             ("software-engineering", "engineering-writing", "engineering-controlled-language"),

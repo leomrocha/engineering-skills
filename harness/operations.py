@@ -1968,8 +1968,45 @@ def observed_stage_versions(store, control, state, observations):
     return records[key]
 
 
-def check_stage_inputs(store, control, route, stage, *, state=None, observations=None):
+def stage_evidence_for_job(route, job):
+    """Return route evidence enriched only by this job's integrity-checked receipt."""
+    evidence = job.get("evidence") if isinstance(job, dict) else None
+    if not isinstance(evidence, dict) or job.get("evidence_receipt_digest") != digest(evidence):
+        return route
+    matching_digests = {}
+    for requirement in evidence.get("required_evidence", ()):
+        if not isinstance(requirement, dict):
+            continue
+        for provision in requirement.get("provisions", ()):
+            if not isinstance(provision, dict):
+                continue
+            pin = provision.get("pin")
+            content_sha256 = provision.get("content_sha256")
+            if (not isinstance(pin, dict) or pin.get("kind") != "resource"
+                    or not isinstance(content_sha256, str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", content_sha256)):
+                continue
+            key = tuple(pin.get(field) for field in (
+                "kb", "kind", "id", "revision", "source_revision", "edition_id", "locator",
+            ))
+            matching_digests.setdefault(key, set()).add(content_sha256)
+    pins = {key: dict(value) for key, value in route["evidence"].items()}
+    for pin in pins.values():
+        if pin.get("kind") != "resource" or pin.get("content_sha256") is not None:
+            continue
+        key = tuple(pin.get(field) for field in (
+            "kb", "kind", "id", "revision", "source_revision", "edition_id", "locator",
+        ))
+        candidates = matching_digests.get(key, set())
+        if len(candidates) == 1:
+            pin["content_sha256"] = next(iter(candidates))
+    return dict(route, evidence=pins)
+
+
+def check_stage_inputs(store, control, route, stage, *, state=None, observations=None, current_job=None):
     observations = {} if observations is None else observations
+    if current_job is not None:
+        route = stage_evidence_for_job(route, current_job)
     if "capability" in stage:
         from .capabilities import plan_reference
 
@@ -2048,7 +2085,7 @@ def check_stage_inputs(store, control, route, stage, *, state=None, observations
 
 
 def check_stage(
-    store, state, control, route, stage, scope, *, prerequisite=False, checked=None, observations=None
+    store, state, control, route, stage, scope, *, prerequisite=False, checked=None, observations=None, current_job=None
 ):
     if checked is None:
         checked = {}
@@ -2064,7 +2101,8 @@ def check_stage(
         artifact_revision=route["route"]["artifact_revision"],
     )
     events = stage_events(state, ref)
-    check_stage_inputs(store, control, route, stage, state=state, observations=observations)
+    check_stage_inputs(store, control, route, stage, state=state, observations=observations,
+                       current_job=current_job)
     require(
         not any(event["record"]["disposition"] == "stop" for event in events),
         "stage stopped",
@@ -2185,7 +2223,7 @@ def check_current_case(store, control, route, artifact_revision):
 
 
 def stage_eligibility(
-    store, state, policy, operation, request_id, input_digest, ref, *, mode, observations=None
+    store, state, policy, operation, request_id, input_digest, ref, *, mode, observations=None, current_job=None
 ):
     if observations is None:
         observations = {}
@@ -2241,7 +2279,7 @@ def stage_eligibility(
         published = state["decision_events"][current_result["authorization"]]
         require(auth["sequence"] > published["sequence"], "a newer stage result exists")
     dependencies = check_stage(store, state, control, route, stage, authority["scope"],
-                               observations=observations)
+                               observations=observations, current_job=current_job)
     require(
         dependencies == auth.get("dependency_pins"), "stage dependency versions changed"
     )
@@ -2905,6 +2943,15 @@ def comparison_assessment(store, data):
                 limit_reference=recall_metadata(pin, ("id", "path", "sha256")))
 
 
+def verified_prepare_job(store, state, ident, fingerprint):
+    """Return only this request's current verified receipt for preparation checks."""
+    job = state["jobs"].get(ident)
+    if not job or job.get("status") != "VERIFIED" or job.get("fingerprint") != fingerprint:
+        return None
+    check_identity(store, job)
+    return job
+
+
 def prepare(store, op, request):
     require(
         not request.keys()
@@ -2937,6 +2984,7 @@ def prepare(store, op, request):
         fingerprint = digest([store.key, store.session, op, request])
         if ident in state["jobs"]:
             require(state["jobs"][ident]["fingerprint"] == fingerprint, "request ID conflict")
+        current_job = verified_prepare_job(store, state, ident, fingerprint)
         runner = (
             policy.get("stage_control", {})
             .get("governed_operations", {})
@@ -2955,6 +3003,7 @@ def prepare(store, op, request):
             digest(data),
             request.get("stage_ref"),
             mode=runner,
+            current_job=current_job,
         )
         output_authority(store, request, authority)
         if "recheck" in request:
@@ -3258,6 +3307,7 @@ def prepare(store, op, request):
             job["input_digest"],
             job.get("stage_ref"),
             mode="local",
+            current_job=verified_prepare_job(store, state, ident, fingerprint),
         )
         if job["status"] == "PENDING":
             route(contract["role"], "local-retrieval", store=store, state=state)
@@ -3287,22 +3337,24 @@ def prepare(store, op, request):
 
 def check(store, state, job, *, dispatch=True, observations=None):
     check_identity(store, job)
-    require(resolve(store, state)["harness"], "harness off")
+    policy = resolve(store, state)
+    require(policy["harness"], "harness off")
     require(
-        job["policy_revision"] == operation_policy(resolve(store, state)),
+        job["policy_revision"] == operation_policy(policy),
         "stale authorization",
     )
     require(job.get("runner", "local") == "local", "use the authorized external runner")
     authority = stage_eligibility(
         store,
         state,
-        resolve(store, state),
+        policy,
         job["operation"],
         job["request_id"],
         job["input_digest"],
         job.get("stage_ref"),
         mode="local",
         observations=observations,
+        current_job=job,
     )
     require(not job.get("cancel_requested"), "job cancellation requested")
     active = state["active"].get(job["operation"])
@@ -3313,7 +3365,7 @@ def check(store, state, job, *, dispatch=True, observations=None):
     require(snapshot["host"] == registry.host(), "procedure execution host changed")
     require_local_stage(
         snapshot["contract"],
-        resolve(store, state),
+        policy,
         job["operation"],
         job.get("stage_ref"),
     )
@@ -3423,39 +3475,9 @@ def stage_observed_impact(store, state, job, *, observations=None):
                                     failed_operation="resolve-stage-permissions",
                                     reason="current stage permission unavailable"))
         return affected_stages(route, evidence_pins, changes, impacts)
-    # Read only this authorized job after the permission gate. A provision
-    # receipt supplies a digest only for an exact resource pin match. Keep the
-    # signed route unchanged and leave absent or conflicting digests unknown.
-    evidence_pins = {key: dict(value) for key, value in signed_evidence_pins.items()}
-    evidence = job.get("evidence")
-    if (isinstance(evidence, dict)
-            and job.get("evidence_receipt_digest") == digest(evidence)):
-        matching_digests = {}
-        for requirement in evidence.get("required_evidence", ()):
-            if not isinstance(requirement, dict):
-                continue
-            for provision in requirement.get("provisions", ()):
-                if not isinstance(provision, dict):
-                    continue
-                pin = provision.get("pin")
-                content_sha256 = provision.get("content_sha256")
-                if (not isinstance(pin, dict) or pin.get("kind") != "resource"
-                        or not isinstance(content_sha256, str)
-                        or not re.fullmatch(r"[a-f0-9]{64}", content_sha256)):
-                    continue
-                key = tuple(pin.get(field) for field in (
-                    "kb", "kind", "id", "revision", "source_revision", "edition_id", "locator",
-                ))
-                matching_digests.setdefault(key, set()).add(content_sha256)
-        for stage_pin in evidence_pins.values():
-            if stage_pin.get("kind") != "resource" or stage_pin.get("content_sha256") is not None:
-                continue
-            key = tuple(stage_pin.get(field) for field in (
-                "kb", "kind", "id", "revision", "source_revision", "edition_id", "locator",
-            ))
-            candidates = matching_digests.get(key, set())
-            if len(candidates) == 1:
-                stage_pin["content_sha256"] = next(iter(candidates))
+    # Enrich a private copy from this authorized job's integrity-checked evidence receipt.
+    route_view = stage_evidence_for_job(dict(route=route, evidence=signed_evidence_pins), job)
+    evidence_pins = route_view["evidence"]
     versions_operation = ("resolve-stage-permissions" if versions_failure == "stage-control-or-permission-unavailable"
                          else "read-input-versions")
     versions_reason = ("current stage permission unavailable" if versions_operation == "resolve-stage-permissions"
@@ -3882,7 +3904,7 @@ def task_control(store, state, job, *, observations=None):
             policy = resolve(store, state)
             stage_eligibility(store, state, policy, job["operation"], job["request_id"], job["input_digest"],
                               job["stage_ref"], mode=job.get("runner", "local"),
-                              observations=observations)
+                              observations=observations, current_job=job)
         except (KeyError, OSError, TypeError, ValueError) as error:
             diagnostic = safe_failure(error, operation=job.get("operation"),
                                       request_id=job.get("request_id"))
@@ -3963,6 +3985,7 @@ def run(store, ident, resume=False, via_mcp=False):
                     job["input_digest"],
                     job.get("stage_ref"),
                     mode=job.get("runner", "local"),
+                    current_job=job,
                 )
             return job
         if resume and job.get("publication", {}).get("status") == "PREPARED" and job["status"] in {"CLAIMED", "INTERRUPTED", "FAILED"}:
@@ -4250,7 +4273,8 @@ def result_recall(store, state, job, scope, *, observations=None):
             ref = identity(job["stage_ref"])
             route, stage = stage_for(state, control, ref)
             check_current_case(store, control, route, ref["artifact_revision"])
-            check_stage_inputs(store, control, route, stage, state=state, observations=observations)
+            check_stage_inputs(store, control, route, stage, state=state, observations=observations,
+                                 current_job=job)
             events = stage_events(state, ref)
             if any(row["record"]["disposition"] == "stop" for row in events):
                 return metadata, "STALE", "stage stopped"

@@ -1319,7 +1319,7 @@ def report(request, *, settings=None, store=None, state=None):
     """Render supplied evidence and isolate section failures without retrieving sources."""
     require(type(request) is dict, "request: expected report object")
     request_id = text(request.get("request_id"))
-    original_request = text(request.get("original_request"))
+    original_request = request.get("original_request")
     if "report_id" in request:
         text(request["report_id"])
     view = request.get("view")
@@ -1332,9 +1332,22 @@ def report(request, *, settings=None, store=None, state=None):
             f"request.requested_fields: unknown fields {sorted(requested - fields.keys() - GROUPS)!r}")
     layers = visibility_layers(request, settings, fields)
     role = request.get("role", "independent-technical-reviewer")
+    stored_job = None
     if store is not None:
         state = store.snapshot() if state is None else state
+        candidate = state["jobs"].get(request_id)
+        if (candidate and candidate.get("session") == store.session and candidate.get("project") == store.key
+                and candidate.get("actor") == store.actor):
+            stored_job = candidate
         operations.components.require_skills(store, state, "engineering-format")
+    if original_request is None and stored_job is not None:
+        stored_questions = stored_job.get("request", {}).get("questions", [])
+        if type(stored_questions) is list:
+            question_texts = [question["question"] for question in stored_questions
+                              if type(question) is dict and isinstance(question.get("question"), str)
+                              and question["question"].strip() and question["question"].isprintable()]
+            original_request = " ; ".join(question_texts) or f"Answer stored questions for request {request_id}."
+    original_request = text(original_request)
     route = operations.route(role, "discussion", store=store, state=state)
     skill = operations.package.resolve(operations.package.manifest(), "engineering-format", None)
     digests = dict(route["skill_digests"], **{skill["id"]: digest(skill["content"])})
@@ -1343,20 +1356,14 @@ def report(request, *, settings=None, store=None, state=None):
     sections = list(entries(raw_sections)) if raw_sections else []
     question_results = []
     questions = request.get("questions")
-    if questions is None and store is not None:
-        job = state["jobs"].get(request_id)
-        if (job and job.get("session") == store.session and job.get("project") == store.key
-                and job.get("actor") == store.actor):
-            questions = job.get("request", {}).get("questions")
+    if questions is None and stored_job is not None:
+        questions = stored_job.get("request", {}).get("questions")
     if questions is not None:
         evidence = request.get("required_evidence")
         revision = request.get("procedure_revision")
-        if evidence is None and store is not None:
-            job = state["jobs"].get(request_id)
-            if (job and job.get("session") == store.session and job.get("project") == store.key
-                    and job.get("actor") == store.actor):
-                evidence = job.get("evidence", {}).get("required_evidence", [])
-                revision = job.get("revision")
+        if evidence is None and stored_job is not None:
+            evidence = stored_job.get("evidence", {}).get("required_evidence", [])
+            revision = stored_job.get("revision")
         question_results, answer_sections = answers_from_evidence(
             questions, evidence or [], procedure_revision=revision,
         )

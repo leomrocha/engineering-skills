@@ -1055,6 +1055,76 @@ class StageDecisions(unittest.TestCase):
         self.assertNotIn("content_sha256", conflicted_pin)
         self.assertNotIn("content_sha256", route_record["evidence"]["resource-root"])
 
+    def test_prepare_passes_only_exact_verified_current_job_to_stage_check(self):
+        request = dict(request_id="prepare-current", input={}, stage_ref=dict(
+            project="fixture", route_id="decision-route", route_revision=1,
+            stage_id="local", artifact_revision="R1", authorization_event_id="auth-current",
+        ))
+        fingerprint = digest([self.store.key, self.store.session, "measure", request])
+        prior = dict(request_id=request["request_id"], operation="measure", actor=self.store.actor,
+                     project=self.store.key, session=self.store.session, fingerprint=fingerprint,
+                     request=request, stage_ref=request["stage_ref"], status="VERIFIED", runner="local",
+                     input_digest=digest(request["input"]), revision="revision-1", result={"result": 1},
+                     output_digest=digest({"result": 1}))
+        with self.store.transaction() as state:
+            state["jobs"][request["request_id"]] = prior
+        policy = {"harness": True, "stage_control": {"governed_operations": {"measure": "local"}}}
+        with patch.object(operations, "resolve", return_value=policy), \
+             patch.object(operations.components, "require_skills"), \
+             patch.object(operations.components, "require_reader"), \
+             patch.object(operations, "require_local_stage"), \
+             patch.object(operations, "stage_eligibility", return_value=None) as eligibility, \
+             patch.object(operations, "check", return_value={"contract": {}}), \
+             patch.object(operations, "revalidate"), \
+             patch.object(operations, "verify_result"):
+            result = operations.prepare(self.store, "measure", request)
+        self.assertEqual(result["status"], "VERIFIED")
+        eligibility.assert_called_once()
+        self.assertEqual(eligibility.call_args.kwargs["current_job"], prior)
+
+    def test_same_job_reuses_enriched_impact_traversal_for_status_and_stage_check(self):
+        ref = self.ref("resource-stage")
+        route_record = {
+            "key": "active", "family": "fixture", "route": {
+                "id": ref["route_id"], "revision": ref["route_revision"],
+                "scope": self.scope, "artifact_revision": "R1",
+                "source_refs": ["resource-root"], "input_versions": {},
+                "stages": [dict(id="resource-stage", prerequisites=[],
+                                 required_observations=["resource-root"])],
+            },
+            "evidence": {"resource-root": dict(
+                kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                source_revision="catalog-r1", edition_id="edition", locator="4",
+            )},
+            "stage_sources": ["resource-root"],
+        }
+        route_key = digest([ref["route_id"], ref["route_revision"]])
+        with self.store.transaction() as state:
+            state["decision_routes"][route_key] = route_record
+            state["decision_active"]["fixture"] = route_key
+        evidence = {"required_evidence": [{"id": "root", "status": "PASS", "provisions": [{
+            "pin": dict(kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                        source_revision="catalog-r1", edition_id="edition", locator="4"),
+            "content_sha256": "a" * 64,
+        }]}]}
+        current_job = dict(stage_ref=ref, evidence=evidence,
+                           evidence_receipt_digest=digest(evidence))
+        state = self.store.snapshot()
+        observations = {}
+        policy = {"harness": True, "locations": ["local"], "stage_control": self.control}
+        with patch.object(operations, "resolve", return_value=policy), \
+             patch.object(operations, "stage_operator", return_value=self.control), \
+             patch.object(operations, "observed_stage_versions", return_value=({}, None)), \
+             patch.object(operations, "stage_events", return_value=[]), \
+             patch.object(operations, "stage_kb_impacts", return_value=([], [])) as impact_check:
+            operations.stage_observed_impact(self.store, state, current_job, observations=observations)
+            operations.check_stage_inputs(
+                self.store, self.control, route_record, route_record["route"]["stages"][0],
+                state=state, observations=observations, current_job=current_job,
+            )
+        impact_check.assert_called_once()
+        self.assertNotIn("content_sha256", route_record["evidence"]["resource-root"])
+
     def test_stage_kb_impacts_uses_real_compact_inventory_and_impact_dispatch(self):
         import sys
 

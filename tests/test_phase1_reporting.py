@@ -172,6 +172,36 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(result["question_results"][0]["procedure_revision"], "procedure-R1")
         self.assertEqual(result["question_results"][1]["next_lookup"]["tool"], "search_kbs")
 
+    def test_cli_report_reuses_questions_and_evidence_by_request_id(self):
+        store = Store(self.project)
+        evidence = [{"id": "revision", "status": "PASS", "provisions": [{
+            "pin": {"kb": "fixture", "kind": "statement", "id": "rev-1", "revision": 1,
+                    "edition_id": "drawing-edition", "locator": "Sheet 2"},
+            "claim": "The target drawing uses revision R4.",
+            "content_sha256": "b" * 64,
+        }]}]
+        with store.transaction() as state:
+            state["jobs"]["cli-reuse"] = {
+                "request_id": "cli-reuse", "operation": "review engineering input", "status": "VERIFIED",
+                "session": store.session, "project": store.key, "actor": store.actor,
+                "revision": "procedure-R4", "evidence": {"required_evidence": evidence},
+                "request": {"questions": [
+                    {"id": "Q-REV", "question": "Which drawing revision applies?",
+                     "evidence_requirement": "revision"},
+                    {"id": "Q-BRACE", "question": "Which material forms the brace?",
+                     "evidence_requirement": "brace-material"},
+                ]},
+            }
+        payload = {"request_id": "cli-reuse", "sections": []}
+        with patch("sys.stdin", io.StringIO(json.dumps(payload))):
+            result = cli.invoke(store, SimpleNamespace(action="report"))
+        self.assertIn("The target drawing uses revision R4.", result["markdown"])
+        self.assertEqual(result["draft"]["handoff"]["request"],
+                         "Which drawing revision applies? ; Which material forms the brace?")
+        self.assertEqual([row["status"] for row in result["question_results"]], ["ANSWERED", "UNKNOWN"])
+        self.assertEqual(result["question_results"][0]["procedure_revision"], "procedure-R4")
+        self.assertEqual(result["question_results"][1]["evidence_requirement"], "brace-material")
+
     def test_unresolved_question_only_report_renders_explicit_gap(self):
         store = Store(self.project)
         result = reporting.report({

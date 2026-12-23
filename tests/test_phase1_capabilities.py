@@ -134,6 +134,14 @@ class Phase1Capabilities(unittest.TestCase):
             self.assertTrue(row["entry_point"])
         self.assertEqual(self.files(), before)
 
+    def test_execute_routes_selected_read_only_entry_points(self):
+        status = self.cli("execute", "status", data={"request_id": "status-route", "input": {}})
+        self.assertEqual(status["scope"], "project")
+        self.assertEqual(status, self.cli("control", "/eng_sk_status"))
+
+        inventory = self.cli("execute", "inventory", data={"request_id": "inventory-route", "input": {}})
+        self.assertEqual(inventory, self.cli("control", "/eng_sk_skills list"))
+
     def test_discovery_uses_manifest_and_static_metadata_only(self):
         manifest = json.loads((ROOT / "engineering-package.json").read_text())
         with (
