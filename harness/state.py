@@ -122,6 +122,10 @@ STAGE_JOURNAL = (
     "decision_events",
     "stage_handoffs",
     "stage_results",
+    "conflict_events",
+    "decision_preferences",
+    "decision_rules",
+    "decision_goals",
 )
 
 
@@ -193,6 +197,10 @@ class Store:
             generation=0,
             events=[],
             budget={},
+            conflict_events={},
+            decision_preferences={},
+            decision_rules={},
+            decision_goals={},
         )
 
     def read_state(self):

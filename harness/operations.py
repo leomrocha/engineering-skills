@@ -1765,26 +1765,735 @@ def rejected_result(job, state=None):
     return False
 
 
-def reuse_candidate(store, state, job):
-    if not job_recall_scope(job)["object"] or not all(job_recall_scope(job).values()):
-        return None
-    for prior in reversed(list(state["jobs"].values())):
-        if prior.get("reuse") or prior.get("execution_key") != job["execution_key"]:
+def _receipt_outcome(job):
+    """Return the operation outcome without request and transport metadata."""
+    status = ("VERIFIED" if job.get("status") == "PROVISIONAL"
+              and job.get("technical_status") == "VERIFIED" else job.get("status"))
+    if job.get("status") == "FAILED":
+        return {
+            "status": "FAILED",
+            "stable_failure": True,
+            "failure_cause": job.get("gap"),
+            "engineering_verdict": job.get("engineering_verdict"),
+            "conditions": job.get("request", {}).get("conditions", {}),
+        }
+
+    return {
+        "status": status,
+        "result": job.get("result"),
+        "engineering_verdict": job.get("engineering_verdict"),
+        "conditions": job.get("request", {}).get("conditions", {}),
+    }
+
+
+def _receipt_comparison_digest(job):
+    """Hash stable request and outcome identity, excluding mutable journal metadata."""
+    return digest([job.get("request_id"), job.get("fingerprint"), job.get("execution_key"),
+                   _receipt_outcome(job)])
+
+
+def _different_paths(left, right, prefix=""):
+    if type(left) is dict and type(right) is dict:
+        paths = []
+        for key in sorted(set(left) | set(right)):
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key not in left or key not in right:
+                paths.append(path)
+            else:
+                paths.extend(_different_paths(left[key], right[key], path))
+        return paths
+    if type(left) is list and type(right) is list:
+        paths = []
+        for index in range(max(len(left), len(right))):
+            path = f"{prefix}[{index}]"
+            if index >= len(left) or index >= len(right):
+                paths.append(path)
+            else:
+                paths.extend(_different_paths(left[index], right[index], path))
+        return paths
+    return [] if type(left) is type(right) and left == right else [prefix or "result"]
+
+
+def compare_reuse_candidates(store, state, job, *, current_candidate=None):
+    """Compare all eligible original receipts for this exact execution scope."""
+    scope = job_recall_scope(job)
+    eligible, excluded = [], []
+    if not scope["object"] or not all(scope.values()) or not job.get("execution_key"):
+        return dict(candidates=[], alternatives=[], excluded=[], differing_fields=[],
+                    fingerprint=digest([scope, []]), conflict=False, common_result=None)
+    for prior in state["jobs"].values():
+        if prior.get("request_id") == job.get("request_id"):
             continue
-        if prior["request"].get("output_path") != job["request"].get("output_path"):
+        if prior.get("reuse"):
             continue
-        if rejected_result(prior, state):
+        if prior.get("provisional_dependencies"):
+            excluded.append(dict(id=prior.get("request_id"),
+                                 reason="receipt depends on unresolved provisional work"))
+            continue
+        if prior.get("execution_key") != job.get("execution_key"):
+            continue
+        if prior.get("request", {}).get("output_path") != job.get("request", {}).get("output_path"):
+            excluded.append(dict(id=prior.get("request_id"), reason="target differs"))
             continue
         try:
-            check(store, state, prior)
-            if prior["status"] == "VERIFIED":
-                verify_result(store, prior)
-            elif prior["status"] != "FAILED" or not prior.get("stable_failure"):
+            if rejected_result(prior, state):
+                excluded.append(dict(id=prior.get("request_id"), reason="recorded engineering verdict rejects result reuse"))
                 continue
-        except (KeyError, TypeError, OSError, ValueError):
+            check(store, state, prior)
+            if prior.get("status") == "VERIFIED" or (prior.get("status") == "PROVISIONAL"
+                                                       and prior.get("technical_status") == "VERIFIED"):
+                verify_result(store, prior)
+            elif prior.get("status") != "FAILED" or not prior.get("stable_failure"):
+                excluded.append(dict(id=prior.get("request_id"), reason="receipt is not a verified result or stable failure"))
+                continue
+        except (KeyError, TypeError, OSError, ValueError) as error:
+            excluded.append(dict(id=prior.get("request_id"), reason=str(error)))
             continue
-        return prior
-    return None
+        eligible.append(prior)
+
+    rows = sorted((dict(id=prior["request_id"], digest=_receipt_comparison_digest(prior),
+                        outcome=_receipt_outcome(prior), receipt=prior) for prior in eligible),
+                  key=lambda row: (row["id"], row["digest"]))
+    persisted = state.get("jobs", {}).get(job.get("request_id"))
+    if (current_candidate is None and job.get("status") in {"VERIFIED", "FAILED", "PROVISIONAL"}
+            and not job.get("reuse") and persisted is not None
+            and digest(persisted) == digest(job)):
+        current_candidate = job
+    if current_candidate is not None:
+        require(type(current_candidate) is dict, "current comparison candidate must be a receipt")
+        if not any(row["id"] == current_candidate.get("request_id") for row in rows):
+            rows.append(dict(id=current_candidate.get("request_id", "current"),
+                             digest=_receipt_comparison_digest(current_candidate), outcome=_receipt_outcome(current_candidate),
+                             receipt=current_candidate))
+        rows.sort(key=lambda row: (row["id"], row["digest"]))
+    alternatives = []
+    for row in rows:
+        outcome_digest = digest(row["outcome"])
+        group = next((item for item in alternatives if item["outcome_digest"] == outcome_digest), None)
+        if group is None:
+            group = dict(outcome_digest=outcome_digest, outcome=row["outcome"], sources=[])
+            alternatives.append(group)
+        group["sources"].append(dict(id=row["id"], digest=row["digest"]))
+    alternatives.sort(key=lambda item: item["outcome_digest"])
+    differing = []
+    if len(alternatives) > 1:
+        baseline = alternatives[0]["outcome"]
+        for alternative in alternatives[1:]:
+            differing.extend(_different_paths(baseline, alternative["outcome"]))
+    fingerprint = digest([scope, sorted((row["id"], row["digest"]) for row in rows)])
+    return dict(candidates=[row["receipt"] for row in rows], alternatives=alternatives,
+                excluded=sorted(excluded, key=lambda row: (str(row.get("id")), row["reason"])),
+                differing_fields=sorted(set(differing)), fingerprint=fingerprint,
+                conflict=len(alternatives) > 1,
+                common_result=alternatives[0]["outcome"] if len(alternatives) == 1 else None)
+
+
+GOAL_PREFERENCES = {"ask", "through_stage", "draft", "to_goal", "inherit"}
+
+
+def record_conflict(store, comparison, *, job, field=None, units=None,
+                    affected_outputs=(), goal=None, state=None):
+    """Append one observed comparison to the private journal, keyed by its fingerprint."""
+    require(type(comparison) is dict and comparison.get("conflict") is True,
+            "expected a conflicting receipt comparison")
+    fingerprint = text(comparison["fingerprint"])
+    require(type(job) is dict, "expected the current job")
+    key = digest([store.key, store.session, job.get("request_id"), fingerprint])
+    event_id = "conflict-" + key[:24]
+    context = job.get("conditions") if isinstance(job.get("conditions"), dict) else {}
+    if not context and isinstance(job.get("request"), dict):
+        candidate = job["request"].get("conditions")
+        context = candidate if isinstance(candidate, dict) else {}
+    sources = [source for alternative in comparison.get("alternatives", [])
+               for source in alternative.get("sources", [])]
+    event = dict(id=event_id, fingerprint=fingerprint, project=store.key,
+                 actor=store.actor, session=store.session, request_id=job.get("request_id"),
+                 operation=job.get("operation"), stage=(job.get("stage_ref") or {}).get("stage_id"),
+                 object=context.get("object"), purpose=context.get("purpose"),
+                 input_revision=context.get("input_revision"), field=field, units=units,
+                 alternatives=comparison.get("alternatives", []),
+                 differing_fields=comparison.get("differing_fields", []), sources=sources,
+                 affected_outputs=list(affected_outputs), goal=goal, time=time.time())
+    if state is not None:
+        prior = state["conflict_events"].get(event_id)
+        if prior:
+            require(prior["fingerprint"] == fingerprint, "conflict ID collision")
+            return prior
+        state["conflict_events"][event_id] = event
+        return event
+    with store.transaction() as current:
+        prior = current["conflict_events"].get(event_id)
+        if prior:
+            require(prior["fingerprint"] == fingerprint, "conflict ID collision")
+            return prior
+        current["conflict_events"][event_id] = event
+        return event
+
+
+def decision_preference(store, state, *, request_id=None, object_id=None,
+                        stage_id=None, field=None, goal_id=None):
+    """Resolve exact typed scopes, with the most specific preference first."""
+    requested = dict(request_id=request_id, object_id=object_id, stage_id=stage_id,
+                     field=field, goal_id=goal_id)
+    matches = []
+    for key, row in state.get("decision_preferences", {}).items():
+        scope = row["scope"]
+        if row.get("session") not in (None, store.session):
+            continue
+        if all(requested.get(name) == value for name, value in scope.items()):
+            matches.append((len(scope), row.get("session") is not None, key, row))
+    return max(matches, default=(0, False, None, None), key=lambda item: (item[0], item[1], item[2]))[3]
+
+
+def validate_goal(goal):
+    """Validate the executable goal record consumed by continuation workers."""
+    require(type(goal) is dict, "expected a goal record")
+    for name in ("goal_id", "project", "completion_criterion", "owner_instruction_ref"):
+        text(goal[name])
+    for name in ("targets", "completion_checks", "permitted_operations", "request_refs", "exceptions"):
+        require(type(goal[name]) is list, f"goal {name} must be a list")
+    require(type(goal.get("decision_choices", [])) is list, "goal decision_choices must be a list")
+    require(type(goal["route_revision"]) in (str, int)
+            and type(goal["artifact_revision"]) in (str, int), "goal revisions are required")
+    require(goal.get("preference", "inherit") in GOAL_PREFERENCES, "invalid goal preference")
+    require(all(type(row) is dict and row.get("preference") in GOAL_PREFERENCES
+                and set(row) <= {"object_id", "stage_id", "endpoint_stage_id", "field", "request_id", "preference"}
+                and any(key != "preference" for key in row)
+                for row in goal["exceptions"]), "invalid goal exception")
+    require(all(row.get("preference") != "through_stage"
+                or type(row.get("endpoint_stage_id", row.get("stage_id"))) is str
+                for row in goal["exceptions"]),
+            "through_stage goal exception requires a named endpoint stage")
+    require(all(type(row) is dict and row.get("id") for row in goal["targets"]),
+            "goal targets require IDs")
+    require(all(type(row) is dict and row.get("id") for row in goal["completion_checks"]),
+            "goal checks require IDs")
+    require(all(type(row) is dict and row.get("request_id") and row.get("path")
+                for row in goal["request_refs"]), "goal requests require exact request IDs and references")
+    for row in goal["request_refs"]:
+        require(type(row.get("operation")) is str and row["operation"],
+                "goal request requires an exact operation")
+        require(type(row.get("input_digest")) is str and re.fullmatch(r"[a-f0-9]{64}", row["input_digest"]),
+                "goal request requires an exact input digest")
+        require(type(row.get("request_digest")) is str and re.fullmatch(r"[a-f0-9]{64}", row["request_digest"]),
+                "goal request requires an exact full request digest")
+        require(row["operation"] in goal["permitted_operations"],
+                "goal request operation is not permitted")
+        require(row.get("stage_id") is None or type(row["stage_id"]) is str,
+                "goal request stage ID must be text")
+    request_ids = {row["request_id"] for row in goal["request_refs"]}
+    choice_ids = set()
+    chosen_request_ids = set()
+    for choice in goal.get("decision_choices", []):
+        require(type(choice) is dict and set(choice) <= {
+            "id", "request_ids", "field", "value", "evidence", "preserve_artifact"
+        }, "invalid goal decision choice")
+        ident = text(choice.get("id"))
+        require(ident not in choice_ids, "duplicate goal decision choice ID")
+        choice_ids.add(ident)
+        ids = choice.get("request_ids")
+        require(type(ids) is list and len(ids) >= 2 and len(ids) == len(set(ids))
+                and set(ids) <= request_ids, "goal choice requires exact alternative request IDs")
+        require(not (chosen_request_ids & set(ids)), "goal decision choice sets cannot overlap")
+        chosen_request_ids.update(ids)
+        text(choice.get("field"))
+        require(type(choice.get("evidence", [])) is list,
+                "goal choice evidence must be a list of source pins")
+        for pin in choice["evidence"]:
+            require(type(pin) is dict and pin.get("kind") in {"project", "skill", "knowledge"},
+                    "goal choice source pin requires project, skill or knowledge kind")
+            if pin["kind"] == "project":
+                require(type(pin.get("path")) is str and type(pin.get("sha256")) is str
+                        and re.fullmatch(r"[a-f0-9]{64}", pin["sha256"])
+                        and type(pin.get("field")) is str and "value" in pin,
+                        "project choice pin requires path, digest, field and value")
+                require(pin["value"] == choice["value"],
+                        "project choice pin must establish the exact criterion value")
+            elif pin["kind"] == "skill":
+                require(type(pin.get("id")) is str and type(pin.get("revision")) is str,
+                        "skill choice pin requires skill ID and content revision")
+            else:
+                require(type(pin.get("kb")) is str and type(pin.get("id")) is str
+                        and type(pin.get("revision")) is int and pin["revision"] > 0
+                        and type(pin.get("obligation")) is str and pin["obligation"],
+                        "knowledge choice pin requires alias, provision ID, revision and obligation")
+        preserve = choice.get("preserve_artifact")
+        if preserve is not None:
+            require(type(preserve) is dict and type(preserve.get("path")) is str
+                    and type(preserve.get("sha256")) is str
+                    and re.fullmatch(r"[a-f0-9]{64}", preserve["sha256"]),
+                    "artifact preservation requires a path and SHA-256")
+    return goal
+
+
+def _input_path(value, path):
+    current = value
+    for part in text(path).split("."):
+        require(type(current) is dict and part in current, "choice input field is unavailable")
+        current = current[part]
+    return current
+
+
+def _choice_source_valid(store, state, pin, jobs, refs):
+    if pin["kind"] == "project":
+        try:
+            path = project_file(store, pin["path"])
+            raw = path.read_bytes()
+            require(digest(raw) == pin["sha256"], "owner-pinned project choice source changed")
+            record = project_record(store, pin["path"])
+            return _input_path(record, pin["field"]) == pin["value"]
+        except (KeyError, OSError, TypeError, ValueError):
+            return False
+    if pin["kind"] == "skill":
+        for job, ref in zip(jobs, refs):
+            if job and type(job.get("route", {}).get("skill_digests")) is dict:
+                if job["route"]["skill_digests"].get(pin["id"]) == pin["revision"]:
+                    return True
+                continue
+            revision = state.get("active", {}).get(ref.get("operation"))
+            if not revision:
+                continue
+            try:
+                _, snapshot = registry.snapshot_for(state, ref["operation"], revision)
+                routed = route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state)
+                if routed.get("skill_digests", {}).get(pin["id"]) == pin["revision"]:
+                    return True
+            except (KeyError, OSError, TypeError, ValueError):
+                continue
+        return False
+    for job in jobs:
+        if not job:
+            continue
+        for row in job.get("evidence", {}).get("required_evidence", ()):
+            if row.get("status") != "PASS":
+                continue
+            for provision in row.get("provisions", ()):
+                source = provision.get("pin", {})
+                if (row.get("id") == pin["obligation"] and source.get("kb") == pin["kb"]
+                        and source.get("id") == pin["id"]
+                        and source.get("revision") == pin["revision"]):
+                    return True
+    return False
+
+
+def _goal_choice_selection(store, goal, refs, jobs, state):
+    """Resolve scoped goal choices only from pinned sources and exact request inputs."""
+    selected, decisions, blocked = set(), [], []
+    refs_by_id = {row["request_id"]: row for row in refs}
+    for choice in goal.get("decision_choices", []):
+        selected.update(choice["request_ids"])
+        candidates = [refs_by_id[ident] for ident in choice["request_ids"]]
+        candidate_jobs = [jobs.get(row["request_id"]) for row in candidates]
+        if not choice.get("evidence"):
+            blocked.append(dict(choice_id=choice["id"],
+                                reason="interpretive choice lacks a recorded criterion and evidence or authority"))
+            continue
+        invalid = next((pin for pin in choice["evidence"]
+                        if not _choice_source_valid(store, state, pin, candidate_jobs, candidates)), None)
+        if invalid:
+            locator = invalid.get("path", invalid.get("id", invalid.get("kb", "unknown")))
+            blocked.append(dict(choice_id=choice["id"],
+                                reason=f"choice evidence unavailable or changed: {invalid['kind']}:{locator}"))
+            continue
+        matching = []
+        for ref, job in zip(candidates, candidate_jobs):
+            request = job.get("request") if job else None
+            if request is None:
+                try:
+                    source = json.loads(project_file(store, ref["path"]).read_text(encoding="utf-8"))
+                    request = {key: value for key, value in source.items() if key != "operation"}
+                    if (source.get("request_id") != ref["request_id"]
+                            or source.get("operation") != ref["operation"]
+                            or digest(request) != ref["request_digest"]
+                            or digest(source.get("input")) != ref["input_digest"]):
+                        continue
+                except (KeyError, OSError, TypeError, ValueError):
+                    continue
+            if job and job.get("status") in {"FAILED", "CONFLICT", "QUARANTINED"}:
+                continue
+            try:
+                if _input_path(request["input"], choice["field"]) == choice["value"]:
+                    matching.append(ref["request_id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        preserve = choice.get("preserve_artifact")
+        if preserve:
+            try:
+                current = digest(project_file(store, preserve["path"]).read_bytes())
+                if current != preserve["sha256"]:
+                    blocked.append(dict(choice_id=choice["id"], reason="preserved artifact digest changed"))
+                    continue
+                matching = [ident for ident in matching
+                            if jobs.get(ident) and jobs[ident].get("output_digest") == current]
+            except (OSError, ValueError):
+                blocked.append(dict(choice_id=choice["id"], reason="preserved artifact unavailable"))
+                continue
+        if len(matching) != 1:
+            blocked.append(dict(choice_id=choice["id"], reason=(
+                "choice does not identify exactly one eligible request")))
+            continue
+        winner = matching[0]
+        selected.discard(winner)
+        decisions.append(dict(id=choice["id"], selected_request_id=winner,
+                              field=choice["field"], value=choice["value"],
+                              evidence=choice["evidence"], preserve_artifact=preserve))
+    return selected, decisions, blocked
+
+
+def record_goal(store, goal):
+    """Store a validated current-goal assignment without modifying route authority."""
+    goal = validate_goal(goal)
+    require(goal["project"] == store.key, "goal belongs to a different project")
+    key = text(goal["goal_id"])
+    with store.transaction() as state:
+        current = state["decision_goals"].get(key)
+        row = dict(goal, actor=store.actor, session=store.session,
+                   revision=1 if current is None else current["revision"] + 1,
+                   digest=digest(goal), status="ACTIVE")
+        state["decision_goals"][key] = row
+        return row
+
+
+def record_conflict_decision(store, record, *, origin="operator"):
+    """Record an owner-scoped conflict choice, preference or rule through the local operator path."""
+    require(origin == "operator", "only a direct operator may change conflict decisions")
+    require(type(record) is dict, "expected a conflict decision")
+    action = text(record["action"])
+    actions = {"select", "limit", "require_decision", "correct", "withdraw",
+               "acknowledge", "preference", "rule_approve", "rule_withdraw", "goal"}
+    require(action in actions, "unsupported conflict decision action")
+    if action == "limit":
+        require(record.get("continuation_limit") in {"draft", "through_stage", "to_goal"},
+                "unknown conflict continuation limit")
+        require(record.get("continuation_limit") != "through_stage"
+                or type(record.get("endpoint_stage_id", record.get("stage_id"))) is str,
+                "through_stage requires a named endpoint stage")
+    key = text(record["event_id"])
+    fingerprint = digest(record)
+    with store.transaction() as state:
+        prior = state["decision_events"].get(key)
+        if prior:
+            require(prior["fingerprint"] == fingerprint and prior["actor"] == store.actor
+                    and prior["session"] == store.session, "stale or conflicting decision event")
+            return prior
+        conflict = state["conflict_events"].get(record.get("conflict_id")) if record.get("conflict_id") else None
+        if action in {"select", "limit", "require_decision", "correct", "withdraw", "acknowledge"}:
+            require(not (set(record) & {"project", "route_id", "route_revision", "artifact_revision",
+                                        "stage_id", "stage_ref", "disposition", "authorization_event_id",
+                                        "effects", "write"}),
+                    "conflict decision cannot supply stage authority")
+            require(conflict is not None, "conflict record unavailable")
+            require(conflict.get("session") == store.session,
+                    "conflict belongs to a different operator session")
+            require(record.get("comparison_fingerprint") == conflict["fingerprint"],
+                    "conflict comparison changed")
+            prior_id = record.get("previous_decision_id")
+            active = [event for event in state["decision_events"].values()
+                      if event["record"].get("conflict_id") == conflict["id"]
+                      and event["record"].get("action") not in {"acknowledge", "withdraw"}]
+            current_id = max(active, key=lambda event: event["sequence"])["record"]["event_id"] if active else None
+            require(prior_id == current_id, "prior decision revision changed")
+            if action in {"select", "correct", "limit"} and record.get("selection") is not None:
+                selection = record.get("selection")
+                require(any(selection in {row["outcome_digest"], row["outcome_digest"][:24]}
+                            or selection in {source["id"] for source in row.get("sources", [])}
+                            for row in conflict["alternatives"]), "choice is not an eligible alternative")
+        require(not (set(record) & {"project", "route_id", "route_revision", "artifact_revision",
+                                    "stage_id", "stage_ref", "disposition", "authorization_event_id",
+                                    "effects", "write"}),
+                "conflict decision cannot supply stage authority")
+        if action == "preference":
+            require(record.get("preference") in GOAL_PREFERENCES, "invalid decision preference")
+            require(record.get("preference") != "through_stage"
+                    or type(record.get("endpoint_stage_id", record.get("stage_id"))) is str,
+                    "through_stage preference requires a named endpoint stage")
+            scope = record.get("scope")
+            allowed = {"request_id", "object_id", "stage_id", "field", "goal_id"}
+            require(type(scope) is dict and scope and all(k in allowed and type(v) in (str, int)
+                    for k, v in scope.items()), "invalid preference scope")
+            row = dict(scope=scope, preference=record["preference"], actor=store.actor,
+                       session=store.session, event_id=key, revision=len(state["decision_preferences"]) + 1,
+                       endpoint_stage_id=record.get("endpoint_stage_id", record.get("stage_id")))
+            state["decision_preferences"][digest(scope)] = row
+        if action == "goal":
+            goal = validate_goal(record["goal"])
+            require(goal["project"] == store.key, "goal belongs to a different project")
+            require(goal.get("owner_instruction_ref") == record.get("owner_instruction_ref"),
+                    "goal owner instruction reference differs")
+            current = state["decision_goals"].get(goal["goal_id"])
+            if record.get("previous_goal_revision") is None:
+                require(current is None, "goal already exists; provide its current revision")
+            else:
+                require(current is not None and current["revision"] == record["previous_goal_revision"],
+                        "goal revision changed")
+            state["decision_goals"][goal["goal_id"]] = dict(
+                goal, actor=store.actor, session=store.session,
+                revision=1 if current is None else current["revision"] + 1,
+                digest=digest(goal), status="ACTIVE", owner_decision_event=key)
+        if action in {"rule_approve", "rule_withdraw"}:
+            rule = record.get("rule")
+            require(type(rule) is dict and rule.get("project") == store.key,
+                    "project decision rule must name this project")
+            for name in ("domain", "operation", "field", "purpose", "rationale", "owner"):
+                text(rule[name])
+            require(type(rule.get("conditions")) is dict and type(rule.get("exclusions")) is list
+                    and type(rule.get("source_priority")) is list
+                    and rule.get("continuation_limit") in {"draft", "through_stage", "to_goal"}
+                    and type(rule.get("revision")) is int
+                    and rule["revision"] > 0 and type(rule.get("expiry")) in (int, float)
+                    and rule["expiry"] > 0,
+                    "incomplete project decision rule")
+            rule_key = text(record.get("rule_id") or digest({name: rule.get(name) for name in
+                ("project", "domain", "operation", "field", "purpose", "conditions", "exclusions",
+                 "source_priority", "continuation_limit", "owner", "rationale")}))
+            revisions = state["decision_rules"].setdefault(rule_key, [])
+            if action == "rule_approve":
+                previous = max((item["revision"] for item in revisions), default=0)
+                require(rule["revision"] > previous, "project rule revision is stale")
+                for older in revisions:
+                    older["active"] = False
+                revisions.append(dict(rule=rule, active=True, actor=store.actor, session=store.session,
+                                      event_id=key, revision=rule["revision"], fingerprint=fingerprint))
+            else:
+                target_revision = record.get("target_rule_revision")
+                current = next((item for item in reversed(revisions)
+                                if item["revision"] == target_revision and item["active"]), None)
+                require(current is not None and current["session"] == store.session
+                        and digest(current["rule"]) == digest(rule),
+                        "active project rule revision unavailable in this session")
+                current["active"] = False
+                revisions.append(dict(rule=current["rule"], active=False, actor=store.actor,
+                                      session=store.session, event_id=key,
+                                      revision=target_revision, fingerprint=fingerprint,
+                                      withdrawal_of=current["event_id"]))
+        event = dict(record=record, fingerprint=fingerprint, actor=store.actor,
+                     session=store.session, authority="owner-private journal",
+                     sequence=len(state["decision_events"]) + 1, time=time.time())
+        state["decision_events"][key] = event
+        return event
+
+
+def reuse_candidate(store, state, job):
+    """Compatibility wrapper returning one eligible original receipt."""
+    comparison = compare_reuse_candidates(store, state, job)
+    if comparison["conflict"]:
+        return None
+    # Preserve the prior newest-first choice when equal outcomes share sources.
+    if not comparison["candidates"]:
+        return None
+    eligible_ids = {prior["request_id"] for prior in comparison["candidates"]
+                    if prior.get("request_id") != job.get("request_id") and ordinary_reuse_receipt(prior)}
+    return next((prior for prior in reversed(list(state["jobs"].values()))
+                 if prior.get("request_id") in eligible_ids), None)
+
+
+def conflict_projection(store, state, job, comparison=None, *, write=False):
+    """Return the durable conflict and current owner choice without changing job status."""
+    comparison = comparison or compare_reuse_candidates(store, state, job)
+    if not comparison.get("conflict"):
+        return None
+    assigned_goals = [goal for goal in state.get("decision_goals", {}).values()
+                      if goal.get("status") == "ACTIVE" and goal.get("session") == store.session
+                      and any(ref.get("request_id") == job.get("request_id")
+                              for ref in goal.get("request_refs", []))]
+    goal_id = assigned_goals[0]["goal_id"] if len(assigned_goals) == 1 else None
+    if write:
+        conflict = record_conflict(store, comparison, job=job, goal=goal_id, state=state)
+    else:
+        key = digest([store.key, store.session, job.get("request_id"), comparison["fingerprint"]])
+        conflict_id = "conflict-" + key[:24]
+        conflict = state.get("conflict_events", {}).get(conflict_id)
+        if conflict is None:
+            conflict = dict(id=conflict_id, fingerprint=comparison["fingerprint"],
+                            goal=goal_id, field=None)
+    history = sorted((event for event in state.get("decision_events", {}).values()
+                      if event.get("record", {}).get("conflict_id") == conflict["id"]
+                      and event.get("record", {}).get("action") != "acknowledge"),
+                     key=lambda event: event["sequence"])
+    selected = history[-1] if history and history[-1].get("record", {}).get("action") != "withdraw" else None
+    selected_record = selected.get("record", {}) if selected else {}
+    selection = selected_record.get("selection")
+    choice = next((alternative for alternative in comparison["alternatives"]
+                   if selection in {alternative["outcome_digest"], alternative["outcome_digest"][:24]}
+                   or selection in {source["id"] for source in alternative["sources"]}), None)
+    owner_choice = bool(selected and selected_record.get("action") in {"select", "correct"} and choice)
+    endpoint_candidates = []
+    preference = decision_preference(
+        store, state, request_id=job.get("request_id"),
+        object_id=job_recall_scope(job).get("object"),
+        stage_id=(job.get("stage_ref") or {}).get("stage_id"),
+        field=(conflict.get("field") or (comparison.get("differing_fields") or [None])[0]),
+        goal_id=conflict.get("goal"),
+    )
+    reserved_fields, field_limits = [], []
+    for changed_field in comparison.get("differing_fields", []):
+        field_preference = decision_preference(
+            store, state, request_id=job.get("request_id"),
+            object_id=job_recall_scope(job).get("object"),
+            stage_id=(job.get("stage_ref") or {}).get("stage_id"),
+            field=changed_field, goal_id=conflict.get("goal"))
+        if field_preference and field_preference.get("preference") == "ask" and not owner_choice:
+            reserved_fields.append(changed_field)
+        elif field_preference and field_preference.get("preference") in {"draft", "through_stage", "to_goal"}:
+            field_limits.append(field_preference["preference"])
+            if field_preference["preference"] == "through_stage":
+                endpoint_candidates.append(field_preference.get("endpoint_stage_id"))
+        if conflict.get("goal"):
+            field_permission = decision_goal_eligibility(
+                store, state, conflict["goal"], request_id=job.get("request_id"),
+                object_id=job_recall_scope(job).get("object"),
+                stage_id=(job.get("stage_ref") or {}).get("stage_id"), field=changed_field,
+                owner_decision=owner_choice)
+            if not field_permission.get("eligible") and not owner_choice:
+                reserved_fields.append(changed_field)
+            elif field_permission.get("eligible") and field_permission.get("preference") in {
+                    "draft", "through_stage", "to_goal"}:
+                field_limits.append(field_permission["preference"])
+                if field_permission["preference"] == "through_stage":
+                    exception = field_permission.get("exception") or {}
+                    endpoint_candidates.append(exception.get("endpoint_stage_id", exception.get("stage_id")))
+    goal_permission = (decision_goal_eligibility(
+        store, state, conflict["goal"], request_id=job.get("request_id"),
+        object_id=job_recall_scope(job).get("object"), stage_id=(job.get("stage_ref") or {}).get("stage_id"),
+        field=conflict.get("field") or (comparison.get("differing_fields") or [None])[0],
+        owner_decision=owner_choice)
+        if conflict.get("goal") else None)
+    if goal_permission and not goal_permission.get("eligible"):
+        preference = dict(preference or {}, preference="ask", reason=goal_permission["reason"])
+    elif goal_permission and goal_permission.get("exception"):
+        preference = dict(preference or {}, preference=goal_permission["preference"],
+                          exception=goal_permission["exception"])
+    elif goal_permission and not preference:
+        preference = dict(preference="to_goal", goal_id=conflict["goal"],
+                          goal_revision=goal_permission["goal_revision"])
+    if goal_permission and goal_permission.get("preference") == "through_stage":
+        exception = goal_permission.get("exception") or {}
+        endpoint_candidates.append(exception.get("endpoint_stage_id", exception.get("stage_id")))
+    from .policy import resolve_decision_rule
+    context = job.get("conditions") or job.get("request", {}).get("conditions", {})
+    rule_result = resolve_decision_rule(
+        state, project=store.key, domain=text(context.get("domain", "engineering")),
+        operation=text(job.get("operation", "unknown")),
+        field=text(conflict.get("field") or (comparison.get("differing_fields") or ["result"])[0]),
+        purpose=text(context.get("purpose", "unspecified")), conditions=context,
+    )
+    rule = rule_result.get("rule")
+    rule_choice = None
+    explicit_wait = bool(selected and selected_record.get("action") == "require_decision")
+    if rule:
+        rank = {source_id: index for index, source_id in enumerate(rule.get("source_priority", []))}
+        ranked = [(rank[source["id"]], alternative)
+                  for alternative in comparison["alternatives"]
+                  for source in alternative.get("sources", []) if source.get("id") in rank]
+        if ranked:
+            rule_choice = min(ranked, key=lambda item: item[0])[1]
+            if choice is None and not explicit_wait and not reserved_fields \
+                    and not (preference and preference.get("preference") == "ask"):
+                choice = rule_choice
+                selection = choice["outcome_digest"]
+    limits = []
+    limits.extend(field_limits)
+    selected_limit = selected_record.get("continuation_limit")
+    if selected_limit is not None:
+        limits.append(selected_limit)
+        if selected_limit == "through_stage":
+            endpoint_candidates.append(selected_record.get("endpoint_stage_id"))
+    if preference and preference.get("preference") in {"draft", "through_stage", "to_goal"}:
+        limits.append(preference["preference"])
+        if preference["preference"] == "through_stage":
+            endpoint_candidates.append(preference.get("endpoint_stage_id"))
+    elif preference and preference.get("preference") == "ask" and not owner_choice:
+        limits.append("ask")
+    if rule_choice and rule:
+        limits.append(rule.get("continuation_limit"))
+    limit_order = {"ask": 0, "draft": 1, "through_stage": 2, "to_goal": 3}
+    unknown_limit = any(limit not in limit_order for limit in limits)
+    if unknown_limit:
+        choice = None
+        selection = None
+    endpoint = min(limits, key=lambda value: limit_order[value]) if limits and not unknown_limit else (
+        "ask" if unknown_limit else "to_goal")
+    named_endpoints = {value for value in endpoint_candidates if type(value) is str and value}
+    missing_endpoint = (endpoint == "through_stage"
+                        and (len(named_endpoints) != 1
+                             or any(type(value) is not str or not value for value in endpoint_candidates)))
+    if explicit_wait or reserved_fields:
+        choice = None
+        selection = None
+        endpoint = "ask"
+    return dict(id=conflict["id"], fingerprint=conflict["fingerprint"],
+                alternatives=comparison["alternatives"], differing_fields=comparison["differing_fields"],
+                selected=selection, selected_outcome=choice.get("outcome") if choice else None,
+                decision_revision=selected["sequence"] if selected else None,
+                decision_event_id=selected.get("record", {}).get("event_id") if selected else None,
+                preference=preference, rule=rule, rule_reason=rule_result.get("reason"),
+                rule_choice=rule_choice.get("outcome_digest") if rule_choice else None,
+                permitted_endpoint=endpoint,
+                decision_required=choice is None or unknown_limit or missing_endpoint,
+                endpoint_stage_id=next(iter(named_endpoints)) if endpoint == "through_stage"
+                and len(named_endpoints) == 1 and not missing_endpoint else None,
+                endpoint_gap=("through_stage requires one named endpoint stage"
+                              if missing_endpoint else None))
+
+
+def selected_conflict_receipt(comparison, projection):
+    """Return the eligible receipt that exactly matches the current selected outcome."""
+    if not projection or projection.get("decision_required"):
+        return None
+    outcome = projection.get("selected_outcome")
+    return next((row for row in comparison.get("candidates", [])
+                 if digest(_receipt_outcome(row)) == digest(outcome)), None)
+
+
+def ordinary_reuse_receipt(job):
+    """Return whether the receipt can be consumed without an explicit conflict choice."""
+    return job.get("status") == "VERIFIED" or (
+        job.get("status") == "FAILED" and bool(job.get("stable_failure")))
+
+
+def conflict_is_provisional(projection):
+    """Return whether the current conflict permits only reversible work."""
+    if not projection:
+        return False
+    endpoint = projection.get("permitted_endpoint")
+    return projection.get("decision_required") or endpoint in {"ask", "draft", "through_stage"}
+
+
+def decision_goal_eligibility(store, state, goal_id, *, request_id=None, object_id=None, stage_id=None,
+                              field=None, owner_decision=False):
+    """Return whether the current goal may decide this item without changing journal state."""
+    goal = state.get("decision_goals", {}).get(goal_id)
+    if not goal or goal.get("status") != "ACTIVE" or goal.get("session") != store.session:
+        return dict(eligible=False, reason="current active owner goal is unavailable", goal_id=goal_id)
+    preference = decision_preference(store, state, goal_id=goal_id, request_id=request_id, object_id=object_id,
+                                     stage_id=stage_id, field=field)
+    effective_preference = preference.get("preference") if preference else goal.get("preference", "inherit")
+    if effective_preference == "ask" and not owner_decision:
+        return dict(eligible=False, reason="the owner reserved this item for a decision",
+                    goal_id=goal_id, preference=preference or effective_preference)
+    matches = []
+    requested = dict(request_id=request_id, object_id=object_id, stage_id=stage_id, field=field)
+    for row in goal.get("exceptions", []):
+        scope = {key: value for key, value in row.items()
+                 if key not in {"preference", "endpoint_stage_id"}}
+        if scope and all(requested.get(key) == value for key, value in scope.items()):
+            matches.append((len(scope), row))
+    if matches:
+        item = max(matches, key=lambda match: match[0])[1]
+        if item["preference"] == "ask" and not owner_decision:
+            return dict(eligible=False, reason="the goal exception requires an owner decision",
+                        goal_id=goal_id, exception=item)
+        effective_preference = item["preference"]
+    return dict(eligible=True, reason="the active owner goal permits continued decision work",
+                goal_id=goal_id, goal_revision=goal["revision"], preference=effective_preference,
+                exception=matches and max(matches, key=lambda match: match[0])[1] or None)
+
+
+def enforce_conflict_revision(store, state, job):
+    """Recheck receipt alternatives at the effect boundary and expose unresolved decisions."""
+    comparison = compare_reuse_candidates(store, state, job)
+    projection = conflict_projection(store, state, job, comparison, write=True)
+    return projection
 
 
 def reused_result(store, state, job):
@@ -1897,7 +2606,8 @@ def stage_events(state, ref):
         (
             event
             for event in state["decision_events"].values()
-            if all(event["record"].get(k) == v for k, v in ref.items())
+            if "disposition" in event["record"]
+            and all(event["record"].get(k) == v for k, v in ref.items())
         ),
         key=lambda event: event["sequence"],
     )
@@ -3022,6 +3732,19 @@ def prepare(store, op, request):
         if ident in state["jobs"]:
             previous = state["jobs"][ident]
             require(previous["fingerprint"] == fingerprint, "request ID conflict")
+            comparison = compare_reuse_candidates(store, state, previous)
+            projection = conflict_projection(store, state, previous, comparison, write=True)
+            if projection and projection["decision_required"] and not request.get("recheck"):
+                reply = dict(previous, status="CONFLICT", receipt_conflict=projection,
+                             gap="receipt conflict requires an owner decision")
+                return prepare_recall_reply(reply, recall)
+            if projection and not request.get("recheck"):
+                selected = selected_conflict_receipt(comparison, projection)
+                if selected is not None and digest(_receipt_outcome(previous)) != digest(projection["selected_outcome"]):
+                    reply = dict(previous, status=selected["status"],
+                                 reuse=dict(id=selected["request_id"], digest=digest(selected)),
+                                 receipt=selected, receipt_conflict=projection)
+                    return prepare_recall_reply(reply, recall)
             if previous["status"] == "BLOCKED":
                 retry_receipt = previous
             if previous["status"] != "BLOCKED":
@@ -3034,7 +3757,10 @@ def prepare(store, op, request):
                         previous = reused_result(store, state, previous)
                     elif previous["status"] == "VERIFIED":
                         verify_result(store, previous)
-                return prepare_recall_reply(previous, recall)
+                reply = dict(previous)
+                if projection:
+                    reply["receipt_conflict"] = projection
+                return prepare_recall_reply(reply, recall)
         job = dict(
             request_id=ident,
             operation=op,
@@ -3313,11 +4039,27 @@ def prepare(store, op, request):
             route(contract["role"], "local-retrieval", store=store, state=state)
             components.require_reader(store, state, op, reviewed=bool(contract.get("cad_reader")))
             check(store, state, job, dispatch=False)
-            reused = None if request.get("recheck") else reuse_candidate(store, state, job)
+            comparison = compare_reuse_candidates(store, state, job)
+            projection = conflict_projection(store, state, job, comparison, write=True)
+            if projection and projection["decision_required"] and not request.get("recheck"):
+                job.update(status="CONFLICT", gap="receipt conflict requires an owner decision",
+                           receipt_conflict=projection)
+            if request.get("recheck"):
+                reused = None
+            elif projection:
+                reused = selected_conflict_receipt(comparison, projection)
+                if reused is None and not projection["decision_required"]:
+                    reused = next((row for row in comparison["candidates"]
+                                   if digest(_receipt_outcome(row)) == digest(projection["selected_outcome"])), None)
+            else:
+                reused = next((row for row in reversed(comparison["candidates"])
+                               if ordinary_reuse_receipt(row)), None)
             if reused:
                 check(store, state, job)
             if reused:
                 job.update(status=reused["status"], reuse=dict(id=reused["request_id"], digest=digest(reused)))
+                if projection:
+                    job["receipt_conflict"] = projection
             elif "output_path" in request:
                 _, current = output_state(store, request)
                 if current != request.get("previous_digest"):
@@ -3474,7 +4216,7 @@ def stage_observed_impact(store, state, job, *, observations=None):
                                     failure_code="stage-control-or-permission-unavailable",
                                     failed_operation="resolve-stage-permissions",
                                     reason="current stage permission unavailable"))
-        return affected_stages(route, evidence_pins, changes, impacts)
+        return affected_stages(route, signed_evidence_pins, changes, impacts)
     # Enrich a private copy from this authorized job's integrity-checked evidence receipt.
     route_view = stage_evidence_for_job(dict(route=route, evidence=signed_evidence_pins), job)
     evidence_pins = route_view["evidence"]
@@ -3924,6 +4666,33 @@ def task_control(store, state, job, *, observations=None):
 
 
 def finish_local(store, state, job, snapshot, output, checks):
+    candidate = dict(job, status="VERIFIED", result=output, checks=checks,
+                     output_digest=digest(output))
+    projection = conflict_projection(
+        store, state, candidate,
+        compare_reuse_candidates(store, state, job, current_candidate=candidate),
+        write=True,
+    )
+    if projection is not None:
+        selected = projection.get("selected_outcome")
+        if conflict_is_provisional(projection) or selected is None or digest(selected) != digest(_receipt_outcome(candidate)):
+            job.update(status="PROVISIONAL", technical_status="VERIFIED", completed=time.time(), result=output, checks=checks,
+                       output_digest=digest(output),
+                       limits=snapshot["contract"].get("limits", "only the named output fields"),
+                       elapsed_s=time.time() - job["started"], receipt_conflict=projection)
+            job.pop("gap", None)
+            job.pop("next_stage", None)
+            return
+        job["receipt_conflict"] = projection
+    if job.get("provisional_dependencies"):
+        job.update(status="PROVISIONAL", technical_status="VERIFIED", completed=time.time(),
+                   result=output, checks=checks, output_digest=digest(output),
+                   provisional_dependencies=job["provisional_dependencies"],
+                   limits=snapshot["contract"].get("limits", "only the named output fields"),
+                   elapsed_s=time.time() - job["started"])
+        job.pop("gap", None)
+        job.pop("next_stage", None)
+        return
     job.update(
         status="VERIFIED", completed=time.time(), result=output, checks=checks,
         output_digest=digest(output),
@@ -3945,6 +4714,25 @@ def finish_local(store, state, job, snapshot, output, checks):
 def reconcile_local_publication(store, state, job, snapshot):
     receipt = job["publication"]
     request = job["request"]
+    if job.get("provisional_dependencies"):
+        job.update(status="PROVISIONAL", technical_status="VERIFIED",
+                   gap="publication waits for provisional dependency resolution")
+        return job
+    candidate = dict(job, status="VERIFIED", result=receipt["output"],
+                     checks=receipt["checks"], output_digest=digest(receipt["output"]))
+    projection = conflict_projection(
+        store, state, candidate,
+        compare_reuse_candidates(store, state, job, current_candidate=candidate),
+        write=True,
+    )
+    if projection is not None:
+        selected = projection.get("selected_outcome")
+        if conflict_is_provisional(projection) or selected is None or digest(selected) != digest(_receipt_outcome(candidate)):
+            job.update(status="PROVISIONAL", technical_status="VERIFIED",
+                       result=receipt["output"], checks=receipt["checks"],
+                       output_digest=digest(receipt["output"]), receipt_conflict=projection,
+                       gap="publication waits for the receipt conflict decision")
+            return job
     require(receipt["request_fingerprint"] == job["fingerprint"]
             and receipt["claim"] == job["claim"] and receipt["target"] == request["output_path"]
             and receipt["digest"] == digest(receipt["output"])
@@ -3960,16 +4748,88 @@ def reconcile_local_publication(store, state, job, snapshot):
     return job
 
 
-def run(store, ident, resume=False, via_mcp=False):
+def require_goal_guard(state, guard, request_id):
+    if not guard:
+        return
+    require(type(guard) in (tuple, list) and len(guard) in {2, 4}, "invalid goal guard")
+    goal_id, revision = guard[:2]
+    goal = state.get("decision_goals", {}).get(goal_id, {})
+    require(goal.get("status") == "ACTIVE" and goal.get("revision") == revision,
+            "goal changed or withdrawn")
+    if len(guard) == 2:
+        return
+    authorization_id, authorization_digest = guard[2:]
+    job = state.get("jobs", {}).get(request_id, {})
+    ref = job.get("stage_ref") or {}
+    require(ref.get("authorization_event_id") == authorization_id,
+            "goal request authority changed")
+    if authorization_id is None:
+        return
+    event = state.get("decision_events", {}).get(authorization_id)
+    require(event is not None and digest(event) == authorization_digest,
+            "goal request authority changed")
+    require(authorization_is_current(stage_events(state, identity(ref)), event),
+            "goal request stage authority was withdrawn or superseded")
+
+
+def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
     with store.transaction() as state:
+        require_goal_guard(state, goal_guard, ident)
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")
         if via_mcp:
             require(components.effective(store, state, "mcp", components.ACTIONS), "engineering-actions MCP is disabled")
+        comparison = compare_reuse_candidates(store, state, job)
+        projection = (None if job.get("cancel_requested")
+                      else conflict_projection(store, state, job, comparison, write=True))
+        if projection and projection["decision_required"] and not job.get("request", {}).get("recheck"):
+            if job.get("status") in {"VERIFIED", "FAILED", "PROVISIONAL"}:
+                return dict(job, status="CONFLICT", receipt_conflict=projection,
+                            gap="receipt conflict requires an owner decision")
+            job.update(status="CONFLICT", gap="receipt conflict requires an owner decision",
+                       receipt_conflict=projection)
+            return job
+        if projection and job.get("status") not in {"VERIFIED", "FAILED", "PROVISIONAL"} \
+                and not job.get("request", {}).get("recheck"):
+            selected = selected_conflict_receipt(comparison, projection)
+            can_select = (job.get("status") in {"PENDING", "CONFLICT"}
+                          or (resume and job.get("status") in {"INTERRUPTED", "FAILED"}))
+            if selected is not None and can_select and not job.get("cancel_requested"):
+                snapshot = check(store, state, job)
+                revalidate(job, snapshot["contract"], project=store.project, store=store)
+                selected_status = selected["status"]
+                if selected_status == "PROVISIONAL" and not conflict_is_provisional(projection):
+                    selected_status = "VERIFIED"
+                elif conflict_is_provisional(projection) and selected_status == "VERIFIED":
+                    selected_status = "PROVISIONAL"
+                job.update(status=selected_status,
+                           reuse=dict(id=selected["request_id"], digest=digest(selected)),
+                           receipt_conflict=projection)
+                return dict(job, receipt=selected)
+        if projection and job.get("status") in {"VERIFIED", "FAILED", "PROVISIONAL"}:
+            if digest(_receipt_outcome(job)) != digest(projection.get("selected_outcome")):
+                selected = selected_conflict_receipt(comparison, projection)
+                if selected is not None:
+                    return dict(job, status=selected["status"],
+                                reuse=dict(id=selected["request_id"], digest=digest(selected)),
+                                receipt=selected, receipt_conflict=projection)
+        if job.get("status") in {"CONFLICT", "PROVISIONAL"}:
+            if job.get("publication", {}).get("status") == "PREPARED":
+                snapshot = check(store, state, job)
+                revalidate(job, snapshot["contract"], project=store.project, store=store)
+                job["status"] = "CLAIMED"
+                return reconcile_local_publication(store, state, job, snapshot)
+            if job.get("status") == "CONFLICT":
+                job["status"] = job.get("technical_status", "PENDING")
+                job.pop("gap", None)
+            else:
+                return job
         if job.get("reuse"):
             snapshot = check(store, state, job)
             revalidate(job, snapshot["contract"], project=store.project, store=store)
             return reused_result(store, state, job)
+        if job.get("status") == "CONFLICT":
+            return job
         if job["status"] == "VERIFIED":
             if job.get("runner", "local") == "local":
                 snapshot = check(store, state, job)
@@ -4002,7 +4862,8 @@ def run(store, ident, resume=False, via_mcp=False):
             revalidate(job, snapshot["contract"], project=store.project, store=store)
             return job
         if job.get("execution_key") and not job["request"].get("recheck"):
-            prior = reuse_candidate(store, state, job)
+            prior = next((row for row in reversed(comparison.get("candidates", []))
+                          if ordinary_reuse_receipt(row)), None)
             if prior is not None and prior["request_id"] != ident:
                 revalidate(job, snapshot["contract"], project=store.project, store=store)
                 job.update(status=prior["status"], reuse=dict(id=prior["request_id"], digest=digest(prior)))
@@ -4022,6 +4883,7 @@ def run(store, ident, resume=False, via_mcp=False):
     try:
         revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:
+            require_goal_guard(state, goal_guard, ident)
             active = state["jobs"][ident]
             require(
                 active["status"] == "CLAIMED" and active["claim"] == job["claim"],
@@ -4043,6 +4905,7 @@ def run(store, ident, resume=False, via_mcp=False):
         if "output_path" in request:
             revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:
+            require_goal_guard(state, goal_guard, ident)
             active = state["jobs"][ident]
             require(
                 active["status"] == "CLAIMED" and active["claim"] == job["claim"],
@@ -4066,6 +4929,7 @@ def run(store, ident, resume=False, via_mcp=False):
                 target=request["output_path"], previous_digest=request.get("previous_digest"),
             )
         with store.transaction() as state:
+            require_goal_guard(state, goal_guard, ident)
             active = state["jobs"][ident]
             require(active["status"] == "CLAIMED" and active["claim"] == job["claim"], "job cancelled")
             check(store, state, active)
@@ -4089,10 +4953,437 @@ def run(store, ident, resume=False, via_mcp=False):
                     )
                     active.update(status="QUARANTINED", gap=str(exc))
                 else:
+                    stable_failure = isinstance(exc, (ValueError, TypeError, KeyError)) and worker_started
+                    if stable_failure:
+                        candidate = dict(active, status="FAILED", stable_failure=True, gap=str(exc))
+                        comparison = compare_reuse_candidates(
+                            store, state, active, current_candidate=candidate)
+                        if comparison.get("conflict"):
+                            projection = conflict_projection(store, state, candidate, comparison, write=True)
+                            if projection:
+                                active["receipt_conflict"] = projection
                     active.update(status="FAILED", gap=str(exc),
-                                  stable_failure=isinstance(exc, (ValueError, TypeError, KeyError)) and worker_started,
+                                  stable_failure=stable_failure,
                                   recovery_reference=dict(id=ident, action="resume"))
             return active
+
+
+def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_reply=None):
+    """Continue the active to-goal assignment through its exact request references."""
+    state = store.snapshot()
+    goals = [goal for goal in state.get("decision_goals", {}).values()
+             if goal.get("status") == "ACTIVE" and goal.get("session") == store.session
+             and any(ref.get("request_id") == request_id for ref in goal.get("request_refs", []))]
+    if via_mcp and len(goals) != 1:
+        return run(store, request_id, resume=resume, via_mcp=True)
+    initial = state["jobs"].get(request_id)
+    if not initial:
+        return dict(status="BLOCKED", request_id=request_id, gap="prepared job unavailable")
+    require(initial.get("session") == store.session, "different session")
+    require(initial.get("project", store.key) == store.key and initial.get("actor", store.actor) == store.actor,
+            "different project or state owner")
+    if len(goals) != 1:
+        if via_mcp:
+            return run(store, request_id, resume=resume, via_mcp=True)
+        if prepared_reply is not None and initial.get("status") != "PENDING" and not resume:
+            return prepared_reply
+        if initial.get("status") != "PENDING" and not resume:
+            value = dict(initial)
+            conflict = current_job_conflict(store, state, initial)
+            if conflict:
+                value["receipt_conflict"] = conflict
+                value["conflict_notice"] = conflict_notice(conflict, initial)
+            return value
+        return run(store, request_id, resume=resume, via_mcp=via_mcp)
+    goal = goals[0]
+    pref = decision_preference(store, state, goal_id=goal["goal_id"])
+    if (pref.get("preference") if pref else goal.get("preference", "inherit")) != "to_goal":
+        return run(store, request_id, resume=resume, via_mcp=via_mcp)
+    results, blockers, tried = [], [], set()
+    from .planning import stage_graph
+    stage_scope, stage_refs_by_request = {}, {}
+    target_stage_ids = {row.get("stage_id", row["id"]) for row in goal["targets"]
+                        if row.get("stage_id") or not row.get("request_id")}
+    target_request_ids = {row["request_id"] for row in goal["targets"] if row.get("request_id")}
+    for ref in goal["request_refs"]:
+        candidate = state["jobs"].get(ref["request_id"])
+        stage_ref = (candidate or {}).get("stage_ref")
+        if not stage_ref and not via_mcp:
+            try:
+                source = json.loads(project_file(store, ref["path"]).read_text(encoding="utf-8"))
+                require(type(source) is dict, "goal request file must contain an object")
+                request = {key: value for key, value in source.items() if key != "operation"}
+                require(source.get("request_id") == ref["request_id"]
+                        and source.get("operation") == ref["operation"]
+                        and digest(request) == ref["request_digest"]
+                        and digest(source.get("input")) == ref["input_digest"],
+                        "goal request differs from its stage graph reference")
+                stage_ref = source.get("stage_ref")
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                blockers.append(dict(request_id=ref["request_id"], reason=str(error)))
+                continue
+        stage_id = (stage_ref or {}).get("stage_id", ref.get("stage_id"))
+        if not stage_ref:
+            continue
+        stage_refs_by_request[ref["request_id"]] = stage_ref
+        if (stage_ref.get("route_revision") != goal["route_revision"]
+                or stage_ref.get("artifact_revision") != goal["artifact_revision"]):
+            blockers.append(dict(request_id=ref["request_id"],
+                                 reason="goal route or artifact revision differs from stage authority"))
+            continue
+        route_key = digest([stage_ref["route_id"], stage_ref["route_revision"]])
+        route_record = state["decision_routes"].get(route_key)
+        if not route_record:
+            blockers.append(dict(request_id=ref["request_id"], reason="recorded route unavailable"))
+            continue
+        available = {stage["id"]: stage for stage in route_record["route"]["stages"]}
+        route_targets = [ident for ident in target_stage_ids if ident in available]
+        if not route_targets:
+            for other in goal["request_refs"]:
+                other_job = state["jobs"].get(other["request_id"], {})
+                other_ref = other_job.get("stage_ref") or {}
+                other_id = other_ref.get("stage_id", other.get("stage_id"))
+                if (other["request_id"] in target_request_ids and other_ref
+                        and digest([other_ref["route_id"], other_ref["route_revision"]]) == route_key
+                        and other_id in available):
+                    route_targets.append(other_id)
+        if route_targets:
+            try:
+                allowed = stage_graph(available, route_targets)
+                ordered = stage_scope.setdefault(route_key, [])
+                for stage_id in allowed:
+                    if stage_id not in ordered:
+                        ordered.append(stage_id)
+            except (KeyError, TypeError, ValueError) as error:
+                blockers.append(dict(request_id=ref["request_id"], reason=str(error)))
+    route_order = {route_key: {stage_id: index for index, stage_id in enumerate(stage_ids)}
+                   for route_key, stage_ids in stage_scope.items()}
+    original_order = {row["request_id"]: index for index, row in enumerate(goal["request_refs"])}
+    def request_order(row):
+        stage_ref = stage_refs_by_request.get(row["request_id"])
+        if not stage_ref:
+            job = state["jobs"].get(row["request_id"], {})
+            stage_ref = job.get("stage_ref") or {}
+        route_key = digest([stage_ref.get("route_id"), stage_ref.get("route_revision")])
+        stage_id = stage_ref.get("stage_id", row.get("stage_id"))
+        return (route_order.get(route_key, {}).get(stage_id, len(goal["request_refs"])),
+                original_order[row["request_id"]])
+
+    ordered_refs = sorted(goal["request_refs"], key=request_order)
+    provisional_boundaries = []
+    for ref in ordered_refs:
+        candidate = state["jobs"].get(ref["request_id"])
+        stage_ref = (candidate or {}).get("stage_ref") or stage_refs_by_request.get(ref["request_id"])
+        if not stage_ref:
+            continue
+        projection = current_job_conflict(store, state, candidate) if candidate else None
+        endpoint = (projection or {}).get("endpoint_stage_id")
+        source_stage = stage_ref.get("stage_id")
+        if not projection or projection.get("decision_required") or projection.get("permitted_endpoint") != "through_stage":
+            continue
+        route_key = digest([stage_ref["route_id"], stage_ref["route_revision"]])
+        route_record = state["decision_routes"].get(route_key)
+        if not route_record or not endpoint:
+            blockers.append(dict(request_id=ref["request_id"],
+                                 reason="through_stage endpoint dependency is unavailable in the recorded route"))
+            continue
+        stages = {row["id"]: row for row in route_record["route"]["stages"]}
+        if endpoint not in stages or source_stage not in stages:
+            blockers.append(dict(request_id=ref["request_id"],
+                                 reason=f"through_stage endpoint {endpoint} is not in the recorded route"))
+            continue
+        try:
+            allowed = set(stage_graph(stages, [endpoint]))
+        except (KeyError, TypeError, ValueError) as error:
+            blockers.append(dict(request_id=ref["request_id"], reason=str(error)))
+            continue
+        if source_stage not in allowed:
+            blockers.append(dict(request_id=ref["request_id"],
+                                 reason=f"endpoint {endpoint} does not depend on disputed stage {source_stage}"))
+            continue
+        provisional_boundaries.append(dict(
+            request_id=ref["request_id"], conflict_id=projection["id"], route_key=route_key,
+            source_stage=source_stage, endpoint_stage=endpoint, allowed_stages=allowed, stages=stages))
+
+    def depends_on(stage_id, source_stage, stages):
+        pending, seen = list(stages.get(stage_id, {}).get("prerequisites", [])), set()
+        while pending:
+            current = pending.pop()
+            if current == source_stage:
+                return True
+            if current in seen:
+                continue
+            seen.add(current)
+            pending.extend(stages.get(current, {}).get("prerequisites", []))
+        return False
+
+    choice_excluded, choice_decisions, choice_blockers = _goal_choice_selection(
+        store, goal, goal["request_refs"], state["jobs"], state)
+    choice_record = dict(goal_id=goal["goal_id"], goal_revision=goal["revision"],
+                         choices=choice_decisions, blockers=choice_blockers)
+    choice_record["fingerprint"] = digest(choice_record)
+    with store.transaction() as mutable:
+        current_goal = mutable.get("decision_goals", {}).get(goal["goal_id"], {})
+        require(current_goal.get("status") == "ACTIVE"
+                and current_goal.get("revision") == goal["revision"], "goal changed or withdrawn")
+        history = current_goal.setdefault("choice_history", [])
+        if not any(item.get("fingerprint") == choice_record["fingerprint"] for item in history):
+            history.append(dict(choice_record, time=time.time(), actor=store.actor, session=store.session))
+    blockers.extend(choice_blockers)
+    for ref in ordered_refs:
+        state = store.snapshot()
+        current_goal = state.get("decision_goals", {}).get(goal["goal_id"], {})
+        if current_goal.get("status") != "ACTIVE" or current_goal.get("revision") != goal["revision"]:
+            blockers.append(dict(request_id=ref["request_id"], reason="goal changed or withdrawn"))
+            continue
+        key = ref["request_id"]
+        if key in choice_excluded:
+            continue
+        job = state["jobs"].get(key)
+        if job is None:
+            if via_mcp:
+                blockers.append(dict(request_id=key, reason="operator preparation required"))
+                continue
+            try:
+                source = json.loads(project_file(store, ref["path"]).read_text(encoding="utf-8"))
+                require(type(source) is dict and source.get("request_id") == key
+                        and source.get("operation") == ref["operation"]
+                        and type(source.get("input")) is dict,
+                        "request file does not match the goal reference")
+                request = {key: value for key, value in source.items() if key != "operation"}
+                require(digest(request) == ref["request_digest"], "goal request digest changed")
+                require(digest(source["input"]) == ref["input_digest"], "goal request input digest changed")
+                stage_ref = source.get("stage_ref")
+                if "output_path" in request:
+                    require(type(stage_ref) is dict and stage_ref.get("authorization_event_id"),
+                            "goal write request requires explicit stage authority")
+                if ref.get("stage_id") is not None:
+                    require(type(stage_ref) is dict and stage_ref.get("stage_id") == ref["stage_id"],
+                            "goal request stage does not match the exact reference")
+                job = prepare(store, ref["operation"], request)
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                blockers.append(dict(request_id=key, reason=str(error)))
+                continue
+        if job.get("operation") != ref["operation"] or job.get("input_digest") != ref["input_digest"]:
+            blockers.append(dict(request_id=key, reason="prepared request differs from the goal reference"))
+            continue
+        if job.get("request") is None or digest(job["request"]) != ref["request_digest"]:
+            blockers.append(dict(request_id=key, reason="prepared request differs from the exact goal request"))
+            continue
+        if ref.get("stage_id") is not None and (job.get("stage_ref") or {}).get("stage_id") != ref["stage_id"]:
+            blockers.append(dict(request_id=key, reason="prepared stage differs from the goal reference"))
+            continue
+        stage_ref = job.get("stage_ref") or {}
+        route_key = digest([stage_ref["route_id"], stage_ref["route_revision"]]) if stage_ref else None
+        if provisional_boundaries and not stage_ref:
+            boundary = provisional_boundaries[0]
+            blockers.append(dict(request_id=key,
+                                 reason=f"stage_ref is missing; cannot establish dependency on conflict "
+                                        f"{boundary['conflict_id']} through endpoint {boundary['endpoint_stage']}"))
+            continue
+        if "output_path" in job.get("request", {}) and not stage_ref.get("authorization_event_id"):
+            blockers.append(dict(request_id=key, reason="prepared write lacks explicit stage authority"))
+            continue
+        if stage_ref:
+            if (stage_ref.get("route_revision") != goal["route_revision"]
+                    or stage_ref.get("artifact_revision") != goal["artifact_revision"]):
+                blockers.append(dict(request_id=key,
+                                     reason="goal route or artifact revision differs from stage authority"))
+                continue
+            if route_key in stage_scope and stage_ref.get("stage_id") not in stage_scope[route_key]:
+                continue
+        dependencies = []
+        stage_id = stage_ref.get("stage_id", ref.get("stage_id"))
+        for boundary in provisional_boundaries:
+            if route_key != boundary["route_key"] or stage_id == boundary["source_stage"]:
+                continue
+            if depends_on(stage_id, boundary["source_stage"], boundary["stages"]):
+                if stage_id not in boundary["allowed_stages"]:
+                    blockers.append(dict(
+                        request_id=key,
+                        reason=f"dependent stage {stage_id} exceeds through_stage endpoint {boundary['endpoint_stage']} "
+                               f"from conflict {boundary['conflict_id']}"))
+                    dependencies = None
+                    break
+                dependencies.append(dict(request_id=boundary["request_id"], conflict_id=boundary["conflict_id"],
+                                         endpoint_stage_id=boundary["endpoint_stage"]))
+        if dependencies is None:
+            continue
+        if dependencies:
+            if job.get("request", {}).get("output_path"):
+                blockers.append(dict(request_id=key,
+                                     reason="dependent write is withheld until its provisional dependency is resolved"))
+                with store.transaction() as mutable:
+                    mutable["jobs"][key]["provisional_dependencies"] = dependencies
+                continue
+            with store.transaction() as mutable:
+                active = mutable["jobs"][key]
+                active["provisional_dependencies"] = dependencies
+            job = store.snapshot()["jobs"].get(key, job)
+        elif job.get("provisional_dependencies"):
+            with store.transaction() as mutable:
+                mutable["jobs"][key].pop("provisional_dependencies", None)
+            job = store.snapshot()["jobs"].get(key, job)
+        signature = (key, ref["input_digest"], current_goal["revision"],
+                     tuple(sorted((event_id, event["sequence"])
+                                  for event_id, event in state["decision_events"].items())))
+        if signature in tried:
+            blockers.append(dict(request_id=key, reason="unchanged attempt made no progress"))
+            continue
+        conflict = current_job_conflict(store, state, job)
+        scope = job_recall_scope(job)
+        field = (conflict.get("field") if conflict else None) or ref.get("field")
+        if not field and conflict and conflict.get("differing_fields"):
+            field = conflict["differing_fields"][0]
+        decision_event = (state.get("decision_events", {}).get(conflict.get("decision_event_id"))
+                          if conflict and conflict.get("decision_event_id") else None)
+        owner_decision = bool(conflict and not conflict.get("decision_required") and conflict.get("selected")
+                              and decision_event
+                              and decision_event.get("record", {}).get("action") in {"select", "correct"})
+        eligibility = decision_goal_eligibility(
+            store, state, goal["goal_id"], request_id=key, object_id=scope.get("object"),
+            stage_id=(job.get("stage_ref") or {}).get("stage_id", ref.get("stage_id")), field=field,
+            owner_decision=owner_decision)
+        if not eligibility.get("eligible"):
+            blockers.append(dict(request_id=key, reason=eligibility["reason"]))
+            continue
+        if (job.get("status") == "VERIFIED" and conflict
+                and (conflict_is_provisional(conflict)
+                     or conflict.get("permitted_endpoint") != "to_goal")):
+            blockers.append(dict(request_id=key,
+                                 reason="verified receipt has an unresolved conflict and cannot complete the goal"))
+            continue
+        if job.get("status") in {"FAILED", "VERIFIED", "QUARANTINED"}:
+            continue
+        if job.get("status") == "INTERRUPTED" and not (resume and key == request_id):
+            blockers.append(dict(request_id=key, reason="interrupted request requires an explicit resume"))
+            continue
+        tried.add(signature)
+        try:
+            authority_id = (job.get("stage_ref") or {}).get("authorization_event_id")
+            authority_event = state.get("decision_events", {}).get(authority_id) if authority_id else None
+            goal_guard = (goal["goal_id"], goal["revision"], authority_id,
+                          digest(authority_event) if authority_event else None)
+            result = run(store, key, resume=(resume and key == request_id),
+                         via_mcp=via_mcp, goal_guard=goal_guard)
+            results.append(result)
+            if result.get("status") in {"BLOCKED", "CONFLICT", "FAILED", "INTERRUPTED", "QUARANTINED"}:
+                blockers.append(dict(request_id=key, reason=result.get("gap", result.get("status"))))
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            blockers.append(dict(request_id=key, reason=str(error)))
+    final = store.snapshot()
+    jobs = {ref["request_id"]: final["jobs"].get(ref["request_id"]) for ref in goal["request_refs"]}
+    checks = []
+    resolved_receipts = {}
+    valid_receipts = {}
+    def resolve_goal_receipt(job):
+        if not job:
+            return None
+        key = job["request_id"]
+        if key not in resolved_receipts:
+            try:
+                receipt = reused_result(store, final, job)["receipt"] if job.get("reuse") else job
+                valid = bool(receipt.get("status") == "VERIFIED" and not rejected_result(receipt, final)
+                             and not receipt.get("provisional_dependencies")
+                             and not job.get("provisional_dependencies"))
+                projection = current_job_conflict(store, final, job)
+                valid = valid and not (projection and (
+                    conflict_is_provisional(projection)
+                    or projection.get("permitted_endpoint") != "to_goal"))
+                if valid:
+                    check(store, final, receipt)
+                    verify_result(store, receipt)
+                valid_receipts[key] = valid
+                resolved_receipts[key] = receipt
+            except (KeyError, OSError, TypeError, ValueError):
+                valid_receipts[key] = False
+                resolved_receipts[key] = None
+        return resolved_receipts[key]
+    for item in goal["completion_checks"]:
+        key = item.get("request_id", item["id"])
+        job = jobs.get(key)
+        check_id = item.get("check_id", item["id"])
+        receipt = resolve_goal_receipt(job)
+        check_passed = False
+        if job and valid_receipts.get(key, False):
+            try:
+                recorded_checks = receipt.get("checks", [])
+                actual = registry.field(receipt.get("result", {}), check_id)
+                check_passed = check_id in recorded_checks and actual is not None
+            except (KeyError, OSError, TypeError, ValueError):
+                check_passed = False
+        passed = bool(check_passed and receipt and receipt.get("status") == "VERIFIED"
+                      and not rejected_result(receipt, final))
+        checks.append(dict(id=item["id"], request_id=key, status="PASS" if passed else "PENDING"))
+    targets = []
+    for item in goal["targets"]:
+        key = item.get("request_id", item["id"])
+        job = jobs.get(key)
+        receipt = resolve_goal_receipt(job)
+        matches = bool(job and valid_receipts.get(key, False))
+        if item.get("output_digest") is not None:
+            matches = matches and receipt.get("output_digest") == item["output_digest"]
+        if item.get("artifact_path") is not None:
+            try:
+                path = project_file(store, item["artifact_path"])
+                matches = (matches and path.is_file()
+                           and job.get("request", {}).get("output_path") == item["artifact_path"])
+            except (KeyError, OSError, TypeError, ValueError):
+                matches = False
+        targets.append(dict(id=item["id"], request_id=key, status="PASS" if matches else "PENDING"))
+    complete = (not blockers and not choice_blockers and bool(checks)
+                and all(row["status"] == "PASS" for row in checks)
+                and all(row["status"] == "PASS" for row in targets))
+    if complete:
+        try:
+            with store.transaction() as mutable:
+                current_goal = mutable.get("decision_goals", {}).get(goal["goal_id"], {})
+                require(current_goal.get("status") == "ACTIVE"
+                        and current_goal.get("revision") == goal["revision"]
+                        and current_goal.get("session") == store.session,
+                        "goal changed or withdrawn before verified completion")
+                current_goal["status"] = "COMPLETED"
+                current_goal["completed"] = time.time()
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            complete = False
+            blockers.append(dict(request_id=request_id, reason=str(error)))
+    primary = final["jobs"].get(request_id, initial)
+    primary = dict(primary)
+    decisions = [dict(event_id=event_id, conflict_id=event.get("record", {}).get("conflict_id"),
+                      action=event.get("record", {}).get("action"),
+                      selection=event.get("record", {}).get("selection"), sequence=event.get("sequence"))
+                 for event_id, event in final.get("decision_events", {}).items()
+                 if event.get("record", {}).get("conflict_id") in {
+                     conflict_id for conflict_id, conflict in final.get("conflict_events", {}).items()
+                     if conflict.get("goal") == goal["goal_id"]
+                 }]
+    child_conflicts = []
+    for ref in goal["request_refs"]:
+        child = final["jobs"].get(ref["request_id"])
+        projection = child.get("receipt_conflict") if child else None
+        if projection and ref["request_id"] != request_id:
+            child_conflicts.append(dict(request_id=ref["request_id"], id=projection.get("id"),
+                                        receipt_conflict=compact_conflict_projection(projection),
+                                        notice=conflict_notice(projection, child)))
+    primary["goal_summary"] = dict(status="complete" if complete else "partial", goal_id=goal["goal_id"],
+                                   goal_revision=goal["revision"],
+                                   completion_criterion=goal["completion_criterion"],
+                                   results=results, decisions=decisions, choices=choice_decisions, targets=targets,
+                                   choice_history=[item for item in final.get("decision_goals", {}).get(
+                                       goal["goal_id"], {}).get("choice_history", [])
+                                       if item.get("goal_revision") == goal["revision"]],
+                                   completion_checks=checks, blockers=blockers,
+                                   conflicts=child_conflicts,
+                                   remaining=[row["id"] for row in [*targets, *checks]
+                                              if row["status"] != "PASS"])
+    primary_conflict = current_job_conflict(store, final, primary)
+    if primary_conflict:
+        primary["receipt_conflict"] = primary_conflict
+        primary["conflict_notice"] = conflict_notice(primary_conflict, primary)
+    else:
+        primary.pop("receipt_conflict", None)
+        primary.pop("conflict_notice", None)
+    return primary
 
 
 def purpose_verdict(purposes):
@@ -4157,7 +5448,9 @@ def compact_job(job, *, control=None):
     ref = job.get("stage_ref")
     if job.get("gap"):
         missing.append(safe_missing(job["gap"]))
-    return dict(
+    conflict = job.get("receipt_conflict")
+    notice = conflict_notice(conflict, job) if conflict else None
+    summary = dict(
         request_id=job["request_id"],
         operation=job["operation"],
         status=job["status"],
@@ -4190,6 +5483,111 @@ def compact_job(job, *, control=None):
             result_digest=job.get("output_digest"),
         ),
     )
+    if conflict:
+        summary.update(receipt_conflict=compact_conflict_projection(conflict), conflict_notice=notice,
+                       decision_history_reference=dict(request_id=job["request_id"],
+                                                       tool="eng_sk_status", detail="task"))
+    if isinstance(job.get("goal_summary"), dict):
+        summary["goal_summary"] = job["goal_summary"]
+        if job["goal_summary"].get("conflicts"):
+            summary["conflict_notices"] = job["goal_summary"]["conflicts"]
+    return summary
+
+
+def compact_conflict_projection(projection):
+    fields = projection.get("differing_fields", [])
+    def field_value(outcome, path):
+        value = outcome
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
+    alternatives = []
+    for row in projection.get("alternatives", []):
+        outcome = row.get("outcome", {})
+        alternatives.append(dict(outcome_digest=row.get("outcome_digest"),
+                                 differences={path: field_value(outcome, path) for path in fields},
+                                 sources=[dict(id=source.get("id"), digest=source.get("digest"))
+                                          for source in row.get("sources", [])]))
+    return dict(id=projection.get("id"), fingerprint=projection.get("fingerprint"),
+                alternatives=alternatives, differing_fields=fields, selected=projection.get("selected"),
+                selected_outcome=({path: field_value(projection["selected_outcome"], path) for path in fields}
+                                  if isinstance(projection.get("selected_outcome"), dict) else None),
+                decision_revision=projection.get("decision_revision"),
+                decision_event_id=projection.get("decision_event_id"),
+                decision_required=projection.get("decision_required"),
+                rule=projection.get("rule"), rule_reason=projection.get("rule_reason"),
+                permitted_endpoint=projection.get("permitted_endpoint"),
+                endpoint_stage_id=projection.get("endpoint_stage_id"),
+                endpoint_gap=projection.get("endpoint_gap"))
+
+
+def conflict_notice(projection, job=None):
+    """Render the mandatory user-facing summary for one receipt conflict."""
+    if not projection:
+        return None
+    alternatives = projection.get("alternatives", [])
+    rendered = []
+    fields = projection.get("differing_fields", [])
+    def field_value(outcome, path):
+        value = outcome
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        return value
+    for index, alternative in enumerate(alternatives, 1):
+        sources = ", ".join(f"{source.get('id', 'unknown')}@{source.get('digest', 'digest unavailable')}"
+                             for source in alternative.get("sources", []))
+        outcome = alternative.get("outcome", {})
+        rendered.append(dict(number=index,
+                             differences={path: field_value(outcome, path) for path in fields},
+                             sources=sources))
+    rule = projection.get("rule")
+    rule_text = (f"Rule revision {rule.get('revision')} prioritizes "
+                 f"{', '.join(rule.get('source_priority', []))}; scope "
+                 f"{json.dumps({key: rule.get(key) for key in ('domain', 'operation', 'field', 'purpose', 'conditions', 'exclusions')}, ensure_ascii=False)}; "
+                 f"{rule.get('rationale', '')}" if rule else
+                 projection.get("rule_reason") or "No applicable project rule")
+    selected = projection.get("selected_outcome")
+    if selected is None:
+        selected_text = "No outcome selected; owner decision required."
+    else:
+        selected_digest = projection.get("selected")
+        selected_row = next((alternative for alternative in alternatives
+                             if alternative.get("outcome_digest") == selected_digest), None)
+        selected_sources = ([source.get("id") for source in selected_row.get("sources", [])]
+                            if selected_row else [])
+        selected_values = ({path: field_value(selected, path) for path in fields} if isinstance(selected, dict) else {})
+        selected_text = (f"Selected outcome {selected_digest[:24]}: "
+                         f"{json.dumps(selected_values, ensure_ascii=False)} from {selected_sources}.")
+    if projection.get("decision_required"):
+        decision_basis = "owner arbitration required"
+    elif projection.get("decision_event_id"):
+        decision_basis = f"owner decision event {projection['decision_event_id']}"
+    elif projection.get("rule_choice"):
+        decision_basis = "automatic project rule choice"
+    elif projection.get("preference"):
+        decision_basis = f"delegated preference {projection['preference'].get('preference')}"
+    else:
+        decision_basis = "no governing owner decision"
+    waiting = "Decision required" if projection.get("decision_required") else (
+        "Provisional work only" if conflict_is_provisional(projection) else "Authorized work may continue")
+    endpoint = (f"through recorded route stage {projection['endpoint_stage_id']}"
+                if projection.get("permitted_endpoint") == "through_stage"
+                and projection.get("endpoint_stage_id") else projection.get("permitted_endpoint"))
+    request_id = (job or {}).get("request_id", "unknown")
+    return (f"Conflict {projection.get('id', 'unknown')} for request {request_id}. "
+            f"Alternatives: {json.dumps(rendered, ensure_ascii=False)}. {selected_text} "
+            f"Decision basis: {decision_basis}. "
+            f"Governing rule and scope: {rule_text}. Decisive record references: "
+            f"{[source.get('id') for alternative in alternatives for source in alternative.get('sources', [])]}. "
+            f"Work state: {waiting}; permitted endpoint: {endpoint or 'unresolved'}. "
+            f"Correct or acknowledge with the trusted local `eng_sk decide` record path; "
+            f"inspect `eng_sk status {request_id} --detail task`.")
+
+
+def current_job_conflict(store, state, job):
+    """Read an existing conflict projection without persisting or executing work."""
+    comparison = compare_reuse_candidates(store, state, job)
+    return conflict_projection(store, state, job, comparison, write=False) if comparison.get("conflict") else None
 
 
 def remember_verified_result(store, state, job):
@@ -4652,11 +6050,32 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
         require(job["session"] == store.session, "different session")
         require(job.get("project", store.key) == store.key and job.get("actor", store.actor) == store.actor,
                 "different project or state owner")
+        conflict = current_job_conflict(store, state, job)
         if not detail:
-            return job
+            value = dict(job)
+            if conflict:
+                value["receipt_conflict"] = conflict
+                value["conflict_notice"] = conflict_notice(conflict, job)
+                value["conflict_decision_history"] = conflict_history(state, conflict["id"])
+            return value
         require(job.get("project", store.key) == store.key and job.get("actor", store.actor) == store.actor,
                 "different project or state owner")
-        return recall_task(store, state, job, since=since, reference=reference)
+        task = recall_task(store, state, job, since=since, reference=reference)
+        if conflict:
+            task["receipt_conflict"] = conflict
+            task["conflict_notice"] = conflict_notice(conflict, job)
+            task["conflict_scope"] = dict(request_id=ident, operation=job.get("operation"),
+                                          conditions=job.get("conditions") or job.get("request", {}).get("conditions", {}),
+                                          stage_ref=job.get("stage_ref"))
+            task["conflict_decision_history"] = conflict_history(state, conflict["id"])
+            task["current_effects"] = dict(permitted_endpoint=conflict.get("permitted_endpoint"),
+                                            provisional=conflict_is_provisional(conflict),
+                                            job_status=job.get("status"),
+                                            waiting=conflict.get("decision_required"))
+            task["unresolved_questions"] = (["Which eligible alternative governs this request?"]
+                                             if conflict.get("decision_required") else [])
+            task["decision_history_reference"] = dict(request_id=ident, tool="eng_sk_status", detail="task")
+        return task
     with store.transaction() as state:
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")
@@ -4686,3 +6105,27 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
             require(job["status"] == "CLAIMED", "no active claim")
             job["status"] = "INTERRUPTED"
         return job
+
+
+def conflict_history(state, conflict_id):
+    return [dict(event_id=event_id, sequence=event.get("sequence"), record=event.get("record"),
+                 time=event.get("time"))
+            for event_id, event in sorted(state.get("decision_events", {}).items(),
+                                          key=lambda pair: pair[1].get("sequence", 0))
+            if event.get("record", {}).get("conflict_id") == conflict_id]
+
+
+def expose_conflict_notice(value):
+    """Add the mandatory readable notice to any structured job response."""
+    if not isinstance(value, dict):
+        return value
+    projection = value.get("receipt_conflict")
+    if isinstance(projection, dict) and not value.get("conflict_notice"):
+        value = dict(value)
+        value["conflict_notice"] = conflict_notice(projection, value)
+    if isinstance(value, dict):
+        summary = value.get("goal_summary")
+        if isinstance(summary, dict) and summary.get("conflicts") and not value.get("conflict_notices"):
+            value = dict(value)
+            value["conflict_notices"] = summary["conflicts"]
+    return value

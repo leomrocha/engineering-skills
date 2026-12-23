@@ -369,6 +369,10 @@ class Phase1Capabilities(unittest.TestCase):
             candidate = dict(rejected, request_id="later-request", reuse=None)
         self.assertTrue(operations.rejected_result(candidate))
         self.assertIsNone(operations.reuse_candidate(self.store, self.store.snapshot(), candidate))
+        comparison = operations.compare_reuse_candidates(self.store, self.store.snapshot(), candidate)
+        self.assertIn({"id": "rejected-length",
+                       "reason": "recorded engineering verdict rejects result reuse"},
+                      comparison["excluded"])
         current_state = self.store.snapshot()
         _, eligibility, reason = operations.result_recall(
             self.store, current_state, candidate, operations.job_recall_scope(candidate),

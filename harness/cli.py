@@ -34,6 +34,21 @@ def system_status(store, state):
     skills = skill_status["entries"]
     registry_errors = skill_status["registry_errors"]
     skill_registry = "BLOCKED" if registry_errors else "AVAILABLE"
+    conflicts = []
+    for conflict in state.get("conflict_events", {}).values():
+        if conflict.get("session") != store.session:
+            continue
+        events = [event for event in state.get("decision_events", {}).values()
+                  if event.get("record", {}).get("conflict_id") == conflict["id"]]
+        acknowledged = any(event.get("record", {}).get("action") == "acknowledge" for event in events)
+        job = state.get("jobs", {}).get(conflict.get("request_id"))
+        projection = operations.current_job_conflict(store, state, job) if job else None
+        conflicts.append(dict(id=conflict["id"], request_id=conflict.get("request_id"),
+                              alternatives=[dict(sources=[source.get("id") for source in row.get("sources", [])])
+                                            for row in conflict.get("alternatives", [])],
+                              acknowledged=acknowledged,
+                              notice=operations.conflict_notice(projection, job) if projection else None,
+                              status_command=f'eng_sk status {conflict.get("request_id")} --detail task'))
     return dict(
         project=store.project.name,
         scope="session" if store.session else "project",
@@ -61,6 +76,7 @@ def system_status(store, state):
                            if not row["effective"] or row.get("effective_permission") is False]},
         active_readers=state["active"],
         service_observations=service_observations,
+        conflict_notices=conflicts,
     )
 
 
@@ -189,6 +205,55 @@ def confirm_host(preview, apply, command=None):
             print(json.dumps(handoff_receipt(command, "project", result), ensure_ascii=False))
 
 
+def conflict_menu_action(store, state):
+    conflicts = [item for item in state.get("conflict_events", {}).values()
+                 if item.get("session") == store.session]
+    pending = []
+    for item in conflicts:
+        decisions = [event for event in state.get("decision_events", {}).values()
+                     if event.get("record", {}).get("conflict_id") == item["id"]]
+        if not any(event.get("record", {}).get("action") == "acknowledge" for event in decisions):
+            pending.append((item, decisions))
+    if not pending:
+        print("No unacknowledged receipt conflict notices.")
+    for item, _ in pending:
+        print(json.dumps(dict(id=item["id"], request_id=item.get("request_id"),
+                              alternatives=item.get("alternatives", []),
+                              status_command=f'eng_sk status {item.get("request_id")} --detail task'),
+                         ensure_ascii=False))
+    raw = input("Conflict ID, or paste one owner decision JSON record (goal, preference or rule allowed): ").strip()
+    if raw.startswith("{"):
+        record = json.loads(raw)
+    else:
+        require(pending, "paste a goal, preference or rule JSON record when no conflict notice is pending")
+        item, decisions = next(((item, decisions) for item, decisions in pending if item["id"] == raw), (None, None))
+        require(item is not None, "unknown or already acknowledged conflict ID")
+        active = [event for event in decisions if event["record"].get("action") not in {"acknowledge", "withdraw"}]
+        previous = max(active, key=lambda event: event["sequence"])["record"]["event_id"] if active else None
+        action = input("Action: select, correct, limit, require_decision, withdraw, acknowledge: ").strip()
+        record = dict(event_id="owner-" + secrets.token_hex(8), action=action, conflict_id=item["id"],
+                      comparison_fingerprint=item["fingerprint"], previous_decision_id=previous)
+        if action in {"select", "correct", "limit"}:
+            for index, alternative in enumerate(item.get("alternatives", []), 1):
+                print(f'{index}: sources={[source["id"] for source in alternative.get("sources", [])]} '
+                      f'differences={alternative.get("outcome")}')
+            selection = input("Alternative number, source ID or outcome digest (blank leaves unresolved): ").strip()
+            if selection.isdecimal() and 1 <= int(selection) <= len(item.get("alternatives", [])):
+                selection = item["alternatives"][int(selection) - 1]["outcome_digest"]
+            record["selection"] = selection or None
+        if action == "limit":
+            record["continuation_limit"] = input("Continuation limit: draft, through_stage, or to_goal: ").strip()
+            if record["continuation_limit"] == "through_stage":
+                record["endpoint_stage_id"] = input("Recorded route endpoint stage ID: ").strip()
+        require(action in {"select", "correct", "limit", "require_decision", "withdraw", "acknowledge",
+                           "preference", "rule_approve", "rule_withdraw", "goal"}, "unsupported owner action")
+    print("Proposed local decision:", json.dumps(record, ensure_ascii=False))
+    if input("Type `confirm` to record this decision: ") == "confirm":
+        print(json.dumps(operations.record_conflict_decision(store, record, origin="operator"), ensure_ascii=False))
+    else:
+        print("Decision not recorded.")
+
+
 def menu(store):
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         for family in catalogue.help_result()["families"]:
@@ -204,6 +269,39 @@ def menu(store):
         state = store.snapshot()
         status = system_status(store, state)
         print(f'Engineering Skills project {status["project"]}, scope {status["scope"]}')
+        conflicts = {key: item for key, item in state.get("conflict_events", {}).items()
+                     if item.get("session") == store.session}
+        if conflicts:
+            print("Receipt conflicts (acknowledgment clears only this reminder):")
+            for item in conflicts.values():
+                decisions = [event for event in state["decision_events"].values()
+                             if event["record"].get("conflict_id") == item["id"]]
+                acknowledged = any(event["record"].get("action") == "acknowledge" for event in decisions)
+                if acknowledged:
+                    continue
+                print(json.dumps(dict(id=item["id"], request_id=item.get("request_id"),
+                                      operation=item.get("operation"), field=item.get("field"),
+                                      alternatives=item.get("alternatives", []),
+                                      decision=decisions[-1]["record"] if decisions else None,
+                                      acknowledged=acknowledged,
+                                      status_command=f'eng_sk status {item.get("request_id")} --detail task',
+                                      correction="Copy the conflict ID and comparison fingerprint from task detail; submit a select, correct, limit, require_decision, withdraw, or acknowledge JSON record to `eng_sk decide`."), ensure_ascii=False))
+            print("Acknowledgment clears only the menu reminder. It does not resolve a conflict or change a selected outcome.")
+        goals = [row for row in state.get("decision_goals", {}).values()
+                 if row.get("status") == "ACTIVE" and row.get("session") == store.session]
+        if goals:
+            print("Active delegated goals:")
+            for goal in goals:
+                print(json.dumps({key: goal.get(key) for key in
+                                  ("goal_id", "preference", "targets", "completion_checks",
+                                   "permitted_operations", "exceptions", "revision")}, ensure_ascii=False))
+        rules = [row for revisions in state.get("decision_rules", {}).values() for row in revisions]
+        if rules:
+            print("Project decision rules (active and historical):")
+            for row in rules:
+                print(json.dumps(dict(revision=row.get("revision"), active=row.get("active"),
+                                      rule=row.get("rule"), event_id=row.get("event_id")), ensure_ascii=False))
+            print("Change a rule with an owner `rule_approve` or `rule_withdraw` JSON record through `eng_sk decide`; each approval needs a higher revision.")
         for name, family in catalogue.FAMILIES.items():
             print(f'{family["slash"]}  {menu_state(name, status)}')
             print("  " + "  ".join(catalogue.terminal_examples(name, session=store.session)))
@@ -214,6 +312,9 @@ def menu(store):
         if line == "exit":
             return 0
         try:
+            if line == "conflicts":
+                conflict_menu_action(store, state)
+                continue
             require(not re.search(r"[;&|`$<>\\]", line), "paste a command without shell syntax")
             if line.startswith("rollback "):
                 from installers.native import component_controls as host
@@ -363,8 +464,24 @@ def prompt_hook(store, event):
 def invoke(store, args):
     action = args.action
     if action in ("decide", "stage-check", "stage-result"):
+        if action == "decide":
+            record = read()
+            if isinstance(record, dict) and "action" in record:
+                try:
+                    with open("/dev/tty", "r", encoding="utf-8") as terminal_in, \
+                            open("/dev/tty", "w", encoding="utf-8") as terminal_out:
+                        confirmation = "confirm " + secrets.token_hex(4)
+                        print(json.dumps({"action": record.get("action"), "event_id": record.get("event_id"),
+                                          "conflict_id": record.get("conflict_id"),
+                                          "goal_id": (record.get("goal") or {}).get("goal_id")
+                                          if isinstance(record.get("goal"), dict) else None}), file=terminal_out)
+                        print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
+                        require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
+                except OSError as error:
+                    raise ValueError("owner decision requires an interactive local terminal") from error
+                return operations.record_conflict_decision(store, record, origin="operator")
+            return operations.decide(store, record)
         return {
-            "decide": operations.decide,
             "stage-check": operations.stage_check,
             "stage-result": operations.stage_result,
         }[action](store, read())
@@ -456,8 +573,9 @@ def invoke(store, args):
     if action in ("prepare", "execute"):
         job = operations.prepare(store, args.operation, read())
         if action == "execute":
-            if job["status"] == "PENDING":
-                return operations.run(store, job["request_id"])
+            if job.get("request_id") and job.get("status") in {
+                    "PENDING", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED"}:
+                return operations.continue_goal(store, job["request_id"], prepared_reply=job)
             if job["status"] == "AVAILABLE":
                 handlers = {
                     "eng_sk control /eng_sk_status": "/eng_sk_status",
@@ -468,7 +586,7 @@ def invoke(store, args):
                     return control(store, handlers[entry_point])
         return job
     if action == "resume":
-        return operations.run(store, args.request_id, resume=True)
+        return operations.continue_goal(store, args.request_id, resume=True)
     if action == "status":
         require(not (args.since or args.reference) or args.detail == "task", "use --detail task")
         return operations.job_action(store, action, args.request_id, detail=args.detail,
@@ -551,10 +669,17 @@ def main(argv=None):
             action_mcp.serve(store)
             return 0
         value = invoke(store, args)
+        value = operations.expose_conflict_notice(value)
         if args.action == "report" and args.view == "markdown":
             from .reporting import emit_markdown
 
             return emit_markdown(value, sys.stdout, sys.stderr)
+        notice = value.get("conflict_notice") if isinstance(value, dict) else None
+        if notice:
+            print(notice, file=sys.stderr, flush=True)
+        if isinstance(value, dict):
+            for child in value.get("conflict_notices", []):
+                print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
         print(json.dumps(value, ensure_ascii=False, allow_nan=False))
         if args.action == "evaluate":
             return 0 if value["applicable"] else 1

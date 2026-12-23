@@ -245,6 +245,34 @@ Replaying a request ID returns its journal record. After a timeout, obtain the p
 
 Financial reconciliation and result verification can use separate receipts in either order. Include the same attempt ID in both. The launcher retains one charge, releases that reservation and rejects conflicting amounts. The usage report groups attempts by task, billing unit and rate version. It withholds the per-result cost for pending attempts or unknown charges. The HTTP and command adapters stop at 8 MiB for CAD and other text tasks or 64 MiB for vision. They discard oversized output before adding it to the journal. Confirm provider effects before retrying.
 
+## Receipt conflict notices and decisions
+
+Every conflict response carries `receipt_conflict` and a readable `conflict_notice`. The notice names the conflict ID, request ID, competing outcomes and receipt IDs, selected outcome or unresolved decision, governing rule, work state and correction route. CLI JSON retains the full fields; CLI prints the readable notice to standard error. MCP includes the notice in text and structured content for compact and full replies. `eng_sk report --view markdown` appends the notice after rendered sections, regardless of report field visibility or reference limits. `eng_sk status REQUEST_ID --detail task` returns the complete current projection and decision history reference. A read-only status call does not persist a newly observed conflict.
+
+Use the local menu’s `conflicts` action for owner decisions. A pasted decision record requires confirmation before the menu records it. Direct `eng_sk decide` owner records also require confirmation on `/dev/tty`; the command fails closed when no local terminal is available. Stage decisions keep their existing path. A conflict decision record uses `event_id`, `action`, `conflict_id`, `comparison_fingerprint` and `previous_decision_id`. `action` can be `select`, `correct`, `limit`, `require_decision`, `withdraw` or `acknowledge`. `select` accepts an eligible source ID or outcome digest in `selection`. The status task supplies the current fingerprint and alternatives. Set `previous_decision_id` to the current decision event ID, or `null` when no active decision exists. `acknowledge` clears only the menu reminder; it does not select or resolve an outcome.
+
+Example selection record (replace the IDs with values from task detail):
+
+```json
+{"event_id":"owner-choice-02","action":"select","conflict_id":"conflict-0123456789abcdef01234567","comparison_fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","previous_decision_id":null,"selection":"receipt-east"}
+```
+
+An owner preference record uses `action: "preference"`, a `preference` value from `ask`, `through_stage`, `draft`, `to_goal` or `inherit`, and a nonempty exact `scope` map using `request_id`, `object_id`, `stage_id`, `field` or `goal_id`. A `through_stage` preference, limit or goal exception also names `endpoint_stage_id` in the recorded route. The continuation follows only route prerequisites through that endpoint. Dependent outputs remain provisional, dependent writes wait for resolution, and unrelated route branches continue. An unlinked request does not inherit permission from another stage. A goal record uses `action: "goal"`, `event_id`, `owner_instruction_ref`, `previous_goal_revision` and `goal`. The `goal` object requires `goal_id`, `project`, `route_revision`, `artifact_revision`, `completion_criterion`, `targets`, `completion_checks`, `permitted_operations`, `request_refs`, `exceptions` and `owner_instruction_ref`. Every request reference requires exact `request_id`, repository-relative `path`, `operation`, 64-character lowercase SHA-256 `input_digest` and `request_digest`; the operation must appear in `permitted_operations`. Targets and completion checks each require an `id`. Goal preference values match owner preference values. An exception names at least one of `object_id`, `stage_id`, `field` or `request_id` and a preference.
+
+Example goal record shape (digests abbreviated here for readability; actual records require 64 lowercase hexadecimal characters):
+
+```json
+{"event_id":"owner-goal-01","action":"goal","owner_instruction_ref":"operator:layout-goal","previous_goal_revision":null,"goal":{"goal_id":"layout-goal","project":"project-key","route_revision":"route-7","artifact_revision":"artifact-3","completion_criterion":"All listed outputs pass their checks","targets":[{"id":"layout-output","request_id":"layout-job"}],"completion_checks":[{"id":"layout-check","request_id":"layout-job"}],"permitted_operations":["layout-conversion"],"request_refs":[{"request_id":"layout-job","path":"requests/layout-job.json","operation":"layout-conversion","input_digest":"<64 lowercase hex characters>","request_digest":"<64 lowercase hex characters>"}],"exceptions":[],"preference":"to_goal","owner_instruction_ref":"operator:layout-goal"}}
+```
+
+A goal can include `decision_choices` to select one request from an exact pair. Add both request IDs to `request_refs`; each needs its own full request and input digests.
+
+```json
+{"id":"entrance-choice","request_ids":["layout-east","layout-west"],"field":"entrance.side","value":"east","evidence":[{"kind":"project","path":"requirements/layout.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000","field":"entrance.side","value":"east"}]}
+```
+
+The operator menu lists unresolved and unacknowledged conflicts, active delegated goals and active plus historical project rules. It prints each conflict's task-detail command and describes the local decision-record actions. Acknowledgment hides only the reminder; reports and decision history retain the conflict. Rule approval records require the project, domain, operation, field, purpose, conditions, exclusions, source priority, continuation limit, owner, rationale, revision and expiry. A later approval must use a higher revision.
+
 ## Upgrade existing callers
 
 The operator selects a deployment ID for each caller. Existing registrations stay disabled until the operator enables each level. The launcher prints a disclosure for each new attempt. A repeated request ID reads the original journal entry.

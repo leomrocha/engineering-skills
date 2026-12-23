@@ -11,7 +11,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from harness import capabilities, dispatch, operations, procedure, registry
+from harness import capabilities, dispatch, operations, policy, procedure, registry
 from harness.planning import affected_stages, plan
 from harness.state import Store, digest
 from test_planning import case, route, stage
@@ -1434,3 +1434,133 @@ class StageDecisions(unittest.TestCase):
             allowed["output_digest"],
             replies[5]["result"]["structuredContent"]["output_digest"],
         )
+
+    def test_conflict_record_is_idempotent_and_decisions_require_current_fingerprint(self):
+        comparison = dict(conflict=True, fingerprint="a" * 64,
+                          alternatives=[dict(outcome_digest="b" * 64,
+                                             sources=[dict(id="receipt-a", digest="c" * 64)]),
+                                        dict(outcome_digest="d" * 64,
+                                             sources=[dict(id="receipt-b", digest="e" * 64)])],
+                          differing_fields=["result.position"])
+        job = dict(request_id="conflicted", operation="measure",
+                   conditions=dict(object="layout", purpose="fit", input_revision="R1"))
+        first = operations.record_conflict(self.store, comparison, job=job, field="position", units="mm")
+        again = operations.record_conflict(self.store, comparison, job=job, field="position", units="mm")
+        self.assertEqual(first["id"], again["id"])
+        event = dict(event_id="conflict-choice-1", action="select", conflict_id=first["id"],
+                     comparison_fingerprint="a" * 64, previous_decision_id=None,
+                     selection="b" * 64)
+        selected = operations.record_conflict_decision(self.store, event)
+        self.assertEqual(selected["record"]["selection"], "b" * 64)
+        with self.assertRaisesRegex(ValueError, "prior decision revision changed"):
+            operations.record_conflict_decision(self.store,
+                dict(event, event_id="conflict-choice-stale", selection="receipt-b"))
+        with self.assertRaisesRegex(ValueError, "comparison changed"):
+            operations.record_conflict_decision(self.store,
+                dict(event, event_id="conflict-choice-old", comparison_fingerprint="f" * 64))
+
+    def test_scoped_preferences_and_goal_record_preserve_item_exception(self):
+        goal = dict(goal_id="layout-goal", project=self.store.key,
+                    route_revision="route-1", artifact_revision="artifact-1",
+                    targets=[dict(id="entrance")],
+                    completion_criterion="entrance matches the project drawing",
+                    completion_checks=[dict(id="drawing-check")],
+                    permitted_operations=["measure"], request_refs=[dict(
+                        request_id="entrance-job", path="requests/entrance.json", operation="measure",
+                        input_digest=digest(self.sample),
+                        request_digest=digest(dict(request_id="entrance-job", input=self.sample)),
+                        stage_id="entrance")],
+                    exceptions=[dict(object_id="entrance", field="position", preference="ask")],
+                    owner_instruction_ref="operator:layout-request", preference="to_goal")
+        saved = operations.record_conflict_decision(
+            self.store, dict(event_id="goal-start", action="goal", goal=goal,
+                             owner_instruction_ref="operator:layout-request"))
+        self.assertEqual(saved["record"]["goal"]["preference"], "to_goal")
+        state = self.store.snapshot()
+        self.assertEqual(state["decision_goals"]["layout-goal"]["status"], "ACTIVE")
+        operations.record_conflict_decision(self.store, dict(
+            event_id="goal-item-exception", action="preference", preference="ask",
+            scope=dict(goal_id="layout-goal", object_id="entrance", field="position")))
+        state = self.store.snapshot()
+        selected = operations.decision_preference(
+            self.store, state, goal_id="layout-goal", object_id="entrance", field="position")
+        self.assertEqual(selected["preference"], "ask")
+        self.assertIsNone(operations.decision_preference(
+            self.store, state, goal_id="layout-goal", object_id="other", field="position"))
+
+    def test_goal_exception_matches_partial_scope_and_preserves_preference(self):
+        goal = dict(goal_id="partial-goal", project=self.store.key,
+                    route_revision="route-1", artifact_revision="artifact-1",
+                    targets=[dict(id="entrance")], completion_criterion="checked entrance",
+                    completion_checks=[dict(id="drawing-check")], permitted_operations=["measure"],
+                    request_refs=[dict(request_id="entrance-job", path="requests/entrance.json",
+                                       operation="measure", input_digest=digest(self.sample),
+                                       request_digest=digest(dict(request_id="entrance-job", input=self.sample)))],
+                    exceptions=[dict(stage_id="entrance", preference="draft")],
+                    owner_instruction_ref="operator:layout-request", preference="to_goal")
+        operations.record_goal(self.store, goal)
+        result = operations.decision_goal_eligibility(
+            self.store, self.store.snapshot(), "partial-goal", stage_id="entrance")
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["preference"], "draft")
+        unrelated = operations.decision_goal_eligibility(
+            self.store, self.store.snapshot(), "partial-goal", stage_id="other")
+        self.assertEqual(unrelated["preference"], "to_goal")
+
+    def test_goal_continuation_prepares_only_exact_referenced_local_request(self):
+        request = dict(request_id="later-job", operation="measure", input=self.sample)
+        path = self.project / "requests" / "later.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps(request), encoding="utf-8")
+        first_digest = digest(self.sample)
+        with self.store.transaction() as state:
+            state["jobs"]["first-job"] = dict(request_id="first-job", operation="measure",
+                                                input_digest=first_digest, status="PENDING",
+                                                request=dict(request_id="first-job", input=self.sample))
+        goal = dict(goal_id="continue-goal", project=self.store.key,
+                    route_revision="route-1", artifact_revision="artifact-1",
+                    targets=[dict(id="entrance")], completion_criterion="checked entrance",
+                    completion_checks=[dict(id="check-1", request_id="later-job")],
+                    permitted_operations=["measure"],
+                    request_refs=[dict(request_id="first-job", path="requests/first.json",
+                                       operation="measure", input_digest=first_digest,
+                                       request_digest=digest(dict(request_id="first-job", input=self.sample))),
+                                  dict(request_id="later-job", path="requests/later.json",
+                                       operation="measure", input_digest=first_digest,
+                                       request_digest=digest(dict(request_id="later-job", input=self.sample)))],
+                    exceptions=[], owner_instruction_ref="operator:layout-request", preference="to_goal")
+        operations.record_goal(self.store, goal)
+        with patch.object(operations, "prepare", return_value=dict(
+                request_id="later-job", operation="measure", input_digest=first_digest,
+                request={"request_id": "later-job", "input": self.sample},
+                status="PENDING")) as prepare, patch.object(operations, "run", return_value=dict(
+                    request_id="later-job", status="VERIFIED", checks=[dict(id="check-1", status="PASS")])) as run:
+                    result = operations.continue_goal(self.store, "first-job")
+        prepare.assert_called_once_with(self.store, "measure",
+                                        {"request_id": "later-job", "input": self.sample})
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(result["status"], "PENDING")
+        self.assertEqual(result["goal_summary"]["status"], "partial")
+        self.assertEqual(result["goal_summary"]["completion_checks"][0]["status"], "PENDING")
+
+    def test_project_rule_revision_and_equal_priority_resolution(self):
+        rule = dict(project=self.store.key, domain="layout", operation="measure",
+                    field="position", purpose="fit", conditions=dict(material="wood"),
+                    exclusions=[], source_priority=["drawing"], continuation_limit="to_goal",
+                    rationale="matches the controlled drawing", owner="fixture owner",
+                    revision=1, expiry=9999999999)
+        operations.record_conflict_decision(self.store, dict(event_id="rule-1", action="rule_approve", rule=rule))
+        resolved = policy.resolve_decision_rule(self.store.snapshot(), project=self.store.key,
+            domain="layout", operation="measure", field="position", purpose="fit",
+            conditions=dict(material="wood", revision="A"), now=1)
+        self.assertEqual(resolved["rule"]["revision"], 1)
+        self.assertIsNone(policy.resolve_decision_rule(self.store.snapshot(), project=self.store.key,
+            domain="layout", operation="measure", field="position", purpose="fit",
+            conditions=dict(material="steel"), now=1)["rule"])
+        same = dict(rule, revision=1, rationale="second source at same authority")
+        operations.record_conflict_decision(self.store, dict(event_id="rule-2", action="rule_approve", rule=same))
+        unresolved = policy.resolve_decision_rule(self.store.snapshot(), project=self.store.key,
+            domain="layout", operation="measure", field="position", purpose="fit",
+            conditions=dict(material="wood"), now=1)
+        self.assertIsNone(unresolved["rule"])
+        self.assertIn("multiple current rules", unresolved["reason"])

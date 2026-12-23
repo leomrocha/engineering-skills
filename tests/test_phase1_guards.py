@@ -252,7 +252,477 @@ class GuardTests(unittest.TestCase):
             worker.assert_called_once()
         recheck = self.conversion("recheck", recheck={"reason": "verify repaired fixture", "previous_request_id": "failed"})
         self.assertEqual(recheck["status"], "PENDING")
-        self.assertEqual(self.run_job("recheck")["status"], "VERIFIED")
+        recovered = self.run_job("recheck")
+        self.assertEqual(recovered["status"], "PROVISIONAL")
+        self.assertEqual(recovered["technical_status"], "VERIFIED")
+        after_recheck = self.conversion("after-recheck")
+        self.assertEqual(after_recheck["status"], "CONFLICT")
+        self.assertNotIn("reuse", after_recheck)
+        comparison = operations.compare_reuse_candidates(
+            self.store, self.store.snapshot(), self.store.snapshot()["jobs"]["after-recheck"])
+        self.assertTrue(comparison["conflict"])
+        self.assertEqual({row["outcome"]["status"] for row in comparison["alternatives"]},
+                         {"FAILED", "VERIFIED"})
+        self.assertNotIn("reuse", after_recheck)
+        conflict = after_recheck["receipt_conflict"]
+        operations.record_conflict_decision(self.store, dict(
+            event_id="choose-rechecked-success", action="select", conflict_id=conflict["id"],
+            comparison_fingerprint=conflict["fingerprint"], previous_decision_id=None,
+            selection="recheck"))
+        corrected = self.run_job("after-recheck")
+        self.assertEqual(corrected["reuse"]["id"], "recheck")
+        self.assertEqual(corrected["status"], "VERIFIED")
+
+    def test_receipt_comparison_is_order_independent_and_keeps_equal_sources(self):
+        first = self.conversion("comparison-first")
+        self.assertEqual(self.run_job("comparison-first")["status"], "VERIFIED")
+        second = self.conversion("comparison-second", recheck={
+            "reason": "compare independent original fixture output",
+            "previous_request_id": "comparison-first",
+        })
+        self.assertEqual(self.run_job("comparison-second")["status"], "VERIFIED")
+        third = self.conversion("comparison-third")
+        with self.store.transaction() as state:
+            state["jobs"]["comparison-second"]["result"] = {"result": 3}
+            state["jobs"]["comparison-second"]["output_digest"] = digest(
+                state["jobs"]["comparison-second"]["result"])
+            state["jobs"]["comparison-third"]["status"] = "PENDING"
+        state = self.store.snapshot()
+        job = state["jobs"]["comparison-third"]
+        forward = operations.compare_reuse_candidates(self.store, state, job)
+        reverse_state = dict(state, jobs=dict(reversed(list(state["jobs"].items()))))
+        reverse = operations.compare_reuse_candidates(self.store, reverse_state,
+                                                      reverse_state["jobs"]["comparison-third"])
+        self.assertTrue(forward["conflict"])
+        self.assertEqual(forward["fingerprint"], reverse["fingerprint"])
+        self.assertEqual(forward["alternatives"], reverse["alternatives"])
+        self.assertIn("result.result", forward["differing_fields"])
+
+        with self.store.transaction() as mutable:
+            mutable["jobs"]["comparison-second"]["result"] = mutable["jobs"]["comparison-first"]["result"]
+            mutable["jobs"]["comparison-second"]["output_digest"] = digest(
+                mutable["jobs"]["comparison-second"]["result"])
+        equal = operations.compare_reuse_candidates(self.store, self.store.snapshot(),
+                                                     self.store.snapshot()["jobs"]["comparison-third"])
+        self.assertFalse(equal["conflict"])
+        self.assertEqual(len(equal["alternatives"]), 1)
+        self.assertEqual({source["id"] for source in equal["alternatives"][0]["sources"]},
+                         {"comparison-first", "comparison-second"})
+
+    def test_conflict_projection_applies_selection_and_withdrawal(self):
+        comparison = dict(
+            conflict=True, fingerprint="a" * 64, differing_fields=["result.position"],
+            alternatives=[
+                dict(outcome_digest="b" * 64, outcome={"status": "VERIFIED", "result": {"x": 1}},
+                     sources=[dict(id="receipt-east", digest="c" * 64)]),
+                dict(outcome_digest="d" * 64, outcome={"status": "VERIFIED", "result": {"x": 2}},
+                     sources=[dict(id="receipt-west", digest="e" * 64)]),
+            ],
+        )
+        job = dict(request_id="conflicted-layout", operation="measure",
+                   conditions=dict(object="layout", purpose="fit", input_revision="R1"))
+        before = self.store.snapshot()
+        read_view = operations.conflict_projection(self.store, before, job, comparison)
+        self.assertTrue(read_view["decision_required"])
+        self.assertEqual(self.store.snapshot()["conflict_events"], before["conflict_events"])
+        conflict = operations.record_conflict(self.store, comparison, job=job)
+        state = self.store.snapshot()
+        view = operations.conflict_projection(self.store, state, job, comparison)
+        self.assertTrue(view["decision_required"])
+        decision = operations.record_conflict_decision(self.store, dict(
+            event_id="choose-west", action="select", conflict_id=conflict["id"],
+            comparison_fingerprint=comparison["fingerprint"], previous_decision_id=None,
+            selection="receipt-west"))
+        selected = operations.conflict_projection(self.store, self.store.snapshot(), job, comparison)
+        self.assertEqual(selected["selected_outcome"], comparison["alternatives"][1]["outcome"])
+        limited = operations.record_conflict_decision(self.store, dict(
+            event_id="limit-through-west", action="limit", conflict_id=conflict["id"],
+            comparison_fingerprint=comparison["fingerprint"],
+            previous_decision_id=decision["record"]["event_id"], selection="receipt-west",
+            continuation_limit="through_stage", endpoint_stage_id="stage-through"))
+        endpoint = operations.conflict_projection(self.store, self.store.snapshot(), job, comparison)
+        self.assertEqual(endpoint["permitted_endpoint"], "through_stage")
+        self.assertEqual(endpoint["endpoint_stage_id"], "stage-through")
+        operations.record_conflict_decision(self.store, dict(
+            event_id="withdraw-west", action="withdraw", conflict_id=conflict["id"],
+            comparison_fingerprint=comparison["fingerprint"],
+            previous_decision_id=limited["record"]["event_id"]))
+        withdrawn = operations.conflict_projection(self.store, self.store.snapshot(), job, comparison)
+        self.assertTrue(withdrawn["decision_required"])
+        self.assertIsNone(withdrawn["selected"])
+
+    def test_owner_selection_resolves_scoped_ask_and_preference_is_normalized(self):
+        request = dict(request_id="scoped-conflict", input={"value": 2}, conditions=self.conditions)
+        path = self.project / "scoped-conflict.json"
+        path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        goal = dict(
+            goal_id="scoped-conflict-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="scoped-conflict")],
+            completion_criterion="select an owner-approved receipt", completion_checks=[
+                dict(id="result-check", request_id="scoped-conflict", check_id="result")],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="scoped-conflict", path=path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:scoped-conflict", preference="to_goal",
+        )
+        operations.record_goal(self.store, goal)
+        comparison = dict(
+            conflict=True, fingerprint="a" * 64, differing_fields=["result.x"],
+            alternatives=[
+                dict(outcome_digest="b" * 64, outcome={"status": "VERIFIED", "result": {"x": 1}},
+                     sources=[dict(id="receipt-east", digest="c" * 64)]),
+                dict(outcome_digest="d" * 64, outcome={"status": "VERIFIED", "result": {"x": 2}},
+                     sources=[dict(id="receipt-west", digest="e" * 64)]),
+            ],
+        )
+        job = dict(request_id="scoped-conflict", operation="fixture-conversion", request=request,
+                   conditions=self.conditions)
+        operations.record_conflict(self.store, comparison, job=job, goal="scoped-conflict-goal")
+        operations.record_conflict_decision(self.store, dict(
+            event_id="scoped-ask", action="preference", preference="ask",
+            scope=dict(goal_id="scoped-conflict-goal", request_id="scoped-conflict", field="result.x")))
+        blocked = operations.conflict_projection(self.store, self.store.snapshot(), job, comparison)
+        self.assertTrue(blocked["decision_required"])
+        operations.record_conflict_decision(self.store, dict(
+            event_id="scoped-select", action="select", conflict_id=blocked["id"],
+            comparison_fingerprint=comparison["fingerprint"], previous_decision_id=None,
+            selection="receipt-west"))
+        selected = operations.conflict_projection(self.store, self.store.snapshot(), job, comparison)
+        self.assertFalse(selected["decision_required"])
+        self.assertEqual(selected["selected_outcome"], comparison["alternatives"][1]["outcome"])
+        self.assertEqual(selected["permitted_endpoint"], "to_goal")
+
+    def test_terminal_original_comparison_includes_itself(self):
+        self.conversion("terminal-original")
+        self.assertEqual(self.run_job("terminal-original")["status"], "VERIFIED")
+        self.conversion("terminal-second", recheck={
+            "reason": "independent comparison", "previous_request_id": "terminal-original"})
+        self.assertEqual(self.run_job("terminal-second")["status"], "VERIFIED")
+        with self.store.transaction() as state:
+            original = state["jobs"]["terminal-original"]
+            original["result"] = {"result": 1}
+            original["output_digest"] = digest(original["result"])
+        state = self.store.snapshot()
+        comparison = operations.compare_reuse_candidates(
+            self.store, state, state["jobs"]["terminal-original"])
+        self.assertTrue(comparison["conflict"])
+        self.assertEqual({source["id"] for alt in comparison["alternatives"]
+                          for source in alt["sources"]}, {"terminal-original", "terminal-second"})
+
+    def test_g7_withdrawal_during_worker_keeps_late_result_provisional(self):
+        self.conversion("g7-first")
+        self.assertEqual(self.run_job("g7-first")["status"], "VERIFIED")
+        self.conversion("g7-second", recheck={
+            "reason": "independent output", "previous_request_id": "g7-first"})
+        self.assertEqual(self.run_job("g7-second")["status"], "VERIFIED")
+        with self.store.transaction() as state:
+            state["jobs"]["g7-second"]["result"] = {"result": 3}
+            state["jobs"]["g7-second"]["output_digest"] = digest(state["jobs"]["g7-second"]["result"])
+        pending = self.conversion("g7-late", recheck={
+            "reason": "owner requested independent recheck", "previous_request_id": "g7-first"})
+        self.assertEqual(pending["status"], "PENDING")
+        state = self.store.snapshot()
+        comparison = operations.compare_reuse_candidates(self.store, state, state["jobs"]["g7-late"])
+        conflict = operations.conflict_projection(self.store, state, state["jobs"]["g7-late"], comparison,
+                                                  write=True)
+        selected = operations.record_conflict_decision(self.store, dict(
+            event_id="g7-select", action="select", conflict_id=conflict["id"],
+            comparison_fingerprint=comparison["fingerprint"], previous_decision_id=None,
+            selection="g7-first"))
+        prior_digest = digest(self.store.snapshot()["jobs"]["g7-first"])
+
+        def late_worker(snapshot, inputs):
+            operations.record_conflict_decision(self.store, dict(
+                event_id="g7-withdraw", action="withdraw", conflict_id=conflict["id"],
+                comparison_fingerprint=comparison["fingerprint"],
+                previous_decision_id=selected["record"]["event_id"]))
+            return {"result": 9}
+
+        with patch.object(registry, "invoke", side_effect=late_worker), \
+                patch.object(registry, "check_output", return_value=[]):
+            late = self.run_job("g7-late")
+        self.assertEqual(late["status"], "PROVISIONAL")
+        self.assertEqual(digest(self.store.snapshot()["jobs"]["g7-first"]), prior_digest)
+
+    def test_goal_revision_change_blocks_late_effect(self):
+        self.conversion("goal-guarded")
+        request = dict(request_id="goal-guarded", input={"value": 2}, conditions=self.conditions)
+        request_path = self.project / "goal-guarded.json"
+        request_path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        goal = dict(
+            goal_id="guarded-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="goal-guarded")],
+            completion_criterion="verified conversion", completion_checks=[dict(id="result", request_id="goal-guarded")],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-guarded", path=request_path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:guarded-goal", preference="to_goal")
+        saved = operations.record_goal(self.store, goal)
+        with self.store.transaction() as state:
+            state["decision_goals"]["guarded-goal"]["status"] = "WITHDRAWN"
+        with patch.object(registry, "invoke") as worker:
+            with self.assertRaisesRegex(ValueError, "goal changed or withdrawn"):
+                operations.run(self.store, "goal-guarded", goal_guard=("guarded-goal", saved["revision"]))
+            worker.assert_not_called()
+
+    def test_goal_decision_eligibility_keeps_item_exception(self):
+        request = dict(request_id="entrance-job", input={"value": 2}, conditions=self.conditions)
+        goal = dict(goal_id="layout-goal", project=self.store.key,
+                    route_revision="route-1", artifact_revision="artifact-1",
+                    targets=[dict(id="entrance")], completion_criterion="match the controlled drawing",
+                    completion_checks=[dict(id="drawing-check")], permitted_operations=["fixture-conversion"],
+                    request_refs=[dict(request_id="entrance-job", path="requests/entrance.json",
+                                       operation="fixture-conversion", input_digest=digest(request["input"]),
+                                       request_digest=digest(request))],
+                    exceptions=[dict(object_id="entrance", field="position", preference="ask")],
+                    owner_instruction_ref="operator:layout-request", preference="to_goal")
+        operations.record_goal(self.store, goal)
+        state = self.store.snapshot()
+        strict = operations.decision_goal_eligibility(
+            self.store, state, "layout-goal", object_id="entrance", field="position")
+        independent = operations.decision_goal_eligibility(
+            self.store, state, "layout-goal", object_id="window", field="position")
+        self.assertFalse(strict["eligible"])
+        self.assertTrue(independent["eligible"])
+
+    def test_goal_completion_resolves_registry_check_and_reused_receipt(self):
+        original = self.conversion("goal-original")
+        self.assertEqual(self.run_job("goal-original")["status"], "VERIFIED")
+        request = dict(request_id="goal-reused", input={"value": 2}, conditions=self.conditions)
+        reused = self.invoke("prepare", request, operation="fixture-conversion")
+        self.assertEqual(reused["reuse"]["id"], "goal-original")
+        request_path = self.project / "goal-reused.json"
+        source = dict(request, operation="fixture-conversion")
+        request_path.write_text(json.dumps(source), encoding="utf-8")
+        goal = dict(
+            goal_id="conversion-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="converted", request_id="goal-reused")],
+            completion_criterion="verified conversion", completion_checks=[
+                dict(id="result-field", request_id="goal-reused", check_id="result")],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-reused", path=request_path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request),
+            )], exceptions=[], owner_instruction_ref="operator:conversion-goal", preference="to_goal",
+        )
+        operations.record_goal(self.store, goal)
+        result = operations.continue_goal(self.store, "goal-reused")
+        self.assertEqual(result["goal_summary"]["status"], "complete")
+        self.assertEqual(result["goal_summary"]["completion_checks"][0]["status"], "PASS")
+        self.assertEqual(result["goal_summary"]["targets"][0]["status"], "PASS")
+        self.assertEqual(result["reuse"]["id"], "goal-original")
+        self.assertEqual(self.store.snapshot()["decision_goals"]["conversion-goal"]["status"], "COMPLETED")
+
+    def test_goal_does_not_skip_verified_receipt_with_unresolved_conflict(self):
+        self.assertEqual(self.conversion("goal-conflict-original")["status"], "PENDING")
+        self.assertEqual(self.run_job("goal-conflict-original")["status"], "VERIFIED")
+        self.assertEqual(self.conversion("goal-conflict-second", recheck={
+            "reason": "compare a separately verified result", "previous_request_id": "goal-conflict-original"
+        })["status"], "PENDING")
+        self.assertEqual(self.run_job("goal-conflict-second")["status"], "VERIFIED")
+        with self.store.transaction() as state:
+            state["jobs"]["goal-conflict-second"]["result"] = {"result": 3}
+            state["jobs"]["goal-conflict-second"]["output_digest"] = digest(
+                state["jobs"]["goal-conflict-second"]["result"])
+        request = dict(request_id="goal-conflict-original", input={"value": 2}, conditions=self.conditions)
+        path = self.project / "goal-conflict-original.json"
+        path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        goal = dict(
+            goal_id="unresolved-receipt-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="goal-conflict-original")],
+            completion_criterion="verify the selected conversion", completion_checks=[
+                dict(id="result-check", request_id="goal-conflict-original", check_id="result")],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-conflict-original", path=path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:unresolved-receipt-goal", preference="to_goal",
+        )
+        operations.record_goal(self.store, goal)
+        result = operations.continue_goal(self.store, "goal-conflict-original")
+        self.assertEqual(result["goal_summary"]["status"], "partial")
+        self.assertEqual(result["goal_summary"]["targets"][0]["status"], "PENDING")
+        self.assertIn("unresolved conflict", result["goal_summary"]["blockers"][0]["reason"])
+
+    def test_mcp_goal_continues_prepared_independent_job_and_reports_missing_or_interrupted(self):
+        refs = []
+        for request_id in ("goal-primary", "goal-independent", "goal-interrupted"):
+            prepared = self.conversion(request_id)
+            request = prepared["request"]
+            filename = request_id + ".json"
+            (self.project / filename).write_text(
+                json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+            refs.append(dict(request_id=request_id, path=filename, operation="fixture-conversion",
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        with self.store.transaction() as state:
+            state["jobs"]["goal-interrupted"]["status"] = "INTERRUPTED"
+        missing_request = dict(request_id="goal-missing", input={"value": 2}, conditions=self.conditions)
+        refs.insert(1, dict(request_id="goal-missing", path="goal-missing.json",
+                            operation="fixture-conversion", input_digest=digest(missing_request["input"]),
+                            request_digest=digest(missing_request)))
+        goal = dict(
+            goal_id="mcp-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[
+                dict(id="primary-output", request_id="goal-primary"),
+                dict(id="independent-output", request_id="goal-independent"),
+                dict(id="missing-output", request_id="goal-missing"),
+                dict(id="interrupted-output", request_id="goal-interrupted"),
+            ], completion_criterion="complete all requested conversions", completion_checks=[
+                dict(id="primary-check", request_id="goal-primary", check_id="result"),
+                dict(id="independent-check", request_id="goal-independent", check_id="result"),
+                dict(id="missing-check", request_id="goal-missing", check_id="result"),
+                dict(id="interrupted-check", request_id="goal-interrupted", check_id="result"),
+            ], permitted_operations=["fixture-conversion"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:mcp-goal", preference="to_goal",
+        )
+        operations.record_goal(self.store, goal)
+        response = self.mcp("eng_sk_execute", "goal-primary")
+        self.assertNotIn("error", response)
+        result = response["result"]["structuredContent"]
+        self.assertEqual(result["status"], "VERIFIED")
+        self.assertEqual(result["goal_summary"]["status"], "partial")
+        reasons = {row["request_id"]: row["reason"] for row in result["goal_summary"]["blockers"]}
+        self.assertEqual(reasons["goal-missing"], "operator preparation required")
+        self.assertEqual(reasons["goal-interrupted"], "interrupted request requires an explicit resume")
+        state = self.store.snapshot()
+        self.assertNotIn("goal-missing", state["jobs"])
+        self.assertEqual(state["jobs"]["goal-independent"]["status"], "VERIFIED")
+        self.assertEqual(state["jobs"]["goal-interrupted"]["status"], "INTERRUPTED")
+
+    def test_goal_choices_use_pinned_project_and_knowledge_evidence(self):
+        project_record = {"layout": {"method": "reuse"}}
+        project_path = self.project / "decision.json"
+        project_path.write_text(json.dumps(project_record), encoding="utf-8")
+        project_path.chmod(0o600)
+        project_pin = dict(kind="project", path=project_path.name, sha256=digest(project_path.read_bytes()),
+                           field="layout.method", value="reuse")
+        original_request = dict(request_id="choice-original", input={"value": 2, "method": "reuse"},
+                                conditions=self.conditions)
+        self.invoke("prepare", original_request, operation="fixture-conversion")
+        with patch.object(registry, "invoke", wraps=registry.invoke) as worker:
+            self.assertEqual(self.run_job("choice-original")["status"], "VERIFIED")
+            knowledge = dict(kb="engineering", id="R-CHOICE", revision=3, obligation="choice-provision")
+            evidence = dict(evidence_status="PASS", required_evidence=[dict(
+                id="choice-provision", status="PASS", provisions=[dict(pin=knowledge)]
+            )])
+            refs = []
+            requests = [
+                ("choice-project-alias", "reuse"), ("choice-project-other", "recompute"),
+                ("choice-kb-selected", "knowledge"), ("choice-kb-other", "unknown"),
+            ]
+            with patch.object(operations, "evidence", return_value=evidence):
+                for request_id, method in requests:
+                    request = dict(request_id=request_id, input={"value": 2, "method": method},
+                                   conditions=self.conditions)
+                    source = dict(request, operation="fixture-conversion")
+                    filename = request_id + ".json"
+                    (self.project / filename).write_text(json.dumps(source), encoding="utf-8")
+                    prepared = self.invoke("prepare", request, operation="fixture-conversion")
+                    self.assertIn(prepared["status"], {"PENDING", "VERIFIED"})
+                    refs.append(dict(request_id=request_id, path=filename, operation="fixture-conversion",
+                                     input_digest=digest(request["input"]), request_digest=digest(request)))
+            goal = dict(
+                goal_id="evidence-choice-goal", project=self.store.key, route_revision="route-1",
+                artifact_revision="artifact-1", targets=[
+                    dict(id="reused-output", request_id="choice-project-alias"),
+                    dict(id="knowledge-output", request_id="choice-kb-selected"),
+                ], completion_criterion="complete both evidence-selected methods", completion_checks=[
+                    dict(id="reuse-result", request_id="choice-project-alias", check_id="result"),
+                    dict(id="knowledge-result", request_id="choice-kb-selected", check_id="result"),
+                ], permitted_operations=["fixture-conversion"], request_refs=refs, exceptions=[],
+                owner_instruction_ref="operator:evidence-choice", preference="to_goal",
+                decision_choices=[
+                    dict(id="project-choice", request_ids=["choice-project-alias", "choice-project-other"],
+                         field="method", value="reuse", evidence=[project_pin]),
+                    dict(id="knowledge-choice", request_ids=["choice-kb-selected", "choice-kb-other"],
+                         field="method", value="knowledge", evidence=[dict(kind="knowledge", **knowledge)]),
+                ],
+            )
+            operations.record_goal(self.store, goal)
+            result = operations.continue_goal(self.store, "choice-project-alias")
+            self.assertEqual(result["goal_summary"]["status"], "complete")
+            self.assertEqual([row["selected_request_id"] for row in result["goal_summary"]["choices"]],
+                             ["choice-project-alias", "choice-kb-selected"])
+            self.assertEqual(worker.call_count, 2)
+            self.assertEqual(result["reuse"]["id"], "choice-original")
+
+    def test_goal_choice_prefers_existing_artifact_digest(self):
+        artifact = self.project / "kept.json"
+        artifact.write_bytes(b'{"result":2}')
+        artifact_digest = digest(artifact.read_bytes())
+        selected = self.conversion("preserve-method", input={"value": 2, "method": "preserve"})
+        self.assertEqual(selected["status"], "PENDING")
+        self.assertEqual(self.run_job("preserve-method")["status"], "VERIFIED")
+        other = self.conversion("replace-method", input={"value": 2, "method": "replace"})
+        self.assertEqual(other["status"], "PENDING")
+        refs = []
+        for request_id, method in (("preserve-method", "preserve"), ("replace-method", "replace")):
+            request = dict(request_id=request_id, input={"value": 2, "method": method}, conditions=self.conditions)
+            filename = request_id + ".json"
+            (self.project / filename).write_text(json.dumps(dict(request, operation="fixture-conversion")),
+                                                 encoding="utf-8")
+            refs.append(dict(request_id=request_id, path=filename, operation="fixture-conversion",
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        pin_path = self.project / "preserve-decision.json"
+        pin_path.write_text(json.dumps({"method": "preserve"}), encoding="utf-8")
+        pin_path.chmod(0o600)
+        goal = dict(
+            goal_id="preserve-choice-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="kept-output", request_id="preserve-method")],
+            completion_criterion="retain the current artifact", completion_checks=[
+                dict(id="result-check", request_id="preserve-method", check_id="result")],
+            permitted_operations=["fixture-conversion"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:preserve-choice", preference="to_goal",
+            decision_choices=[dict(
+                id="preserve-current", request_ids=["preserve-method", "replace-method"],
+                field="method", value="preserve", evidence=[dict(
+                    kind="project", path=pin_path.name, sha256=digest(pin_path.read_bytes()),
+                    field="method", value="preserve")],
+                preserve_artifact=dict(path=artifact.name, sha256=artifact_digest),
+            )],
+        )
+        operations.record_goal(self.store, goal)
+        result = operations.continue_goal(self.store, "preserve-method")
+        self.assertEqual(result["goal_summary"]["status"], "complete")
+        self.assertEqual(result["goal_summary"]["choices"][0]["selected_request_id"], "preserve-method")
+        self.assertEqual(digest(artifact.read_bytes()), artifact_digest)
+
+    def test_goal_interpretive_choice_waits_for_pinned_coordinator_judgment(self):
+        refs = []
+        for request_id, method in (("g12-first", "first"), ("g12-second", "second"),
+                                   ("g12-sibling", "sibling")):
+            request = dict(request_id=request_id, input={"value": 2, "method": method},
+                           conditions=self.conditions)
+            self.invoke("prepare", request, operation="fixture-conversion")
+            filename = request_id + ".json"
+            (self.project / filename).write_text(json.dumps(dict(request, operation="fixture-conversion")),
+                                                 encoding="utf-8")
+            refs.append(dict(request_id=request_id, path=filename, operation="fixture-conversion",
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        judgment = self.project / "g12-judgment.json"
+        judgment.write_text(json.dumps({"selected_method": "first"}), encoding="utf-8")
+        judgment.chmod(0o600)
+        choice = dict(id="interpret-method", request_ids=["g12-first", "g12-second"],
+                      field="method", value="first", evidence=[])
+        goal = dict(
+            goal_id="g12-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="sibling", request_id="g12-sibling")],
+            completion_criterion="complete the sibling result and resolve the method interpretation",
+            completion_checks=[dict(id="sibling-check", request_id="g12-sibling", check_id="result")],
+            permitted_operations=["fixture-conversion"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:g12-goal", preference="to_goal", decision_choices=[choice],
+        )
+        operations.record_goal(self.store, goal)
+        first = operations.continue_goal(self.store, "g12-sibling")
+        self.assertEqual(first["goal_summary"]["status"], "partial")
+        self.assertIn("lacks a recorded criterion and evidence or authority",
+                      first["goal_summary"]["blockers"][0]["reason"])
+        self.assertEqual(self.store.snapshot()["jobs"]["g12-sibling"]["status"], "VERIFIED")
+        choice["evidence"] = [dict(kind="project", path=judgment.name,
+                                   sha256=digest(judgment.read_bytes()),
+                                   field="selected_method", value="first")]
+        operations.record_goal(self.store, goal)
+        second = operations.continue_goal(self.store, "g12-sibling")
+        self.assertEqual(second["goal_summary"]["status"], "complete")
+        self.assertEqual(second["goal_summary"]["choices"][0]["selected_request_id"], "g12-first")
 
     def test_transient_failure_resumes_and_reasonless_recheck_is_rejected(self):
         self.conversion("transient")
@@ -467,6 +937,74 @@ class GuardTests(unittest.TestCase):
         final = self.invoke("execute", next_request, operation="measure")
         self.assertEqual(final["next_stage"]["status"], "ENDPOINT")
         self.assertEqual(final["next_stage"]["stop_point"], phases[1]["stop_condition"])
+
+    def test_through_stage_holds_only_dependent_branch_and_independent_stage_runs(self):
+        phases = [
+            dict(stage_fixtures.stage("first", "Resolve fixture conflict", "comparison"), operation="measure"),
+            dict(stage_fixtures.stage("through", "Record provisional check", "check",
+                                      prerequisites=["first"]), operation="measure"),
+            dict(stage_fixtures.stage("independent", "Measure separate branch", "separate"),
+                 operation="measure"),
+            dict(stage_fixtures.stage("after", "Publish final output", "final",
+                                      prerequisites=["through", "independent"]), operation="measure"),
+        ]
+        definition = stage_fixtures.case(
+            [stage_fixtures.route("through-route", "procedure", "final", phases)], outcome="final")
+        definition["request_id"] = "through-case"
+        self.fixture.write("through-case.json", definition)
+        planned = self.invoke("plan", definition, case=None)
+        route = next(row for row in planned["alternatives"] if row["id"] == "through-route")
+        base = dict(project="fixture", route_id="through-route", route_revision=1,
+                    artifact_revision="R1", stage_id="first", scope=self.fixture.scope)
+        self.invoke("decide", dict(base, event_id="through-choice", disposition="choose",
+                                    case="through-case.json", plan_digest=planned["digest"],
+                                    route_digest=route["digest"]))
+        refs = []
+        for stage_id in ("first", "through", "after", "independent"):
+            ident = "through-" + stage_id
+            stage_base = dict(base, stage_id=stage_id)
+            pins = {key: stage_base[key] for key in operations.STAGE_FIELDS}
+            request = dict(request_id=ident, input=self.fixture.sample, conditions=self.conditions,
+                           stage_ref=pins)
+            with self.store.transaction() as state:
+                state["jobs"][ident] = dict(
+                    request_id=ident, operation="measure", status="PENDING", session=self.store.session,
+                    actor=self.store.actor, project=self.store.key, request=request,
+                    input_digest=digest(request["input"]), stage_ref=pins,
+                    fingerprint=digest(request), conditions=self.conditions)
+            filename = ident + ".json"
+            (self.project / filename).write_text(json.dumps(dict(request, operation="measure")),
+                                                 encoding="utf-8")
+            refs.append(dict(request_id=ident, path=filename, operation="measure", stage_id=stage_id,
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        goal = dict(
+            goal_id="through-goal", project=self.store.key, route_revision=1, artifact_revision="R1",
+            targets=[dict(id="after-target", stage_id="after"),
+                     dict(id="independent-target", stage_id="independent")],
+            completion_criterion="reach the named provisional endpoint and run the separate branch",
+            completion_checks=[dict(id="after-check", request_id="through-after", check_id="result")],
+            permitted_operations=["measure"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:through-goal", preference="to_goal",
+        )
+        operations.record_goal(self.store, goal)
+        projection = dict(id="through-conflict", decision_required=False, permitted_endpoint="through_stage",
+                          endpoint_stage_id="through", selected="receipt-first", selected_outcome={"result": {"x": 1}})
+        conflict_lookup = lambda store, state, job: projection if job["request_id"] == "through-first" else None
+        calls = []
+        def fake_run(store, ident, **kwargs):
+            calls.append(ident)
+            return dict(request_id=ident, status="VERIFIED")
+        with patch.object(operations, "current_job_conflict", side_effect=conflict_lookup), \
+                patch.object(operations, "run", side_effect=fake_run):
+            result = operations.continue_goal(self.store, "through-first")
+        self.assertIn("through-through", calls)
+        self.assertIn("through-independent", calls)
+        self.assertNotIn("through-after", calls)
+        self.assertEqual(self.store.snapshot()["jobs"]["through-through"]["provisional_dependencies"][0][
+            "endpoint_stage_id"], "through")
+        self.assertIn("exceeds through_stage endpoint through",
+                      next(row["reason"] for row in result["goal_summary"]["blockers"]
+                           if row["request_id"] == "through-after"))
 
     def test_narrow_dependency_impact_and_coverage_recovery(self):
         source = dict(kb="fixture", id="root", revision=1)

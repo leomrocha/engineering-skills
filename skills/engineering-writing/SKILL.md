@@ -21,6 +21,8 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 
 Use the typed report renderer when the task supplies structured result, progress, decision, inspection or diagnostic records. Send the original request, selected `view`, section kinds, structured data and requested fields to `eng_sk report --view markdown`. Use `--view json` when the caller needs section gaps and draft-review checks. Keep direct discussion answers direct; a report renderer handles supplied records and does not perform an implicit source lookup.
 
+Put each supplied conflict notice before the result it qualifies. Keep its alternatives, receipt IDs, selection or unresolved state, rule, work state and correction command. Keep the notice when report filters hide fields or cap references. Do not claim host display or treat acknowledgment as resolution.
+
 Keep evidence pins and material uncertainty with the claims they support. Use `required_lookup` only when a report section depends on an identified source. Retrieve that source in the authorized Knowledge Search workflow, read the exact provision and pass its matching pin as evidence. When the report blocks one section for missing evidence, keep the gap and render independent sections. Do not infer a physical verdict from a measurement, a visibility rule or a rendered status field.
 
 ## Draft and review in English

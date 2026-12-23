@@ -1434,6 +1434,15 @@ def report(request, *, settings=None, store=None, state=None):
             for (reason, tool), identifiers in grouped.items()
         )
         markdown = "\n\n".join(filter(None, (markdown, gap_text)))
+    conflicts = []
+    if store is not None and stored_job is not None:
+        conflict = operations.current_job_conflict(store, state, stored_job)
+        if conflict:
+            notice = operations.conflict_notice(conflict, stored_job)
+            conflicts.append(dict(id=conflict["id"], notice=notice,
+                                  projection=conflict,
+                                  status_command=f"eng_sk status {request_id} --detail task"))
+            markdown = "## Receipt conflict\n\n" + notice + ("\n\n" + markdown if markdown else "")
     draft = None
     if markdown:
         language = runpy.run_path(
@@ -1460,6 +1469,7 @@ def report(request, *, settings=None, store=None, state=None):
         markdown=markdown,
         gaps=errors,
         draft=draft,
+        receipt_conflicts=conflicts,
         scope="Checks supplied records only. Review sources, engineering interpretation and prose separately.",
     )
 
