@@ -431,6 +431,58 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("source claim type does not establish", rejected)
         self.assertNotIn("Physical assessment PASS", rejected)
 
+    def test_range_skill_denial_preserves_scalar_sibling(self):
+        scope = dict(object="Range-dependent contact", feature="contact offset",
+                     characteristic="contact offset", direction="positive Z", rule_revision="R4",
+                     conditions="nominal model", scope="roof model")
+        source = pointer("engineering-assessment", kind="test report")
+        limit = pointer("feature-specification", kind="standard")
+        ranged = measurement(
+            **scope,
+            assessment=dict(status="PASS", source=source, unit="mm", **scope),
+            tolerance=dict(status="DEFINED", source=limit, range={
+                "upper": {"value": "0.6", "inclusive": True},
+            }, unit="mm", **scope),
+        )
+        scalar = measurement(object="Independent scalar contact")
+        request_data = request(
+            ranged,
+            scalar,
+            view="result",
+            requested_fields=["assessment.status"],
+        )
+
+        def require_skill(target_store, state, *keys, trusted=()):
+            if keys == ("feature-tolerances",):
+                raise ValueError("required skill is disabled: feature-tolerances")
+            return None
+
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(reporting.operations.components, "require_skills", side_effect=require_skill):
+            store = Store(self.project)
+            result = reporting.report(request_data, store=store)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertNotIn("Range-dependent contact", result["markdown"])
+        self.assertIn("Independent scalar contact", result["markdown"])
+        self.assertTrue(any("feature-tolerances" in gap["reason"] for gap in result["gaps"]))
+
+    def test_scalar_tolerance_requires_difference_relationship(self):
+        scope = dict(object="Gauge contact", feature="contact height",
+                     characteristic="contact height", direction="positive Z", rule_revision="R2",
+                     conditions="nominal model", scope="fixture")
+        source = pointer("engineering-assessment", kind="test report")
+        limit = pointer("height-limit", kind="standard")
+        item = measurement(
+            **scope,
+            quantity=9,
+            relationship="measures",
+            assessment=dict(status="PASS", source=source, unit="mm", **scope),
+            tolerance=dict(status="DEFINED", source=limit, value=10, unit="mm", **scope),
+        )
+        result = self.report(request(item, view="result", requested_fields=["assessment.status"])).stdout
+        self.assertIn("scalar tolerance applies only to the legacy symmetric difference", result)
+        self.assertNotIn("Physical assessment PASS", result)
+
     def test_explicit_report_leaves_outweigh_visibility(self):
         first = measurement(assessment=dict(status="OPEN", finding="Review the contact geometry."),
                             tolerance=dict(status="UNDEFINED", owner="Design owner"))

@@ -1125,6 +1125,9 @@ def assessment_gap(data):
     has_range = "range" in tolerance
     if has_value == has_range:
         return "Physical acceptability cannot be determined. The defined tolerance must contain one scalar value or one explicit range."
+    if has_value and data.get("relationship", "differ by") != "differ by":
+        return ("Physical acceptability cannot be determined. A scalar tolerance applies only to the legacy "
+                "symmetric difference; this measurement relationship requires an explicit range.")
     if not all(row.get("source") for row in (assessment, tolerance)):
         return "Physical acceptability cannot be determined. The assessment or tolerance lacks a pinned source."
     if data.get("competing_evidence"):
@@ -1420,6 +1423,11 @@ def report(request, *, settings=None, store=None, state=None):
         locator = f"sections[{i}]"
         try:
             require(type(section) is dict and type(kind) is str, f"{locator}.kind: expected section kind")
+            section_data = section.get("data")
+            tolerance = section_data.get("tolerance") if type(section_data) is dict else None
+            if (store is not None and typed and view == "result" and type(tolerance) is dict
+                    and "range" in tolerance):
+                operations.components.require_skills(store, state, "feature-tolerances")
             lookup_gap(section, store, state)
             if typed:
                 require(kind in VIEW_SECTIONS[view], f"{locator}.kind: unsupported {view} section {kind!r}")
