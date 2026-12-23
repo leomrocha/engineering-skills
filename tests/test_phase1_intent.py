@@ -240,6 +240,25 @@ class Phase1Intent(unittest.TestCase):
                 if case_id == "P08":
                     self.assertIn("read-only", route["next_action"])
 
+    def test_ifc_file_transfer_bypasses_engineering_but_following_review_routes(self):
+        before = self.state()
+        with self.no_dispatch():
+            for prompt in (
+                "Copy building.ifc to backup.ifc.",
+                "Move building.ifc to archive/building.ifc.",
+                "Rename building.ifc as building-old.ifc.",
+            ):
+                with self.subTest(prompt=prompt):
+                    self.assertIsNone(operations.classify_prompt(prompt))
+            route = operations.classify_prompt(
+                "Copy building.ifc to backup.ifc and check structural load case in the IFC drawing."
+            )
+        self.assertEqual(route["intent"], "audit")
+        self.assertEqual(route["operation"], "check load case")
+        self.assertEqual(route["mode"], "local-retrieval")
+        self.assertEqual(route["owner_profile"], "structural-engineer")
+        self.assertEqual(self.state(), before)
+
     def test_prompt_hook_classifies_before_one_shared_state_read(self):
         original_read = Store.read_state
 

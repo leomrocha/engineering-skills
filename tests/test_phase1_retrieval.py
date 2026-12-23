@@ -1075,7 +1075,9 @@ class Phase1Retrieval(unittest.TestCase):
             state["stages"][revision] = snapshot
             state["active"]["search"] = revision
 
-        request = {"request_id": "same-retry", "input": {"term": "fixture"}}
+        request = {"request_id": "same-retry", "input": {"term": "fixture"},
+                   "questions": [{"id": "Q-SOURCE", "question": "What does the fixture source establish?",
+                                  "evidence_requirement": "source-scope"}]}
         pages = [
             {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-a",
                                                   "has_more": True, "next_offset": 10},
@@ -1107,6 +1109,9 @@ class Phase1Retrieval(unittest.TestCase):
             third = operations.prepare(self.store, "search", request)
             valid_evidence = self.store.snapshot()["jobs"]["same-retry"]["evidence"]
             fourth = operations.prepare(self.store, "search", request)
+            calls_before_report = len(calls)
+            report = reporting.report({"request_id": "same-retry", "sections": []}, store=self.store)
+            calls_after_report = len(calls)
 
         self.assertEqual((first["status"], second["status"], third["status"]),
                          ("BLOCKED", "BLOCKED", "BLOCKED"))
@@ -1118,6 +1123,10 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(fourth["evidence"], valid_evidence)
         self.assertIn("prior receipt retained", fourth["gap"])
         self.assertNotIn("private inventory", fourth["gap"])
+        self.assertEqual(calls_after_report, calls_before_report)
+        self.assertEqual([row["id"] for row in report["question_results"]], ["Q-SOURCE"])
+        self.assertEqual(report["question_results"][0]["status"], "ABSENT")
+        self.assertEqual(report["question_results"][0]["evidence_requirement"], "source-scope")
         saved = self.store.snapshot()["jobs"]["same-retry"]
         row = saved["evidence"]["required_evidence"][0]
         self.assertEqual([attempt["page"]["offset"] for snapshot in row["history"]
