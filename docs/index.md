@@ -14,9 +14,9 @@ From your project directory, run:
 npx skills add leomrocha/engineering-skills
 ```
 
-Choose the skills and AI agent in the installer.
+Choose the skills and client in the installer. This installs the selected skill folders. To use the local launcher and a versioned project runtime, follow the [project setup instructions](https://github.com/leomrocha/engineering-skills/blob/master/README.md#set-up-a-client-project). For native integration see the [plugin instructions](https://github.com/leomrocha/engineering-skills/blob/master/README.md#register-a-native-codex-or-claude-code-plugin). Choose one owner for startup hooks and command entries.
 
-Then tell your agent to use those skills.
+Read [How Engineering Skills handles a request](architecture/overview.html) for the architecture diagram, task controls, memory and recovery. The [agent guide](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/agent-guide.md) maps the runtime to its procedures.
 
 ## License
 
@@ -42,6 +42,8 @@ For direct profile routing from the repository root, use `uv run python -B scrip
 6. [Knowledge curation](https://github.com/leomrocha/engineering-skills/blob/master/skills/knowledge-curation/SKILL.md) registers approved publisher material and builds and checks candidate snapshots for local use.
 7. [Verified improvement](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md) records project-local decisions, failures and tests in a private logbook.
 8. [Software engineering](https://github.com/leomrocha/engineering-skills/blob/master/skills/software-engineering/SKILL.md) selects software methods from the knowledge base with the software engineer profile and keeps each code fact with its file, line and commit.
+
+The [Engineering Router](https://github.com/leomrocha/engineering-skills/blob/master/skills/engineering-router/SKILL.md) selects relevant procedures. [Controlled Language](https://github.com/leomrocha/engineering-skills/blob/master/skills/engineering-controlled-language/SKILL.md) supports drafting and review. The [launcher reference](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md) explains the command families, project policy, task status, optional dispatch and conflict notices.
 
 The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
 

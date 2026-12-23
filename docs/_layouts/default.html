@@ -16,12 +16,13 @@
     </div>
   </header>
   <div class="shell">
-    <nav aria-label="On this page">
-      <a href="#tldr-install">Install</a>
-      <a href="#profiles">Profiles</a>
-      <a href="#skills">Skills</a>
-      <a href="#examples">Examples</a>
-      <a href="#related-projects">Related projects</a>
+    <nav aria-label="Project documentation">
+      <a href="{{ '/architecture/overview.html' | relative_url }}">Architecture</a>
+      <a href="{{ '/' | relative_url }}#tldr-install">Install</a>
+      <a href="{{ '/' | relative_url }}#profiles">Profiles</a>
+      <a href="{{ '/' | relative_url }}#skills">Skills</a>
+      <a href="{{ '/' | relative_url }}#examples">Examples</a>
+      <a href="{{ '/' | relative_url }}#related-projects">Related projects</a>
     </nav>
     <main id="content" tabindex="-1">
       {{ content }}

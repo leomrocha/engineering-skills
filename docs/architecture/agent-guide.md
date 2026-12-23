@@ -1,0 +1,58 @@
+# Engineering Skills agent guide
+
+Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
+
+## Runtime connections
+
+```mermaid
+C4Container
+    title Engineering Skills project runtime
+    Person(owner, "Owner", "Defines the goal and authority")
+    System_Ext(host, "Client", "Runs selected skills and trusted hooks")
+    Container_Boundary(local, "Project environment") {
+        Container(launcher, "Project launcher", "Python", "Resolves the bound runtime and local controls")
+        Container(kb, "Knowledge reader", "MCP", "Reads permitted source records")
+        ContainerDb(state, "Private task state", "Local records", "Holds job and evidence references")
+        Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
+    }
+    System_Ext(service, "Optional model service", "Requires permission and configuration")
+    Rel(owner, host, "Requests work")
+    Rel(host, launcher, "Invokes project commands")
+    Rel(host, kb, "Queries configured collections")
+    Rel(launcher, state, "Retrieves and records task results")
+    Rel(launcher, worker, "Runs authorized operations")
+    Rel(launcher, service, "Dispatches only on a permitted route")
+```
+
+**Figure 1.** The client can retrieve a source without starting an operation. The launcher owns the checks on its execution path. Its state covers requests that pass through it.
+
+## Trace a task
+
+| Entry | Inputs and operation | Evidence and recovery |
+|---|---|---|
+| [Router](../../skills/engineering-router/SKILL.md) and [package contract](../../contracts/package.md) | Identify the active project, request, applicable policy, skill IDs, role and binding. Use a valid session route or the permitted fallback. | Keep route and section revisions. A missing hook does not prove a missing runtime. A permission denial affects that operation. |
+| [Knowledge Search](../../skills/knowledge-search/SKILL.md) | Call `list_kbs`, choose an available alias, expand the relevant references and inspect the original provision. For an encoded procedure follow its selection and evaluation rules. | Keep source revision, edition, locator, conditions and coverage. Distinguish an unavailable reader, an unfinished search and a complete lookup with no match. |
+| [Task operations](../../harness/operations.py) and [planning](../../harness/planning.py) | Use scoped recall, current inputs and the authority for the exact operation. Reuse an eligible result. Explain competing receipts and the policy or decision that applies. | `status REQUEST_ID --detail task` reads state. Use the existing job's recovery action for an authorized retry. Invalidate dependent stages only. |
+| [Launcher](../../scripts/eng_sk.py), [policy](../../harness/policy.py) and [dispatch](../../harness/dispatch.py) | Before effects check project and session controls, required evidence and destination. Treat external research, provider use and file writes as separate permissions. | Record the actual operation and effect. Preserve the affected request ID after a failure. Continue eligible independent work. |
+| [Reporting](../reporting.md) and [Verified Improvement](../../skills/verified-improvement/SKILL.md) | Supply explicit evidence and observed results. Select the requested view. Keep private records with their owner. | Report outcomes, conflicts, failed actions and correction references. A rendered report establishes only the information it contains. |
+
+**Example.** A corrected drawing limit leaves a still-applicable inspection value intact. Follow the link from the revised requirement to the dependent comparison, use [Feature Tolerances](../../skills/feature-tolerances/SKILL.md), then report the new verdict against its revision. Preserve the earlier result and distinguish a successful calculation from owner acceptance.
+
+## Documentation procedure
+
+Apply this procedure to every development change, including fixes, removals and changed defaults. The implementer owns the affected documentation. The coordinator reviews it with the same change.
+
+1. **Identify the impact.** Compare the old and new behavior. Identify the affected task, audience, entry point, inputs, defaults, permissions, outputs and recovery. Use the table below to find the owning document. Fix stale guidance encountered on that path.
+2. **Update the relevant instructions during the change.** Give users an example, the expected result and the action to take on a material failure. Give agents the exact entry point, prerequisites, evidence, side effects, protected state and retry condition. Remove obsolete instructions when the behavior changes. Link to the authoritative procedure instead of maintaining another copy.
+3. **Keep the diagrams accurate.** Change the context view when actors, authority, storage or external connections change. Change the agent view when routing, dependencies, execution, recovery or data ownership changes. Distinguish current behavior, optional configuration and proposed work. Update captions and accessible text with the diagram.
+4. **Verify once before the result commit.** Compare changed examples with the implementation and the existing result from the affected check. Check changed links and inspect changed diagrams. Exercise a command only if the existing evidence cannot establish the documented behavior and the action is authorized. Do not repeat an unchanged build or operation for documentation.
+5. **Account for the result.** Include affected pages, diagrams, verification and any gap in the normal handoff. For an internal change with no documentation impact, give the reason there. Avoid cosmetic edits or separate logs. Keep a material discrepancy open until the instructions and behavior agree. Never claim installation, publication or activation from a source change alone.
+
+| Change affects | Update where applicable |
+|---|---|
+| First use, installation, upgrade, hook ownership or client controls | [README](../../README.md), [site entry](../index.md), [setup](../../installers/multiclient/README.md), [plugin build](../../installers/native/README.md), [launcher controls](../harness.md) |
+| Route, role, procedure or tool interface | [Profile catalogue](../../profiles/README.md), relevant skill, [package contract](../../contracts/package.md), task table and runtime diagram above |
+| Knowledge availability, evidence, recall, dispatch, recovery or storage | [Knowledge reader](../../kb/RESOURCES.md), [harness](../harness.md), [reporting](../reporting.md), [user guide](overview.md) and affected diagrams |
+| Distribution or generated content | Check the [package inventory](../../engineering-package.json) and canonical sources. Keep packaged references usable at the installed location. Follow the applicable package procedure for generated outputs. |
+
+Keep user documentation understandable without a source checkout. Keep implementation details and internal command contracts in the agent guide or the owning reference. Check repository and site links in their respective contexts.

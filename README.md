@@ -2,6 +2,8 @@
 
 This repository provides engineering profiles, procedures, knowledge tools and local operator controls. Install the user-facing skills in a project, choose a profile for an engineering question, and use the router to select the applicable procedure. Keep project evidence, calculations and decisions in the project where the work takes place.
 
+[How the system works](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/overview.md) · [Agent workflow and documentation procedure](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/agent-guide.md)
+
 ## Installation and use
 
 Start with a task prompt such as “Use Engineering Skills to review the architectural decisions and available evidence for this building.” Select a profile and procedure that match the task. Choose one installation route for the client. Build a native marketplace only for the client you intend to use.
