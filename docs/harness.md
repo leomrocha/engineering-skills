@@ -89,6 +89,14 @@ Execute or resume a prepared request through the action service with optional `r
 
 ## Read task status and scoped recall
 
+### Associative Memory and Retrieval Module
+
+The Associative Memory and Retrieval Module follows existing record links to return task-scoped candidate references, eligibility and evidence. The prompt route and preparation supply the current request scope and input revision. A status caller supplies the request ID and may select task detail or an exact projected reference. `recall_projection` returns relevant records. `stage_kb_impacts` and `affected_stages` trace changed knowledge evidence to dependent stages. Missing impact coverage marks dependent stages `UNKNOWN` and does not establish that unobserved stages are independent. A reference does not authorize an operation.
+
+For example, `eng_sk status REQUEST_ID --detail task` reads the recorded source pins. If a changed source affects `derive-limit` and its successor `fit-decision`, task status can report both stages for reopening while leaving independent `appearance-check` available. The status view reports the affected stages and their recorded causes.
+
+A tolerance range in a typed report uses `tolerance.range` with decimal strings and an `inclusive` boolean for each supplied bound. For example, `{"lower":{"value":"19.95","inclusive":true},"upper":{"value":"20.05","inclusive":true}}` represents `19.95 mm ≤ value ≤ 20.05 mm`. The `tolerance.unit` field supplies `mm`. Omit either bound for a one-sided range.
+
 The operator can read a request's existing status with `eng_sk status REQUEST_ID`. The command retains the original full job record. The task detail includes a read-only `control` recommendation derived from recorded job fields. It does not execute that recommendation or run another lookup. For `FAILED` work, the control identifies the recorded failure and names an explicitly authorized recheck only when the receipt records a stable failure. For `BLOCKED` work, it names `eng_sk decide` only when the receipt records an authority or decision gap. Incomplete evidence lookup details point to the retained job field without repeating query arguments. The MCP `summary` response includes the same compact control recommendation after checking the project, session and state owner. A preparation error reports the operation and standard-input locator without creating a job receipt. CLI errors keep exit code `2`; MCP errors retain the JSON-RPC error code and place the sanitized reason and request locator in structured error data.
 
 The operator can request the task-scoped recall projection with `--detail task`:

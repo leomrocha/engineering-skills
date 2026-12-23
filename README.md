@@ -176,6 +176,10 @@ python -B .engineering-skills/run.py scripts/eng_sk.py inspect
 
 From the Engineering Skills checkout, run `uv run --locked python -B scripts/eng_sk.py inspect`.
 
+### Associative Memory and Retrieval Module
+
+The Associative Memory and Retrieval Module follows links between existing records to identify candidate prior decisions, results and evidence for the current task. Scoped recall uses `recall_projection`; stage checks use `stage_kb_impacts` and `affected_stages` to identify changed dependencies and affected stages. The module preserves competing records and marks reuse `UNKNOWN` when required evidence is missing. A candidate reference grants no execution authority. See [task status and scoped recall](docs/harness.md#read-task-status-and-scoped-recall) for caller inputs, status output and reference expansion.
+
 ### Profiles
 
 Choose a role from the [13-profile catalogue](profiles/README.md). For direct profile routing from the Engineering Skills checkout, use:
