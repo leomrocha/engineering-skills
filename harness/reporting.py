@@ -54,10 +54,11 @@ def dictionary(data):
     return "\n".join(f"- {text(k)} — {text(v)}" for k, v in definitions.items())
 
 
-def pipeline(data):
+def pipeline(data, *, structured=False, locator="pipeline.data"):
     """Count distinct supported items per stage against the corresponding population."""
     rows = []
-    for step in entries(data["steps"]):
+    outstanding_by_operation = {row["operation"]: row for row in pipeline_outstanding(data)}
+    for index, step in enumerate(entries(data["steps"])):
         operation, location, unit = labels(step, "operation location unit")
         done = set(names(step["done"]))
         ratio = percent = "–"
@@ -75,8 +76,12 @@ def pipeline(data):
             ratio = f"{count(len(done))} / {count(total)}"
             if total:
                 percent = f"{len(done) / total:.1%}"
+        pending = outstanding_by_operation.get(operation)
+        if pending:
+            value += " · Outstanding: " + ", ".join(pending["items"])
+            pending["locator"] = f"{locator}.steps[{index}].population"
         rows.append([operation, location, value, ratio, percent])
-    return table(
+    rendered = table(
         [
             "Operation",
             "Output location",
@@ -86,6 +91,26 @@ def pipeline(data):
         ],
         rows,
     )
+    outstanding = list(outstanding_by_operation.values())
+    result = dict(markdown=rendered, outstanding=outstanding)
+    return result if structured else rendered
+
+
+def pipeline_outstanding(data):
+    """Return exact population differences in supplied order."""
+    outstanding = []
+    for step in entries(data["steps"]):
+        population = step["population"]
+        if population is None:
+            continue
+        completed = set(names(step["done"]))
+        population_ids = list(dict.fromkeys(names(population)))
+        pending = [ident for ident in population_ids if ident not in completed]
+        if pending:
+            outstanding.append(dict(operation=text(step["operation"]), unit=text(step["unit"]),
+                                    count=len(pending), items=pending,
+                                    locator="steps.population"))
+    return outstanding
 
 
 # Keys describe what this report measures. Each output location comes from the current input.
@@ -204,33 +229,115 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
     """Project named source claims to answers and retain unresolved evidence gaps."""
     require(type(questions) is list, "questions: expected a list")
     require(type(evidence) is list, "required evidence: expected a list")
-    rows = {text(row["id"]): row for row in evidence
-            if type(row) is dict and isinstance(row.get("id"), str)}
+    rows = {}
+    duplicate_requirements = set()
+    for row in evidence:
+        if type(row) is dict and isinstance(row.get("id"), str) and row["id"].strip() and row["id"].isprintable():
+            ident = text(row["id"])
+            if ident in rows:
+                duplicate_requirements.add(ident)
+            else:
+                rows[ident] = row
+    question_counts = Counter(
+        row["id"] for row in questions if type(row) is dict and isinstance(row.get("id"), str)
+        and row["id"].strip() and row["id"].isprintable()
+    )
     results, sections = [], []
     for index, question in enumerate(questions):
-        require(type(question) is dict and question.keys() == {"id", "question", "evidence_requirement"},
-                f"questions[{index}]: expected id, question and evidence_requirement")
-        ident, wording, requirement = (text(question[key]) for key in ("id", "question", "evidence_requirement"))
+        if (type(question) is not dict or question.keys() != {"id", "question", "evidence_requirement"}
+                or not all(isinstance(question.get(key), str) for key in ("id", "question", "evidence_requirement"))):
+            results.append(dict(id=f"question-{index + 1}", status="UNKNOWN",
+                                reason=f"questions[{index}] lacks a valid id, question or evidence requirement"))
+            continue
+        try:
+            ident, wording, requirement = (text(question[key]) for key in ("id", "question", "evidence_requirement"))
+        except ValueError:
+            results.append(dict(id=f"question-{index + 1}", status="UNKNOWN",
+                                reason=f"questions[{index}] contains an empty required value"))
+            continue
         record = rows.get(requirement)
         base = dict(id=ident, question=wording, evidence_requirement=requirement,
                     procedure_revision=procedure_revision)
-        if not record or record.get("status") != "PASS":
-            results.append(dict(base, status=record.get("status", "UNKNOWN") if record else "UNKNOWN",
-                                reason=record.get("reason", "matching evidence receipt unavailable") if record else
-                                "matching evidence receipt unavailable",
-                                next_lookup=record.get("next_lookup") if record else None))
+        if question_counts[ident] > 1:
+            results.append(dict(base, status="UNKNOWN", reason="duplicate question ID"))
             continue
-        claims = {text(row["claim"]): row for row in record.get("provisions", ()) if row.get("claim") is not None}
-        if len(claims) != 1:
+        if requirement in duplicate_requirements:
+            results.append(dict(base, status="UNKNOWN",
+                                reason="duplicate evidence receipts for requirement"))
+            continue
+        if not record or record.get("status") != "PASS":
+            lookup = record.get("next_lookup") if record else None
+            safe_lookup = ({"tool": lookup["tool"]} if type(lookup) is dict
+                           and isinstance(lookup.get("tool"), str)
+                           and re.fullmatch(r"[a-z][a-z0-9_]*", lookup["tool"]) else None)
+            state_reasons = {
+                "DENIED": "source access was denied",
+                "FAIL": "the evidence requirement failed",
+                "PENDING": "the evidence operation is pending",
+                "STALE": "the evidence receipt is stale",
+                "UNKNOWN": "matching evidence receipt unavailable",
+                "BLOCKED": "required evidence is unavailable",
+            }
+            status = record.get("status", "UNKNOWN") if record else "UNKNOWN"
+            if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,32}", status):
+                status = "UNKNOWN"
+            recorded_reason = record.get("reason") if record else None
+            safe_reason = (recorded_reason if isinstance(recorded_reason, str) and recorded_reason.strip()
+                           and recorded_reason.isprintable()
+                           and not re.search(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]|\\\\", recorded_reason, re.I)
+                           else None)
+            results.append(dict(base, status=status,
+                                reason=safe_reason or state_reasons.get(status, "matching evidence receipt unavailable"),
+                                next_lookup=safe_lookup))
+            continue
+        provisions = record.get("provisions", ())
+        if type(provisions) not in (list, tuple) or any(type(row) is not dict for row in provisions):
+            results.append(dict(base, status="UNKNOWN", reason="evidence provisions are malformed"))
+            continue
+        claim_rows = [row for row in provisions if row.get("claim") is not None]
+        if any(not isinstance(row["claim"], str) or type(row.get("pin", {})) is not dict
+               for row in claim_rows):
+            results.append(dict(base, status="UNKNOWN", reason="evidence claim or pin is malformed"))
+            continue
+        claims = {}
+        invalid_claim = False
+        for row in claim_rows:
+            try:
+                claim_value = text(row["claim"])
+            except ValueError:
+                invalid_claim = True
+                continue
+            claims.setdefault(claim_value, []).append(row)
+        if invalid_claim:
+            results.append(dict(base, status="UNKNOWN", reason="evidence claim is blank or malformed"))
+            continue
+        if len(claims) > 1:
+            results.append(dict(base, status="CONFLICT",
+                                reason="contradictory applicable provisions",
+                                claims=[{"claim": claim, "pin": row.get("pin")}
+                                        for claim, records in claims.items() for row in records]))
+            continue
+        if not claims:
             results.append(dict(base, status="UNKNOWN", reason="verified provision lacks one named claim field"))
             continue
-        claim, provision = next(iter(claims.items()))
+        claim, provisions = next(iter(claims.items()))
+        if len(provisions) > 1:
+            pins = [row.get("pin") for row in provisions]
+            corroboration = dict(base, status="ANSWERED", answer=claim,
+                                 supporting_pins=pins, corroboration=len(provisions))
+        else:
+            corroboration = None
+        provision = provisions[0]
         pin = provision.get("pin", {})
-        locator = ", ".join(value for value in (pin.get("edition_id"), pin.get("locator")) if value)
+        pin_values = (pin.get("edition_id"), pin.get("locator"))
+        if any(value is not None and not isinstance(value, str) for value in pin_values):
+            results.append(dict(base, status="UNKNOWN", reason="verified claim pin is malformed"))
+            continue
+        locator = ", ".join(value for value in pin_values if value)
         if not locator:
             results.append(dict(base, status="UNKNOWN", reason="verified claim lacks an edition or locator"))
             continue
-        results.append(dict(base, status="ANSWERED", answer=claim, source=locator, pin=pin))
+        results.append(corroboration or dict(base, status="ANSWERED", answer=claim, source=locator, pin=pin))
         sections.append(dict(kind="answer", data=dict(question=wording, locator=locator, answers=[claim])))
     return results, sections
 
@@ -239,8 +346,58 @@ def comparison(data):
     """Compare two measurements at one identical stage with compatible semantics."""
     keys = "input operation format stage property unit conditions"
     left, right = data["left"], data["right"]
+    if type(left) is not dict or type(right) is not dict:
+        raise ValueError("comparison inputs are malformed")
+
+    def public_value(value):
+        if not isinstance(value, str):
+            return "MISSING"
+        if re.search(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]|\\\\|(?:[?&](?:q|query|token|key)=|bearer\s+)", value, re.I):
+            return "[withheld]"
+        return value
+
+    def public_locator(side):
+        value = side.get("locator")
+        if not isinstance(value, str) or re.search(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]|\\\\", value, re.I):
+            return "locator unavailable"
+        return "locator withheld" if public_value(value) == "[withheld]" else value
+
+    differences = []
+    structured = []
+    for field in keys.split():
+        left_value, right_value = left.get(field), right.get(field)
+        left_missing = not isinstance(left_value, str) or not left_value.strip()
+        right_missing = not isinstance(right_value, str) or not right_value.strip()
+        if left_missing or right_missing:
+            left_locator = public_locator(left)
+            right_locator = public_locator(right)
+            differences.append(
+                f"{field}: " + (f"left missing ({left_locator})" if left_missing else f"left {public_value(left_value)!r} ({left_locator})") + ", "
+                + (f"right missing ({right_locator})" if right_missing else f"right {public_value(right_value)!r} ({right_locator})")
+            )
+            structured.append(dict(field=field,
+                                   left="MISSING" if left_missing else public_value(left_value),
+                                   right="MISSING" if right_missing else public_value(right_value)))
+        elif text(left_value) != text(right_value):
+            differences.append(
+                f"{field}: left {public_value(left_value)!r} ({public_locator(left)}), "
+                f"right {public_value(right_value)!r} ({public_locator(right)})"
+            )
+            structured.append(dict(field=field, left=public_value(left_value), right=public_value(right_value)))
+    if differences:
+        measured = (
+            f"Observed values: left {public_value(str(left.get('value', 'MISSING')))} "
+            f"{public_value(left.get('unit'))} at {public_value(left.get('stage'))} "
+            f"({public_locator(left)}), right {public_value(str(right.get('value', 'MISSING')))} "
+            f"{public_value(right.get('unit'))} at {public_value(right.get('stage'))} "
+            f"({public_locator(right)})."
+        )
+        differences.append(measured)
+        error = ValueError("comparison scope differs")
+        error.differences = differences
+        error.structured_differences = structured
+        raise error
     basis = labels(left, keys)
-    require(basis == labels(right, keys), "comparison scope differs")
     output = []
     for side in (left, right):
         tool, owner, locator = labels(side, "tool owner locator")
@@ -422,18 +579,34 @@ def completion(data):
     checks = data["checks"]
     rows = []
     missing = {}
+    def check_label(check):
+        value = checks.get(check, "MISSING")
+        state = "record missing" if check not in checks else f"recorded {text(value)}"
+        return f"{check} ({state})"
     for task in tasks:
         depends = unique(entries(task["requires"]))
         gaps = [k for k in depends if checks.get(k) != "PASS"]
         if gaps:
             missing[task["name"]] = gaps
-        rows.append([task["name"], "OPEN" if gaps else "DONE", ", ".join(gaps) or "–"])
-    endpoint = set(unique(entries(data["endpoint"])))
-    absent = endpoint - set(keys)
+        rows.append([task["name"], "OPEN" if gaps else "DONE",
+                     ", ".join(check_label(check) for check in gaps) or "–"])
+    endpoint_order = unique(entries(data["endpoint"]))
+    endpoint = set(endpoint_order)
+    absent = [name for name in endpoint_order if name not in set(keys)]
+    rows.extend([[f"Endpoint {name}", "OPEN", "task record missing"] for name in absent])
+    explanations = []
+    for task in tasks:
+        for check in missing.get(task["name"], []):
+            value = checks.get(check, "MISSING")
+            state = "record missing" if check not in checks else f"recorded {text(value)}"
+            explanations.append(f"{task['name']} requires {check} ({state})")
+    explanations.extend(f"Endpoint {name} has no task record" for name in absent)
+    markdown = table(["Operation", "Result", "Missing checks"], rows)
     return dict(
-        markdown=table(["Operation", "Result", "Missing checks"], rows),
+        markdown=markdown,
         open_checks=missing,
-        missing_outputs=sorted(absent),
+        missing_outputs=absent,
+        outstanding=explanations,
         complete=not (endpoint.intersection(missing) or absent),
     )
 
@@ -948,9 +1121,14 @@ def assessment_gap(data):
     for key in APPLICABILITY_FIELDS:
         if key in data:
             if any(row.get(key) != data[key] for row in (assessment, tolerance)):
-                return f"Physical acceptability cannot be determined. The assessment or tolerance differs in {key.replace('_', ' ')}."
+                differing = [name for name, row in (("assessment", assessment), ("tolerance", tolerance))
+                             if row.get(key) != data[key]]
+                return (f"Physical acceptability cannot be determined. {', '.join(differing)} "
+                        f"differs from measurement in {key.replace('_', ' ')}.")
         elif assessment.get(key) != tolerance.get(key):
-            return f"Physical acceptability cannot be determined. The assessment and tolerance differ in {key.replace('_', ' ')}."
+            differing = "assessment" if assessment.get(key) != tolerance.get(key) else "tolerance"
+            return (f"Physical acceptability cannot be determined. The {differing} record "
+                    f"differs from the other record in {key.replace('_', ' ')}.")
     if assessment.get("unit", data["unit"]) != data["unit"] or tolerance["value"] < 0:
         return "Physical acceptability cannot be determined. The assessment units or tolerance value are incompatible."
     observed = abs(data["quantity"]) <= tolerance["value"]
@@ -1091,7 +1269,12 @@ def render_typed(view, data, fields, layers, requested, vocabulary, locator):
             left, right = data["observed"], data["expected"]
             compatible = all(left.get(key) == right.get(key) for key in ("unit", "scope", "conditions"))
             if not compatible:
-                mismatch = "Observed and expected facts use different units, scope or conditions."
+                differing = [key for key in ("unit", "scope", "conditions")
+                             if left.get(key) != right.get(key)]
+                mismatch = "Observed and expected facts use different units, scope or conditions: " + "; ".join(
+                    f"{key}: observed {left.get(key, 'MISSING')!r}, expected {right.get(key, 'MISSING')!r}"
+                    for key in differing
+                ) + "."
                 visible.pop("finding", None)
             else:
                 mismatch = None
@@ -1182,6 +1365,7 @@ def report(request, *, settings=None, store=None, state=None):
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = []
+    report_diagnostics = []
     quotations = []
     for i, section in enumerate(sections):
         kind = kinds[i]
@@ -1208,21 +1392,39 @@ def report(request, *, settings=None, store=None, state=None):
                     and "comparison" in kinds
                 ):
                     require("comparison" in kinds[:i], "compare before recommending")
-                result = RENDERERS[kind](section["data"])
+                result = (pipeline(section["data"], structured=True, locator=f"{locator}.data") if kind == "pipeline"
+                          else RENDERERS[kind](section["data"]))
                 if kind == "claim" and section["data"].get("kind") == "passage":
                     quotations.append(section["data"]["answer"])
-            output.append(dict(markdown=result) if type(result) is str else result)
+            if type(result) is str:
+                output.append(dict(markdown=result))
+            else:
+                output.append(result)
         except (ValueError, TypeError, KeyError, AttributeError) as error:
-            errors.append(dict(section=i, kind=kind, reason=str(error)))
-            output.append(dict(markdown="", gap=str(error)))
+            gap = dict(section=i, kind=kind,
+                       reason="comparison scope differs" if hasattr(error, "differences") else str(error))
+            if hasattr(error, "differences"):
+                gap["differences"] = error.differences
+                gap["structured_differences"] = error.structured_differences
+                report_diagnostics.extend(error.differences)
+            errors.append(gap)
+            output.append(dict(markdown="", gap=gap["reason"]))
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
+    if report_diagnostics:
+        markdown = "\n\n".join(filter(None, (markdown, "Comparison discrepancy — " + "; ".join(report_diagnostics))))
     unresolved = [row for row in question_results if row.get("status") != "ANSWERED"]
     if unresolved:
+        grouped = {}
+        for row in unresolved:
+            reason = text(row.get("reason", "evidence unavailable"))
+            lookup = row.get("next_lookup")
+            tool = lookup.get("tool") if type(lookup) is dict and isinstance(lookup.get("tool"), str) else None
+            grouped.setdefault((reason, tool), []).append(row.get("id", "unknown ID"))
         gap_text = "\n\n".join(
-            f"Unresolved question {row['id']}: {row.get('reason', 'evidence unavailable')}"
-            + (f" Next lookup: {row['next_lookup']['tool']} {row['next_lookup'].get('arguments', {})}."
-               if isinstance(row.get("next_lookup"), dict) else ".")
-            for row in unresolved
+            f"{'Unresolved question' if len(identifiers) == 1 else 'Unresolved questions'} "
+            f"{', '.join(identifiers)}: {reason}."
+            + (f" Next lookup: {tool}." if tool else "")
+            for (reason, tool), identifiers in grouped.items()
         )
         markdown = "\n\n".join(filter(None, (markdown, gap_text)))
     draft = None

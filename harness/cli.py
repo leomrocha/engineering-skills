@@ -563,7 +563,13 @@ def main(argv=None):
         ImportError,
         subprocess.SubprocessError,
     ) as exc:
-        print(json.dumps(dict(status="BLOCKED", reason=str(exc))), file=sys.stderr)
+        diagnostic = operations.safe_failure(
+            exc,
+            operation=getattr(args, "operation", None) if args.action in {"prepare", "execute"} else None,
+            request_id=getattr(args, "request_id", None),
+            source="stdin" if args.action in {"prepare", "execute"} else None,
+        )
+        print(json.dumps(diagnostic), file=sys.stderr)
         return 2
 
 

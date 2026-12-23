@@ -94,6 +94,8 @@ def comparison_identity(record):
 
 def dependency_keys(pin):
     keys = set()
+    if isinstance(pin.get("path"), str) and pin["path"]:
+        keys.add(("path", pin["path"]))
     if all(key in pin for key in ("kb", "id", "revision")):
         keys.add(("source", pin["kb"], pin["id"], pin["revision"]))
     if pin.get("sha256"):
@@ -111,6 +113,16 @@ def affected_stages(route, evidence, changes, impacts=()):
     """Follow explicit dependency pins and propagate affected coverage through the route."""
     changed = set().union(*(dependency_keys(pin) for pin in changes))
     incomplete = set().union(*(dependency_keys(pin) for pin in changes if pin.get("unknown")))
+    causes = {}
+    for pin in changes:
+        cause = {key: pin[key] for key in (
+            "kb", "kind", "id", "revision", "source_revision", "input_name",
+            "input_revision", "observed_revision", "stage_id", "sha256", "path", "failure_code", "failed_operation",
+            "reason", "root_changed", "impact_coverage", "resource_key",
+        ) if key in pin}
+        cause.setdefault("unknown", bool(pin.get("unknown")))
+        for key in dependency_keys(pin):
+            causes.setdefault(key, []).append(cause)
     edges = {}
     for impact in impacts:
         result = impact.get("result", impact)
@@ -119,20 +131,34 @@ def affected_stages(route, evidence, changes, impacts=()):
         partial = result.get("outcome") != "complete" or result.get("page", {}).get("has_more")
         for key in root:
             edges.setdefault(key, []).append((reached, partial))
-    pending = list(changed)
+            if partial:
+                incomplete.add(key)
+    # Propagate each stable root cause once per dependency. A cycle then reaches
+    # a fixed point without duplicating causes or losing a later root.
+    def cause_id(cause):
+        return json.dumps(cause, sort_keys=True, separators=(",", ":"))
+
+    pending = [(key, cause) for key in sorted(causes, key=repr)
+               for cause in sorted(causes[key], key=cause_id)]
+    propagated = {(key, cause_id(cause)) for key, cause in pending}
     while pending:
-        source = pending.pop()
+        source, cause = pending.pop(0)
         outgoing = edges.get(source, ())
-        if any(partial for _, partial in outgoing):
-            incomplete.add(source)
-        for reached, _ in outgoing:
-            extended = reached - changed
-            changed.update(extended)
-            pending.extend(extended)
+        for reached, partial in outgoing:
+            if partial:
+                incomplete.update(reached)
+            for dependency in sorted(reached, key=repr):
+                changed.add(dependency)
+                marker = (dependency, cause_id(cause))
+                if marker not in propagated:
+                    propagated.add(marker)
+                    causes.setdefault(dependency, []).append(cause)
+                    pending.append((dependency, cause))
             if source in incomplete:
                 uncertain = reached - incomplete
                 incomplete.update(uncertain)
-                pending.extend(uncertain)
+                # The same cause propagation above carries uncertainty to each
+                # newly reached dependency, including when a cycle converges.
     stages = {row["id"]: row for row in route["stages"]}
     ordered = stage_graph(stages, list(stages))
     assigned = {key for row in stages.values() for key in row["required_observations"]}
@@ -148,11 +174,31 @@ def affected_stages(route, evidence, changes, impacts=()):
         pins.update(("input", name, revision) for name, revision in inputs.items())
         pins.add(("stage", key))
         predecessors = [affected[name] for name in stage["prerequisites"] if name in affected]
-        if pins & changed or predecessors:
-            unknown = bool(pins & incomplete) or any(row["status"] == "UNKNOWN" for row in predecessors)
-            affected[key] = dict(stage=key, status="UNKNOWN" if unknown else "REOPEN",
-                                 reason="recorded impact coverage incomplete" if unknown
-                                 else "pinned dependency changed")
+        direct = pins & changed
+        if direct or predecessors:
+            root_causes = []
+            for dependency in sorted(direct, key=repr):
+                root_causes.extend(causes.get(dependency, ()))
+            for previous in predecessors:
+                root_causes.extend(previous["causes"])
+            # Stable de-duplication preserves source root order and prevents path expansion.
+            unique_causes = []
+            seen_causes = set()
+            for cause in root_causes:
+                marker = json.dumps(cause, sort_keys=True, separators=(",", ":"))
+                if marker not in seen_causes:
+                    seen_causes.add(marker)
+                    unique_causes.append(cause)
+            unique_causes.sort(key=lambda cause: json.dumps(cause, sort_keys=True, separators=(",", ":")))
+            unknown = (bool(pins & incomplete)
+                       or any(row["status"] == "UNKNOWN" for row in predecessors))
+            affected[key] = dict(
+                stage=key,
+                status="UNKNOWN" if unknown else "REOPEN",
+                reason="recorded impact coverage incomplete" if unknown else "pinned dependency changed",
+                causes=unique_causes,
+                predecessors=[row["stage"] for row in predecessors],
+            )
     return list(affected.values())
 
 

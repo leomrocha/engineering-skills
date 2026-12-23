@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -863,6 +864,60 @@ class StageDecisions(unittest.TestCase):
             operations.stage_observed_impact(self.store, self.store.snapshot(), {"stage_ref": ref})
         self.assertEqual(reads, ["shared-evidence.json"])
 
+    def test_denied_stage_permission_skips_local_and_catalogue_impact_probes(self):
+        ref = dict(project="fixture", route_id="permission-impact", route_revision=1,
+                   artifact_revision="R1", stage_id="local")
+        route_record = dict(
+            route=dict(id=ref["route_id"], revision=1, source_refs=[], input_versions={},
+                       stages=[dict(id="local", prerequisites=[], required_observations=["local-pin"]),
+                               dict(id="independent", prerequisites=[], required_observations=[])]),
+            evidence={"local-pin": dict(path="private.json")}, family="fixture", key="active",
+        )
+        with self.store.transaction() as state:
+            state["decision_routes"][digest([ref["route_id"], 1])] = route_record
+        with patch.object(operations.components, "require_skills", side_effect=ValueError("disabled")), \
+             patch.object(operations, "observed_path_digest", side_effect=AssertionError("file probe")), \
+             patch.object(operations, "stage_kb_impacts", side_effect=AssertionError("catalogue probe")):
+            result = operations.stage_observed_impact(
+                self.store, self.store.snapshot(), {"stage_ref": ref}
+            )
+        self.assertEqual([(row["stage"], row["status"]) for row in result], [("local", "UNKNOWN")])
+
+    def test_denied_knowledge_search_permission_skips_impact_coordinator(self):
+        root = dict(kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                    source_revision="catalog-old", resource_sha256="a" * 64)
+        roots = {("fixture", "resource", "R-ROOT", 1, "catalog-old"): root}
+        state = self.store.empty()
+        with patch.object(operations, "resolve", return_value={"harness": True, "locations": ["local"]}), \
+             patch.object(operations, "stage_operator"), \
+             patch.object(operations.components, "require_skills", side_effect=[None, ValueError("disabled")]) as require_skills, \
+             patch("mcp_catalog.coordinator", side_effect=AssertionError("coordinator entered")):
+            changes, impacts = operations.stage_kb_impacts(self.store, roots, state=state)
+        self.assertEqual(require_skills.call_args_list[0].args[2], operations.components.ROUTER)
+        self.assertEqual(require_skills.call_args_list[1].args[2], operations.components.KNOWLEDGE_SEARCH)
+        self.assertEqual(impacts, [])
+        self.assertEqual(changes[0]["failure_code"], "impact-probe-blocked")
+
+    def test_stage_next_checks_router_permission_before_route_file_reads(self):
+        with patch.object(operations.components, "require_skills", side_effect=ValueError("router disabled")), \
+             patch.object(operations, "project_file", side_effect=AssertionError("local file probe")):
+            result = operations.stage_next(
+                self.store, self.store.snapshot(), {"stage_ref": self.ref("layout")}
+            )
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("router disabled", result["reason"])
+
+    def test_same_session_foreign_status_is_hidden_at_raw_and_mcp_entrypoints(self):
+        with self.store.transaction() as state:
+            state["jobs"]["foreign-status"] = dict(
+                request_id="foreign-status", session=self.store.session,
+                project="another-project", actor=self.store.actor, status="VERIFIED",
+                private_receipt="must not be returned",
+            )
+        for via_mcp in (False, True):
+            with self.assertRaisesRegex(ValueError, "different project or state owner"):
+                operations.job_action(self.store, "status", "foreign-status", via_mcp=via_mcp)
+
     def test_changed_catalog_alias_requires_exact_resource_change_before_impact(self):
         resource = {"id": "R-ROOT", "rev": 1, "kind": "protocol", "goal": "Old provision"}
         pin = dict(kb="fixture", kind="resource", id="R-ROOT", revision=1,
@@ -877,16 +932,19 @@ class StageDecisions(unittest.TestCase):
                 def call(context, tool, parameters):
                     calls.append((tool, parameters))
                     if tool == "list_kbs":
-                        return {"aliases": [{"kb": "fixture", "revision": "catalog-new",
-                                             "tools": ["impact"], "impact_kinds": ["resource"]}]}
+                        return {"aliases": [{"kb": "fixture", "availability": "available",
+                                             "revision": "catalog-new", "impact_kinds": ["resource"]}]}
                     if tool == "get":
                         return {"kb": "fixture", "source_revision": "catalog-new",
                                 "result": exact_resource}
                     if tool == "impact":
                         return {"kb": "fixture", "result": {
-                            "root": {"kb": "fixture", "kind": "resource", "id": "R-ROOT", "revision": 1},
+                            "root": {"kb": "fixture", "kind": "resource", "id": "R-ROOT", "revision": 1,
+                                     "source_revision": "catalog-new"},
                             "dependents": dependents, "outcome": "complete",
-                            "page": {"offset": 0, "has_more": False},
+                            "total": len(dependents), "total_complete": True, "unavailable": [],
+                            "page": {"offset": 0, "limit": 20, "snapshot": "snapshot-1",
+                                     "has_more": False},
                         }}
                     raise AssertionError(tool)
                 yield call, {}
@@ -918,6 +976,14 @@ class StageDecisions(unittest.TestCase):
                     "independent": {"sha256": "b" * 64}}
         affected = {row["stage"]: row["status"] for row in affected_stages(route_record, evidence, changes, impacts)}
         self.assertEqual(affected, {"target": "REOPEN", "dependent": "REOPEN", "successor": "REOPEN"})
+        traced = {row["stage"]: row for row in affected_stages(route_record, evidence, changes, impacts)}
+        self.assertEqual(traced["dependent"]["causes"][0]["id"], "R-ROOT")
+        self.assertEqual(traced["successor"]["predecessors"], ["target"])
+        partial = [dict(changes[0], unknown=True)]
+        partial_rows = affected_stages(route_record, evidence, partial, impacts)
+        self.assertEqual({row["stage"]: row["status"] for row in partial_rows},
+                         {"target": "UNKNOWN", "dependent": "UNKNOWN", "successor": "UNKNOWN"})
+        self.assertTrue(all(row["causes"][0]["id"] == "R-ROOT" for row in partial_rows))
         eligible_route = {"route": route_record, "evidence": evidence, "stage_sources": ["root"]}
         with patch.object(operations, "stage_kb_impacts", return_value=(changes, impacts)) as impact_check:
             with self.assertRaisesRegex(ValueError, "stage affected by changed knowledge evidence: dependent"):
@@ -936,6 +1002,229 @@ class StageDecisions(unittest.TestCase):
                                                                          page={"has_more": False}))])},
             {"target", "successor"},
         )
+
+    def test_stage_impact_reuses_exact_same_stage_provision_content_digest(self):
+        ref = self.ref("resource-stage")
+        route_record = {
+            "key": "active", "family": "fixture", "route": {
+                "id": ref["route_id"], "revision": ref["route_revision"],
+                "source_refs": ["resource-root"], "input_versions": {},
+                "stages": [dict(id="resource-stage", prerequisites=[], required_observations=["resource-root"])],
+            },
+            "evidence": {"resource-root": dict(
+                kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                source_revision="catalog-r1", edition_id="edition", locator="4",
+            )},
+        }
+        route_key = digest([ref["route_id"], ref["route_revision"]])
+        evidence = {"required_evidence": [{"id": "root", "status": "PASS", "provisions": [{
+            "pin": dict(kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                        source_revision="catalog-r1", edition_id="edition", locator="4"),
+            "content_sha256": "a" * 64,
+        }]}]}
+        with self.store.transaction() as state:
+            state["decision_routes"][route_key] = route_record
+            state["decision_active"]["fixture"] = route_key
+        captured = []
+
+        def capture_roots(store, roots, *, state=None):
+            captured.append(dict(roots))
+            return [], []
+
+        policy = {"harness": True, "locations": ["local"], "stage_control": self.control}
+        with patch.object(operations, "resolve", return_value=policy), \
+             patch.object(operations, "stage_operator", return_value=self.control), \
+             patch.object(operations, "observed_stage_versions", return_value=({}, None)), \
+             patch.object(operations, "stage_events", return_value=[]), \
+             patch.object(operations, "stage_kb_impacts", side_effect=capture_roots):
+            current_job = dict(stage_ref=ref, evidence=evidence,
+                               evidence_receipt_digest=digest(evidence))
+            operations.stage_observed_impact(self.store, self.store.snapshot(), current_job)
+            conflict = json.loads(json.dumps(evidence))
+            conflict["required_evidence"][0]["provisions"].append({
+                "pin": dict(evidence["required_evidence"][0]["provisions"][0]["pin"]),
+                "content_sha256": "b" * 64,
+            })
+            conflicted_job = dict(stage_ref=ref, evidence=conflict,
+                                  evidence_receipt_digest=digest(conflict))
+            operations.stage_observed_impact(self.store, self.store.snapshot(), conflicted_job)
+
+        pin = next(iter(captured[0].values()))
+        self.assertEqual(pin["content_sha256"], "a" * 64)
+        conflicted_pin = next(iter(captured[1].values()))
+        self.assertNotIn("content_sha256", conflicted_pin)
+        self.assertNotIn("content_sha256", route_record["evidence"]["resource-root"])
+
+    def test_stage_kb_impacts_uses_real_compact_inventory_and_impact_dispatch(self):
+        import sys
+
+        sys.path.insert(0, str(ROOT / "kb"))
+        import mcp_catalog
+        from resources import query
+        from resource_store import distribution_digest, rebuild_resource_index
+
+        path = self.root / "impact-fixture.sqlite3"
+        with sqlite3.connect(path) as db:
+            db.executescript((ROOT / "kb/schema.sql").read_text())
+            db.executescript((ROOT / "kb/resources.sql").read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Fixture','Impact')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('edition','doc','R1','fixture','urn:impact:fixture')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('section','edition','1')")
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                       "VALUES('source','section','definition','Fixture','fixture','','active','fixture')")
+            db.executemany(
+                "INSERT INTO resource_revision(resource_id,revision,kind,title,scope,goal,statement_id,content_sha256) "
+                "VALUES(?,1,'protocol',?,'fixture',?,'source','fixture')",
+                [("R-ROOT", "Root", "before"), ("R-DEPENDENT", "Dependent", "uses root")],
+            )
+            db.executemany("INSERT INTO resource_dates(resource_id,revision) VALUES(?,1)",
+                           [("R-ROOT",), ("R-DEPENDENT",)])
+            db.execute("INSERT INTO resource_link(resource_id,revision,relation,target_id,target_revision) "
+                       "VALUES('R-DEPENDENT',1,'uses','R-ROOT',1)")
+            db.execute("INSERT INTO resource_snapshot(snapshot_id,base_sha256,input_sha256,reviewer,reviewed_at,rights_basis,review_sha256) "
+                       "VALUES('fixture-review','fixture','fixture','fixture reviewer','2026-01-01','fixture','fixture')")
+            db.execute("INSERT INTO snapshot_member(snapshot_id,resource_id,revision) "
+                       "VALUES('fixture-review','R-ROOT',1),('fixture-review','R-DEPENDENT',1)")
+            rebuild_resource_index(db)
+            db.execute("INSERT INTO snapshot_export_seal(snapshot_id,canonical_rows_sha256) "
+                       "VALUES('fixture-review',?)", (distribution_digest(db),))
+            db.commit()
+        with sqlite3.connect(path) as db:
+            db.row_factory = sqlite3.Row
+            layers, tools = mcp_catalog.capabilities(db)
+            catalog = {"fixture": {"kb": "fixture", "tools": tools, "layers": layers}}
+            dispatch_call = mcp_catalog.catalog_dispatch(catalog, query)
+            original = dispatch_call({"fixture": db}, "get", {"kb": "fixture", "id": "R-ROOT", "rev": 1})
+            prior_digest = digest(original["result"])
+            db.execute("UPDATE resource_revision SET goal='after' WHERE resource_id='R-ROOT' AND revision=1")
+            db.commit()
+
+            calls = []
+
+            @contextmanager
+            def real_compact_coordinator(*args, **kwargs):
+                def call(context, tool, parameters):
+                    calls.append((tool, dict(parameters)))
+                    return dispatch_call({"fixture": db}, tool, parameters)
+                yield call, {}
+
+            pin = {"kb": "fixture", "kind": "resource", "id": "R-ROOT", "revision": 1,
+                   "source_revision": "catalog-old", "resource_sha256": prior_digest}
+            roots = {("fixture", "resource", "R-ROOT", 1, "catalog-old"): pin}
+            with patch("mcp_catalog.coordinator", side_effect=real_compact_coordinator):
+                changes, impacts = operations.stage_kb_impacts(self.store, roots)
+
+        self.assertEqual([tool for tool, _ in calls], ["list_kbs", "get", "impact"])
+        inventory = calls[0][1]
+        self.assertEqual(inventory, {"detail": "references", "aliases": ["fixture"]})
+        self.assertFalse(any(tool == "impact" and parameters.get("detail") == "full"
+                             for tool, parameters in calls))
+        self.assertEqual(changes[0]["unknown"], False)
+        self.assertEqual(impacts[0]["result"]["dependents"][0]["id"], "R-DEPENDENT")
+
+    def test_changed_resource_impact_exhausts_pages_in_one_snapshot(self):
+        resource = {"id": "R-ROOT", "rev": 1, "kind": "protocol", "goal": "Old provision"}
+        pin = dict(kb="fixture", kind="resource", id="R-ROOT", revision=1,
+                   source_revision="catalog-old", resource_sha256=digest(resource))
+        roots = {("fixture", "resource", "R-ROOT", 1, "catalog-old"): pin}
+        calls = []
+
+        @contextmanager
+        def coordinator(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append((tool, dict(parameters)))
+                if tool == "list_kbs":
+                    return {"aliases": [{"kb": "fixture", "availability": "available",
+                                         "revision": "catalog-new", "impact_kinds": ["resource"]}]}
+                if tool == "get":
+                    return {"kb": "fixture", "source_revision": "catalog-new",
+                            "result": dict(resource, goal="Revised provision")}
+                if tool == "impact":
+                    offset = parameters.get("offset", 0)
+                    return {"kb": "fixture", "result": {
+                        "root": {"kb": "fixture", "kind": "resource", "id": "R-ROOT", "revision": 1,
+                                 "source_revision": "catalog-new"},
+                        "dependents": [{"kb": "fixture", "kind": "resource", "id": f"R-{offset}", "revision": 1}],
+                        "unavailable": [],
+                        "total": 3, "total_complete": True,
+                        "reasons": ["more dependents remain"] if offset < 2 else [],
+                        "outcome": "incomplete" if offset < 2 else "complete",
+                        "page": {"offset": offset, "limit": 1, "snapshot": "snapshot-1",
+                                 "has_more": offset < 2, "next_offset": offset + 1 if offset < 2 else None},
+                    }}
+                raise AssertionError(tool)
+            yield call, {}
+
+        with patch("mcp_catalog.coordinator", side_effect=coordinator):
+            changes, impacts = operations.stage_kb_impacts(self.store, roots)
+        impact_calls = [parameters for tool, parameters in calls if tool == "impact"]
+        self.assertEqual([row.get("offset", 0) for row in impact_calls], [0, 1, 2])
+        self.assertEqual(impact_calls[1]["snapshot"], "snapshot-1")
+        self.assertEqual(changes[0]["unknown"], False)
+        self.assertEqual(impacts[0]["result"]["outcome"], "complete")
+        self.assertEqual(len(impacts[0]["result"]["dependents"]), 3)
+
+    def test_changed_snapshot_keeps_root_unknown_and_recovers_independent_alias(self):
+        resource = {"id": "R-ROOT", "rev": 1, "kind": "protocol", "goal": "Old provision"}
+        prior_digest = digest(resource)
+        roots = {
+            (alias, "resource", "R-ROOT", 1, "catalog-old"): dict(
+                kb=alias, kind="resource", id="R-ROOT", revision=1,
+                source_revision="catalog-old", resource_sha256=prior_digest,
+            )
+            for alias in ("changed", "independent", "unsupported")
+        }
+        calls = []
+
+        @contextmanager
+        def coordinator(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append((tool, dict(parameters)))
+                if tool == "list_kbs":
+                    return {"aliases": [
+                        {"kb": alias, "availability": "available", "revision": "catalog-new",
+                         "impact_kinds": [] if alias == "unsupported" else ["resource"]}
+                        for alias in ("changed", "independent", "unsupported")
+                    ]}
+                if tool == "get":
+                    return {"kb": parameters["kb"], "source_revision": "catalog-new",
+                            "result": dict(resource, goal="Revised provision")}
+                if tool == "impact":
+                    alias = parameters["kb"]
+                    offset = parameters.get("offset", 0)
+                    if alias == "changed":
+                        return {"kb": alias, "result": {
+                            "root": {"kb": alias, "kind": "resource", "id": "R-ROOT", "revision": 1,
+                                     "source_revision": "catalog-new"},
+                            "dependents": [], "unavailable": [], "total": 2, "total_complete": True,
+                            "page": {"offset": offset, "limit": 1,
+                                     "snapshot": "snapshot-1" if offset == 0 else "snapshot-2",
+                                     "has_more": offset == 0, "next_offset": 1 if offset == 0 else None},
+                        }}
+                    return {"kb": alias, "result": {
+                        "root": {"kb": alias, "kind": "resource", "id": "R-ROOT", "revision": 1,
+                                 "source_revision": "catalog-new"},
+                        "dependents": [], "unavailable": [], "total": 0, "total_complete": True,
+                        "page": {"offset": 0, "limit": 20, "snapshot": "independent-snapshot",
+                                 "has_more": False},
+                    }}
+                raise AssertionError(tool)
+            yield call, {}
+
+        with patch("mcp_catalog.coordinator", side_effect=coordinator):
+            changes, impacts = operations.stage_kb_impacts(self.store, roots)
+
+        by_alias = {row["kb"]: row for row in changes}
+        self.assertEqual(by_alias["changed"]["failure_code"], "impact-traversal-incomplete")
+        self.assertTrue(by_alias["changed"]["root_changed"])
+        self.assertTrue(by_alias["changed"]["unknown"])
+        self.assertEqual(by_alias["independent"]["impact_coverage"], "complete")
+        self.assertFalse(by_alias["independent"]["unknown"])
+        self.assertEqual(by_alias["unsupported"]["failure_code"], "impact-kind-unavailable")
+        self.assertTrue(by_alias["unsupported"]["unknown"])
+        self.assertEqual([parameters["kb"] for tool, parameters in calls if tool == "impact"],
+                         ["changed", "changed", "independent"])
 
     def test_stage_inputs_reuse_path_digest_and_follow_recorded_impact(self):
         path = self.project / "shared-evidence.json"

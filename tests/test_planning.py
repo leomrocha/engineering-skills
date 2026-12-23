@@ -3,7 +3,7 @@
 import unittest
 from copy import deepcopy
 
-from harness.planning import plan
+from harness.planning import affected_stages, plan
 from harness.state import digest
 
 
@@ -103,6 +103,76 @@ def pump():
 
 
 class Planning(unittest.TestCase):
+    def test_affected_stages_trace_root_and_immediate_predecessor(self):
+        graph = {
+            "source_refs": ["root"], "input_versions": {},
+            "stages": [
+                dict(id="A", prerequisites=[], required_observations=["root"]),
+                dict(id="B", prerequisites=[], required_observations=["dependent"]),
+                dict(id="C", prerequisites=["B"], required_observations=["other"]),
+                dict(id="D", prerequisites=[], required_observations=["independent"]),
+            ],
+        }
+        evidence = {
+            "root": {"kb": "fixture", "kind": "resource", "id": "R-A", "revision": 1},
+            "dependent": {"kb": "fixture", "kind": "resource", "id": "R-B", "revision": 2},
+            "other": {"sha256": "a" * 64},
+            "independent": {"sha256": "b" * 64},
+        }
+        changes = [dict(kb="fixture", kind="resource", id="R-A", revision=1,
+                        source_revision="new", unknown=False)]
+        impact = dict(result=dict(
+            root={"kb": "fixture", "kind": "resource", "id": "R-A", "revision": 1},
+            dependents=[evidence["dependent"]], outcome="complete",
+            page={"has_more": False},
+        ))
+        rows = {row["stage"]: row for row in affected_stages(graph, evidence, changes, [impact])}
+        self.assertEqual(set(rows), {"A", "B", "C"})
+        self.assertEqual(rows["B"]["causes"][0]["id"], "R-A")
+        self.assertEqual(rows["C"]["predecessors"], ["B"])
+
+    def test_affected_stages_converges_multiple_roots_through_impact_cycle(self):
+        graph = {
+            "source_refs": [], "input_versions": {},
+            "stages": [
+                dict(id="A", prerequisites=[], required_observations=["root-a"]),
+                dict(id="B", prerequisites=[], required_observations=["root-b"]),
+                dict(id="C", prerequisites=["A", "B"], required_observations=["join"]),
+                dict(id="D", prerequisites=["C"], required_observations=[]),
+                dict(id="independent", prerequisites=[], required_observations=["other"]),
+            ],
+        }
+        evidence = {
+            "root-a": {"kb": "fixture", "kind": "resource", "id": "R-A", "revision": 1},
+            "root-b": {"kb": "fixture", "kind": "resource", "id": "R-B", "revision": 1},
+            "join": {"kb": "fixture", "kind": "resource", "id": "R-J", "revision": 1},
+            "other": {"kb": "fixture", "kind": "resource", "id": "R-X", "revision": 1},
+        }
+        changes = [
+            dict(kb="fixture", kind="resource", id="R-A", revision=1,
+                 source_revision="new-a", unknown=True),
+            dict(kb="fixture", kind="resource", id="R-B", revision=1,
+                 source_revision="new-b", unknown=False),
+        ]
+        impacts = [
+            dict(root=evidence["root-a"], dependents=[evidence["join"]], outcome="complete"),
+            dict(root=evidence["root-b"], dependents=[evidence["join"]], outcome="complete"),
+            dict(root=evidence["join"], dependents=[evidence["root-a"]], outcome="complete"),
+        ]
+
+        rows = {row["stage"]: row for row in affected_stages(graph, evidence, changes, impacts)}
+
+        self.assertEqual(set(rows), {"A", "B", "C", "D"})
+        self.assertEqual([cause["source_revision"] for cause in rows["C"]["causes"]],
+                         ["new-a", "new-b"])
+        self.assertEqual([cause["source_revision"] for cause in rows["D"]["causes"]],
+                         ["new-a", "new-b"])
+        self.assertEqual(rows["D"]["predecessors"], ["C"])
+        self.assertEqual(rows["A"]["status"], "UNKNOWN")
+        self.assertEqual(rows["C"]["status"], "UNKNOWN")
+        self.assertEqual(rows["D"]["status"], "UNKNOWN")
+        self.assertNotIn("independent", rows)
+
     def test_pump_and_boundary(self):
         request = pump()
         result = plan(request)

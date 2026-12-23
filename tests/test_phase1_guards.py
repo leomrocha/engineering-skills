@@ -343,6 +343,71 @@ class GuardTests(unittest.TestCase):
         options = dict(operation="compare-measurement")
         result = self.invoke("prepare", dict(request_id="compare", input=data), **options)
         self.assertEqual((result["delta"], result["limit"]), (0.576, "UNDEFINED"))
+        self.assertNotIn("limit_diagnostic", result)
+        incomplete_measurement = self.invoke(
+            "prepare", dict(request_id="compare", input={"measurement": {"delta": 0.576}}), **options
+        )
+        self.assertEqual(incomplete_measurement["limit"], "UNDEFINED")
+        self.assertEqual(incomplete_measurement["limit_diagnostic"]["failure_code"],
+                         "measurement-identity-incomplete")
+        self.assertEqual(incomplete_measurement["limit_diagnostic"]["actual"], {
+            "missing": list(planning.COMPARISON_FIELDS), "malformed": []
+        })
+        for invalid_delta in (None, "0.576", float("nan"), float("inf"), True):
+            invalid_measurement = dict(measurement, delta=invalid_delta)
+            invalid_result = self.invoke(
+                "prepare", dict(request_id="compare", input={"measurement": invalid_measurement}), **options
+            )
+            self.assertEqual(invalid_result["status"], "UNAVAILABLE")
+            self.assertIsNone(invalid_result["delta"])
+            self.assertEqual(invalid_result["limit_diagnostic"]["failure_code"],
+                             "invalid-measurement-delta")
+        malformed_measurement = dict(measurement, frame=" ")
+        malformed_result = self.invoke(
+            "prepare", dict(request_id="compare", input={"measurement": malformed_measurement}), **options
+        )
+        self.assertEqual(malformed_result["limit_diagnostic"]["actual"], {
+            "missing": [], "malformed": ["frame"]
+        })
+        missing_pin = self.invoke(
+            "prepare", dict(request_id="compare", input=dict(data, limit_reference={})), **options
+        )
+        self.assertEqual(missing_pin["limit"], "UNDEFINED")
+        self.assertEqual(missing_pin["limit_diagnostic"]["failure_code"], "incomplete-limit-reference")
+        self.assertEqual(missing_pin["limit_diagnostic"]["failed_step"], "validate-reference")
+        invalid_digest_limit = dict(measurement, id="limit-1", limit=0.5, disposition="approved")
+        self.fixture.write("limit.json", invalid_digest_limit)
+        bad_digest = self.invoke(
+            "prepare", dict(request_id="compare", input=dict(
+                data, limit_reference=dict(id="limit-1", path="limit.json", sha256="1" * 64))), **options
+        )
+        self.assertEqual(bad_digest["limit"], "UNDEFINED")
+        self.assertEqual(bad_digest["limit_diagnostic"]["failure_code"], "limit-record-digest-mismatch")
+        malformed_limit = dict(measurement, id="limit-1", limit=0.5, disposition="approved", frame=None)
+        self.fixture.write("limit.json", malformed_limit)
+        bad_limit_identity = self.invoke(
+            "prepare", dict(request_id="compare", input=dict(
+                data, limit_reference=dict(id="limit-1", path="limit.json", sha256=digest(malformed_limit)))),
+            **options
+        )
+        self.assertEqual(bad_limit_identity["limit_diagnostic"]["actual"], {
+            "missing": [], "malformed": ["frame"]
+        })
+        malformed_source = dict(measurement, locator="fixture:1", frame=None, limit=0.5)
+        malformed_limit = dict(measurement, id="limit-1", limit=0.5, disposition="proposed",
+                               source=dict(path="source.json", sha256=digest(malformed_source), locator="fixture:1"))
+        self.fixture.write("source.json", malformed_source)
+        self.fixture.write("limit.json", malformed_limit)
+        bad_source_identity = self.invoke(
+            "prepare", dict(request_id="compare", input=dict(
+                data, limit_reference=dict(id="limit-1", path="limit.json", sha256=digest(malformed_limit)))),
+            **options
+        )
+        self.assertEqual(bad_source_identity["limit_diagnostic"]["failure_code"],
+                         "limit-source-identity-incomplete")
+        self.assertEqual(bad_source_identity["limit_diagnostic"]["actual"], {
+            "missing": [], "malformed": ["frame"]
+        })
         for key in (*planning.COMPARISON_FIELDS, None):
             with self.subTest(changed_comparison_field=key):
                 limit = dict(measurement, id="limit-1", limit=0.5, disposition="approved")
@@ -355,6 +420,11 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(result.get("assessment"), "FAIL" if key is None else None)
                 self.assertEqual(result["limit"], 0.5 if key is None else "UNDEFINED")
                 self.assertEqual(result["delta"], 0.576)
+                if key is None:
+                    self.assertNotIn("limit_diagnostic", result)
+                else:
+                    self.assertEqual(result["limit_diagnostic"]["failure_code"], "incompatible-limit-scope")
+                    self.assertIn(key, result["limit_diagnostic"]["actual"])
         self.assertEqual(journal.read_bytes(), before)
 
     def test_worker_handoff_reports_blocked_ready_and_endpoint_without_dispatch(self):
@@ -421,6 +491,17 @@ class GuardTests(unittest.TestCase):
                          ["detail", "finish"])
         self.assertEqual([row["stage"] for row in planning.affected_stages(graph, evidence, [choice])], ["finish"])
         self.assertEqual(planning.affected_stages(graph, evidence, [dict(source, revision=2)]), [])
+        path_pin = {"path": "evidence/source.json", "unknown": True,
+                    "failure_code": "prior-digest-missing", "observed_revision": "R2"}
+        path_graph = dict(stages=[
+            dict(id="path-stage", required_observations=["path"], prerequisites=[]),
+            dict(id="unrelated", required_observations=["separate"], prerequisites=[]),
+        ])
+        path_rows = planning.affected_stages(path_graph, {"path": path_pin, "separate": separate},
+                                             [path_pin])
+        self.assertEqual([(row["stage"], row["status"]) for row in path_rows],
+                         [("path-stage", "UNKNOWN")])
+        self.assertEqual(path_rows[0]["causes"][0]["observed_revision"], "R2")
         last = dict(kb="fixture", id="last", revision=3)
         reverse_edges = [
             dict(root=dependent, dependents=[last], outcome="complete"),

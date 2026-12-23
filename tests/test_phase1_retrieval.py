@@ -518,6 +518,85 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(wire([row["path"] for row in full[0]["result"]["dependents"]]),
                          wire([row["path"] for row in all_rows]))
 
+    def test_stage_impact_checks_exact_root_revision_and_page_completeness(self):
+        root = dict(kb="fixture", kind="resource", id="root", revision=1,
+                    source_revision="catalog-new")
+        pin = dict(kb="fixture", kind="resource", id="root", revision=1,
+                   source_revision="catalog-old", resource_sha256="a" * 64)
+        roots = {("fixture", "resource", "root", 1, "catalog-old"): pin}
+
+        def run(root_revision, *, total_complete=True, unavailable=None, page_returned=None, fail=False):
+            @contextmanager
+            def coordinator(*args, **kwargs):
+                def call(context, tool, parameters):
+                    if tool == "list_kbs":
+                        return {"aliases": [{"kb": "fixture", "availability": "available",
+                                             "revision": "catalog-new", "impact_kinds": ["resource"]}]}
+                    if tool == "get":
+                        return {"kb": "fixture", "source_revision": "catalog-new",
+                                "result": {"id": "root", "rev": 1}}
+                    if tool == "impact":
+                        if fail:
+                            raise ValueError("snapshot moved")
+                        page = {"offset": 0, "limit": 20, "snapshot": "snapshot-1", "has_more": False}
+                        if page_returned is not None:
+                            page["returned"] = page_returned
+                        return {"kb": "fixture", "result": {
+                            "root": dict(root, source_revision=root_revision), "dependents": [],
+                            "unavailable": unavailable if unavailable is not None else [],
+                            "total": 0, "total_complete": total_complete, "page": page,
+                        }}
+                    raise AssertionError(tool)
+                yield call, {}
+
+            with patch("mcp_catalog.coordinator", side_effect=coordinator):
+                return operations.stage_kb_impacts(self.store, roots)
+
+        changes, impacts = run("catalog-new")
+        self.assertEqual(changes[0]["unknown"], False)
+        self.assertEqual(impacts[0]["result"]["outcome"], "complete")
+        for kwargs in (
+            {"root_revision": "catalog-old"},
+            {"root_revision": "catalog-new", "total_complete": False},
+            {"root_revision": "catalog-new", "unavailable": [{"id": "missing"}]},
+            {"root_revision": "catalog-new", "page_returned": 1},
+            {"root_revision": "catalog-new", "fail": True},
+        ):
+            changes, impacts = run(**kwargs)
+            self.assertTrue(changes[0]["unknown"])
+            self.assertTrue(changes[0]["root_changed"])
+            if impacts:
+                self.assertEqual(impacts[0]["result"]["outcome"], "incomplete")
+
+    def test_stage_impact_compares_provision_content_hash_separately(self):
+        resource = {"id": "root", "rev": 1, "kind": "protocol", "goal": "whole resource"}
+        content = "source provision text"
+        pin = dict(kb="fixture", kind="resource", id="root", revision=1,
+                   source_revision="catalog-old", content_sha256=digest(content), sha256="b" * 64)
+        roots = {("fixture", "resource", "root", 1, "catalog-old"): pin}
+        calls = []
+
+        @contextmanager
+        def coordinator(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append(tool)
+                if tool == "list_kbs":
+                    return {"aliases": [{"kb": "fixture", "availability": "available",
+                                         "revision": "catalog-new", "impact_kinds": ["resource"]}]}
+                if tool == "get":
+                    return {"kb": "fixture", "source_revision": "catalog-new", "result": resource}
+                if tool == "source":
+                    return {"kb": "fixture", "source_revision": "catalog-new",
+                            "result": {"id": "root", "rev": 1, "text": content}}
+                raise AssertionError(tool)
+            yield call, {}
+
+        with patch("mcp_catalog.coordinator", side_effect=coordinator):
+            changes, impacts = operations.stage_kb_impacts(self.store, roots)
+        self.assertEqual(calls, ["list_kbs", "get", "source"])
+        self.assertEqual(changes, [])
+        self.assertEqual(impacts, [])
+
     def test_impact_cap_counts_catalog_wrapper_and_both_mcp_values(self):
         path = self.database("fixture", 2, locators=["root", "p"])
         with closing(sqlite3.connect(path)) as db:
@@ -744,6 +823,48 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertIn("complete applicable lookup", unresolved[0]["reason"])
         self.assertEqual(missing_sections, [])
 
+    def test_unclassified_exact_read_failure_keeps_sibling_and_incomplete_coverage(self):
+        calls = []
+        response = {
+            "outcome": "complete",
+            "page": {"offset": 0, "snapshot": "snapshot-a", "has_more": False},
+            "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+            "matches": [
+                {"kb": "fixture", "kind": "statement", "id": "bad", "revision": 1,
+                 "source_revision": "r1", "metadata": {}},
+                {"kb": "fixture", "kind": "statement", "id": "good", "revision": 1,
+                 "source_revision": "r1", "metadata": {}},
+            ],
+        }
+        provision = dict(pin=dict(kb="fixture", kind="statement", id="good", revision=1,
+                                  source_revision="r1", edition_id="edition", locator="Section 2"),
+                         content="eligible sibling", content_sha256="c" * 64)
+
+        def call(context, tool, args):
+            calls.append((tool, args))
+            self.assertEqual(tool, "search_kbs")
+            return response
+
+        def read(_call, hit, _spec, _revision):
+            if hit["id"] == "bad":
+                raise ValueError("unexpected reader failure with no classifier keyword")
+            return provision
+
+        with patch.object(operations, "read_provision", side_effect=read):
+            result = operations.recall_required_item(
+                call, "source-scope", self.item(exact_aliases=["narrow"]),
+                {"fixture": {"availability": "available", "revision": "r1"}},
+            )
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["provisions"], [provision])
+        self.assertEqual(result["rejected"][0]["failure_code"], "unclassified-provision-read-error")
+        self.assertEqual(result["rejected"][0]["operation"], "read_provision")
+        self.assertEqual(result["next_lookup"], {
+            "tool": "statement_source",
+            "arguments": {"kb": "fixture", "id": "bad", "source_revision": "r1"},
+        })
+        self.assertEqual(len(calls), 1)
+
     def test_required_evidence_continuation_preserves_first_valid_cursor(self):
         calls = []
         pages = [
@@ -775,6 +896,143 @@ class Phase1Retrieval(unittest.TestCase):
         })
         self.assertEqual(len(calls), 2)
 
+    def test_partial_page_claim_survives_retry_and_conflicts_with_later_page(self):
+        spec = self.item(term="narrow", claim_field="claim")
+        first_args = {"detail": "references", "sources": ["fixture"], "term": "narrow",
+                      "kind": "statement", "mode": "exact", "page_size": 10}
+        claim_a = dict(pin=dict(kb="fixture", kind="statement", id="A", revision=1,
+                                source_revision="r1", edition_id="edition", locator="A"),
+                       content="claim A", content_sha256="a" * 64, claim="A")
+        claim_b = dict(pin=dict(kb="fixture", kind="statement", id="B", revision=1,
+                                source_revision="r1", edition_id="edition", locator="B"),
+                       content="claim B", content_sha256="b" * 64, claim="B")
+        responses = [
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-a",
+                                                  "has_more": True, "next_offset": 10},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+             "matches": [{"kb": "fixture", "kind": "statement", "id": "A", "revision": 1,
+                          "source_revision": "r1"}]},
+            {"outcome": "complete", "page": {"offset": 10, "snapshot": "snapshot-a", "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+             "matches": [{"kb": "fixture", "kind": "statement", "id": "B", "revision": 1,
+                          "source_revision": "r1"}]},
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-b", "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+        ]
+        calls = []
+
+        def call(context, tool, args):
+            calls.append((tool, args))
+            return responses.pop(0)
+
+        def read(_call, hit, _spec, _revision):
+            return {"A": claim_a, "B": claim_b}[hit["id"]]
+
+        with patch.object(operations, "read_provision", side_effect=read):
+            first = operations.recall_required_item(
+                call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+            )
+            prior_lookup = {"request_id": "same-id", "method": "authored-alias",
+                            "arguments": dict(first_args, offset=10, snapshot="snapshot-a"),
+                            "page": {"offset": 0, "snapshot": "snapshot-a", "has_more": True,
+                                     "next_offset": 10}, "source_revision": "r1"}
+            prior = [{"obligation": "source-scope", "pin": claim_a["pin"],
+                      "content_sha256": claim_a["content_sha256"]}]
+            second = operations.recall_required_item(
+                call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+                prior=prior, prior_lookup=prior_lookup,
+            )
+        self.assertEqual(first["status"], "UNKNOWN")
+        self.assertEqual(first["provisions"], [claim_a])
+        self.assertEqual(second["status"], "CONFLICT")
+        self.assertEqual({row["claim"] for row in second["provisions"]}, {"A", "B"})
+        self.assertEqual([args.get("offset", 0) for tool, args in calls if tool == "search_kbs"], [0, 10])
+
+    def test_completed_conflict_remains_conflict_when_retry_skips_phase(self):
+        spec = self.item(term="A", claim_field="claim")
+        provision_a = dict(pin=dict(kb="fixture", kind="statement", id="A", revision=1,
+                                    source_revision="r1", edition_id="edition", locator="A"),
+                           content="claim A", content_sha256="a" * 64, claim="A")
+        provision_b = dict(pin=dict(kb="fixture", kind="statement", id="B", revision=1,
+                                    source_revision="r1", edition_id="edition", locator="B"),
+                           content="claim B", content_sha256="b" * 64, claim="B")
+        args = {"detail": "references", "sources": ["fixture"], "term": "A",
+                "kind": "statement", "mode": "exact", "page_size": 10}
+        fts_args = dict(args, mode="phrase")
+        calls = []
+
+        def call(context, tool, parameters):
+            calls.append((tool, parameters))
+            return {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-a",
+                                                              "has_more": False},
+                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                    "matches": [{"kb": "fixture", "kind": "statement", "id": "A", "revision": 1,
+                                 "source_revision": "r1"},
+                                {"kb": "fixture", "kind": "statement", "id": "B", "revision": 1,
+                                 "source_revision": "r1"}]}
+
+        with patch.object(operations, "read_provision", side_effect=lambda _c, hit, _s, _r:
+                          {"A": provision_a, "B": provision_b}[hit["id"]]):
+            first = operations.recall_required_item(
+                call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+            )
+            prior = [{"obligation": "source-scope", "pin": row["pin"],
+                      "content_sha256": row["content_sha256"]} for row in first["provisions"]]
+            second = operations.recall_required_item(
+                call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+                prior=prior,
+                prior_lookup={"completed": [
+                    dict(method="authored-alias", arguments=args, source_revision="r1", coverage_complete=True),
+                    dict(method="fts", arguments=fts_args, source_revision="r1", coverage_complete=True),
+                ]},
+            )
+        self.assertEqual(first["status"], "CONFLICT")
+        self.assertEqual(second["status"], "CONFLICT")
+        self.assertEqual(len(calls), 1)
+
+    def test_continuation_rejects_a_different_returned_snapshot(self):
+        spec = self.item(record_id="missing")
+        args = {"detail": "references", "sources": ["fixture"], "term": "missing",
+                "kind": "statement", "mode": "exact", "page_size": 10}
+
+        def call(context, tool, parameters):
+            return {"outcome": "complete", "page": {"offset": 10, "snapshot": "snapshot-b",
+                                                              "has_more": False},
+                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                    "matches": []}
+
+        result = operations.recall_required_item(
+            call, "source-scope", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+            prior_lookup={"request_id": "same-id", "method": "exact-id",
+                          "arguments": dict(args, offset=10, snapshot="snapshot-a"),
+                          "page": {"offset": 0, "snapshot": "snapshot-a", "has_more": True,
+                                   "next_offset": 10}, "source_revision": "r1"},
+        )
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertIn("coverage", result["reason"])
+
+    def test_completed_requirement_phase_is_not_queried_again(self):
+        calls = []
+        first = {"detail": "references", "sources": ["fixture"], "term": "first alias",
+                 "kind": "statement", "mode": "exact", "page_size": 10}
+
+        def call(context, tool, args):
+            calls.append((tool, args))
+            return {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-b",
+                                                        "has_more": False},
+                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                    "matches": []}
+
+        result = operations.recall_required_item(
+            call, "source-scope", self.item(exact_aliases=["first alias", "second alias"]),
+            {"fixture": {"availability": "available", "revision": "r1"}},
+            prior_lookup={"completed": [dict(method="authored-alias", arguments=first,
+                                               source_revision="r1", coverage_complete=True)]},
+        )
+        self.assertEqual(result["status"], "ABSENT")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1]["term"], "second alias")
+
     def test_required_evidence_invalid_cursor_stays_incomplete_without_followup(self):
         invalid_offsets = (0, 401, True)
         for following in invalid_offsets:
@@ -800,6 +1058,97 @@ class Phase1Retrieval(unittest.TestCase):
                 })
                 self.assertEqual(len(calls), 1)
 
+    def test_same_id_prepare_resumes_real_evidence_cursor_across_three_pages(self):
+        import base64
+        from harness import registry
+
+        contract = {
+            "operation": "search", "role": "independent-technical-reviewer", "entry": "review.py",
+            "owner": "fixture-owner", "source": "fixture source", "term": "fixture",
+            "aliases": ["fixture"], "conditions": {}, "checks": ["result"], "cases": [],
+            "evidence_requirements": {"source-scope": self.item(record_id="missing")},
+        }
+        snapshot = {"files": {"review.py": base64.b64encode(b'print(1)\n').decode()},
+                    "contract": contract, "host": registry.host()}
+        revision = digest(snapshot)
+        with self.store.transaction() as state:
+            state["stages"][revision] = snapshot
+            state["active"]["search"] = revision
+
+        request = {"request_id": "same-retry", "input": {"term": "fixture"}}
+        pages = [
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-a",
+                                                  "has_more": True, "next_offset": 10},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+            {"outcome": "complete", "page": {"offset": 10, "snapshot": "snapshot-a",
+                                                  "has_more": True, "next_offset": 20},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+            {"outcome": "complete", "page": {"offset": 20, "snapshot": "snapshot-a",
+                                                  "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
+        ]
+        calls = []
+
+        @contextmanager
+        def catalogue(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append((tool, parameters))
+                if tool == "list_kbs":
+                    if not pages:
+                        raise OSError("private inventory error detail")
+                    return {"aliases": [{"kb": "fixture", "availability": "available", "revision": "r1"}]}
+                self.assertEqual(tool, "search_kbs")
+                return pages.pop(0)
+            yield call, {}
+
+        with patch.object(mcp_catalog, "coordinator", side_effect=catalogue):
+            first = operations.prepare(self.store, "search", request)
+            second = operations.prepare(self.store, "search", request)
+            third = operations.prepare(self.store, "search", request)
+            valid_evidence = self.store.snapshot()["jobs"]["same-retry"]["evidence"]
+            fourth = operations.prepare(self.store, "search", request)
+
+        self.assertEqual((first["status"], second["status"], third["status"]),
+                         ("BLOCKED", "BLOCKED", "BLOCKED"))
+        searches = [args for tool, args in calls if tool == "search_kbs"]
+        self.assertEqual(len(searches), 3)
+        self.assertEqual([args.get("offset", 0) for args in searches], [0, 10, 20])
+        self.assertEqual([args.get("snapshot") for args in searches], [None, "snapshot-a", "snapshot-a"])
+        self.assertEqual(calls.count(("list_kbs", {"detail": "references", "aliases": ["fixture"]})), 4)
+        self.assertEqual(fourth["evidence"], valid_evidence)
+        self.assertIn("prior receipt retained", fourth["gap"])
+        self.assertNotIn("private inventory", fourth["gap"])
+        saved = self.store.snapshot()["jobs"]["same-retry"]
+        row = saved["evidence"]["required_evidence"][0]
+        self.assertEqual([attempt["page"]["offset"] for snapshot in row["history"]
+                          for attempt in snapshot["attempts"]], [0, 10])
+        self.assertEqual(row["attempts"][0]["page"]["offset"], 20)
+        self.assertEqual(saved["evidence_receipt_digest"], digest(saved["evidence"]))
+
+    def test_late_catalogue_failure_retains_required_evidence_without_pass(self):
+        contract = {"operation": "search", "term": "fixture", "source": "fixture source",
+                    "aliases": ["fixture"], "require_search": True,
+                    "evidence_requirements": {"source-scope": self.item(record_id="missing")}}
+
+        @contextmanager
+        def catalogue(*args, **kwargs):
+            def call(context, tool, parameters):
+                if tool == "list_kbs":
+                    return {"aliases": [{"kb": "fixture", "availability": "available", "revision": "r1"}]}
+                return {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-a",
+                                                              "has_more": False},
+                        "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                        "matches": []} if parameters.get("kind") else (_ for _ in ()).throw(
+                            OSError("later catalogue read failed"))
+            yield call, {}
+
+        with patch.object(mcp_catalog, "coordinator", side_effect=catalogue):
+            result = operations.evidence(contract, {}, store=self.store)
+        self.assertEqual(result["required_evidence"][0]["status"], "ABSENT")
+        self.assertEqual(result["evidence_status"], "UNKNOWN")
+        self.assertEqual(result["search"]["outcome"], "incomplete")
+        self.assertEqual(result["catalog_gaps"], ["later catalogue read failed"])
+
     def test_prepare_reuses_only_integrity_checked_same_session_lookup_cursor(self):
         spec = self.item(record_id="missing", exact_aliases=["later alias"])
         contract = {"operation": "search", "term": "fixture", "source": "synthetic",
@@ -822,11 +1171,22 @@ class Phase1Retrieval(unittest.TestCase):
         prior["evidence_receipt_digest"] = digest(evidence)
         state = self.store.snapshot()
         state["jobs"]["prior"] = prior
+        other_page = {"offset": 0, "snapshot": "snapshot-other", "has_more": True, "next_offset": 23}
+        other_attempt = dict(attempt, page=other_page)
+        other_evidence = {"required_evidence": [{"id": "target", "status": "UNKNOWN",
+                                                    "attempts": [other_attempt],
+                                                    "next_lookup": {"tool": "search_kbs", "arguments": dict(
+                                                        first_args, offset=23, snapshot="snapshot-other")}}]}
+        other = dict(prior, evidence=other_evidence,
+                     evidence_receipt_digest=digest(other_evidence))
+        state["jobs"]["other"] = other
         cursors = operations.prior_lookup_receipts(
             self.store, state, "search", request, "method-R1", digest(contract),
         )
         self.assertEqual(cursors["target"]["request_id"], "prior")
         self.assertEqual(cursors["target"]["source_revision"], "r1")
+        self.assertEqual(cursors["target"]["arguments"]["offset"], 17)
+        state["jobs"].pop("other")
 
         calls = []
         responses = [

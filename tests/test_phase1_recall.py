@@ -75,6 +75,129 @@ class RecallTests(unittest.TestCase):
     def rows(task, kind):
         return {row["reference"]["id"]: row for row in task["references"] if row["reference"]["kind"] == kind}
 
+    def test_task_control_reports_recorded_recovery_without_retry(self):
+        blocked = self.job("blocked", status="BLOCKED")
+        blocked["gap"] = "required source receipt unavailable"
+        control = operations.task_control(self.store, self.store.empty(), blocked)
+        self.assertEqual(control["action"], "identify the recorded missing observation or responsible decision")
+        self.assertEqual(control["reason"], blocked["gap"])
+        self.assertNotIn("command", control)
+
+        failed = self.job("failed", status="FAILED")
+        failed.update(stable_failure=True, gap="source revision changed",
+                      recovery_reference=dict(id="failed", action="resume"))
+        control = operations.task_control(self.store, self.store.empty(), failed)
+        self.assertEqual(control["action"],
+                         "change the recorded prerequisite, then prepare an explicitly authorized recheck")
+        self.assertEqual(control["reason"], failed["gap"])
+        self.assertNotIn("command", control)
+
+        lookup = self.job("lookup", status="BLOCKED")
+        lookup["evidence"] = {"required_evidence": [dict(
+            id="drawing-revision", status="INCOMPLETE", reason="next catalogue page required",
+            next_lookup=dict(tool="search_kbs", arguments=dict(query="private query", offset=100)),
+        )]}
+        control = operations.task_control(self.store, self.store.empty(), lookup)
+        self.assertEqual(control["action"],
+                         "continue the recorded incomplete evidence lookup through preparation")
+        self.assertEqual(control["affected_input"], "drawing-revision")
+        self.assertNotIn("private query", json.dumps(control))
+        self.assertEqual(control["recovery_reference"], dict(
+            request_id="lookup", field="evidence.required_evidence.next_lookup",
+            evidence_id="drawing-revision"))
+
+        diagnostic = operations.safe_failure(
+            ValueError("cannot read /private/project/specs/limit.json"),
+            operation="prepare", source="stdin")
+        self.assertNotIn("/private/project", diagnostic["reason"])
+        self.assertNotIn("SECRET", json.dumps(diagnostic))
+        self.assertEqual(diagnostic["input_locator"], dict(operation="prepare", source="stdin"))
+        self.assertEqual(operations.safe_failure(
+            ValueError("execution authorization unavailable or withdrawn")) ["reason"],
+            "execution authorization unavailable or withdrawn")
+
+        rows = [
+            (dict(id="claim", status="CONFLICT", provisions=[dict(pin=dict(kb="fixture", id="a", revision=1)),
+                                                                  dict(pin=dict(kb="fixture", id="b", revision=2))]),
+             "resolve the decision using both contradictory applicable claims"),
+            (dict(id="claim", status="ABSENT"),
+             "identify an applicable source or provision for the missing requirement"),
+            (dict(id="claim", status="FAIL"),
+             "correct or replace the incompatible provision before rechecking"),
+            (dict(id="claim", status="UNKNOWN", attempts=[dict(sources=[dict(kb="fixture", availability="denied")])]),
+             "identify the permission required for the affected source"),
+            (dict(id="claim", status="UNKNOWN", attempts=[dict(sources=[dict(kb="fixture", availability="absent")])]),
+             "identify the permitted source reference for the affected requirement"),
+            (dict(id="claim", status="UNKNOWN", attempts=[dict(failure=dict(failure_code="source-revision-changed"))]),
+             "recheck the affected source revision and restart only its invalid search"),
+        ]
+        for row, expected_action in rows:
+            with self.subTest(status=row["status"], row=row):
+                blocked = self.job("classified", status="BLOCKED")
+                blocked["evidence"] = {"required_evidence": [row]}
+                self.assertEqual(operations.recorded_task_control(blocked)["action"], expected_action)
+
+        verified = self.job("verified", status="VERIFIED")
+        observations = {}
+        with patch.object(operations, "stage_next", return_value={"status": "READY"}) as stage_next:
+            self.assertEqual(operations.task_control(self.store, {}, verified,
+                                                     observations=observations), {"status": "READY"})
+        self.assertIs(stage_next.call_args.kwargs["observations"], observations)
+
+        pending = self.job("pending", status="PENDING")
+        pending["stage_ref"] = dict(stage_id="review", authorization_event_id="auth-1")
+        observations = {}
+        with patch.object(operations, "resolve", return_value={}), \
+                patch.object(operations, "stage_eligibility") as eligibility:
+            operations.task_control(self.store, {}, pending, observations=observations)
+        self.assertIs(eligibility.call_args.kwargs["observations"], observations)
+
+        active = self.job("claimed", status="CLAIMED")
+        control = operations.recorded_task_control(active)
+        self.assertIn("eng_sk cancel claimed", control["available_commands"])
+        self.assertNotIn("command", control)
+
+        compact = operations.compact_job(failed)
+        self.assertEqual(compact["control"], operations.recorded_task_control(failed))
+
+        independent = self.job("independent-issues", status="BLOCKED")
+        independent["evidence"] = {"required_evidence": [
+            dict(id="denied", status="UNKNOWN", attempts=[
+                dict(failure=dict(failure_code="alias-access-denied"),
+                     sources=[dict(kb="private-alias", availability="denied")])],
+                     next_lookup=dict(tool="list_kbs", arguments=dict(query="private"))),
+            dict(id="missing", status="ABSENT"),
+            dict(id="conflict", status="CONFLICT", provisions=[
+                dict(pin=dict(kb="fixture", id="left", revision=1)),
+                dict(pin=dict(kb="fixture", id="right", revision=2)),
+            ]),
+        ]}
+        control = operations.recorded_task_control(independent)
+        self.assertEqual(control["action"], "identify the permission required for the affected source")
+        self.assertEqual(control["affected_inputs"], ["denied", "missing", "conflict"])
+        self.assertEqual(control["issues"][2]["claim_references"], [
+            dict(kb="fixture", id="left", revision=1), dict(kb="fixture", id="right", revision=2),
+        ])
+
+        missing_registration = self.job("missing-registration", status="BLOCKED")
+        missing_registration.update(gap="register or extend a reviewed helper before creating another",
+                                    contract_gaps=dict(operation="audit", required=["source and applicability"]))
+        control = operations.recorded_task_control(missing_registration)
+        self.assertEqual(control["affected_input"], "audit")
+        self.assertEqual(control["recovery_reference"]["field"], "contract_gaps")
+
+        late_error = self.job("late-error", status="FAILED")
+        late_error["gap"] = "cannot read /private/project/specs/limit.json"
+        late_error["result"] = {"result": {"missing_evidence": [late_error["gap"]]}}
+        compact = operations.compact_job(late_error)
+        self.assertNotIn("/private/project", json.dumps(compact["missing_evidence"]))
+        self.assertNotIn("/private/project", json.dumps(compact["control"]))
+
+        supplied_control = dict(action="continue the existing request", reason="recorded only")
+        reply = operations.prepare_recall_reply(
+            dict(late_error, control=supplied_control), dict(references=[], diagnostics=[]))
+        self.assertEqual(reply["control"], supplied_control)
+
     def test_empty_snapshot_and_hook_are_read_only(self):
         self.assertFalse(self.store.base.exists())
         self.assertEqual(self.store.snapshot()["jobs"], {})

@@ -357,6 +357,10 @@ class ReportProjectionTests(unittest.TestCase):
                 self.assertIn("Physical acceptability cannot be determined", result)
                 self.assertNotIn("Physical assessment PASS", result)
                 self.assertIn("0.576 mm", result)
+        assessment_only = evaluate(dict(physical, status="PASS", scope="other roof"), tolerance, **scope)
+        self.assertIn("assessment differs from measurement in scope", assessment_only)
+        tolerance_only = evaluate(dict(physical, status="PASS"), dict(tolerance, scope="other roof"), **scope)
+        self.assertIn("tolerance differs from measurement in scope", tolerance_only)
 
     def test_explicit_report_leaves_outweigh_visibility(self):
         first = measurement(assessment=dict(status="OPEN", finding="Review the contact geometry."),
@@ -382,6 +386,48 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("Thermal drift not measured.", rendered)
         self.assertIn("different units", rendered)
         self.assertNotIn("Observation passes.", rendered)
+
+    def test_inspection_gap_names_each_incompatible_side(self):
+        observed_source = pointer("observed-view", locator="View 1")
+        expected_source = pointer("expected-view", locator="View 2")
+        data = dict(scope="neighbor check", material_uncertainty="Camera alignment unknown.",
+                    observed=dict(value=3, unit="px", scope="neighbor check", conditions="stage A",
+                                  source=observed_source),
+                    expected=dict(value=27, unit="px", scope="neighbor check", conditions="stage B",
+                                  source=expected_source), finding="The neighbor check passes.")
+        rendered = self.report(request(section("inspection", data), view="inspection")).stdout
+        self.assertIn("conditions: observed 'stage A', expected 'stage B'", rendered)
+        self.assertNotIn("The neighbor check passes.", rendered)
+
+    def test_legacy_comparison_failure_keeps_discrepancy_in_body(self):
+        left = dict(tool="first", owner="worker", input="frame", operation="measure",
+                    format="pixel", stage="neighbor check", property="offset", unit="px",
+                    conditions="view 1", locator="View 1", value=3)
+        right = dict(left, tool="second", stage="different stage", conditions="view 2",
+                     locator="View 2", value=27)
+        result = reporting.report(request(section("comparison", dict(
+            left=left, right=right, consequence="The observations cannot be compared."))))
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Comparison discrepancy — stage: left 'neighbor check' (View 1), right 'different stage' (View 2)", result["markdown"])
+        self.assertIn("left 3 px at neighbor check (View 1), right 27 px at different stage (View 2)", result["markdown"])
+        self.assertEqual(result["sections"][0]["markdown"], "")
+        self.assertIn("comparison scope differs", result["gaps"][0]["reason"])
+        self.assertEqual(result["gaps"][0]["differences"], [
+            "stage: left 'neighbor check' (View 1), right 'different stage' (View 2)",
+            "conditions: left 'view 1' (View 1), right 'view 2' (View 2)",
+            "Observed values: left 3 px at neighbor check (View 1), right 27 px at different stage (View 2).",
+        ])
+        gap = result["gaps"][0]
+        self.assertEqual(gap["structured_differences"], [
+            dict(field="stage", left="neighbor check", right="different stage"),
+            dict(field="conditions", left="view 1", right="view 2"),
+        ])
+        private = dict(left, stage="view 1 /private/model.dwg file:/private/source")
+        private_result = reporting.report(request(section("comparison", dict(left=private, right=right,
+                                                                              consequence="Blocked."))))
+        self.assertNotIn("/private/", private_result["markdown"])
+        self.assertNotIn("file:", private_result["markdown"])
+        self.assertEqual(private_result["gaps"][0]["structured_differences"][0]["left"], "[withheld]")
 
     def test_empty_decision_keeps_independent_option_and_exits_blocked(self):
         decision = section("decision", dict(alternatives=[dict(id="option-A", description="Retain member")]))

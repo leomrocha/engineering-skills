@@ -89,7 +89,9 @@ Execute or resume a prepared request through the action service with optional `r
 
 ## Read task status and scoped recall
 
-The operator can read a request's existing status with `eng_sk status REQUEST_ID`. The command retains the original full job record. The operator can request the task-scoped recall projection with `--detail task`:
+The operator can read a request's existing status with `eng_sk status REQUEST_ID`. The command retains the original full job record. The task detail includes a read-only `control` recommendation derived from recorded job fields. It does not execute that recommendation or run another lookup. For `FAILED` work, the control identifies the recorded failure and names an explicitly authorized recheck only when the receipt records a stable failure. For `BLOCKED` work, it names `eng_sk decide` only when the receipt records an authority or decision gap. Incomplete evidence lookup details point to the retained job field without repeating query arguments. The MCP `summary` response includes the same compact control recommendation after checking the project, session and state owner. A preparation error reports the operation and standard-input locator without creating a job receipt. CLI errors keep exit code `2`; MCP errors retain the JSON-RPC error code and place the sanitized reason and request locator in structured error data.
+
+The operator can request the task-scoped recall projection with `--detail task`:
 
 ```sh
 eng_sk status REQUEST_ID --detail task

@@ -33,6 +33,7 @@ def serve(store):
     initialized = ready = False
     for line in sys.stdin:
         ident = None
+        action = request_id = None
         try:
             event = json.loads(line)
             require(
@@ -82,11 +83,13 @@ def serve(store):
                     mode = args.get("response_mode", "full")
                     require(mode in ("compact", "full"), "unknown response mode")
                     key = args["request_id"]
+                    request_id = key
                     if action in ("execute", "resume"):
                         value = operations.run(store, key, resume=action == "resume", via_mcp=True)
                     else:
                         value = operations.job_action(
-                            store, "status" if action == "summary" else action, key
+                            store, "status" if action == "summary" else action, key,
+                            via_mcp=action in {"summary", "status"}
                         )
                     if mode == "compact" or action == "summary":
                         value = operations.compact_job(value)
@@ -99,7 +102,7 @@ def serve(store):
                 raise ValueError("unknown method")
             response = dict(jsonrpc="2.0", id=ident, result=result)
         except (ValueError, KeyError, TypeError, OSError) as exc:
-            response = dict(
-                jsonrpc="2.0", id=ident, error=dict(code=-32602, message=str(exc))
-            )
+            diagnostic = operations.safe_failure(exc, operation=action, request_id=request_id)
+            response = dict(jsonrpc="2.0", id=ident,
+                            error=dict(code=-32602, message=diagnostic["reason"], data=diagnostic))
         print(json.dumps(response), flush=True)

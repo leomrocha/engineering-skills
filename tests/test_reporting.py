@@ -28,6 +28,52 @@ def report(*items):
 
 
 class Reports(unittest.TestCase):
+    def test_question_results_isolate_duplicate_and_malformed_records(self):
+        questions = [
+            dict(id="Q1", question="Which size?", evidence_requirement="size"),
+            dict(id="Q1", question="Which size again?", evidence_requirement="size"),
+            dict(id="Q2", question="Which material?", evidence_requirement="material"),
+        ]
+        evidence = [
+            dict(id="size", status="PASS", provisions=[dict(claim="20 mm", pin={"locator": "Table 2"})]),
+            dict(id="material", status="PASS", provisions=["malformed"]),
+        ]
+        results, sections = r.answers_from_evidence(questions, evidence)
+        self.assertEqual([row["status"] for row in results], ["UNKNOWN", "UNKNOWN", "UNKNOWN"])
+        self.assertEqual(results[0]["reason"], "duplicate question ID")
+        self.assertEqual(results[2]["reason"], "evidence provisions are malformed")
+        self.assertEqual(sections, [])
+        safe, _ = r.answers_from_evidence(
+            [dict(id="Q3", question="Which revision?", evidence_requirement="revision")],
+            [dict(id="revision", status="UNKNOWN", reason="source pending",
+                  next_lookup=dict(tool="search_kbs", arguments={"raw_query": "private query"}))],
+        )
+        self.assertEqual(safe[0]["next_lookup"], {"tool": "search_kbs"})
+        self.assertNotIn("arguments", safe[0]["next_lookup"])
+        duplicate, _ = r.answers_from_evidence(
+            [dict(id="Q4", question="Which size?", evidence_requirement="size")],
+            [dict(id="size", status="PASS", provisions=[]),
+             dict(id="size", status="PASS", provisions=[])],
+        )
+        self.assertEqual(duplicate[0]["reason"], "duplicate evidence receipts for requirement")
+        conflicting, _ = r.answers_from_evidence(
+            [dict(id="Q5", question="Which size?", evidence_requirement="size")],
+            [dict(id="size", status="PASS", provisions=[
+                dict(claim="20 mm", pin={"edition_id": "A", "locator": "Table 2"}),
+                dict(claim="22 mm", pin={"edition_id": "B", "locator": "Table 4"}),
+            ])],
+        )
+        self.assertEqual(conflicting[0]["status"], "CONFLICT")
+        self.assertEqual(len(conflicting[0]["claims"]), 2)
+        rows, _ = r.answers_from_evidence(
+            [dict(id="Q6", question="One?", evidence_requirement="one"),
+             dict(id="Q7", question="Two?", evidence_requirement="two")],
+            [dict(id="one", status="PASS", provisions=[dict(claim=" ")]),
+             dict(id="two", status="ABSENT", reason="complete applicable lookup is absent")],
+        )
+        self.assertEqual(rows[0]["reason"], "evidence claim is blank or malformed")
+        self.assertEqual(rows[1]["reason"], "complete applicable lookup is absent")
+
     def test_planning_report_uses_canonical_planner(self):
         from harness.planning import plan
         from test_planning import pump
@@ -316,13 +362,41 @@ class Reports(unittest.TestCase):
             population=None,
         )
         result = r.pipeline({"steps": [a, b, c]})
-        self.assertIn("2 files of 3 files on disk | 2 / 3 | 66.7%", result)
+        self.assertIn("2 files of 3 files on disk · Outstanding: c | 2 / 3 | 66.7%", result)
         self.assertLess(result.index("records.json"), result.index("kb_fact"))
         self.assertIn("2 facts, total target – | – | –", result)
+        self.assertIn("Outstanding: c", result)
+        self.assertEqual(r.pipeline_outstanding({"steps": [a, b, c]}), [
+            dict(operation="Register files", unit="files", count=1, items=["c"], locator="steps.population"),
+            dict(operation="Prepare statements", unit="batches", count=1, items=["y"], locator="steps.population"),
+        ])
+        many = dict(a, population=["a", "b", "c", "d", "e"], done=[], location="register.json")
+        large_result = r.report(dict(request_id="large", original_request="Show work.",
+                                     sections=[section("pipeline", steps=[many])]))
+        self.assertIn("Outstanding: a, b, c, d, e", large_result["markdown"])
+        self.assertEqual(large_result["sections"][0]["outstanding"][0]["items"], ["a", "b", "c", "d", "e"])
+        self.assertEqual(large_result["sections"][0]["outstanding"][0]["locator"], "sections[0].data.steps[0].population")
         self.assertRaises(ValueError, r.pipeline, {"steps": [dict(a, done=["absent"])]})
         self.assertIn(
             "0 / 0 | –", r.pipeline({"steps": [dict(a, done=[], population=[])]})
         )
+
+    def test_completion_names_missing_and_recorded_failed_checks_once(self):
+        result = r.completion({
+            "tasks": [dict(name="Missing evidence", requires=["missing-check"]),
+                      dict(name="Failed evidence", requires=["failed-check"])],
+            "endpoint": ["Missing evidence", "Failed evidence"],
+            "checks": {"failed-check": "FAIL"},
+        })
+        self.assertIn("missing-check (record missing)", result["markdown"])
+        self.assertIn("failed-check (recorded FAIL)", result["markdown"])
+        self.assertEqual(result["markdown"].count("Outstanding requirements"), 0)
+        self.assertEqual(result["open_checks"], {
+            "Missing evidence": ["missing-check"], "Failed evidence": ["failed-check"]})
+        self.assertEqual(result["outstanding"], [
+            "Missing evidence requires missing-check (record missing)",
+            "Failed evidence requires failed-check (recorded FAIL)",
+        ])
 
     def test_bibliography_and_languages(self):
         data = dict(
@@ -466,6 +540,8 @@ class Reports(unittest.TestCase):
             self.assertRaises(
                 ValueError, r.comparison, dict(c, right=dict(right, **change))
             )
+        with self.assertRaisesRegex(ValueError, "comparison scope differs"):
+            r.comparison(dict(c, right=dict(right, stage="exported")))
 
     def test_inventory_order_and_ownership(self):
         item = dict(
@@ -638,6 +714,7 @@ class Reports(unittest.TestCase):
             k: "PASS"
             for k in ("entry", "bearing", "left end", "access", "source", "roof")
         }
+        checks.update(restraint="FAIL", **{"right end": "UNKNOWN", "floor": "PENDING"})
         a = dict(
             tasks=tasks,
             checks=checks,
@@ -649,6 +726,18 @@ class Reports(unittest.TestCase):
             {"Joint": ["restraint", "right end"], "Finish": ["floor"]},
         )
         self.assertEqual(result["missing_outputs"], ["Inventory"])
+        restraint_gap = "Joint requires restraint (recorded FAIL)"
+        self.assertIn(restraint_gap, result["outstanding"])
+        self.assertIn("restraint (recorded FAIL)", result["markdown"])
+        self.assertIn("right end (recorded UNKNOWN)", result["markdown"])
+        self.assertIn("floor (recorded PENDING)", result["markdown"])
+        self.assertIn("Endpoint Inventory | OPEN | task record missing", result["markdown"])
         self.assertIn("Sheet | DONE", result["markdown"])
         self.assertFalse(result["complete"])
+        without_restraint_receipt = dict(a, checks={key: value for key, value in checks.items()
+                                                    if key != "restraint"})
+        missing_receipt = r.completion(without_restraint_receipt)
+        self.assertIn("Joint requires restraint (record missing)", missing_receipt["outstanding"])
+        self.assertNotIn("restraint (recorded FAIL)", missing_receipt["markdown"])
+        self.assertIn("restraint (record missing)", missing_receipt["markdown"])
         self.assertTrue(r.completion(dict(a, endpoint=["Sheet"]))["complete"])
