@@ -5,6 +5,7 @@ No section grants authority or runs a model. Keep draft flags and technical resu
 
 from collections import Counter
 from decimal import Decimal
+import functools
 import re
 import runpy
 
@@ -820,7 +821,8 @@ VIEW_FIELDS = {
         "assessment.status": ASSESSMENT, "assessment.finding": "text", "assessment.source": "pointer",
         "assessment.object": "text", "assessment.feature": "text", "assessment.conditions": "context",
         "assessment.scope": "text", "assessment.unit": "text", "assessment.owner": "text",
-        "tolerance.status": TOLERANCE, "tolerance.value": "number", "tolerance.unit": "text",
+        "tolerance.status": TOLERANCE, "tolerance.value": "number", "tolerance.range": "interval",
+        "tolerance.unit": "text",
         "tolerance.source": "pointer", "tolerance.object": "text", "tolerance.feature": "text",
         "tolerance.conditions": "context", "tolerance.scope": "text", "tolerance.owner": "text",
     },
@@ -838,8 +840,9 @@ VIEW_SECTIONS = {
     "result": {"measurement", "result"}, "progress": {"progress"}, "decision": {"decision"},
     "inspection": {"inspection"}, "diagnostic": {"diagnostic"},
 }
-APPLICABILITY_FIELDS = ("object", "feature", "conditions", "scope", "paired_revision", "view",
-                        "datum", "frame", "comparison_scope", "intended_claim", "owner")
+APPLICABILITY_FIELDS = ("object", "feature", "characteristic", "direction", "conditions", "scope",
+                        "paired_revision", "rule_revision", "view", "datum", "frame",
+                        "comparison_scope", "intended_claim", "owner")
 for field in APPLICABILITY_FIELDS:
     rule = "context" if field == "conditions" else "text"
     if field not in COMMON_FIELDS:
@@ -893,6 +896,9 @@ def validate_field(rule, value, locator):
                 text(value)
         elif rule == "pointer":
             source_pointer(value, locator)
+        elif rule == "interval":
+            require(type(value) is dict, "expected an explicit interval")
+            feature_tolerance_logic()["interval"](value)
         elif rule in {"texts", "pointers", "options"}:
             require(type(value) is list, "expected list")
             if rule == "options":
@@ -1080,6 +1086,12 @@ def validate_typed_data(data, fields, locator):
             validate_field(fields[key], value, where)
 
 
+@functools.cache
+def feature_tolerance_logic():
+    path = operations.ROOT / "skills/feature-tolerances/scripts/assess.py"
+    return runpy.run_path(str(path))
+
+
 OWNER_APPROVAL_SOURCES = {"owner-decision", "owner-approved", "owner-approval"}
 ASSESSMENT_SOURCES = {"engineering-assessment", "assessment", "inspection-report", "test-report",
                       "verification-report", "engineering-review", "check"}
@@ -1092,13 +1104,27 @@ def evidence_name(value):
     return re.sub(r"[\s_-]+", "-", value.strip().casefold()) if isinstance(value, str) else None
 
 
+def interval_text(bounds, unit):
+    parts = []
+    for side in ("lower", "upper"):
+        if side in bounds:
+            inclusive = bounds[side]["inclusive"]
+            mark = ("≥" if inclusive else ">") if side == "lower" else ("≤" if inclusive else "<")
+            parts.append(f"{mark} {bounds[side]['value']}")
+    return f"{' and '.join(parts)} {unit}"
+
+
 def assessment_gap(data):
     assessment, tolerance = data.get("assessment", {}), data.get("tolerance", {})
     status = assessment.get("status", "UNKNOWN")
     if status not in {"PASS", "FAIL"}:
         return "Physical acceptability cannot be determined. The applicable feature tolerance or assessment evidence is missing."
-    if tolerance.get("status") != "DEFINED" or "value" not in tolerance or tolerance.get("unit") != data["unit"]:
+    if tolerance.get("status") != "DEFINED" or tolerance.get("unit") != data["unit"]:
         return "Physical acceptability cannot be determined. The feature tolerance or its units do not match."
+    has_value = "value" in tolerance
+    has_range = "range" in tolerance
+    if has_value == has_range:
+        return "Physical acceptability cannot be determined. The defined tolerance must contain one scalar value or one explicit range."
     if not all(row.get("source") for row in (assessment, tolerance)):
         return "Physical acceptability cannot be determined. The assessment or tolerance lacks a pinned source."
     if data.get("competing_evidence"):
@@ -1129,9 +1155,18 @@ def assessment_gap(data):
             differing = "assessment" if assessment.get(key) != tolerance.get(key) else "tolerance"
             return (f"Physical acceptability cannot be determined. The {differing} record "
                     f"differs from the other record in {key.replace('_', ' ')}.")
-    if assessment.get("unit", data["unit"]) != data["unit"] or tolerance["value"] < 0:
+    if assessment.get("unit", data["unit"]) != data["unit"]:
         return "Physical acceptability cannot be determined. The assessment units or tolerance value are incompatible."
-    observed = abs(data["quantity"]) <= tolerance["value"]
+    if has_range:
+        try:
+            ends = feature_tolerance_logic()["interval"](tolerance["range"])
+            observed = feature_tolerance_logic()["in_interval"](Decimal(str(data["quantity"])), ends)
+        except (ValueError, KeyError, TypeError):
+            return "Physical acceptability cannot be determined. The explicit feature tolerance range is invalid."
+    else:
+        if tolerance["value"] < 0:
+            return "Physical acceptability cannot be determined. The assessment units or tolerance value are incompatible."
+        observed = abs(data["quantity"]) <= tolerance["value"]
     if (status == "PASS") != observed:
         return "Physical acceptability cannot be determined. The reported assessment conflicts with the measured difference and applicable tolerance."
     return None
@@ -1142,7 +1177,8 @@ def measurement_markdown(data, visible, requested, vocabulary):
         require(field in data, f"measurement.{field}: required field missing")
     tolerance = data.get("tolerance", {})
     if tolerance.get("status") == "DEFINED":
-        require({"value", "unit"} <= tolerance.keys(), "measurement.tolerance: defined tolerance requires value and unit")
+        require("unit" in tolerance and ("value" in tolerance) != ("range" in tolerance),
+                "measurement.tolerance: defined tolerance requires a unit and one scalar value or explicit range")
     quantity = f"{data['quantity']} {data['unit']}"
     if requested == {"quantity"} and not any(key in visible for key in ("scope", "conditions", "material_uncertainty", "competing_evidence", "quotation")):
         return quantity, None
@@ -1169,8 +1205,11 @@ def measurement_markdown(data, visible, requested, vocabulary):
                           + fixed_prose(data["assessment"].get("finding", ""), vocabulary))
         blocks.append("Assessment evidence — " + source_label(data["assessment"]["source"]))
         blocks.append("Tolerance evidence — " + source_label(tolerance["source"]))
-        if physical and "tolerance.value" not in visible:
-            blocks.append(f"Applicable tolerance — {tolerance['value']} {tolerance['unit']}")
+        if physical and not ("tolerance.value" in visible or "tolerance.range" in visible):
+            if "range" in tolerance:
+                blocks.append(f"Applicable tolerance — {interval_text(tolerance['range'], tolerance['unit'])}")
+            else:
+                blocks.append(f"Applicable tolerance — {tolerance['value']} {tolerance['unit']}")
     elif gap and not physical:
         blocks.append(gap)
     elif not physical:
@@ -1180,11 +1219,13 @@ def measurement_markdown(data, visible, requested, vocabulary):
                 source_label(visible[key]) if key.endswith(".source") else fixed_prose(visible[key], vocabulary)
                 for key in fields
             ))
-    tolerance_fields = [key for key in ("tolerance.status", "tolerance.value", "tolerance.unit", "tolerance.source")
+    tolerance_fields = [key for key in ("tolerance.status", "tolerance.value", "tolerance.range", "tolerance.unit", "tolerance.source")
                         if key in visible]
     if tolerance_fields:
         value = f"{tolerance['value']} {tolerance['unit']}" if "tolerance.value" in visible else ""
-        if "tolerance.unit" in visible and "tolerance.value" not in visible:
+        if "tolerance.range" in visible:
+            value = interval_text(tolerance["range"], tolerance["unit"])
+        if "tolerance.unit" in visible and "tolerance.value" not in visible and "tolerance.range" not in visible:
             value = tolerance["unit"]
         fields = ([tolerance["status"]] if "tolerance.status" in visible else []) + ([value] if value else [])
         if "tolerance.source" in visible:
@@ -1192,7 +1233,7 @@ def measurement_markdown(data, visible, requested, vocabulary):
         if fields:
             blocks.append("Tolerance — " + " · ".join(fields))
     already_rendered = {"assessment.status", "assessment.finding", "assessment.source",
-                        "tolerance.status", "tolerance.value", "tolerance.unit", "tolerance.source"}
+                        "tolerance.status", "tolerance.value", "tolerance.range", "tolerance.unit", "tolerance.source"}
     for key, value in visible.items():
         group, _, leaf = key.partition(".")
         if group in GROUPS and key not in already_rendered:
@@ -1249,7 +1290,7 @@ REQUIRED_VIEW_FIELDS = {
 def render_typed(view, data, fields, layers, requested, vocabulary, locator):
     validate_typed_data(data, fields, locator)
     protected = protected_fields(view, data, requested)
-    if "tolerance.value" in requested:
+    if "tolerance.value" in requested or "tolerance.range" in requested:
         protected.add("tolerance.unit")
     selected = set(requested)
     selected.update(key for key in fields if key.partition(".")[0] in requested & GROUPS)

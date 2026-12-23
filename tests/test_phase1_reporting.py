@@ -351,6 +351,7 @@ class ReportProjectionTests(unittest.TestCase):
 
     def test_physical_verdict_requires_matching_feature_and_limit_source(self):
         scope = dict(object="Four roof support contacts", feature="contact offset",
+                     characteristic="contact offset", direction="positive Z", rule_revision="R4",
                      conditions="nominal model", scope="roof model")
         source = pointer("engineering-assessment", kind="test report")
         limit = pointer("feature-specification", kind="standard")
@@ -377,7 +378,7 @@ class ReportProjectionTests(unittest.TestCase):
             (dict(physical, status="PASS"), dict(tolerance, scope="other floor"), scope),
             *[(dict(physical, status="PASS", **{key: "original"}),
                dict(tolerance, **{key: "different"}), dict(scope, **{key: "original"}))
-              for key in ("paired_revision", "datum", "owner")],
+              for key in ("paired_revision", "datum", "owner", "characteristic", "direction", "rule_revision")],
             (dict(physical, status="PASS"), tolerance,
              dict(scope, competing_evidence=[pointer("opposing-evidence", kind="test report")])),
         ]
@@ -391,6 +392,44 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("assessment differs from measurement in scope", assessment_only)
         tolerance_only = evaluate(dict(physical, status="PASS"), dict(tolerance, scope="other roof"), **scope)
         self.assertIn("tolerance differs from measurement in scope", tolerance_only)
+
+    def test_physical_verdict_uses_explicit_tolerance_ranges(self):
+        scope = dict(object="Four roof support contacts", feature="contact offset",
+                     characteristic="contact offset", direction="positive Z", rule_revision="R4",
+                     conditions="nominal model", scope="roof model")
+        assessment_source = pointer("engineering-assessment", kind="test report")
+        tolerance_source = pointer("feature-specification", kind="standard")
+
+        def evaluate(quantity, bounds, status, *, source=tolerance_source):
+            item = measurement(
+                quantity=quantity,
+                assessment=dict(status=status, source=assessment_source, unit="mm", **scope),
+                tolerance=dict(status="DEFINED", source=source, range=bounds, unit="mm", **scope),
+                **scope,
+            )
+            return self.report(request(item, view="result", requested_fields=["assessment.status"])).stdout
+
+        cases = (
+            (0.5, {"upper": {"value": "0.6", "inclusive": True}}, "PASS"),
+            (-0.5, {"upper": {"value": "0", "inclusive": True}}, "PASS"),
+            (0.5, {"upper": {"value": "0.5", "inclusive": False}}, "FAIL"),
+            (0.5, {"upper": {"value": "0.4", "inclusive": True}}, "FAIL"),
+            (0.5, {"lower": {"value": "0.4", "inclusive": True}}, "PASS"),
+            (0.5, {"lower": {"value": "0.6", "inclusive": True}}, "FAIL"),
+            (0.5, {"lower": {"value": "0.4", "inclusive": True},
+                   "upper": {"value": "0.6", "inclusive": True}}, "PASS"),
+            (0.5, {"lower": {"value": "0.6", "inclusive": True},
+                   "upper": {"value": "0.8", "inclusive": True}}, "FAIL"),
+        )
+        for quantity, bounds, status in cases:
+            with self.subTest(quantity=quantity, bounds=bounds, status=status):
+                self.assertIn(f"Physical assessment {status}", evaluate(quantity, bounds, status))
+        two_sided = cases[6][1]
+        self.assertIn("Applicable tolerance — ≥ 0.4 and ≤ 0.6 mm", evaluate(0.5, two_sided, "PASS"))
+        mismatched_claim = dict(tolerance_source, claim_type="physical-assessment")
+        rejected = evaluate(0.5, two_sided, "PASS", source=mismatched_claim)
+        self.assertIn("source claim type does not establish", rejected)
+        self.assertNotIn("Physical assessment PASS", rejected)
 
     def test_explicit_report_leaves_outweigh_visibility(self):
         first = measurement(assessment=dict(status="OPEN", finding="Review the contact geometry."),
