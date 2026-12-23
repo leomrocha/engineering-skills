@@ -45,6 +45,105 @@ class DiscoveryIndexTests(TestCase):
                                 ocr_status='not_applicable')
         return output
 
+    def _ontology_view_target(self, as_of='2026-12-23'):
+        """Add the minimum ontology view and checks date needed to exercise writer setup."""
+        checks = self.db_path.parent / 'checks.json'
+        checks.write_text(json.dumps({'as_of': as_of}), encoding='utf-8')
+        with sqlite3.connect(self.db_path) as db:
+            db.execute('CREATE VIEW current_meaning AS SELECT as_of_date() AS evaluated_on')
+        return checks
+
+    def test_import_batch_registers_as_of_before_schema_install(self):
+        batch = self._batch()
+        self._ontology_view_target()
+        original = discovery._install_schema
+
+        def verify_date_registered(db):
+            self.assertEqual(db.execute('SELECT evaluated_on FROM current_meaning').fetchone()[0], '2026-12-23')
+            return original(db)
+
+        with patch.object(discovery, '_install_schema', side_effect=verify_date_registered):
+            discovery.import_batch(self.db_path, batch)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 2)
+
+    def test_import_many_registers_as_of_before_schema_and_replay_adds_no_rows(self):
+        batch = self._batch()
+        self._ontology_view_target()
+        manifest = json.loads((batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+        selection_path = self.root / 'selection-with-ontology.json'
+        selection_path.write_text(json.dumps({
+            'schema': 'engineering-skills-discovery-selection/1',
+            'items': [{'entry_sha256': 'entry-one', 'entry': {'id': 'src-one'},
+                       'edition_id': manifest['edition_id']}],
+            'prepared': {'entry-one': {'selection_status': 'prepared', 'batch': str(batch)}},
+        }), encoding='utf-8')
+        original = discovery._install_schema
+
+        def verify_date_registered(db):
+            self.assertEqual(db.execute('SELECT evaluated_on FROM current_meaning').fetchone()[0], '2026-12-23')
+            return original(db)
+
+        with patch.object(discovery, '_install_schema', side_effect=verify_date_registered):
+            result = discovery.import_many(self.db_path, selection_path)
+        self.assertEqual(result['imported'], 1)
+        replay = discovery.import_many(self.db_path, selection_path)
+        self.assertEqual(replay['attempted'], 0)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 2)
+
+    def test_import_batch_missing_or_invalid_as_of_fails_before_schema_writes(self):
+        batch = self._batch()
+        checks = self._ontology_view_target()
+        for value in (None, 'not-a-date'):
+            with self.subTest(as_of=value):
+                if value is None:
+                    checks.unlink()
+                else:
+                    checks.write_text(json.dumps({'as_of': value}), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    discovery.import_batch(self.db_path, batch)
+                with sqlite3.connect(self.db_path) as db:
+                    self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                                  "AND name='discovery_record'").fetchone())
+
+    def test_import_failed_http_metadata_retains_attempt_evidence_and_replay_has_no_duplicates(self):
+        with sqlite3.connect(self.db_path) as db:
+            old_schema = discovery.SCHEMA.read_text(encoding='utf-8')
+            start = old_schema.index('source_sha256 TEXT CHECK((source_sha256')
+            end = old_schema.index('  kind TEXT', start)
+            db.executescript(old_schema[:start] +
+                             'source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),\n' +
+                             old_schema[end:])
+        discovery.import_batch(self.db_path, self._batch())
+        with sqlite3.connect(self.db_path) as db:
+            source_digest = next(row for row in db.execute('PRAGMA table_info(discovery_record)')
+                                 if row[1] == 'source_sha256')
+            self.assertEqual(source_digest[3], 1)
+        failed_list = self.root / 'failed-sources.jsonl'
+        failed_entry = {'id': 'src-http-failed', 'path': 'missing.pdf', 'title': 'Unavailable manual',
+                        'status': discovery.acquire.INVALID_SOURCE,
+                        'reason': 'HTTP 503 Service Unavailable'}
+        failed_list.write_text(json.dumps(failed_entry) + '\n', encoding='utf-8')
+        batch = self.root / 'failed-batch'
+        discovery.prepare_batch(failed_list, 'src-http-failed', batch, discovery_status='failed',
+                                source_kind='pdf', text_status='metadata_only', ocr_status='pending')
+        self._ontology_view_target()
+        discovery.import_batch(self.db_path, batch)
+        with sqlite3.connect(self.db_path) as db:
+            source_digest = next(row for row in db.execute('PRAGMA table_info(discovery_record)')
+                                 if row[1] == 'source_sha256')
+            self.assertEqual(source_digest[3], 0)
+        discovery.import_batch(self.db_path, batch)
+        with sqlite3.connect(self.db_path) as db:
+            source = db.execute('SELECT source_sha256,discovery_status,evidence_json FROM discovery_source '
+                                'WHERE source_id=?', ('src-http-failed',)).fetchone()
+            self.assertIsNone(source[0])
+            self.assertEqual(source[1], 'failed')
+            self.assertIn('HTTP 503 Service Unavailable', source[2])
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record WHERE source_id=?',
+                                        ('src-http-failed',)).fetchone()[0], 1)
+
     def test_import_search_pagination_filter_and_same_file_readonly(self):
         batch = self._batch()
         result = discovery.import_batch(self.db_path, batch)
