@@ -56,7 +56,8 @@
 
    The result also gives these fields. No file stores them: the command derives them from the batch files on each call.
 
-   - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `null` for `complete`. The value does not replace the review.
+   - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `mark-batch-ready` after the loader refuses the records, `null` for `complete`. The value does not replace the review.
+   - `records_error`: the error of the loader for the pinned `records.json`. The field is present only after such a refusal.
    - `record_counts`: `literal_facts`, `relation_facts`, `facts_without_passage` and `rules` of `records.json`.
    - `unresolved_subjects`: each occurrence with `candidate_meaning_ids` and no `meaning_id`, with its passage and candidates.
    - `page_stages` (PDF): each physical page has one stage. Each stage gives `pages` and `action`. `action` is `null` when no work is required or the batch is `ready`, `importing` or `complete`.
@@ -102,6 +103,19 @@
 
 `inspect-batch` refuses a batch with phase `preparing`. Run `prepare-batch` again with the same source list, source ID, KB revision and batch directory. The batch manifest keeps the `--pdf-pages` value.
 
+## Correction of refused records
+
+`import-batch` can stop after the phase `source-loaded` because a record conflicts with a stored row. The database then holds the source rows and none of the records. `batch.json` keeps the refusal, and `inspect-batch` returns it as `records_error`.
+
+1. Correct `records.json` from the source evidence. Change no other file of the batch.
+2. Run `mark-batch-ready` with the same options as before. The command runs each check of the first readiness on the corrected records. It keeps the pins of the source, the spans, `media.jsonl` and `review.json`, and refuses a change of one of them. `record_corrections` in `batch.json` lists the SHA-256 of the refused and of the corrected `records.json`.
+3. Run `import-batch` with the same database. The import verifies the loaded source rows, keeps them and loads the corrected records.
+
+The command refuses a correction in two states:
+
+- No import recorded a refusal of the records, for example after an interruption. The database can hold the records. Run `import-batch` with the reviewed `records.json` first.
+- Another destination database of the batch holds the reviewed records. Prepare a separate batch for the correction.
+
 ## Coordinator import
 
 The coordinator imports one ready batch at a time into an existing knowledge base:
@@ -112,6 +126,6 @@ uv run --offline --no-sync python kb/build.py import-batch \
   --kb-revision COORDINATOR_REVISION
 ```
 
-The coordinator may add `--media-root DIR` when a media reference uses a local relative path. The importer takes an exclusive `<database>.source-batch.lock` lock, checks source and stable-record identity, and commits the source rows, ontology records, and media references in resumable phases. A retry skips exact existing source rows, preserves the existing source edition and passage locators, and rejects a conflicting stable ID. A transient failure in the media transaction leaves the manifest at `status: importing`, `phase: records-loaded`; rerun `import-batch` with the same reviewed files and revision. The retry skips the committed source and ontology phases and retries the media transaction. Do not edit a ready artifact in place. A changed media file fails its pinned digest check before the next write phase. The importer compares the supplied revision identifier with the batch manifest; it does not inspect or hash the KB database to establish a revision.
+The coordinator may add `--media-root DIR` when a media reference uses a local relative path. The importer takes an exclusive `<database>.source-batch.lock` lock, checks source and stable-record identity, and commits the source rows, ontology records, and media references in resumable phases. A retry skips exact existing source rows, preserves the existing source edition and passage locators, and rejects a conflicting stable ID. A transient failure in the media transaction leaves the manifest at `status: importing`, `phase: records-loaded`; rerun `import-batch` with the same reviewed files and revision. The retry skips the committed source and ontology phases and retries the media transaction. Do not edit a ready artifact in place, except `records.json` after a refusal (section "Correction of refused records"). A changed media file fails its pinned digest check before the next write phase. The importer compares the supplied revision identifier with the batch manifest; it does not inspect or hash the KB database to establish a revision.
 
 The coordinator should run `inspect-batch` for every worker directory before import, record unresolved evidence and conflicting claims in the batch review, and call `import-batch` serially. Facts and occurrences must cite a passage owned by the selected source. Media references may cite a stored passage or source statement through the existing media-reference writer. The importer never downloads or copies media bytes.

@@ -564,8 +564,32 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     return inspect_batch(root)
 
 
-def inspect_batch(batch):
-    """Read and validate a batch manifest and its worker artifacts without writing any file or database."""
+def _refused_records(manifest):
+    """The recorded refusal of the pinned records by the loader, or None. ontology.load writes its records in one
+    transaction, so a refusal states that the destination holds the source rows and none of these records."""
+    if manifest.get('phase') != 'source-loaded':
+        return None
+    pinned = manifest.get('artifact_sha256', {}).get('records')
+    for target in manifest.get('import_paths', {}).values():
+        refusal = manifest['import_targets'][target].get('records_refused')
+        if refusal and refusal['records_sha256'] == pinned:
+            return refusal
+    return None
+
+
+def _check_correction(manifest):
+    """Refuse corrected records while a destination of this batch can hold records of the pinned review."""
+    states = [manifest['import_targets'][target] for target in manifest.get('import_paths', {}).values()]
+    if any(state['phase'] != 'source-loaded' for state in states):
+        raise ValueError('another destination holds the reviewed records: prepare a separate batch for the correction')
+    if not states or not all(state.get('records_refused') for state in states):
+        raise ValueError('no import recorded a refusal of the reviewed records: run import-batch with the reviewed '
+                         'records.json before a correction')
+
+
+def inspect_batch(batch, *, corrected=False):
+    """Read and validate a batch manifest and its worker artifacts without writing any file or database.
+    corrected: mark_batch_ready reads corrected records, so the pinned digest of records.json does not apply."""
     root = _batch_root(batch)
     manifest = _batch_manifest(root)
     _batch_source(root, manifest)
@@ -587,6 +611,8 @@ def inspect_batch(batch):
     media_rows = [json.loads(line) for line in media.read_text(encoding='utf-8').splitlines() if line.strip()]
     for key in ('records', 'media', 'review'):
         expected = manifest.get('artifact_sha256', {}).get(key)
+        if corrected and key == 'records':
+            continue
         if expected and acquire.sha256_file(root / manifest[key]) != expected:
             raise ValueError(f'batch artifact {key} changed after coordinator review')
     out = root / manifest['out']
@@ -689,6 +715,10 @@ def inspect_batch(batch):
                              'importing': 'import-batch'}.get(manifest['status'])
     if manifest['status'] == 'prepared':
         result['next_action'] = result.get('pdf_recovery_retry') or 'mark-batch-ready'
+    refused = _refused_records(manifest)
+    if refused:
+        result['records_error'] = refused['error']
+        result['next_action'] = 'mark-batch-ready'
     result['record_counts'] = _record_counts(records)
     result['unresolved_subjects'] = _unresolved_subjects(records)
     if coverage:
@@ -1143,11 +1173,21 @@ def _validate_batch_relation_kinds(records):
 
 
 def mark_batch_ready(batch, media_root=None):
+    """Pin the reviewed artifacts of a prepared batch. In phase source-loaded, accept a corrected records.json after
+    the loader refused the pinned records: the source, the spans, media.jsonl and review.json keep their pins."""
     root = _batch_root(batch)
+    with _import_lock(root):
+        return _mark_batch_ready(root, media_root)
+
+
+def _mark_batch_ready(root, media_root):
     manifest = _batch_manifest(root)
     _batch_source(root, manifest)
-    if manifest.get('phase') != 'prepared':
+    if manifest.get('phase') not in ('prepared', 'source-loaded'):
         raise ValueError('batch extraction must finish before curator review')
+    corrected = manifest['phase'] == 'source-loaded'
+    if corrected:
+        _check_correction(manifest)
     records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
     review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
     if not isinstance(records, dict) or not isinstance(review, dict):
@@ -1166,7 +1206,7 @@ def mark_batch_ready(batch, media_root=None):
     _ensure_projection_passages(records, projected)
     _validate_record_shape(records)
     _check_record_keys(records)
-    inspect_batch(root)
+    inspect_batch(root, corrected=corrected)
     out = root / manifest['out']
     extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
     selected = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
@@ -1216,10 +1256,15 @@ def mark_batch_ready(batch, media_root=None):
     manifest['catalog_preflight'] = catalog_checks
     if len(records.get('passages', [])) != before_projection_passages:
         _batch_write(root / manifest['records'], records)
+    refused = manifest.get('artifact_sha256', {}).get('records')
     manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
                                    for key in ('records', 'media', 'review')}
+    accepted = manifest['artifact_sha256']['records']
+    if corrected and accepted != refused:
+        manifest.setdefault('record_corrections', []).append({'refused_sha256': refused, 'records_sha256': accepted})
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
-    manifest['status'] = 'ready'
+    if not corrected:
+        manifest['status'] = 'ready'
     _batch_write(root / 'batch.json', manifest)
     return inspect_batch(root)
 
@@ -1407,15 +1452,27 @@ def _save_import_phase(root, manifest, target, destination, db, inputs):
     _batch_write(root / 'batch.json', manifest)
 
 
-def import_batch(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
-    """Serialize shared manifest progress even when destinations use separate writer locks."""
-    root = _batch_root(batch)
+@contextmanager
+def _import_lock(root):
+    """Hold the lock of the batch manifest. An import and a readiness step of one batch do not overlap."""
     fd = os.open(root / 'import.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
+        yield
     finally:
         os.close(fd)
+
+
+def import_batch(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
+    """Serialize shared manifest progress even when destinations use separate writer locks."""
+    root = _batch_root(batch)
+    with _import_lock(root):
+        return _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
+
+
+# Errors of a record that ontology.load refuses. Another error, for example a locked database, needs a retry only.
+RECORD_ERRORS = (ValueError, KeyError, TypeError, sqlite3.IntegrityError, sqlite3.InterfaceError,
+                 sqlite3.ProgrammingError)
 
 
 def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
@@ -1500,7 +1557,17 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                 db.write_mode = None
                 source_language = entries[0].get('language') or review.get('language_tags', {}).get(entries[0]['id']) or 'und'
                 sources = {'ed:' + entries[0]['id']: source_language}
-                ontology.load(db, ontology_records, sources=sources)
+                if state.get('records_refused'):
+                    # This attempt can commit the records, so the receipt drops the earlier refusal first.
+                    _save_import_phase(root, manifest, target, destination, db, inputs)
+                try:
+                    ontology.load(db, ontology_records, sources=sources)
+                except RECORD_ERRORS as error:
+                    manifest['import_targets'][target]['records_refused'] = {
+                        'records_sha256': manifest['artifact_sha256']['records'],
+                        'error': f'{type(error).__name__}: {error}'}
+                    _batch_write(root / 'batch.json', manifest)
+                    raise
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('ontology records violate foreign keys')
                 manifest['phase'] = 'records-loaded'
