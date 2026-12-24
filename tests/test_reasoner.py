@@ -206,6 +206,21 @@ class CurrentDerivationTests(unittest.TestCase):
                            self.fact('rc:A', SUBCLASS, 'rc:C', 'p:old', valid_until='2020-01-01'),
                            self.fact('rc:Q', SUBCLASS, 'rc:C', 'p:control'), *more])
 
+    def test_the_current_views_read_the_dates_at_the_date_of_the_read(self):
+        target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
+        self.reason(facts=[self.fact('rc:A', SUBCLASS, 'rc:B', 'p:ab'),
+                           self.fact('rc:B', SUBCLASS, 'rc:C', 'p:bc', valid_until='2027-01-01'),
+                           self.fact('rc:A', SUBCLASS, 'rc:C', 'p:old', valid_until='2020-01-01')])
+        current = 'SELECT origin,passage_id FROM current_fact WHERE fact_id=?'
+        support = 'SELECT passage_id FROM fact_source_passage WHERE fact_id=? ORDER BY 1'
+        self.assertEqual(self.view(current, target), [('derived', None)])
+        # The assertion is current: its own passage supports it.
+        self.assertEqual(self.view(current, target, as_of='2019-01-01'), [('asserted', 'p:old')])
+        self.assertIn(('p:old',), self.view(support, target, as_of='2019-01-01'))
+        self.assertNotIn(('p:old',), self.view(support, target))
+        # A premise of the trace ends before the date of the read.
+        self.assertEqual(self.view(current, target, as_of='2028-01-01'), [])
+
     def test_an_expired_assertion_keeps_its_dates_and_shows_its_current_proof(self):
         self.load_chain()
         target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')

@@ -1323,6 +1323,8 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
 def _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit, offset,
                    max_nodes, max_edges, today, observe):
     alias, kind, ident = args['kb'], args['kind'], args['id']
+    # The view fact_source_passage reads the validity dates at the date of this request.
+    db.create_function('as_of_date', 0, lambda: today, deterministic=True)
     reader = _Reader(databases, dispatch, records, db, tables, today)
     root_record = resolve((alias, kind, ident, args.get('rev')), databases, dispatch, records)
     root = node(alias, kind, root_record)
