@@ -180,6 +180,22 @@ class Loop(LoopCase):
         self.assertEqual(failed, {'S0', 'S1', 'UNKNOWN'})
         self.assertEqual(self.loaded('S2')['records']['loaded']['meanings'], 1)
 
+    def test_text_in_reading_order_replaces_the_layout_text(self):
+        layout, ordered = 'The pump moves   A bearing carries the load', 'The pump moves the coolant. A bearing carries the load.'
+        self.pages('S0', page('S0', text=layout), page('S0', 2, text='a gear wheel with many teeth on the rim'))
+        self.run_loop()
+        self.pages('S0', page('S0', text=ordered, read_by='reading_order'),
+                   page('S0', 2, text='another text of the same page without a mark'))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT content FROM discovery_record ORDER BY page_number'),
+                         [(ordered,), ('a gear wheel with many teeth on the rim',)])
+        self.assertEqual(self.rows("SELECT count(*) FROM discovery_fts WHERE discovery_fts MATCH 'coolant'"), [(1,)])
+        evidence = json.loads(self.rows('SELECT evidence_json FROM discovery_record WHERE page_number=1')[0][0])
+        self.assertEqual((evidence['method'], evidence['native_extraction_sha256'], evidence['layout_sha256']),
+                         ('pdftotext', *(hashlib.sha256(t.encode()).hexdigest() for t in (ordered, layout))))
+        self.assertEqual(self.rows('SELECT span_sha256 FROM src_source_passage WHERE ordinal=1'),
+                         [(evidence['native_extraction_sha256'],)])
+
     def test_text_of_a_scan_fills_the_stored_page(self):
         self.pages('S0', page('S0', text=''))
         self.run_loop()

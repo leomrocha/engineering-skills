@@ -55,6 +55,7 @@ import export_entities  # noqa: E402
 import load_sources  # noqa: E402
 import media_reference  # noqa: E402
 import merge_labels  # noqa: E402
+import page_columns  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 from resource_store import public_only  # noqa: E402
@@ -89,6 +90,11 @@ def signature(path):
 def is_busy(error):
     name = getattr(error, 'sqlite_errorname', None) or ''
     return isinstance(error, sqlite3.OperationalError) and name.startswith(('SQLITE_BUSY', 'SQLITE_LOCKED'))
+
+
+def is_reordered(line):
+    """True for a page whose text follows the columns (kb/page_columns.py). The text replaces the stored layout text."""
+    return line.get('read_by') == page_columns.READING_ORDER
 
 
 def is_scan(line):
@@ -415,7 +421,7 @@ class Loop:
         for ident, line in pages.items():
             place = line['section_id'], line['ordinal'], line['locator']
             if ident in stored:
-                if is_scan(line) and stored[ident] != line['sha256']:
+                if (is_scan(line) or is_reordered(line)) and stored[ident] != line['sha256']:
                     scans.append((ident, line['sha256']))
             elif place in places:
                 self.log_error(source_id, path, f'the passage {places[place]} holds the same section, ordinal and locator',
@@ -437,7 +443,7 @@ class Loop:
         without text. The triggers of discovery_record keep discovery_fts current. Return both counts."""
         numbered = [line for line in pages.values() if type(line.get('page_number')) is int]
         absent = [line for line in numbered if line.get('in_discovery') is False]
-        scans = [line for line in numbered if is_scan(line) and line['text'].strip()]
+        scans = [line for line in numbered if (is_scan(line) or is_reordered(line)) and line['text'].strip()]
         if not absent and not scans:
             return 0, 0
         db, entry = self.db, self.sources.get(source_id, {})
@@ -459,10 +465,12 @@ class Loop:
         # A language that code detected is a candidate, and no declaration of the source.
         candidate = '' if declared else self.languages.get(edition, '')
         status = 'declared' if declared else 'candidate' if candidate else 'undetermined'
-        # Two stored texts can change: a short one and an earlier reading of the page image. Text of the PDF file stays.
+        # Three stored texts can change: a short one, an earlier reading of the page image, and the layout text of a page
+        # that now has its text in reading order. Other text of the PDF file stays.
+        change = '1' if any(map(is_reordered, scans)) else CAN_CHANGE
         stored = {ident: (content, evidence) for ident, content, evidence in db.execute(
-            f'SELECT discovery_id,CASE WHEN {CAN_CHANGE} THEN content END,'
-            f'CASE WHEN {CAN_CHANGE} THEN evidence_json END FROM discovery_record '
+            f'SELECT discovery_id,CASE WHEN {change} THEN content END,'
+            f'CASE WHEN {change} THEN evidence_json END FROM discovery_record '
             'WHERE source_id=:s AND edition_id=:e', dict(n=4 * SHORT_TEXT, s=source_id, e=edition))}
         columns = ('discovery_id', 'source_id', 'edition_id', 'source_sha256', 'kind', 'source_kind', 'locator',
                    'page_number', 'language', 'language_candidate', 'language_declared', 'language_status', 'title',
@@ -476,7 +484,7 @@ class Loop:
                 return 'ocr_candidate', 'complete', dict(evidence, reading_sha256=line['sha256'], method=READINGS.get(
                     line.get('read_by'), 'reading of the page image'))
             return ('native_text_candidate' if line['text'] else 'no_native_text'), 'pending', dict(
-                evidence, method='pdftotext -layout', page_count=len(numbered),
+                evidence, method='pdftotext' if is_reordered(line) else 'pdftotext -layout', page_count=len(numbered),
                 classification='text output presence only', native_extraction_sha256=line['sha256'])
 
         rows, updates = [], []
@@ -496,6 +504,14 @@ class Loop:
             if content is None or content == line['text']:
                 continue
             old = json.loads(old)
+            if is_reordered(line):
+                if 'page_reading' in old or 'reading_sha256' in old:
+                    continue
+                text_status, ocr_status, evidence = result(line)
+                updates.append((line['text'], discovery._ngram_text(line['text']), text_status, ocr_status,
+                                discovery._json(dict(evidence, layout_sha256=old.get(
+                                    'layout_sha256', hashlib.sha256(content.encode()).hexdigest()))), ident))
+                continue
             if len(content.strip()) >= SHORT_TEXT and 'reading_sha256' not in old.get('page_reading', old):
                 continue
             text_status, ocr_status, evidence = result(line)

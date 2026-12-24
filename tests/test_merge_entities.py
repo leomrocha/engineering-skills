@@ -52,8 +52,9 @@ class MergeEntities(unittest.TestCase):
         self.assertEqual(self.run_command([self.ITEM]),
                          dict(merged=1, meanings=1, moved=1, withdrawn=2, rules=1, skipped=0, dry=False))
         self.assertEqual(self.rows('SELECT DISTINCT entity_id FROM kb_meaning'), [('ex:Pump',)])
-        self.assertEqual(self.rows("SELECT status,replaced_by FROM kb_entity WHERE entity_id='ex:PumpUnit'"),
-                         [('deprecated', 'ex:Pump')])
+        self.assertEqual(self.rows("SELECT status,replaced_by,valid_until=date('now','localtime') FROM kb_entity "
+                                   "WHERE entity_id='ex:PumpUnit'"),
+                         [('deprecated', 'ex:Pump', 1)])
         facts = self.rows('SELECT fact_id,subject,predicate,object,object_kind FROM kb_fact ORDER BY 2,3')
         self.assertEqual([f[1:] for f in facts], [
             ('ex:Motor', 'dcterms:relation', 'ex:Pump', 'entity'),

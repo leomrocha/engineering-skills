@@ -8,7 +8,8 @@ MERGES holds a JSON list of {"from": ENTITY_ID, "to": ENTITY_ID, "reason": TEXT}
   2. Each fact with "from" as subject or object takes "to". The fact ID follows from the new triple. When the new triple
      is stored, or when subject and object become equal, the fact leaves kb_fact.
   3. Each rule that names "from" in its pattern or its query names "to".
-  4. The entity "from" stays with the status deprecated and replaced_by = "to".
+  4. The entity "from" stays with the status deprecated, replaced_by = "to" and valid_until = today.
+     The views of the current entities then leave it out.
 hist_record_withdrawal holds the earlier row of each changed or removed fact and of each changed rule, with the reason.
 
 The command skips an item and logs the cause when one entity is unknown or already replaced, when a fact or a rule
@@ -106,7 +107,8 @@ def merge_item(db, item, today):
     for row in db.execute(f"""SELECT {FACT_COLUMNS} FROM kb_fact WHERE subject=?1
             OR (object=?1 AND object_kind='entity') ORDER BY fact_id""", (old,)).fetchall():
         counts[move_fact(db, row, old, new, reason, today)] += 1
-    write(db, 'kb_entity', changes=dict(status='deprecated', replaced_by=new), where='entity_id=?', params=(old,))
+    write(db, 'kb_entity', changes=dict(status='deprecated', replaced_by=new, valid_until=today), where='entity_id=?',
+          params=(old,))
     # An entity that "from" replaced earlier now points to the active entity.
     write(db, 'kb_entity', changes=dict(replaced_by=new), where='replaced_by=?', params=(old,))
     return counts
