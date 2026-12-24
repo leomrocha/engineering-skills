@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 import ingest_loop  # noqa: E402
 import load_sources  # noqa: E402
+import mcp_catalog  # noqa: E402
 import merge_entities  # noqa: E402
 import merge_kbs  # noqa: E402
 import ontology  # noqa: E402
@@ -488,6 +489,80 @@ class Merges(Facts):
         self.assertEqual([s[0] for s in self.supports()], ['PA', 'PB', 'PC'])
         self.assertEqual([s[0] for s in self.supports(value='80')], ['PB', 'PC'])
         self.assertEqual(self.rows('PRAGMA foreign_key_check'), [])
+
+
+class FileCheck(loops.LoopCase):
+    """load, reason and the ingest loop keep the passed file check of the database for the server."""
+    def setUp(self):
+        super().setUp()
+        self.cache = self.dir / 'cache'
+        change = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.cache))
+        change.start()
+        self.addCleanup(change.stop)
+
+    def command(self, script, *args, code=0):
+        reply = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / script), '--db', str(self.db_path), *map(str, args)],
+                               capture_output=True, text=True)
+        self.assertEqual(reply.returncode, code, reply.stderr)
+        return reply
+
+    def records(self, *facts):
+        path = self.dir / 'records.json'
+        path.write_text(json.dumps(dict(entities=[dict(entity_id='ex:Crane', kind='class')], facts=list(facts))))
+        return path
+
+    def loop(self):
+        return self.command('ingest_loop.py', '--work', self.work, '--source-list', self.list, '--error-log', self.errors, '--once')
+
+    def is_kept(self):
+        return mcp_catalog.read_passed_check(self.db_path) == mcp_catalog.passed_check(mcp_catalog.catalog_file_stamp(self.db_path))
+
+    def test_load_reason_and_the_loop_keep_the_check(self):
+        self.assertFalse(self.is_kept())
+        self.assertIs(json.loads(self.command('ontology.py', 'load', self.records()).stdout)['file_checked'], True)
+        self.assertTrue(self.is_kept())
+        self.assertIs(json.loads(self.command('ontology.py', '--as-of', DAY, 'reason').stdout)['file_checked'], True)
+        self.assertTrue(self.is_kept())
+        for source in ('S0', 'S1', 'S2'):
+            self.give(source, loops.records(source))
+        self.assertEqual(self.loop().stdout.count('"file_checked": true'), 1)
+        self.assertTrue(self.is_kept())
+
+    def test_one_loop_run_with_several_files_checks_one_time_and_an_unchanged_file_no_time(self):
+        for source in ('S0', 'S1', 'S2'):
+            self.give(source, loops.records(source))
+        args = ['--db', self.db_path, '--work', self.work, '--source-list', self.list, '--error-log', self.errors, '--once']
+        with mock.patch.object(mcp_catalog, 'store_file_check', wraps=mcp_catalog.store_file_check) as store, \
+                mock.patch('builtins.print'):
+            ingest_loop.main(list(map(str, args)))
+            self.assertEqual(store.call_count, 1)
+            self.assertIs(ontology.keep_file_check(self.db_path), True)
+            self.assertEqual(store.call_count, 1)
+
+    def test_a_refused_record_leaves_the_check_of_the_loaded_records(self):
+        reply = self.command('ontology.py', 'load', self.records(fact('no passage')), '--per-record', '--error-log', self.errors, code=1)
+        self.assertIs(json.loads(reply.stdout)['file_checked'], True)
+        self.assertTrue(self.is_kept())
+
+    def test_a_failed_load_keeps_no_check(self):
+        self.command('ontology.py', 'load', self.records(fact('no passage')), code=2)
+        self.assertFalse(self.cache.exists())
+
+    def test_a_cache_folder_without_access_fails_no_load(self):
+        self.cache.write_text('a file in the place of the folder')
+        reply = self.command('ontology.py', 'load', self.records())
+        self.assertIs(json.loads(reply.stdout)['file_checked'], False)
+        self.assertEqual(reply.stderr.count('file_check'), 1)
+        self.assertEqual(self.rows("SELECT count(*) FROM kb_entity WHERE entity_id='ex:Crane'"), [(1,)])
+
+    def test_a_broken_reference_fails_no_load(self):
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                       "VALUES('f','ex:a','ex:b','ex:c','entity','asserted','absent')")
+        reply = self.command('ontology.py', 'load', self.records())
+        self.assertIs(json.loads(reply.stdout)['file_checked'], False)
+        self.assertIn('broken source or KB reference', reply.stderr)
+        self.assertFalse(self.is_kept())
 
 
 class Imports(Facts):

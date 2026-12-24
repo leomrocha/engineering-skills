@@ -1,6 +1,7 @@
 """Ontology layer: passages, entities, meanings, lexical forms, facts, rules, reasoning and export.
 
-Commands (JSON output):
+Commands (JSON output). load and reason end with a full check of the file and keep the passed check for the server
+(function keep_file_check, reply key file_checked):
   init                       create the database file at --db (kb/schema.sql, the ontology tables)
                              and migrate the statement layer; --overwrite --archive DIR archives an existing
                              file first. An existing file without --overwrite is an error
@@ -3960,6 +3961,21 @@ def explain_command(args, db):
     return result
 
 
+def keep_file_check(path):
+    """Store the passed file check of the written database at path (mcp_catalog.store_file_check), so that the first answer
+    of a server needs no full read. Call it one time at the end of a run, without an open connection. A failed check is one
+    line on stderr and changes no result. Return True when the store holds a passed check of the present file."""
+    try:
+        import mcp_catalog
+        path = Path(path).resolve()
+        if mcp_catalog.read_passed_check(path) == mcp_catalog.passed_check(mcp_catalog.catalog_file_stamp(path)):
+            return True
+        return mcp_catalog.store_file_check(path)
+    except Exception as error:
+        print(json.dumps({'file_check': f'{type(error).__name__}: {error}'}), file=sys.stderr)
+        return False
+
+
 def main():
     parser, check_parsers = command_parser()
     a = parser.parse_args()
@@ -4054,6 +4070,8 @@ def main():
         raise ValueError(f'{error}. load wrote nothing: {a.db} holds the content of before the command again '
                          f'(archive copy {copy})') from error
     db.close()
+    if a.action in ('load', 'reason'):
+        result['file_checked'] = keep_file_check(a.db)
     if a.action in check_parsers:
         check = f'source.{a.group}' if a.action == 'sql-checks' else a.action
         result = write_defects(result, a.defects, check, as_of)

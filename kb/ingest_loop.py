@@ -1535,10 +1535,11 @@ def main(argv=None):
                 args.parts, args.hold)
     print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
     try:
-        print(json.dumps(loop.run(args.once, args.poll)), flush=True)
+        result = loop.run(args.once, args.poll)
     finally:
         loop.db.close()
         os.close(own)
+    print(json.dumps(dict(result, file_checked=ontology.keep_file_check(args.db))), flush=True)
     return 0
 
 
