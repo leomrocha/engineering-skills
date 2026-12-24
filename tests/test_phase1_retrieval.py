@@ -67,14 +67,20 @@ class Phase1Retrieval(unittest.TestCase):
                             locator="Page 7", text="Inspect the pressure port.", scope="applicable"))
             return call(ctx, tool, args)
 
-        spec = self.item(exact_aliases=["pressure range"], discovery_leads=True, matching={"scope": "applicable"})
+        spec = self.item(related_terms=["pressure port"], discovery_leads=True,
+                         matching={"scope": "applicable"})
         result = operations.recall_required_item(reader, "range", spec,
                 {"fixture": {"availability": "available", "revision": "r1"}})
         self.assertEqual(result["status"], "UNKNOWN")
         self.assertEqual(result["leads"][0]["pin"]["id"], "P7")
         self.assertEqual(result["permitted_use"], "method_only")
         self.assertFalse(result["provisions"])
+        self.assertEqual(result["source_ancestry"][0]["discovery_lookup"],
+                         {"source_id": "manual", "page": 7})
+        self.assertEqual(result["source_ancestry"][0]["discovery_pin"]["id"], "page-7")
+        self.assertEqual(result["source_ancestry"][0]["original_pin"]["id"], "P7")
         self.assertEqual([args["kind"] for _, args in calls], ["statement", "discovery", "passage"])
+        self.assertEqual([args["term"] for _, args in calls], ["pressure port"] * 3)
 
     def test_functional_question_selection_uses_declared_duty_and_interface(self):
         request = {
@@ -751,6 +757,70 @@ class Phase1Retrieval(unittest.TestCase):
                              matching={"scope": "applicable", "edition_id": "edition"})
         specification.update(fields)
         return specification
+
+    def test_explicit_alias_mapping_uses_only_the_listed_target(self):
+        calls = []
+        provision = dict(pin=dict(kb="fixture-local", kind="statement", id="S1", revision=1,
+                                  source_revision="r1", edition_id="edition", locator="Section 2"),
+                         content="local provision", content_sha256="a" * 64)
+
+        def call(_context, tool, args):
+            calls.append((tool, args))
+            self.assertEqual(args["sources"], ["fixture-local"])
+            return {"outcome": "complete", "page": {"offset": 0, "snapshot": "s1", "has_more": False},
+                    "sources": [{"kb": "fixture-local", "revision": "r1", "outcome": "complete"}],
+                    "matches": [{"kb": "fixture-local", "kind": "statement", "id": "S1",
+                                 "revision": 1, "source_revision": "r1"}]}
+
+        spec = self.item(kb="requested", term="local provision",
+                         alias_map={"requested": "fixture-local"})
+        with patch.object(operations, "read_provision", return_value=provision):
+            result = operations.recall_required_item(
+                call, "source-scope", spec,
+                {"fixture-local": {"availability": "available", "revision": "r1"}},
+            )
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["alias_mapping"],
+                         {"requested": "requested", "selected": "fixture-local", "explicit": True})
+        self.assertEqual(len(calls), 1)
+
+    def test_alias_mapping_to_unlisted_target_stays_unavailable(self):
+        calls = []
+        result = operations.recall_required_item(
+            lambda *args: calls.append(args), "source-scope",
+            self.item(kb="requested", alias_map={"requested": "not-in-inventory"}),
+            {"fixture-local": {"availability": "available", "revision": "r1"}},
+        )
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["lookup_status"], "alias_unavailable")
+        self.assertEqual(result["requested_alias"], "requested")
+        self.assertEqual(calls, [])
+
+    def test_related_term_runs_after_exact_miss_and_reads_exact_source(self):
+        calls = []
+        provision = dict(pin=dict(kb="fixture", kind="statement", id="S2", revision=1,
+                                  source_revision="r1", edition_id="edition", locator="Section 3"),
+                         content="related method", content_sha256="b" * 64)
+
+        def call(_context, tool, args):
+            calls.append((tool, args))
+            if args["term"] == "bearing method":
+                matches = [{"kb": "fixture", "kind": "statement", "id": "S2", "revision": 1,
+                            "source_revision": "r1"}]
+            else:
+                matches = []
+            return {"outcome": "complete", "page": {"offset": 0, "snapshot": "s1", "has_more": False},
+                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                    "matches": matches}
+
+        spec = self.item(record_id="absent", related_terms=["bearing method"])
+        with patch.object(operations, "read_provision", return_value=provision):
+            result = operations.recall_required_item(
+                call, "method", spec, {"fixture": {"availability": "available", "revision": "r1"}},
+            )
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual([attempt["method"] for attempt in result["attempts"]], ["exact-id", "related-term"])
+        self.assertEqual(calls[1][1]["term"], "bearing method")
 
     def test_real_evidence_consumer_exact_authored_synonym_and_fts(self):
         self.evidence_fixture()

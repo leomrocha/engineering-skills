@@ -256,7 +256,7 @@ def evidence_policy(operation):
 
 
 def requirement_phases(spec):
-    """Yield the bounded methods in order. Synonyms need a project source pin."""
+    """Yield bounded authored and pinned methods in retrieval order."""
     record_id = spec.get("record_id")
     term = spec.get("term")
     if record_id:
@@ -265,6 +265,11 @@ def requirement_phases(spec):
     require(isinstance(aliases, list) and len(aliases) <= 8, "expected up to eight authored aliases")
     for alias in dict.fromkeys([*aliases, *([term] if term and not record_id else [])]):
         yield "authored-alias", text(alias), None
+    related = spec.get("related_terms", [])
+    require(isinstance(related, list) and len(related) <= 8,
+            "expected up to eight explicitly supplied related terms")
+    for related_term in dict.fromkeys(text(item) for item in related):
+        yield "related-term", related_term, None
     if synonym := spec.get("synonym"):
         pin = synonym["pin"]
         require(type(pin) is dict and pin.get("id") and (pin.get("revision") is not None or pin.get("sha256"))
@@ -421,10 +426,20 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     if spec is None:
         return dict(receipt, reason="required evidence specification unavailable")
     require(type(spec) is dict and spec.get("kind") in PROVISION_TOOLS, "expected a supported exact evidence kind")
-    kb = text(spec["kb"])
+    requested_kb = text(spec["kb"])
+    alias_map = spec.get("alias_map", {})
+    require(type(alias_map) is dict, "alias_map must be an explicit mapping")
+    require(all(isinstance(key, str) and isinstance(value, str) for key, value in alias_map.items()),
+            "alias_map entries must map alias strings to alias strings")
+    alias_map = {text(key): text(value) for key, value in alias_map.items()}
+    kb = alias_map.get(requested_kb, requested_kb)
+    resolved_spec = dict(spec, kb=kb)
     if kb not in aliases:
         return dict(receipt, reason=f"source unavailable or unpinned: {kb}", lookup_status="alias_unavailable",
-                    next_lookup=dict(tool="list_kbs", arguments=dict(detail="references")))
+                    requested_alias=requested_kb,
+                    next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
+    if kb != requested_kb:
+        receipt["alias_mapping"] = dict(requested=requested_kb, selected=kb, explicit=True)
     allowed = aliases.get(kb, {})
     if allowed.get("availability") != "available" or not allowed.get("revision"):
         return dict(receipt, reason=f"source unavailable or unpinned: {kb}",
@@ -443,7 +458,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if pin["kind"] == "discovery":
                 require(item.get("exact_lookup", {}).get("source_id"), "prior discovery source is unavailable")
                 hit["expand"] = {"arguments": item["exact_lookup"]}
-            provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+            provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
             require(provision["pin"] == pin and provision["content_sha256"] == item["content_sha256"]
                     and provision.get("provision_pin") == item.get("provision_pin"),
                     "prior evidence locator, edition or provision changed")
@@ -471,7 +486,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                        read_provisions=0)
         receipt["attempts"].append(attempt)
         try:
-            provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+            provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
         except CATALOGUE_ERRORS as error:
             attempt.update(failure_code="exact-provision-read-failed", observed=type(error).__name__,
                            reason=str(error))
@@ -592,7 +607,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                     continue
                 seen.add(key)
                 try:
-                    provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+                    provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
                 except CATALOGUE_ERRORS as error:
                     excluded = isinstance(error, ProvisionExcluded)
                     receipt["rejected"].append(dict(
@@ -659,7 +674,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
 
 def recover_original(call, identity, spec, aliases, shared_call, receipt):
     """Reuse the normal revision, paging and provision checks on each alternate route."""
-    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "synonym", "as_of") if key in spec}
+    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "related_terms", "synonym", "as_of",
+                                        "alias_map") if key in spec}
 
     def lookup(kind, **fields):
         row = recall_required_item(call, identity, dict(query, kind=kind, **fields),
@@ -673,8 +689,10 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
         return dict(receipt, status=discovery["status"], reason=discovery["reason"],
                     next_lookup=discovery.get("next_lookup"))
     receipt["discovery_pins"] = [item["pin"] for item in discovery["provisions"]]
+    receipt["source_ancestry"] = []
     originals = {}
-    for pin in receipt["discovery_pins"]:
+    for discovered in discovery["provisions"]:
+        pin = discovered["pin"]
         matching = dict(spec.get("matching", {}))
         location = {key: pin[key] for key in ("edition_id", "locator")}
         if any(matching.get(key, value) != value for key, value in location.items()):
@@ -683,7 +701,13 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
         if passage["status"] == "UNKNOWN":
             return dict(receipt, reason=passage["reason"], next_lookup=passage.get("next_lookup"))
         for original in passage["provisions"]:
-            originals[digest(original["pin"])] = original
+            original_key = digest(original["pin"])
+            originals[original_key] = original
+            receipt["source_ancestry"].append(dict(
+                discovery_pin=pin,
+                discovery_lookup=discovered.get("exact_lookup"),
+                original_pin=original["pin"],
+            ))
     if not originals:
         return dict(receipt, reason="discovery match lacks an applicable original passage",
                     missing_original=receipt["discovery_pins"])
@@ -1014,6 +1038,8 @@ def investigation_result(contract, result, procedure_revision=None):
             **({"method_review": [dict(pin=lead["pin"], content_sha256=lead["content_sha256"])
                                   for lead in rows[group["id"]]["leads"]]}
                if rows[group["id"]].get("leads") else {}),
+            **({"source_ancestry": rows[group["id"]]["source_ancestry"]}
+               if rows[group["id"]].get("source_ancestry") else {}),
             **({"affects": group["affects"]} if group.get("affects") else {}),
             **({"rejected": rejected_by_group[group["id"]]}
                if rejected_by_group.get(group["id"]) else {}),
