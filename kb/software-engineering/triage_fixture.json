@@ -1,0 +1,1282 @@
+{
+ "fixtures": [
+  {
+   "triage_rule_id": "url",
+   "checked_on": "2026-12-21",
+   "strings": [],
+   "terms": []
+  },
+  {
+   "triage_rule_id": "ident",
+   "checked_on": "2026-12-21",
+   "strings": [
+    {
+     "normalized": "accepted values",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "allowed false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "append new",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "append new columns",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "apply string",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "apply string split",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "apply string split tier",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bank accounttimeline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bank accountvalue",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bank refaccountvalue",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bookmark datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bookmark datetime recently",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bookmark datetime recently deleted",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake countrymap",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake everything",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake production",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake quality",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake refcalendar",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake refcountry",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake refstatus",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cake statusmap",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cakev1 refstatus",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cakev1 sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cakev2 refstatus",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cakev2 sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar refund",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar refund date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar sales date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar true false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar true false w03",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calendar true true w03",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "campaign code",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "campaign id",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cast tier",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cast tier value",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "check cols",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "club customerfoodordermap",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "club tablecustomer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "club tablefoodorder",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "column list",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "column name",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "combination of columns",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "crm orderextract",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cross apply string",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cross apply string split",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "curated event",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "current timestamp",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "customer true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "customer true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "customer true true w01",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "date lh end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "date lh end date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "date lh start",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "date lh start date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime current",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime current timestamp",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime datetime2",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime recently",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime recently deleted",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime recently deleted rows",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime refresh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime refresh bookmark",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "datetime refresh bookmark datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dbt is deleted",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dbt updated",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dbt valid",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delete datetime refresh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delete datetime refresh bookmark",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delete datetimes",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delete insert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "deleted true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "disable restatement",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "duplicate count",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "empty tables multiload",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "end date lh end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "end dates",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "event update",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "event update datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "exists keys",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "expect or drop",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "expect or fail",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fastload tpt",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fastload tpt load",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "file num",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fivetran active",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fivetran deleted",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fivetran deleted true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fivetran end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fivetran start",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fivetran synced",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "greatest th",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "greatest th start",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "greatest th start date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "helpdesk caseescalation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "helpdesk escalation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "helpdesk refcaseescalation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "history pk",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "history row",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "history row delete",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "history row delete datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "id cake",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "id refund",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "id sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "id sales order",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "id sales order number",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "incremental by time",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "incremental by time range",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "inner join keys",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "insert overwrite",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "insert update",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "inspection inspection",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "invalidate hard",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "invalidate hard deletes",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "job run",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "join cake",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "join keys",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "keys to delete",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "keys to upsert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "last day",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "latest process",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "latest process datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "latest update",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "latest update datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "least th",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "least th end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "least th end date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "leave is on long",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left join cake",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "lh end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "lh end date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "lh start",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "lh start date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "location refcountry",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "max min",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "meta op",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "metric metric",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "multiload tpt",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "multiload tpt update",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "new columns",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "new record",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "null count",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "num output",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "num output rows",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ops tenant",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ora err",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order delete",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order false false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order history",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order reject",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order staging",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order true true w01",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "order upsert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "orderitem false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "orderitem false false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "orderitem sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ordersummary false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ordersummary false false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ordersummary sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "output rows",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "part scd",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "part scd type",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pbi sale",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pbi salepolling",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipeline loadcandidate",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipeline loaddependency",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipeline loadlog",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipeline loadstack",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipeline loadstatistics",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipeline refreshbookmark",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipelines reset",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipelines reset allowed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pipelines reset allowed false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "process datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product product",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product product name",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product true false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product true false w02",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "product true true w02",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "qualified name",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "raw bookmark",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "raw event",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "raw event update",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "raw event update datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "records modified",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reference calendar",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reference calendar true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reference calendar true false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reference calendar true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reference country",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refresh bookmark datetime",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refresh bookmark datetime recently",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refund calendar refund",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refund calendar refund date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refund id refund",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refund refund",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "region region",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "region region name",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rep sess",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reset allowed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "reset allowed false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "row delete datetime refresh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "row timestamp",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "row update datetime refresh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sale sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sale sales amount",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales calendar sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales calendar sales date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales customer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales customer true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales customer true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales id",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales id sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales id sales order",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order delete",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order false false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order history",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order reject",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order staging",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales order upsert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales orderitem",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales orderitem false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales orderitem false false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales orderitem sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales ordersummary",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales ordersummary false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales ordersummary false false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales ordersummary sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales payment",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales product",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales product product",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales product product name",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales product true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales product true false",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales product true true",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales sk",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sales value",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "scd type by column",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "scd type by time",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "scd valid",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "schema object",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "skip children",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "skip file",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "skip file num",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sm status",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "source rows",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "split tier",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "start date lh start",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "start end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "start end dates",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "status code",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "status id",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "store failures",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "string split",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "string split tier",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sum sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sum sales value",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "table if exists keys",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "table view",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "table view rebuilds",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tables multiload",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th account",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th account id",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th end",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th end date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th end date lh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th start",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th start date",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "th start date lh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "time range",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "track history",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "type by column",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "type by time",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "types not null",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "unique combination",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "unique combination of columns",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "unique values",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "update datetime refresh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "update datetime refresh bookmark",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "update pipeline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "update pipeline loadstack",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "v1 sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "v2 sales",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "valid-from",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "valid-from valid-to",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "valid-from valid-to columns",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "valid-to",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "valid-to columns",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "view rebuilds",
+     "noise": "identifier_part"
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "ci cd",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "foreign key",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hard deletes",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "primary key",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "refresh bookmark",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "scd type",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "schema change",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "source system",
+     "noise": "identifier_part"
+    }
+   ]
+  },
+  {
+   "triage_rule_id": "prefix",
+   "checked_on": "2026-12-21",
+   "strings": [],
+   "terms": []
+  },
+  {
+   "triage_rule_id": "name",
+   "checked_on": "2026-12-21",
+   "strings": [],
+   "terms": []
+  }
+ ]
+}

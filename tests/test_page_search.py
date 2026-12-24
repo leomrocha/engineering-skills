@@ -1,0 +1,249 @@
+"""Page search: ranking, added forms, contents pages, equal files and result fields. Every row is invented."""
+from contextlib import closing, redirect_stdout
+import io
+from pathlib import Path
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'kb'))
+import discovery
+import mcp_catalog
+import search_index
+from discovery import listing_role, search_discoveries
+
+CONTENTS = '''Table of Contents
+1 Scope ........................................ 1
+2 Valve inspection ............................. 4
+3 Valve inspection records ..................... 9
+4 Valve inspection intervals ................... 12
+'''
+INDEX = '''Index
+actuator, 4, 12
+bearing, 7
+gasket, 3, 15-17
+valve inspection, 4, 9, 12
+washer, 21
+'''
+
+
+class PageSearch(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name).resolve()/'pages.sqlite3'
+        self.db = sqlite3.connect(self.path)
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        for name in ('schema.sql', 'ontology.sql', 'discovery.sql'):
+            self.db.executescript((ROOT/'kb'/name).read_text(encoding='utf-8'))
+        self.db.executescript("""
+            INSERT INTO source_document(document_id,issuer,title) VALUES('D','Fixture','Fixture');
+            INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url)
+                VALUES('E','D','1','fixture','urn:fixture');
+            INSERT INTO document_section(section_id,edition_id,locator) VALUES('S','E','all');
+            INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES('P','S',0,'all');
+            INSERT INTO kb_domain(domain_id,label) VALUES('d','fixture');
+        """)
+
+    def source(self, source_id, pages, digest=None, title='Fixture manual', language='en'):
+        digest = digest or (source_id.encode().hex() + '0'*64)[:64]
+        self.db.execute("INSERT INTO discovery_source(source_id,edition_id,source_sha256,source_kind,title,"
+                        "discovery_status,text_status,ocr_status,updated_at) "
+                        "VALUES(?,'ed',?,'pdf',?,'ready','extracted_text','not_applicable','t')",
+                        (source_id, digest, title))
+        for number, content in pages.items():
+            self.db.execute("INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,"
+                            "locator,page_number,language,source_title,content,ngram_text,discovery_status,"
+                            "text_status,ocr_status,created_at) "
+                            "VALUES(?,?,'ed',?,'pdf',?,?,?,?,?,?,'ready','extracted_text','not_applicable','t')",
+                            (f'{source_id}:{number}', source_id, digest, f'PDF physical page {number}', number, language,
+                             title, content, discovery._ngram_text(content)))
+        self.db.commit()
+
+    def entity(self, entity_id, forms, valid_until=None):
+        self.db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'concept')", (entity_id,))
+        meaning = 'm:' + entity_id
+        self.db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id,valid_until) "
+                        "VALUES(?,?,'d','invented','domain_passage','P',?)", (meaning, entity_id, valid_until))
+        for form, language, form_type in forms:
+            form_id = f'f:{language}:{form}'
+            self.db.execute('INSERT OR IGNORE INTO kb_lexical_form(form_id,written_form,language,normalized) '
+                            'VALUES(?,?,?,?)', (form_id, form, language, form.casefold()))
+            self.db.execute('INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES(?,?,?)',
+                            (meaning, form_id, form_type))
+        self.db.commit()
+
+    def search(self, query, **args):
+        rows, state = search_discoveries(self.db, {'query': query, 'page_size': 20, **args})
+        self.assertEqual(state['outcome'], 'complete', state)
+        return rows, state
+
+    def found(self, query, **args):
+        return [(row['source_id'], row['page_number']) for row in self.search(query, **args)[0]]
+
+    def test_abbreviation_finds_the_long_form_after_the_typed_term(self):
+        self.entity('x:Coverage', [('modified condition/decision coverage', 'en', 'canonical'),
+                                   ('MC/DC', 'en', 'abbreviation'), ('couverture MC/DC', 'fr', 'synonym')])
+        self.source('A', {1: 'Modified condition/decision coverage. Modified condition/decision coverage again.',
+                          2: 'The plan requires MC/DC for level A code, among many other words of this long page.',
+                          3: 'Statement coverage only.'})
+        rows, state = self.search('MC/DC')
+        self.assertEqual([row['page_number'] for row in rows], [2, 1])
+        self.assertEqual(rows[1]['added_forms'], [
+            {'entity_id': 'x:Coverage', 'label': 'modified condition/decision coverage',
+             'form': 'modified condition/decision coverage', 'language': 'en'}])
+        self.assertNotIn('added_forms', rows[0])
+        self.assertEqual([group['entity_id'] for group in state['added_forms']], ['x:Coverage'])
+        for mode in ('exact', 'phrase'):
+            self.assertEqual(self.found('MC/DC', mode=mode), [('A', 2)])
+
+    def test_shared_form_expands_each_current_entity(self):
+        self.entity('x:Snapshot', [('snapshot', 'en', 'canonical'), ('table image', 'en', 'synonym')])
+        self.entity('x:Checkpoint', [('checkpoint', 'en', 'canonical'), ('snapshot', 'en', 'synonym')])
+        self.entity('x:Old', [('retired copy', 'en', 'canonical'), ('snapshot', 'en', 'synonym')], '2001-01-01')
+        self.source('A', {1: 'A table image.', 2: 'A checkpoint.', 3: 'A retired copy.', 4: 'A snapshot.'})
+        rows, state = self.search('Snapshot')
+        self.assertEqual({row['page_number'] for row in rows}, {1, 2, 4})
+        self.assertEqual(rows[0]['page_number'], 4)
+        named = {row['page_number']: [item['entity_id'] for item in row.get('added_forms', [])] for row in rows}
+        self.assertEqual(named, {1: ['x:Snapshot'], 2: ['x:Checkpoint'], 4: []})
+        self.assertEqual([group['entity_id'] for group in state['added_forms']], ['x:Checkpoint', 'x:Snapshot'])
+
+    def test_uppercase_form_compares_with_case(self):
+        self.entity('x:Technology', [('information technology', 'en', 'canonical'), ('IT', 'en', 'abbreviation')])
+        self.source('A', {1: 'When it rains, it stops.', 2: 'The IT department.', 3: 'Information technology.'})
+        self.assertEqual(self.found('information technology'), [('A', 3), ('A', 2)])
+
+    def test_frequent_uppercase_form_is_skipped_and_named(self):
+        self.entity('x:Technology', [('information technology', 'en', 'canonical'), ('IT', 'en', 'abbreviation')])
+        self.source('A', {page: 'The IT department.' for page in range(1, 5)})
+        with patch.object(discovery, 'UPPERCASE_FORM_ROWS', 3):
+            rows, state = self.search('information technology')
+        self.assertEqual((rows, state['skipped_forms']), ([], ['IT']))
+
+    def test_translation_and_unspaced_script(self):
+        self.entity('x:Test', [('regression testing', 'en', 'canonical'), ('回帰試験', 'ja', 'canonical'),
+                               ('teste de regressão', 'pt', 'canonical')])
+        self.source('A', {1: 'Automated regression testing.'})
+        self.source('B', {1: '過去の回帰試験を実施する。'}, language='ja')
+        self.source('C', {1: 'O teste de regressao automatizado.'}, language='pt')
+        for query in ('regression testing', '回帰試験', 'Teste de Regressao'):
+            with self.subTest(query=query):
+                self.assertEqual({source for source, _ in self.found(query)}, {'A', 'B', 'C'})
+        self.assertEqual(self.found('回帰試験')[0], ('B', 1))
+        self.assertEqual(self.found('regression testing', language='ja'), [('B', 1)])
+
+    def test_sound_mark_separates_japanese_words(self):
+        self.assertNotEqual(discovery._words('パス'), discovery._words('バス'))
+        self.assertEqual(discovery._words('Gerência'), discovery._words('gerencia'))
+
+    def test_contents_and_index_pages_rank_last_on_each_page_of_results(self):
+        self.source('A', {1: CONTENTS, 2: INDEX, 3: 'One long page about a valve inspection. ' + 'Other words follow. '*60,
+                          4: 'Revalve inspections follow.'})
+        rows, state = self.search('valve inspection')
+        self.assertEqual([(row['page_number'], row.get('page_role')) for row in rows][:2], [(3, None), (4, None)])
+        self.assertEqual({row['page_number']: row.get('page_role') for row in rows[2:]}, {1: 'contents', 2: 'index'})
+        self.assertEqual(state['count'], 4)
+        scores = [row['score'] for row in rows]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        for catalog_order in (False, True):
+            whole = [row['discovery_id'] for row in search_discoveries(
+                self.db, {'query': 'valve inspection', 'page_size': 20}, catalog_order=catalog_order)[0]]
+            paged = [search_discoveries(self.db, {'query': 'valve inspection', 'page_size': 1, 'offset': offset},
+                                        catalog_order=catalog_order)[0][0]['discovery_id'] for offset in range(4)]
+            self.assertEqual(paged, whole)
+
+    def test_listing_role_keeps_prose_and_tables(self):
+        self.assertEqual(listing_role(CONTENTS), 'contents')
+        self.assertEqual(listing_role(INDEX), 'index')
+        self.assertEqual(listing_role('Inhaltsverzeichnis\nZweck      2\nAufbau      5\nBegriffe      9'), 'contents')
+        self.assertEqual(listing_role('目次\n1. 改訂の目的\n2. 改訂の対象\n3. 改訂例'), 'contents')
+        for text in ('', 'Contents of the vessel were measured in 2004, 2005 and 2006.',
+                     'Results\n' + '\n'.join(f'run {n}    {value}' for n, value in enumerate((9, 3, 7, 1, 8, 2, 6, 4, 5))),
+                     'See Smith, 12, and the report.\nThe load grows... then it falls.'):
+            with self.subTest(text=text[:20]):
+                self.assertEqual(listing_role(text), '')
+
+    def test_equal_files_give_one_row_that_names_the_other_sources(self):
+        for source in ('A', 'B', 'C'):
+            self.source(source, {1: 'Pump curve data.', 2: 'Pump curve limits.'}, digest='a'*64)
+        self.source('Z', {1: 'Pump curve data.'})
+        rows, state = self.search('pump curve')
+        self.assertEqual(state['count'], 3)
+        by_key = {(row['source_id'], row['page_number']): row.get('other_source_ids') for row in rows}
+        self.assertEqual(by_key, {('A', 1): ['B', 'C'], ('A', 2): ['B', 'C'], ('Z', 1): None})
+        self.assertEqual(self.found('pump curve', source_id='B'), [('B', 1), ('B', 2)])
+
+    def test_row_holds_excerpt_around_the_match_and_stored_passage(self):
+        self.source('A', {7: 'Filler words here. '*80 + 'The torque   wrench needs a calibration. ' + 'More words. '*80,
+                          8: 'Torque wrench.'}, title='Tool manual')
+        self.db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) "
+                        "VALUES('psg:A:page-000007','S',7,'PDF physical page 7')")
+        rows = {row['page_number']: row for row in self.search('torque wrench')[0]}
+        row = rows[7]
+        self.assertIn('torque wrench needs a calibration', row['excerpt'])
+        self.assertLessEqual(len(row['excerpt']), discovery.EXCERPT_LIMIT)
+        self.assertEqual((row['source_id'], row['title'], row['locator'], row['passage_id']),
+                         ('A', 'Tool manual', 'PDF physical page 7', 'psg:A:page-000007'))
+        self.assertNotIn('passage_id', rows[8])
+
+    def test_search_kbs_returns_the_most_relevant_page_first(self):
+        self.entity('x:Audit', [('audit trail', 'en', 'canonical'), ('piste', 'fr', 'synonym')])
+        self.source('A', {1: 'audit trail ' + 'unrelated words fill this page '*80, 2: 'audit trail audit trail',
+                          3: 'une piste'})
+        catalog = {'fixture': {'tools': mcp_catalog.capabilities(self.db)[1]}}
+        dispatch = mcp_catalog.catalog_dispatch(catalog, None)
+        args = dict(term='audit trail', sources=['fixture'], kinds=['discovery'], page_size=5)
+        result = dispatch({'fixture': self.db}, 'search_kbs', args)
+        self.assertEqual([row['record']['page_number'] for row in result['matches']], [2, 1, 3])
+        compact = dispatch({'fixture': self.db}, 'search_kbs', dict(args, detail='references'))
+        self.assertEqual([row['metadata']['page_number'] for row in compact['matches']], [2, 1, 3])
+        self.assertEqual(compact['matches'][2]['match_explanation']['added_forms'][0]['entity_id'], 'x:Audit')
+
+    def test_file_check_repeats_only_after_a_change(self):
+        with closing(sqlite3.connect(self.path)) as reader, tempfile.TemporaryDirectory() as cache, \
+                patch.dict(os.environ, XDG_CACHE_HOME=cache), patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
+                patch.object(mcp_catalog, 'capabilities', return_value=(['statements'], ['statements'])) as check:
+            for _ in range(2):
+                self.assertEqual(mcp_catalog.checked_capabilities(reader, self.path),
+                                 (['statements'], ['statements']))
+            self.assertEqual(check.call_count, 1)
+            self.source('A', {1: 'A changed file.'})
+            mcp_catalog.checked_capabilities(reader, self.path)
+            self.assertEqual(check.call_count, 2)
+
+    def test_new_process_skips_the_check_of_a_file_that_the_index_build_checked(self):
+        with closing(mcp_catalog.dbopen(self.path)) as reader, tempfile.TemporaryDirectory() as cache, \
+                patch.dict(os.environ, XDG_CACHE_HOME=cache), \
+                patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check:
+            def checks_of_a_new_process():
+                check.reset_mock()
+                with patch.object(mcp_catalog, 'CHECKED_FILES', {}):
+                    mcp_catalog.checked_capabilities(reader, self.path)
+                return check.call_count
+            self.assertEqual(checks_of_a_new_process(), 1)
+            self.assertFalse(mcp_catalog.passed_check_file(self.path).exists())      # a server writes no file
+            with redirect_stdout(io.StringIO()) as out:
+                search_index.main(['build', '--db', str(self.path)])
+            self.assertIn("'file_checked': True", out.getvalue())
+            self.assertEqual(checks_of_a_new_process(), 0)
+            self.source('A', {1: 'A changed file.'})
+            self.assertEqual(checks_of_a_new_process(), 1)
+            mcp_catalog.passed_check_file(self.path).write_text('no JSON', encoding='utf-8')
+            self.assertEqual(checks_of_a_new_process(), 1)
+
+    def test_failed_file_check_stays_out_of_the_cache(self):
+        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, XDG_CACHE_HOME=cache), \
+                patch.object(mcp_catalog, 'check_file', side_effect=ValueError('SQLite integrity check failed')):
+            with self.assertRaisesRegex(ValueError, 'integrity check failed'):
+                mcp_catalog.store_file_check(self.path)
+            self.assertFalse(mcp_catalog.passed_check_file(self.path).exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

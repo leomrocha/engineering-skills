@@ -1,0 +1,5 @@
+{
+ "domains": [
+  {"domain_id": "software-engineering.data-engineering", "label": "Data engineering", "parent_domain_id": "software-engineering"}
+ ]
+}

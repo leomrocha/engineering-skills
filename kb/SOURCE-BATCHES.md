@@ -54,6 +54,28 @@
 
    The command returns `annotation_warnings` for malformed declared common fact annotation fields. Each warning gives the fact index and invalid field names. The check does not change `records.json`, fact literals, passage citations, or annotations. Unknown producer fields remain stored and do not appear in the warning list. Keep incomplete evidence in the batch; correct a field only from source evidence.
 
+   The result also gives these fields. No file stores them: the command derives them from the batch files on each call.
+
+   - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `mark-batch-ready` after the loader refuses the records, `null` for `complete`. The value does not replace the review.
+   - `records_error`: the error of the loader for the pinned `records.json`. The field is present only after such a refusal.
+   - `record_counts`: `literal_facts`, `relation_facts`, `facts_without_passage` and `rules` of `records.json`.
+   - `unresolved_subjects`: each occurrence with `candidate_meaning_ids` and no `meaning_id`, with its passage and candidates.
+   - `page_stages` (PDF): each physical page has one stage. Each stage gives `pages` and `action`. `action` is `null` when no work is required or the batch is `ready`, `importing` or `complete`.
+
+     | Stage | Page | Action |
+     |---|---|---|
+     | `deferred` | outside the selected range | `extend-batch-pdf` |
+     | `pending` | selected, no accepted output | `advance-batch-pdf` |
+     | `awaiting_assembly` | accepted output, no passage yet | `advance-batch-pdf` |
+     | `blank` | listed in `empty_pages`, no item | none |
+     | `unreadable` | failed or not found, no passage | `advance-batch-pdf`, `retry-batch-pdf-recovery`, or a reviewed passage in `records.json` |
+     | `without_passage` | accepted output, no text passage | a reviewed passage in `records.json` |
+     | `passage_not_cited` | passage, no record or media reference cites it | none: a page needs no fact |
+     | `subject_unresolved` | passage with an unresolved occurrence | set `meaning_id` when the source identifies the subject |
+     | `cited` | a record or media reference cites the passage | none |
+
+   - `page_errors` (PDF): the reported defects of each `unreadable` page. A blank page that forms its own window reaches the recovery agent, which reports `No content on the page.` here.
+
 4. After a reviewer has read the source evidence, extraction manifest, span index, records, media references, language tags, evidence gaps, and conflicts, mark that batch ready:
 
    ```sh
@@ -67,6 +89,8 @@
      --batch path/to/batches/SOURCE_ID --media-root path/to/media
    ```
 
+   The command refuses a record that lacks a key of `ontology.load` or breaks a `CHECK` or `NOT NULL` constraint, and names the list and index of the record. The check runs on a new empty database. References to stored rows are checked at import.
+
    The command applies `media_reference.normalize()` to each media row before it pins a ready revision. The existing segment types include `figure`. Table image regions use `figure` because `table` is not a media segment type. Invalid metadata or segment types leave the batch in its prior state and leave the canonical database unchanged.
 
    Curated records may add page-local rows under `records.json` key `passages`. Each manual passage must use `psg:SOURCE_ID:` and section `sec:SOURCE_ID`. For a selected PDF, set `locator` to exactly `PDF physical page N`. `N` is the one-based physical page number in the original PDF and must belong to the selected page ranges. Put printed page labels and within-page positions, for example `Printed p. 22, Figure 7, lower-right mortise detail`, in the passage `summary`. `write_spans()` generates extracted passage locators from Docling page metadata. Keep extracted locators as generated.
@@ -74,6 +98,23 @@
    For a drawing media segment, set `page_number` to the one-based physical page in the original PDF. Set `source_locator` to the printed page, figure or table label and the within-page position. Set `region` to an object with `x`, `y`, `width`, `height`, `frame_width`, and `frame_height` that describes the drawing region in its page or image frame. Facts and media references may cite manual passage IDs in the same batch. The coordinator checks stored passage identity conflicts before the source transaction.
 
    Readiness pins `records.json`, `media.jsonl`, `review.json`, the extraction manifest, Docling output, span files and span maps. `import-batch` checks the pinned hashes and source identity after taking the source-batch writer lock and before opening the canonical writer. A changed artifact fails before the first source commit. The importer repeats these checks on retries.
+
+## Interrupted preparation
+
+`inspect-batch` refuses a batch with phase `preparing`. Run `prepare-batch` again with the same source list, source ID, KB revision and batch directory. The batch manifest keeps the `--pdf-pages` value.
+
+## Correction of refused records
+
+`import-batch` can stop after the phase `source-loaded` because a record conflicts with a stored row. The database then holds the source rows and none of the records. `batch.json` keeps the refusal, and `inspect-batch` returns it as `records_error`.
+
+1. Correct `records.json` from the source evidence. Change no other file of the batch.
+2. Run `mark-batch-ready` with the same options as before. The command runs each check of the first readiness on the corrected records. It keeps the pins of the source, the spans, `media.jsonl` and `review.json`, and refuses a change of one of them. `record_corrections` in `batch.json` lists the SHA-256 of the refused and of the corrected `records.json`.
+3. Run `import-batch` with the same database. The import verifies the loaded source rows, keeps them and loads the corrected records.
+
+The command refuses a correction in two states:
+
+- No import recorded a refusal of the records, for example after an interruption. The database can hold the records. Run `import-batch` with the reviewed `records.json` first.
+- Another destination database of the batch holds the reviewed records. Prepare a separate batch for the correction.
 
 ## Coordinator import
 
@@ -85,6 +126,12 @@ uv run --offline --no-sync python kb/build.py import-batch \
   --kb-revision COORDINATOR_REVISION
 ```
 
-The coordinator may add `--media-root DIR` when a media reference uses a local relative path. The importer takes an exclusive `<database>.source-batch.lock` lock, checks source and stable-record identity, and commits the source rows, ontology records, and media references in resumable phases. A retry skips exact existing source rows, preserves the existing source edition and passage locators, and rejects a conflicting stable ID. A transient failure in the media transaction leaves the manifest at `status: importing`, `phase: records-loaded`; rerun `import-batch` with the same reviewed files and revision. The retry skips the committed source and ontology phases and retries the media transaction. Do not edit a ready artifact in place. A changed media file fails its pinned digest check before the next write phase. The importer compares the supplied revision identifier with the batch manifest; it does not inspect or hash the KB database to establish a revision.
+The coordinator may add `--media-root DIR` when a media reference uses a local relative path. The importer takes an exclusive `<database>.source-batch.lock` lock, checks source and stable-record identity, and commits the source rows, ontology records, and media references in resumable phases. A retry skips exact existing source rows, preserves the existing source edition and passage locators, and rejects a conflicting stable ID. A transient failure in the media transaction leaves the manifest at `status: importing`, `phase: records-loaded`; rerun `import-batch` with the same reviewed files and revision. The retry skips the committed source and ontology phases and retries the media transaction. Do not edit a ready artifact in place, except `records.json` after a refusal (section "Correction of refused records"). A changed media file fails its pinned digest check before the next write phase. The importer compares the supplied revision identifier with the batch manifest; it does not inspect or hash the KB database to establish a revision.
 
 The coordinator should run `inspect-batch` for every worker directory before import, record unresolved evidence and conflicting claims in the batch review, and call `import-batch` serially. Facts and occurrences must cite a passage owned by the selected source. Media references may cite a stored passage or source statement through the existing media-reference writer. The importer never downloads or copies media bytes.
+
+### Restart and source identity
+
+Use one work directory per target database. The loop checks the target identity, source record, language, file digest and page digest before it skips a completed input. Use a fresh work directory if the target changes or if old receipts lack a target identity. Correct the source registration or page file before retrying a digest mismatch. A hold also stops dependent retries for the named source. Release the hold to resume. The loader imports rules as cases for review. Only a separate reviewed rule registration enables inference.
+
+The PDF reader verifies registered file digests and cached page text. Keep the prior file when a check fails. Check the source edition before explicitly rebuilding a cache. Figure commands retain earlier sources outside a partial selection. The OCR reader uses the declared language first and the optional detection file for an undeclared source.

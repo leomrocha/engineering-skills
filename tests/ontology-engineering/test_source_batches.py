@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'kb'))
+sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 
 import acquire  # noqa: E402
 import load_sources  # noqa: E402
@@ -28,7 +28,7 @@ class SourceBatchTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.sources = self.root / 'sources'
         self.sources.mkdir()
         self.register = self.root / 'sources.jsonl'
@@ -929,6 +929,209 @@ class SourceBatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'outside 1-5'):
             extract = __import__('extract')
             extract.sequences({'pages': 5, 'outline': []}, 4, [(2, 6)])
+
+    def test_inspect_gives_each_pdf_page_one_stage_and_shows_a_corrected_page_alone(self):
+        path = self.sources / 'stages.pdf'
+        test_extract.make_pdf(path, [(612, 792, f'Page {page}.') for page in range(1, 7)],
+                              outline=[('A', 1, []), ('B', 4, []), ('C', 5, [])])
+        register = self.root / 'stages.jsonl'
+        acquire.write_source_list(register, [dict(id='stages', path='sources/stages.pdf', edition='e1')])
+        batch = self.root / 'batches' / 'stages'
+        state = load_sources.prepare_batch(register, 'stages', batch, 'revision-42')
+        self.assertEqual(state['page_stages'], {'pending': {'pages': [[1, 6]], 'action': 'advance-batch-pdf'}})
+        first, unreadable, last = state['pdf_windows']
+        picture = {'label': 'picture', 'prov': test_extract.text_item('x', 2)['prov']}
+        test_extract.write_output(first, [test_extract.text_item('Title only', 1, 'title')],
+                                  {'page': 1, 'text': 'Title only'}, pictures=[picture], empty_pages=[3],
+                                  sequence_end=True)
+        Path(unreadable['output']).write_text('{}')
+        test_extract.write_output(last, [test_extract.text_item('Head', 5, 'section_header'),
+                                         test_extract.text_item('Body five.', 5),
+                                         test_extract.text_item('Head six', 6, 'section_header'),
+                                         test_extract.text_item('Body six.', 6)],
+                                  {'page': 6, 'text': 'Body six.'}, sequence_end=True)
+        state = load_sources.advance_batch_pdf(batch)
+        for window in state['pdf_windows']:
+            Path(window['output']).write_text('{}')
+        recovery = load_sources.advance_batch_pdf(batch)['pdf_recovery']
+        Path(recovery['output']).write_text(json.dumps(dict(
+            producer='fixture', source_id='stages', texts=[], tables=[], pictures=[],
+            not_found=[dict(window_file=side['window_file'], page=side['window_pages'][0],
+                            description='The page image is black.') for side in recovery['outputs']])))
+        state = load_sources.advance_batch_pdf(batch)
+        stages = {name: row['pages'] for name, row in state['page_stages'].items()}
+        self.assertEqual(stages, {'passage_not_cited': [[1, 1], [5, 6]], 'without_passage': [[2, 2]],
+                                  'blank': [[3, 3]], 'unreadable': [[4, 4]]})
+        self.assertEqual(state['page_errors'][0]['page'], 4)
+        self.assertIn('The page image is black.', state['page_errors'][0]['defects'])
+        spans = load_sources._batch_span_rows(batch / 'out', 'stages')
+        page_five = next(key for key, span in spans.items() if span['page'] == 5)
+        records = {'occurrences': [dict(passage_id=page_five, written_form='bank', language='en', method='manual',
+                                        candidate_meaning_ids=['ex:river', 'ex:money'])],
+                   'passages': [dict(passage_id='psg:stages:manual-4', section_id='sec:stages',
+                                     locator='PDF physical page 4', summary='Reviewed transcription.')],
+                   'facts': [dict(triple=['ex:A', 'ex:states', 'B'], object_kind='literal',
+                                  passage_id='psg:stages:manual-4')]}
+        (batch / 'records.json').write_text(json.dumps(records))
+        corrected = load_sources.inspect_batch(batch)
+        stages = {name: row['pages'] for name, row in corrected['page_stages'].items()}
+        self.assertEqual((stages['cited'], stages['subject_unresolved']), ([[4, 4]], [[5, 5]]))
+        self.assertEqual(stages['without_passage'], [[2, 2]])
+        self.assertEqual(corrected['page_errors'], [])
+        self.assertEqual(corrected['unresolved_subjects'][0]['candidate_meaning_ids'], ['ex:river', 'ex:money'])
+        self.assertEqual(corrected['record_counts'],
+                         {'literal_facts': 1, 'relation_facts': 0, 'facts_without_passage': 0, 'rules': 0})
+        self.assertEqual(corrected['next_action'], 'mark-batch-ready')
+
+    def test_readiness_refuses_a_record_that_the_import_cannot_load(self):
+        batch = self.prepare('alpha')
+        row = dict(passage_id='psg:alpha:0001', written_form='state', language='en')
+        for occurrence, message in ((row, "lacks the key 'method'"),
+                                    (dict(row, method='review'), 'CHECK constraint')):
+            (batch / 'records.json').write_text(json.dumps({'occurrences': [occurrence]}))
+            with self.assertRaisesRegex(ValueError, message):
+                load_sources.mark_batch_ready(batch)
+            self.assertEqual(load_sources.inspect_batch(batch)['next_action'], 'mark-batch-ready')
+        (batch / 'records.json').write_text(json.dumps({'occurrences': [dict(row, method='manual')]}))
+        self.assertEqual(load_sources.mark_batch_ready(batch)['next_action'], 'import-batch')
+        done = self.import_batch(batch)
+        self.assertEqual((done['status'], done['next_action']), ('complete', None))
+
+    def refused_batch(self):
+        """A batch whose source is loaded and whose records conflict with a stored entity."""
+        db = ontology.open_db(self.db, 'load')
+        ontology.load(db, {'entities': [dict(entity_id='ex:Thing', kind='class')]})
+        db.close()
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        records = json.loads((batch / 'records.json').read_text())
+        records['entities'] = [dict(entity_id='ex:Thing', kind='individual')]
+        (batch / 'records.json').write_text(json.dumps(records))
+        self.ready(batch)
+        with self.assertRaisesRegex(ValueError, 'ex:Thing'):
+            self.import_batch(batch)
+        records['entities'][0]['kind'] = 'class'
+        return batch, records
+
+    def manifest(self, batch):
+        return json.loads((batch / 'batch.json').read_text(encoding='utf-8'))
+
+    def test_corrected_records_resume_a_batch_whose_source_is_loaded(self):
+        batch, corrected = self.refused_batch()
+        before, loaded = self.manifest(batch), self.snapshot()
+        self.assertEqual((before['status'], before['phase'], loaded['facts']), ('importing', 'source-loaded', []))
+        state = load_sources.inspect_batch(batch)
+        self.assertEqual(state['next_action'], 'mark-batch-ready')
+        self.assertIn('ex:Thing', state['records_error'])
+        broken = dict(corrected, occurrences=[dict(passage_id='psg:alpha:0001', written_form='state', language='en')])
+        (batch / 'records.json').write_text(json.dumps(broken))
+        with self.assertRaisesRegex(ValueError, "lacks the key 'method'"):
+            load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.manifest(batch), before)
+        (batch / 'records.json').write_text(json.dumps(corrected))
+        with self.assertRaisesRegex(ValueError, 'records changed after coordinator review'):
+            self.import_batch(batch)
+        state = load_sources.mark_batch_ready(batch)
+        self.assertEqual((state['status'], state['phase'], state['next_action']),
+                         ('importing', 'source-loaded', 'import-batch'))
+        self.assertNotIn('records_error', state)
+        after = self.manifest(batch)
+        self.assertEqual({k: after['artifact_sha256'][k] for k in ('review', 'media')},
+                         {k: before['artifact_sha256'][k] for k in ('review', 'media')})
+        self.assertEqual((after['source_sha256'], after['output_sha256']),
+                         (before['source_sha256'], before['output_sha256']))
+        self.assertEqual([(c['refused_sha256'], c['records_sha256']) for c in after['record_corrections']],
+                         [(before['artifact_sha256']['records'], after['artifact_sha256']['records'])])
+        self.assertEqual(self.snapshot(), loaded)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        done = self.snapshot()
+        self.assertEqual({k: v for k, v in done.items() if k != 'facts'}, {k: v for k, v in loaded.items() if k != 'facts'})
+        self.assertEqual([row[2] for row in done['facts']], ['yes'])
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        self.assertEqual(self.snapshot(), done)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM src_edition_evidence').fetchone(), (1,))
+        with self.assertRaisesRegex(ValueError, 'extraction must finish'):
+            load_sources.mark_batch_ready(batch)
+
+    def test_a_correction_changes_the_records_only(self):
+        batch, corrected = self.refused_batch()
+        (batch / 'records.json').write_text(json.dumps(corrected))
+        before = self.manifest(batch)
+        span = next(p for p in sorted((batch / 'out' / 'spans').iterdir()) if p.name.endswith('.spans.json'))
+        for path in (span, batch / 'review.json', batch / 'media.jsonl', batch / 'source.jsonl',
+                     self.sources / 'alpha.txt'):
+            with self.subTest(path=path.name):
+                content = path.read_bytes()
+                path.write_bytes(content.replace(b'yes', b'no') + b'\n' if path.suffix == '.txt' else content + b' \n\n'
+                                 if path.name != 'source.jsonl' else content.replace(b'edition-1', b'edition-2'))
+                with self.assertRaises(ValueError):
+                    load_sources.mark_batch_ready(batch)
+                path.write_bytes(content)
+                self.assertEqual(self.manifest(batch), before)
+        load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
+    def test_a_correction_needs_a_recorded_refusal_of_the_pinned_records(self):
+        batch, corrected = self.refused_batch()
+        (batch / 'records.json').write_text(json.dumps(corrected))
+        load_sources.mark_batch_ready(batch)
+        original = load_sources._batch_write
+
+        def stop_after_the_record_commit(path, data):
+            if data.get('phase') == 'records-loaded':
+                raise OSError('simulated stop after the record commit')
+            return original(path, data)
+        with mock.patch.object(load_sources, '_batch_write', side_effect=stop_after_the_record_commit):
+            with self.assertRaisesRegex(OSError, 'simulated stop'):
+                self.import_batch(batch)
+        # The database holds the records of this review. A new correction would leave them as unreviewed rows.
+        accepted = (batch / 'records.json').read_bytes()
+        (batch / 'records.json').write_text(json.dumps({'facts': []}))
+        with self.assertRaisesRegex(ValueError, 'run import-batch'):
+            load_sources.mark_batch_ready(batch)
+        (batch / 'records.json').write_bytes(accepted)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
+
+    def test_a_correction_stops_when_another_destination_holds_the_records(self):
+        first = self.db
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        records = json.loads((batch / 'records.json').read_text())
+        records['entities'] = [dict(entity_id='ex:Thing', kind='individual')]
+        (batch / 'records.json').write_text(json.dumps(records))
+        self.ready(batch)
+        self.import_batch(batch)
+        self.db = self.root / 'other.sqlite3'
+        db = ontology.open_db(self.db, 'init')
+        ontology.load(db, {'entities': [dict(entity_id='ex:Thing', kind='class')]})
+        db.close()
+        with self.assertRaisesRegex(ValueError, 'ex:Thing'):
+            self.import_batch(batch)
+        (batch / 'records.json').write_text(json.dumps({'facts': []}))
+        with self.assertRaisesRegex(ValueError, 'another destination'):
+            load_sources.mark_batch_ready(batch)
+        (batch / 'records.json').write_text(json.dumps(records))
+        self.db = first
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
+    def test_batch_folder_below_a_symbolic_link_keeps_the_source_path(self):
+        (self.root / 'deep' / 'er').mkdir(parents=True)
+        (self.root / 'link').symlink_to(self.root / 'deep' / 'er')
+        state = load_sources.prepare_batch(self.register, 'alpha', self.root / 'link' / 'batch', 'revision-42')
+        self.assertEqual(state['status'], 'prepared')
+
+    def test_interrupted_preparation_names_its_recovery_and_keeps_the_page_selection(self):
+        import extract
+        with mock.patch.object(extract, 'plan', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                self.prepare_pdf('2-3')
+        batch = self.root / 'batches' / 'pdf-fixture'
+        with self.assertRaisesRegex(ValueError, 'run prepare-batch again'):
+            load_sources.inspect_batch(batch)
+        state = load_sources.prepare_batch(self.pdf_register, 'pdf-fixture', batch, 'revision-42')
+        self.assertEqual(state['pdf_coverage']['selected'], [[2, 3]])
 
     def test_normal_builder_cli_resolves_batch_paths_from_another_working_directory(self):
         batch = self.root / 'batches' / 'cli-alpha'

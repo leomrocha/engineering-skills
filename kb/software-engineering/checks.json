@@ -1,0 +1,8 @@
+{
+ "as_of": "2026-12-24",
+ "cq": {
+  "questions": "tests/software-engineering/competency_questions.md"
+ },
+ "declaration": [],
+ "upper": []
+}

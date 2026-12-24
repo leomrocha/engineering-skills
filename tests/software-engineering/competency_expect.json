@@ -1,0 +1,1350 @@
+[
+  {
+    "id": "CQ-SE-01",
+    "question": "How does Principles of Data Engineering define data?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Data is a fragment of reality captured by process."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data.html",
+        "line": 329
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-02",
+    "question": "What is the aim of data engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "first sight, then insight"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 326
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-03",
+    "question": "Which three characteristics make the fluid nature of data engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "availability of easy substitutes",
+      "open-endedness of the search",
+      "ambiguity of aim"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 352
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 354
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 355
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 356
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 358
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-04",
+    "question": "What is the enemy of data engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "shallow curation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 364
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-05",
+    "question": "Which principles of data engineering does the book state?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "expressive entities",
+      "meaningful fragments",
+      "affordance",
+      "anticipate errors",
+      "proportionate change",
+      "illuminate ambiguity",
+      "root cause"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 348
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 349
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 350
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 351
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 352
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 353
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 354
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 375
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-06",
+    "question": "Which principle does the part Quality & reliability of the book develop, and how does the book state that principle?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "anticipate errors",
+      "Instead of stopping with what works now, anticipate errors that may occur.",
+      "This is a principle of data engineering: Instead of stopping with what works now, anticipate errors that may occur."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 364
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 351
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-07",
+    "question": "What is a meaningful fragment?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "a narrow table with a specific informational purpose"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--creating-information--meaningful-fragments.html",
+        "line": 1050
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-08",
+    "question": "Which three passes does entity processing apply?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "filter",
+      "map",
+      "reduce"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--creating-information--entity-processing.html",
+        "line": 709
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-09",
+    "question": "Which passes apply to an immutable business entity?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "filter",
+      "map",
+      "reduce"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--creating-information--mapping-the-data-world.html",
+        "line": 416
+      },
+      {
+        "file": "{source_dir}/docs--creating-information--entity-processing.html",
+        "line": 707
+      },
+      {
+        "file": "{source_dir}/docs--creating-information--entity-processing.html",
+        "line": 709
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-10",
+    "question": "What is affordance?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "the idea that a well-designed object shows how it should be used. Its opposite is a technical manual, and it is always contextual to the user."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--presenting-insights--affordance.html",
+        "line": 368
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-11",
+    "question": "Which three planning artefacts does the chapter Anticipating questions name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "linear process diagram",
+      "cumulative information diagram",
+      "chronological bus"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--presenting-insights--anticipating-questions.html",
+        "line": 1034
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-12",
+    "question": "Which three kinds of fault does the chapter Fault tolerance name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "uniqueness fault",
+      "existence fault",
+      "stability fault"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--quality-reliability--fault-tolerance.html",
+        "line": 773
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--fault-tolerance.html",
+        "line": 774
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--fault-tolerance.html",
+        "line": 775
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-13",
+    "question": "What does a test detect, and what does a monitored assumption detect?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "failures in implemented logic",
+      "changes that make the logic unsafe"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--quality-reliability--tests-and-assumptions.html",
+        "line": 1115
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--tests-and-assumptions.html",
+        "line": 1116
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-14",
+    "question": "Which steps make the standard load pattern?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "stage",
+      "check",
+      "apply"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--efficient-stable-pipeline--load-mechanics.html",
+        "line": 1200
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-15",
+    "question": "Which principle does the part Efficient & stable pipeline of the book develop, and how does the essay Towards a theory of data engineering state it?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "proportionate change",
+      "When little changes in business reality, little should change in the data pipeline."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 365
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 87
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-16",
+    "question": "Which four steps of troubleshooting does the chapter When things go wrong name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "canvass the symptoms",
+      "identify the trigger",
+      "diagnose the root cause",
+      "check the final effect"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--when-things-go-wrong.html",
+        "line": 553
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-17",
+    "question": "Which seven engagement principles does the chapter Working with stakeholders name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Focus on trust",
+      "Lead by listening",
+      "Own the business intent",
+      "Anchor a vision",
+      "Gather around the solution",
+      "Design for workflows",
+      "Spot the 20%"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 930
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 932
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 933
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 934
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 935
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 936
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 937
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 938
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-18",
+    "question": "Which aspect of quality of the closing essay Hallmarks of quality holds anticipating errors, and which part of the book develops the principle anticipate errors?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "error handling",
+      "Quality & reliability"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--closing-essay-hallmarks-of-quality.html",
+        "line": 403
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--closing-essay-hallmarks-of-quality.html",
+        "line": 404
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 364
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-19",
+    "question": "In which four sheets does the data engineering contract set out its specification?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Tables",
+      "Files",
+      "Pipelines",
+      "Tests and assumptions"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 249
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-20",
+    "question": "Which expectation of the data engineering contract does no tool of the survey provide?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Abort when changed rows exceed a threshold"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 218
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 219
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 220
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 221
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-21",
+    "question": "Which three statements does the essay Towards a theory of data engineering give as statements about data engineering, not about a technology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "A primary key holds the relationship between a data record and business reality.",
+      "When little changes in business reality, little should change in the data pipeline.",
+      "Development is a shadow of production."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 83
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 87
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 91
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 94
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-22",
+    "question": "Which Kimball subsystem does the data engineering contract name as the source of the expectation \"Write only the rows that changed\", and which tool of the survey provides that expectation in full?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "change data capture",
+      "Oracle"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 205
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 230
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 231
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-23",
+    "question": "Which sources in Kimball does the data engineering contract give for the expectations that dbt provides in full?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "job scheduler",
+      "lineage and dependency",
+      "problem escalation",
+      "quality screen"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 225
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 261
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 267
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 279
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 204
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 210
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 211
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 213
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 215
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-24",
+    "question": "Which statement of the essay Towards a theory of data engineering does the chapter CI/CD name as the principle of CI/CD in data engineering, and over which three items does the chapter state it?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "fidelity of environments",
+      "fidelity of code",
+      "fidelity of data",
+      "fidelity of infrastructure"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 91
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--ci-cd.html",
+        "line": 417
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--ci-cd.html",
+        "line": 419
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-25",
+    "question": "How does the course Requirements Engineering I, chapter 1, define requirements engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "the systematic and disciplined approach to the specification and management of requirements with the goal of understanding the stakeholders’ desires and needs and minimizing the risk of delivering a system that does not meet these desires and needs"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-EU-UNIVERSITIES-GLINZ-RE1-CH01",
+        "locator": "PDF physical page 17",
+        "quotes": [
+          "The systematic and disciplined approach to the specification and management of requirements with the goal of understanding the stakeholders’ desires and needs and minimizing the risk of delivering a system that does not meet these desires and needs."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-26",
+    "question": "Which eight steps does the Quality Attribute Workshop (QAW) have in the report Quality Attribute Workshops (QAWs), Third Edition?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "architectural plan presentation",
+      "business/mission presentation",
+      "identification of architectural drivers",
+      "qaw presentation and introductions",
+      "scenario brainstorming",
+      "scenario consolidation",
+      "scenario prioritization",
+      "scenario refinement"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-INSTITUTES-RETRY-SEI-QAW-3ED-2003",
+        "locator": "PDF physical page 19",
+        "quotes": [
+          "1. QAW Presentation and Introductions 2. Business/Mission Presentation 3. Architectural Plan Presentation 4. Identification of Architectural Drivers 5. Scenario Brainstorming 6. Scenario Consolidation 7. Scenario Prioritization 8. Scenario Refinement"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-27",
+    "question": "Which five views does The 4+1 View Model of Software Architecture have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "development view",
+      "logical view",
+      "physical view",
+      "process view",
+      "scenario"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-KRUCHTEN-1995-4PLUS1",
+        "locator": "PDF physical page 1",
+        "quotes": [
+          "The logical view, which is the object model of the design",
+          "the process view, which captures the concurrency and synchronization aspects of the design",
+          "the physical view, which describes the mapping(s) of the software onto the hardware"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-KRUCHTEN-1995-4PLUS1",
+        "locator": "PDF physical page 2",
+        "quotes": [
+          "the development view, which describes the static organization of the software in its development environment",
+          "scenarios which become a fifth view"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-28",
+    "question": "Which three components does the model of software architecture in Foundations for the Study of Software Architecture have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "architectural element",
+      "architectural form",
+      "rationale"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-PERRY-1992-SW-ARCHITECTURE",
+        "locator": "PDF physical page 1",
+        "quotes": [
+          "ture that consists of three components: elements, form,"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-PERRY-1992-SW-ARCHITECTURE",
+        "locator": "PDF physical page 5",
+        "quotes": [
+          "Elements, Form, Rationale"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-PERRY-1992-SW-ARCHITECTURE",
+        "locator": "PDF physical page 5",
+        "quotes": [
+          "The architectural form consists of weighted proper-"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-PERRY-1992-SW-ARCHITECTURE",
+        "locator": "PDF physical page 6",
+        "quotes": [
+          "architectural elements and emphasizes important con-"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-29",
+    "question": "How does the report Use of the Architecture Tradeoff Analysis Method (ATAM) in the Acquisition of Software-Intensive Systems define a sensitivity point?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "properties of one or more components (and/or component relationships) that are critical for achieving a particular quality attribute response"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-INSTITUTES-RETRY-SEI-ATAM-ACQUISITION-2001",
+        "locator": "PDF physical page 17",
+        "quotes": [
+          "sensitivity points—properties of one or more components (and/or component relationships) that are critical for achieving a particular quality attribute response"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-30",
+    "question": "NIST SP 500-235 defines cyclomatic complexity for each module with a formula over the control flow graph. Which formula is it?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "e - n + 2"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-INSTITUTES-RETRY-NIST-SP500-235",
+        "locator": "PDF physical page 30",
+        "quotes": [
+          "Cyclomatic complexity is defined for each module to be e - n + 2, where e and n are the num- ber of edges and nodes in the control flow graph, respectively."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-31",
+    "question": "How does the guidance Computer Software Assurance for Production and Quality Management System Software define error guessing?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "a test design technique in which test cases are derived on the basis of the tester’s knowledge of past failures or general knowledge of failure modes"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-BIOMEDICAL-ROBOTICS-FDA-CSA",
+        "locator": "PDF physical page 16",
+        "quotes": [
+          "Error guessing: A test design technique in which test cases are derived on the basis of the tester’s knowledge of past failures or general knowledge of failure modes."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-32",
+    "question": "Which code coverage criterion does NPR 7150.2D set for the test coverage of safety-critical software components?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "modified condition/decision coverage"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-BODIES-STANDARDS-NASA-NPR-7150-2D",
+        "locator": "PDF physical page 26",
+        "quotes": [
+          "3.7.4 If a project has safety-critical software, the project manager shall ensure that there is 100"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-BODIES-STANDARDS-NASA-NPR-7150-2D",
+        "locator": "PDF physical page 27",
+        "quotes": [
+          "percent code test coverage using the Modified Condition/Decision Coverage (MC/DC) criterion for all identified safety-critical software components. [SWE-219]"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-33",
+    "question": "Which eight laws of software evolution does Metrics and Laws of Software Evolution - The Nineties View list?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "conservation of familiarity",
+      "conservation of organisational stability",
+      "continuing change",
+      "continuing growth",
+      "declining quality",
+      "feedback system",
+      "increasing complexity",
+      "self regulation"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-RESEARCH-CLASSICS-LEHMAN-FEAST-1997",
+        "locator": "PDF physical page 2",
+        "quotes": [
+          "I Continuing Change",
+          "II Increasing Complexity",
+          "III Self Regulation",
+          "IV Conservation of Organisational",
+          "Stability (invariant work rate)",
+          "V Conservation of Familiarity",
+          "VI Continuing Growth",
+          "VII Declining Quality",
+          "VIII Feedback System"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-34",
+    "question": "Which three kinds of version control system does the section About Version Control of Pro Git describe?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "centralized version control system",
+      "distributed version control system",
+      "local version control system"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-OPEN-BOOKS-PRO-GIT-GETTING-STARTED-ABOUT-VERSION-CONTROL",
+        "locator": "About Version Control > Local Version Control Systems",
+        "quotes": [
+          "Local Version Control Systems"
+        ]
+      },
+      {
+        "source_id": "SE-BIB2-OPEN-BOOKS-PRO-GIT-GETTING-STARTED-ABOUT-VERSION-CONTROL",
+        "locator": "About Version Control > Centralized Version Control Systems",
+        "quotes": [
+          "To deal with this problem, Centralized Version Control Systems (CVCSs) were developed."
+        ]
+      },
+      {
+        "source_id": "SE-BIB2-OPEN-BOOKS-PRO-GIT-GETTING-STARTED-ABOUT-VERSION-CONTROL",
+        "locator": "About Version Control > Distributed Version Control Systems",
+        "quotes": [
+          "This is where Distributed Version Control Systems (DVCSs) step in."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-35",
+    "question": "Which five Scrum values does The 2020 Scrum Guide name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "commitment",
+      "courage",
+      "focus",
+      "openness",
+      "respect"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-OPEN-BOOKS-CLASSICS-SCRUM-GUIDE-2020-EN",
+        "locator": "PDF physical page 5",
+        "quotes": [
+          "five values: Commitment, Focus, Openness, Respect, and Courage"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-36",
+    "question": "Which four metrics are the four keys of DORA in the Accelerate State of DevOps Report 2024?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "change fail rate",
+      "change lead time",
+      "deployment frequency",
+      "failed deployment recovery time"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB4-PROCESS-METRICS-DEVOPS-DORA-ASODR-2024",
+        "locator": "PDF physical page 10",
+        "quotes": [
+          "DORA’s four keys have been used to measure the throughput and stability of software changes.",
+          "Change lead time:",
+          "Deployment frequency:",
+          "Change fail rate:",
+          "Failed deployment recovery time:"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-37",
+    "question": "Which four practice groups does the Secure Software Development Framework (SSDF) Version 1.1 of NIST SP 800-218 have, and which code does each group have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "po: prepare the organization",
+      "ps: protect the software",
+      "pw: produce well-secured software",
+      "rv: respond to vulnerabilities"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-INSTITUTES-RETRY-NIST-SP800-218",
+        "locator": "PDF physical page 13",
+        "quotes": [
+          "1. Prepare the Organization (PO):",
+          "2. Protect the Software (PS):",
+          "3. Produce Well-Secured Software (PW):",
+          "4. Respond to Vulnerabilities (RV):"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-38",
+    "question": "Which seven privacy threat categories does the acronym LINDDUN hold in Privacy Threats in Software Architectures?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "content unawareness",
+      "detectability",
+      "disclosure of information",
+      "identifiability",
+      "linkability",
+      "non-repudiation",
+      "policy and consent non-compliance"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-EU-UNIVERSITIES-WUYTS-LINDDUN-DISSERTATION",
+        "locator": "PDF physical page 7",
+        "quotes": [
+          "privacy threat categories contained in the acronym LINDDUN (Linkability, Identifiability, Non-repudiation, Detectability, Disclosure of information, Unawareness, Non-compliance)."
+        ]
+      },
+      {
+        "source_id": "SE-BIB3-EU-UNIVERSITIES-WUYTS-LINDDUN-DISSERTATION",
+        "locator": "PDF physical page 58",
+        "quotes": [
+          "Content Unawareness"
+        ]
+      },
+      {
+        "source_id": "SE-BIB3-EU-UNIVERSITIES-WUYTS-LINDDUN-DISSERTATION",
+        "locator": "PDF physical page 58",
+        "quotes": [
+          "Policy and Consent Non-compliance"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-39",
+    "question": "How does NASA-STD-8739.8B define software safety?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "the aspects of software engineering, system safety, and software assurance, that provide a systematic approach to identifying, analyzing, tracking, mitigating, and controlling hazards and hazardous functions of a system where software may contribute either to the hazard(s) or to its detection, mitigation or control, to ensure safe operation of the system"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-BODIES-STANDARDS-NASA-STD-8739-8B",
+        "locator": "PDF physical page 17",
+        "quotes": [
+          "Software Safety. The aspects of software engineering, system safety, and software assurance, that provide a systematic approach to identifying, analyzing, tracking, mitigating, and controlling hazards and hazardous functions of a system where software may contribute either to the hazard(s) or to its detection, mitigation or control, to ensure safe operation of the system."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-40",
+    "question": "Which three common windowing patterns does The Dataflow Model describe?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "fixed window",
+      "session window",
+      "sliding window"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-AKIDAU-2015-DATAFLOW",
+        "locator": "PDF physical page 3",
+        "quotes": [
+          "Fixed windows are really",
+          "Sliding windows are also typically aligned;",
+          "Sessions are windows that capture some period of activ-",
+          "Figure 1: Common Windowing Patterns"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-41",
+    "question": "Which three properties does a transaction have in The Transaction Concept: Virtues and Limitations?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "atomicity",
+      "consistency",
+      "durability"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-GRAY-1981-TRANSACTION",
+        "locator": "PDF physical page 3",
+        "quotes": [
+          "The transaction concept emerges with the following properties: Consistency: the transaction must obey legal protocols. Atomicity: it either happens or it does not; either all are bound by the contract or none are. Durability: once a transaction is committed, it cannot be abrogated."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-42",
+    "question": "How does Regulation (EU) 2016/679 (GDPR) define pseudonymisation?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "the processing of personal data in such a manner that the personal data can no longer be attributed to a specific data subject without the use of additional information, provided that such additional information is kept separately and is subject to technical and organisational measures to ensure that the personal data are not attributed to an identified or identifiable natural person"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-EU-INSTITUTIONS-STANDARDS-EURLEX-GDPR-2016-679",
+        "locator": "Article 4",
+        "quotes": [
+          "'pseudonymisation' means the processing of personal data in such a manner that the personal data can no longer be attributed to a specific data subject without the use of additional information, provided that such additional information is kept separately and is subject to technical and organisational measures to ensure that the personal data are not attributed to an identified or identifiable natural person"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-43",
+    "question": "How does the FDA guidance General Principles of Software Validation define software validation?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "confirmation by examination and provision of objective evidence that software specifications conform to user needs and intended uses, and that the particular requirements implemented through software can be consistently fulfilled"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-BIOMEDICAL-ROBOTICS-FDA-GPSV",
+        "locator": "PDF physical page 11",
+        "quotes": [
+          "FDA considers software validation to be “confirmation by examination and provision of objective evidence that software specifications conform to user needs and intended uses, and that the particular requirements implemented through software can be consistently fulfilled.”"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-44",
+    "question": "Which six process capability levels does the Automotive SPICE Process Assessment / Reference Model (PAM) version 4.1 have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "established process",
+      "incomplete process",
+      "innovating process",
+      "managed process",
+      "performed process",
+      "predictable process"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-INDUSTRY-FINANCE-TELECOM-AUTO-GAMES-VDA-AUTOMOTIVE-SPICE-PAM-4-1",
+        "locator": "PDF physical page 17",
+        "quotes": [
+          "There are six capability levels as listed in Table 3:"
+        ]
+      },
+      {
+        "source_id": "SE-BIB3-INDUSTRY-FINANCE-TELECOM-AUTO-GAMES-VDA-AUTOMOTIVE-SPICE-PAM-4-1",
+        "locator": "PDF physical page 18",
+        "quotes": [
+          "Level 0: Incomplete process Level 1: Performed process",
+          "Level 2: Managed process",
+          "Level 3: Established process",
+          "Level 4: Predictable process",
+          "Level 5: Innovating process"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-45",
+    "question": "Which commitment belongs to each Scrum artifact in The 2020 Scrum Guide?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "increment: definition of done",
+      "product backlog: product goal",
+      "sprint backlog: sprint goal"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-OPEN-BOOKS-CLASSICS-SCRUM-GUIDE-2020-EN",
+        "locator": "PDF physical page 11",
+        "quotes": [
+          "For the Product Backlog it is the Product Goal. ● For the Sprint Backlog it is the Sprint Goal. ● For the Increment it is the Definition of Done."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-46",
+    "question": "Which three levels does the measurement model of The Goal Question Metric Approach have, and which item does each level hold?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "conceptual level: goal",
+      "operational level: question",
+      "quantitative level: metric"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-BASILI-1994-GQM",
+        "locator": "PDF physical page 3",
+        "quotes": [
+          "1. Conceptual level (GOAL): A goal is defined for an object",
+          "2. Operational level (QUESTION): A set of questions is used",
+          "3. Quantitative level (METRIC): A set of data is associated with every question"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-47",
+    "question": "Which of the major version, the minor version and the patch version does Semantic Versioning 2.0.0 increment for an incompatible API change, for added functionality in a backward compatible manner, and for a backward compatible bug fix?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "bug fix: patch version",
+      "functionality: minor version",
+      "incompatible api change: major version"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB4-GLOBAL-OPEN-STANDARDS-SEMVER-2-0-0",
+        "locator": "#/texts/45",
+        "quotes": [
+          "MAJOR version when you make incompatible API changes MINOR version when you add functionality in a backward compatible manner PATCH version when you make backward compatible bug fixes"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-48",
+    "question": "Into which class (class I, class IIa, class IIb or class III) does Rule 11 in MDCG 2019-11 put software for decisions that may cause death, and into which class for decisions that may cause a surgical intervention?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "death: class iii",
+      "surgical intervention: class iib"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-BIOMEDICAL-ROBOTICS-MDCG-2019-11",
+        "locator": "PDF physical page 18",
+        "quotes": [
+          "death or an irreversible deterioration of a person's state of health, in which case it is in class III; or a serious deterioration of a person's state of health or a surgical intervention, in which case it is classified as class IIb."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-49",
+    "question": "Within how many hours or days must a manufacturer submit the early warning, the vulnerability notification and the final report on an actively exploited vulnerability under Regulation (EU) 2024/2847 (Cyber Resilience Act)?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "14 days",
+      "24 hours",
+      "72 hours"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-EU-INSTITUTIONS-STANDARDS-EURLEX-CRA-2024-2847",
+        "locator": "Article 14",
+        "quotes": [
+          "an early warning notification of an actively exploited vulnerability, without undue delay and in any event within 24 hours of the manufacturer becoming aware of it",
+          "a vulnerability notification, without undue delay and in any event within 72 hours of the manufacturer becoming aware of the actively exploited vulnerability",
+          "a final report, no later than 14 days after a corrective or mitigating measure is available"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-50",
+    "question": "Which process attributes does the Automotive SPICE Process Assessment / Reference Model (PAM) version 4.1 assign to capability level 1 (performed process) and to capability level 2 (managed process)?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "managed process: performance management process attribute",
+      "managed process: work product management process attribute",
+      "performed process: process performance process attribute"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-INDUSTRY-FINANCE-TELECOM-AUTO-GAMES-VDA-AUTOMOTIVE-SPICE-PAM-4-1",
+        "locator": "PDF physical page 18",
+        "quotes": [
+          "Level 1: Performed process PA 1.1 Process performance process attribute Level 2: Managed process PA 2.1 Performance management process attribute PA 2.2 Work product management process attribute"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-51",
+    "question": "Which ERTMS/ETCS application levels does SUBSET-026 System Requirements Specification define, and which of them runs on a line that a Radio Block Centre controls?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "ertms/etcs level 0",
+      "ertms/etcs level 1",
+      "ertms/etcs level 2",
+      "ertms/etcs level ntc",
+      "radio block centre: ertms/etcs level 2"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB3-INDUSTRY-FINANCE-TELECOM-AUTO-GAMES-ERA-SUBSET-026-SRS--SUBSET-026-2 v400.pdf",
+        "locator": "PDF physical page 12",
+        "quotes": [
+          "ERTMS/ETCS can be configured to operate in one of the following application levels: • ERTMS/ETCS Level 0",
+          "ERTMS/ETCS Level NTC (train equipped with ERTMS/ETCS operating on a line equipped with a national system)",
+          "ERTMS/ETCS Application Level 1 with or without infill transmission",
+          "ERTMS/ETCS Application Level 2 (train equipped with ERTMS/ETCS operating on a line controlled by a Radio Block Centre and equipped with Eurobalises and Euroradio)"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-52",
+    "question": "Which hash tree does Dynamo: Amazon's Highly Available Key-value Store use to find inconsistencies between replicas, and which technique keeps read and write operations available during temporary failures?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "hinted handoff",
+      "merkle tree"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-DECANDIA-2007-DYNAMO",
+        "locator": "PDF physical page 8",
+        "quotes": [
+          "A Merkle tree is a hash tree where leaves are hashes of",
+          "Using hinted handoff, Dynamo ensures that the read and write operations are not failed due to temporary node or network"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-53",
+    "question": "How does ECSS-Q-ST-80C Rev.2 define critical software, and which category (category A, category B, category C or category D) does it give to software involved in category I functions when no compensating provisions exist?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "category a",
+      "software of criticality category a, b or c"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-ECSS-Q-ST-80C-REV2",
+        "locator": "PDF physical page 13",
+        "quotes": [
+          "critical software software of criticality category A, B or C"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-ECSS-Q-ST-80C-REV2",
+        "locator": "PDF physical page 101",
+        "quotes": [
+          "\"Software involved in category I functions AND: no compensating provisions exist\" and \"Software included in compensating provisions for category I functions\" are category A software."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-54",
+    "question": "Which dependency type of Resilient Distributed Datasets allows pipelined execution on one cluster node and a more efficient recovery after a node failure?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "narrow dependency"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB-RESEARCH-PREPRINTS-ZAHARIA-2012-RDD",
+        "locator": "PDF physical page 6",
+        "quotes": [
+          "dencies into two types: narrow dependencies, where each",
+          "dependencies allow for pipelined execution on one clus-",
+          "more efficient with a narrow dependency, as only the lost"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-55",
+    "question": "In Applying \"Design by Contract\", which party, the client or the supplier, has the bug at a precondition violation, and which party at a postcondition violation?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "postcondition violation: supplier",
+      "precondition violation: client"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-RESEARCH-CLASSICS-MEYER-DESIGN-BY-CONTRACT",
+        "locator": "PDF physical page 5",
+        "quotes": [
+          "A precondition violation indicates",
+          "a bug in the client (caller).",
+          "A postcondition violation is a bug in",
+          "the supplier (routine)."
+        ]
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-56",
+    "question": "Which original limit of cyclomatic complexity does NIST SP 500-235 state, and which value does NPR 7150.2D set for safety-critical software components?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "nist sp 500-235: 10",
+      "npr 7150.2d: 15"
+    ],
+    "locators": [
+      {
+        "source_id": "SE-BIB2-INSTITUTES-RETRY-NIST-SP500-235",
+        "locator": "PDF physical page 35",
+        "quotes": [
+          "The original limit of 10 as proposed by McCabe has significant supporting evidence"
+        ]
+      },
+      {
+        "source_id": "SE-BIB-BODIES-STANDARDS-NASA-NPR-7150-2D",
+        "locator": "PDF physical page 27",
+        "quotes": [
+          "all identified safety-critical software components have a cyclomatic complexity value of 15 or lower."
+        ]
+      }
+    ]
+  }
+]
