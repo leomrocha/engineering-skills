@@ -349,6 +349,9 @@ class Runs(unittest.TestCase):
         row = next(row for row in value['comparisons'] if row['metric'] == 'time.run')
         self.assertEqual((row['task_groups'], row['claim_reason']), (5, 'the profile quick supports no claim'))
         self.assertEqual(self.verified(value)[0], 0)
+        rows = commands.table(Path(value['path']))
+        self.assertEqual([(row['suite'], row['tested'], row['baseline']) for row in rows], [('probe', [10, 10], [10, 10])])
+        self.assertIn('| probe | 10 of 10 (100 %) | 10 of 10 (100 %)  |', commands.table_text(rows))
 
     def test_retry_counts_apart_from_the_first_attempt(self):
         self.probe('flaky')

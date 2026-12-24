@@ -10,12 +10,14 @@ The benchmark runs declared cases with declared variants, measures time, memory 
 eng_sk benchmark
 ```
 
-The command runs the profile `standard`: every public suite, offline, without a model, an account or a private database. It checks the prerequisites, calibrates the instruments, runs and scores the attempts, collects the statistics of the knowledge bases after the timed work, and writes the report. It prints the run, its coverage, the report path and the reproduction command.
+The command runs the profile `quick`: a few cases of the public suites, one time each, offline, without a model, an account or a private database. It checks the prerequisites, runs and scores the attempts, writes the report and prints one table. A row of the table gives the correct answers of the product, the correct answers of the baseline and the time of a suite. Below the table, the command prints each supported claim, the report path and the reproduction command.
 
 | Command | Result |
 |---|---|
 | `eng_sk benchmark --list` | Suites, cases, sizes, expected demand, prerequisites and exclusions. It starts nothing. |
-| `eng_sk benchmark --profile quick` | Check of the installation. Its values support no claim about performance. |
+| `eng_sk benchmark --table [RUN]` | Table of a saved run, or of the latest run. It executes nothing. |
+| `eng_sk benchmark --profile quick` | The default. Its values support no claim about performance. |
+| `eng_sk benchmark --profile standard` | Every public suite with 5 repetitions, the calibration of the instruments and the statistics of the knowledge bases |
 | `eng_sk benchmark --profile full` | The standard cases with scale, stress and local model cases, and 10 repetitions |
 | `eng_sk benchmark --suite NAME --case ID --seed N` | One case |
 | `eng_sk benchmark --compare RUN_A RUN_B` | Comparison of two saved runs. It executes nothing. |

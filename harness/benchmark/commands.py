@@ -17,8 +17,8 @@ EPILOG = """exit codes:
   130  the user stopped the work; --resume continues the run
 
 profiles:
-  quick     one repetition, no warm-up run: checks the installation and supports no claim about performance
-  standard  5 repetitions, 1 warm-up run (default)
+  quick     one repetition, no warm-up run: checks the installation and supports no claim about performance (default)
+  standard  5 repetitions, 1 warm-up run
   full      10 repetitions, 1 warm-up run, with scale, stress and local model cases
 A suite can declare other values; --repetitions and --warmups win. --list shows the values.
 
@@ -58,6 +58,8 @@ def parser():
     action.add_argument('--compare', nargs=2, metavar=('RUN_A', 'RUN_B'), help='compare two saved runs; A is the baseline')
     action.add_argument('--resume', metavar='RUN', help='check the inputs and continue unfinished work')
     action.add_argument('--render', metavar='RUN', help='write the pages of a saved run again')
+    action.add_argument('--table', nargs='?', const='', metavar='RUN',
+                        help='show the result table of a saved run; without RUN, of the latest run')
     action.add_argument('--verify', metavar='RUN', help='check a saved run against its raw observations')
     result.add_argument('--profile', choices=model.PROFILES)
     result.add_argument('--suite', action='append', default=[], metavar='NAME', help='run this suite; repeat for several')
@@ -76,7 +78,7 @@ def parser():
     result.add_argument('--role', choices=('project', 'outside', 'independent'),
                         help='role of the operator in the record (default: not stated)')
     result.add_argument('--kb-stats', choices=('fast', 'exact', 'none'), help='statistics of the knowledge bases after '
-                        'the timed work (default fast)')
+                        'the timed work (default none for the profile quick, else fast)')
     result.add_argument('--json', action='store_true', help='print one JSON object')
     return result
 
@@ -144,15 +146,17 @@ def list_text(value):
     return '\n'.join(lines)
 
 
+def baselines_of(suite):
+    """Variants that are only ever a baseline."""
+    return {row['baseline'] for row in suite['comparisons']} - {row['candidate'] for row in suite['comparisons']}
+
+
 def criteria(folder):
     """Failed attempts of the variants under test. A variant that is only ever a baseline sets no exit code."""
     from .runner import read_lines
 
     run = json.loads((folder / RUN_FILES['run']).read_text(encoding='utf-8'))
-    baselines = {}
-    for name, item in run['suites'].items():
-        left = {row['baseline'] for row in item['comparisons']}
-        baselines[name] = left - {row['candidate'] for row in item['comparisons']}
+    baselines = {name: baselines_of(item) for name, item in run['suites'].items()}
     attempts, plan = read_lines(folder / RUN_FILES['attempts']), json.loads((folder / RUN_FILES['plan']).read_text())
     last = {}
     for row in attempts:
@@ -165,6 +169,49 @@ def criteria(folder):
     gaps = [row['id'] for key, row in last.items() if row['status'] == 'incomplete'
             or row['status'] == 'unsupported' and key in required]
     return run, failed, gaps
+
+
+def table(folder):
+    """One row for each suite: the correct answers of the product and of the baseline, and the time of all attempts."""
+    from datetime import datetime
+    from .runner import read_lines
+
+    run = json.loads((folder / RUN_FILES['run']).read_text(encoding='utf-8'))
+    rows = {}
+    for row in read_lines(folder / RUN_FILES['attempts']):
+        item = rows.setdefault(row['suite'], dict(suite=row['suite'], tested=[0, 0], baseline=[0, 0], seconds=0.0))
+        side = item['baseline' if row['variant'] in baselines_of(run['suites'][row['suite']]) else 'tested']
+        side[0] += row['outcome'] == 'correct'
+        side[1] += 1
+        if row.get('started_utc') and row.get('ended_utc'):
+            start, end = (datetime.fromisoformat(row[key].replace('Z', '+00:00')) for key in ('started_utc', 'ended_utc'))
+            item['seconds'] += (end - start).total_seconds()
+    return sorted(rows.values(), key=lambda item: item['suite'])
+
+
+def table_text(rows):
+    def share(pair):
+        return f'{pair[0]} of {pair[1]} ({100 * pair[0] // pair[1]} %)' if pair[1] else '-'
+
+    total = {side: [sum(row[side][n] for row in rows) for n in (0, 1)] for side in ('tested', 'baseline')}
+    lines = [('Suite', 'Tested: correct', 'Baseline: correct', 'Time')]
+    lines += [(row['suite'], share(row['tested']), share(row['baseline']), f'{row["seconds"]:.0f} s')
+              for row in [*rows, dict(total, suite='Total', seconds=sum(row['seconds'] for row in rows))]]
+    widths = [max(len(line[n]) for line in lines) for n in range(4)]
+    text = ['| ' + ' | '.join(cell.ljust(width) for cell, width in zip(line, widths)) + ' |' for line in lines]
+    return '\n'.join([text[0], '|' + '|'.join('-' * (width + 2) for width in widths) + '|', *text[1:]])
+
+
+def show_table(args, out):
+    if args.table:
+        folder = find_run(args.table, out)
+    else:
+        found = sorted(path.parent for path in out.glob(f'*/{RUN_FILES["run"]}'))
+        need(found, f'{out} holds no run')
+        folder = found[-1]
+    rows = table(folder)
+    print(json.dumps(dict(run=folder.name, suites=rows)) if args.json else f'Run {folder.name}\n{table_text(rows)}')
+    return COMPLETE
 
 
 def conclude(folder, faults, as_json):
@@ -187,11 +234,9 @@ def conclude(folder, faults, as_json):
     print(f'Run {result["run"]}: {run["state"]}, profile {result["profile"]}, exit code {code}')
     if result['profile'] == 'quick':
         print('The profile quick checks the installation. Its values support no claim about performance.')
-    for row in run['coverage']:
-        counts = ', '.join(f'{row[name]} {name}' for name in model.ATTEMPT_STATUSES if row[name])
-        print(f'  {row["suite"]}: {row["planned"]} planned: {counts}')
+    print(table_text(table(folder)))
     for row in result['comparisons']:
-        if row['status'] == 'matched' and row['metric'] != 'outcome.success':
+        if row['status'] == 'matched' and row['claim'] == 'supported' and row['metric'] != 'outcome.success':
             print(f'  {row["suite"]} {row["comparison"]}, {row["metric"]}: {text_pages.show(row["baseline"])} -> '
                   f'{text_pages.show(row["candidate"])} {row["unit"]}, {text_pages.relative(row)}, claim {row["claim"]}'
                   + (f' ({row["claim_reason"]})' if row['claim_reason'] else ''))
@@ -227,11 +272,11 @@ def start(args, out):
     loaded, problems = suites.discover(args.extension)
     chosen = select(loaded, args.suite)
     options = dict(
-        profile=args.profile or 'standard', suites=args.suite, cases=args.case, seed=1 if args.seed is None else args.seed,
+        profile=args.profile or 'quick', suites=args.suite, cases=args.case, seed=1 if args.seed is None else args.seed,
         repetitions=args.repetitions, warmups=args.warmups, concurrency=args.concurrency or 1, retries=args.retries or 0,
         budget_seconds=args.budget_seconds,
         budget_memory_bytes=args.budget_memory_mb and int(args.budget_memory_mb * 1024 * 1024),
-        role=args.role or 'not stated', kb_stats=args.kb_stats or 'fast', run_id='')
+        role=args.role or 'not stated', kb_stats=args.kb_stats or ('none' if (args.profile or 'quick') == 'quick' else 'fast'), run_id='')
     # A named suite or case limits the scope; the faults of other modules then stay out of the result.
     problems = {} if args.suite else problems
     probe = Runner(out, options, chosen, problems)
@@ -348,7 +393,8 @@ def main(argv=None):
     options = parser()
     args = options.parse_args(argv)
     run_only = ('suite', 'case', 'seed', 'repetitions', 'warmups', 'concurrency', 'retries', 'role', 'kb_stats', 'profile')
-    saved = next((name for name in ('compare', 'resume', 'render', 'verify') if getattr(args, name)), None)
+    saved = next((name for name in ('compare', 'resume', 'render', 'table', 'verify')
+                  if getattr(args, name) is not None), None)
     wrong = [name for name in run_only if saved and getattr(args, name) not in (None, [])]
     if saved and saved != 'resume':
         wrong += [name for name in ('budget_seconds', 'budget_memory_mb', 'extension') if getattr(args, name)]
@@ -362,7 +408,7 @@ def main(argv=None):
             value = listing(select(loaded, args.suite), problems)
             print(json.dumps(value, ensure_ascii=False) if args.json else list_text(value))
             return COMPLETE if not problems else INCOMPLETE
-        return {None: start, 'resume': resume, 'compare': compare, 'render': render_run,
+        return {None: start, 'resume': resume, 'compare': compare, 'render': render_run, 'table': show_table,
                 'verify': verify_run}[saved](args, out)
     except (ValueError, OSError, KeyError, TypeError) as error:
         print(f'eng_sk benchmark: {error}', file=sys.stderr)
