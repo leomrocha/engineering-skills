@@ -324,7 +324,7 @@ def compare_metric(data, suite, spec, metric, sides, cases, final):
                                                                     result['difference']))
             matched.append(case)
         if groups:
-            rows.append(summary_row(data, shape, definition, groups, matched, len(cases), sides, suite))
+            rows.append(summary_row(data, shape, definition, groups, matched, cases, sides, suite))
     return rows
 
 
@@ -342,7 +342,7 @@ def pair_problem(attempts, values, sides, quality):
     return ''
 
 
-def summary_row(data, shape, definition, groups, matched, total, sides, suite):
+def summary_row(data, shape, definition, groups, matched, cases, sides, suite):
     """Result over the task groups, with the interval of the paired difference and the check of a claim."""
     middle = center(definition['kind'])
     columns = [middle([item[index] for item in items]) for index in range(3) for items in groups.values()]
@@ -354,7 +354,9 @@ def summary_row(data, shape, definition, groups, matched, total, sides, suite):
     if definition['direction'] != 'none':
         result['effect'] = 'equal' if gain == 0 else 'better' if gain > 0 else 'worse'
     interval = bootstrap(differences, f'{data.seed}:{digest([shape, matched])}', middle)
-    success = [success_of(data, suite, side, matched) for side in sides]
+    tried = {(row['case_id'], row['variant']) for row in data.attempts if row['suite'] == suite and row['status'] in ATTEMPTED}
+    shared = [case for case in cases if all((case, side) in tried for side in sides)]
+    success = [success_of(data, suite, side, shared) for side in sides]     # a case without a matched pair counts too
     rates = [good / count if count else 0 for good, count in success]
     disturbed = sum(row['disturbed'] for row in data.attempts if row['suite'] == suite and row['case_id'] in matched
                     and row['variant'] in sides)
@@ -362,11 +364,11 @@ def summary_row(data, shape, definition, groups, matched, total, sides, suite):
     problem = ('the profile quick supports no claim' if data.run['options']['profile'] == 'quick' else
                f'{size} task groups; a claim needs {MIN_GROUPS}' if interval is None else
                'the interval holds 0' if interval[0] <= 0 <= interval[1] else
-               'the candidate gives fewer correct results' if rates[1] < rates[0] else
+               'the candidate gives fewer correct results' if rates[1] < rates[0] and result.get('effect') != 'worse' else
                f'other work disturbed {disturbed} attempts' if measured and disturbed else
                'the values are not observed' if shape['state'] in ('estimated', 'simulated') else '')
     return dict(shape, level='suite', case_id=None, status='matched', pairs=size, task_groups=size,
-                reason=f'{len(matched)} of {total} cases matched', **result,
+                reason=f'{len(matched)} of {len(cases)} cases matched', **result,
                 interval_low=interval and interval[0], interval_high=interval and interval[1],
                 interval_method=f'percentile bootstrap of the paired difference over task groups, {RESAMPLES} resamples'
                 if interval else None, disturbed_attempts=disturbed, baseline_success=success[0],

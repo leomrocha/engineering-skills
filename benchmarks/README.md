@@ -55,7 +55,7 @@ The case files describe their design, their split and their known bias: [evidenc
 
 ### Calculation
 
-A case value is the median of its repetitions (the mean for shares and scores). A suite value and a paired difference use one value for each `task_group`. An interval is a percentile bootstrap over the task groups with 2000 resamples, and needs 5 groups. A comparison of costs uses the pairs in which both variants succeed; the success counts of all attempts stand beside it. A claim is `supported` only when the interval excludes 0, the candidate has no fewer correct results, no attempt of a time comparison is disturbed, and the profile is not `quick`.
+A case value is the median of its repetitions (the mean for shares and scores). A suite value and a paired difference use one value for each `task_group`. An interval is a percentile bootstrap over the task groups with 2000 resamples, and needs 5 groups. A comparison of costs uses the pairs in which both variants succeed; the success counts of all attempts stand beside it. A claim is `supported` only when the interval excludes 0, the candidate of a better value has no fewer correct results, no attempt of a time comparison is disturbed, and the profile is not `quick`.
 
 `--compare` refuses a changed case, a changed suite version, a changed metric definition and, for times, processor time, memory and storage, another computer, interpreter, concurrency or count of warm-up runs.
 

@@ -4,6 +4,7 @@ No page drops a row. A missing value shows its reason. Every page carries the di
 """
 import statistics
 
+from ..model import ATTEMPTED
 from ..text_pages import DISCLOSURE, facts
 from ..text_pages import relative as core_relative
 from . import charts
@@ -15,6 +16,7 @@ TITLES = {'index': 'Benchmark run', 'comparison': 'Comparison', 'failures': 'Fai
           'cases': 'Case catalog', 'system': 'Computer and instruments', 'bibliography': 'Bibliography',
           'reproduce': 'Reproduction'}
 QUOTE = DISCLOSURE.removeprefix('> ')
+RUNNER_METRICS = ('time.', 'cpu.', 'memory.', 'io.')
 CHECKOUT = 'uv run --offline --no-sync python -B scripts/eng_sk.py benchmark'
 SIGN = {'better': '+ better', 'worse': '- worse', 'equal': '= equal', 'none': 'no preferred direction'}
 
@@ -72,12 +74,23 @@ def questions(view):
     return [f'{name}: {item["question"]}' for name, item in view['suites'].items()]
 
 
+def split_success(view):
+    """Accepted results of the variants that are only a baseline, and of the other variants."""
+    only = {(suite, ident) for suite in view['suites'] for ident, baseline in variants(view, suite) if baseline}
+    text = []
+    for title, chosen in (('Variants of the product and of the compared methods', False), ('Variants that are only a baseline', True)):
+        states = [row['status'] for row in view['attempts'] if row['status'] in ATTEMPTED
+                  and ((row['suite'], row['variant']) in only) == chosen]
+        text.append(f'{title}: {states.count("successful")} of {len(states)} accepted.')
+    return ' '.join(text)
+
+
 def answer(view):
     count, rows = totals(view), matched(view)
     supported = [row for row in rows if row.get('claim') == 'supported']
     return (f'{count["successful"]} of {count["attempted"]} attempted executions gave an accepted result; '
-            f'{count["planned"]} executions were planned. {len(supported)} of {len(rows)} comparison rows of the suites hold '
-            f'a supported claim: {sum(row["effect"] == "better" for row in supported)} better and '
+            f'{count["planned"]} executions were planned. {split_success(view)} {len(supported)} of {len(rows)} comparison '
+            f'rows of the suites hold a supported claim: {sum(row["effect"] == "better" for row in supported)} better and '
             f'{sum(row["effect"] == "worse" for row in supported)} worse.')
 
 
@@ -88,7 +101,14 @@ def benefit(view, effect):
         return f'No comparison row of a suite shows a {"benefit" if effect == "better" else "regression"}.', None
     change = relative_change(row)
     size = 'relative change not defined for a baseline of 0' if change is None else f'relative change {show(100 * change)} %'
-    return f'{row_text(row)} {size[0].upper()}{size[1:]}. {count} rows are {effect}; {supported} of them are supported.', row
+    text = f'{row_text(row)} {size[0].upper()}{size[1:]}. {count} rows are {effect}; {supported} of them are supported.'
+    open_rows = [item for item in matched(view) if item['effect'] == effect and item.get('claim') != 'supported'
+                 and relative_change(item) is not None]
+    if supported and open_rows:     # a row without a supported claim can hold a larger change, for example a time under load
+        most = max(open_rows, key=relative_change)
+        text += (f' Largest relative change among the rows without a supported claim: {row_text(most)} Relative change '
+                 f'{show(100 * relative_change(most))} %.')
+    return text, row
 
 
 def trade_offs(view):
@@ -556,9 +576,25 @@ def metrics(view):
     return page
 
 
+def case_values(view):
+    """{(suite, case): rows} of each measure of a case that no comparison holds, so that every measure has a page."""
+    compared = {(row['suite'], row['case_id'], row[side], row['metric']) for row in matched(view, 'case')
+                for side in ('baseline_variant', 'candidate_variant')}
+    found = {}
+    for row in view['aggregates']:
+        if row['level'] == 'case' and row['population'] == 'all' and not row['metric'].startswith(RUNNER_METRICS) \
+                and (row['suite'], row['case_id'], row['variant'], row['metric']) not in compared:
+            found.setdefault((row['suite'], row['case_id']), []).append([
+                metric_link(row['metric']), row['variant'], row['value'], row['unit'], row['n'], row['minimum'], row['maximum'],
+                f'{row["operation"]}, {row["method"] or "no method"}, {row["state"]}'])
+    return found
+
+
 def cases(view):
-    page = new(view, 'cases')
+    page, values = new(view, 'cases'), case_values(view)
     page.text(f'{len(view["cases"])} cases.')
+    page.text('The comparison page holds the measures of the comparisons and the spread of the elapsed time and the peak '
+              'memory. A table here holds the other measures of a case. metrics.json holds every aggregate.')
     for row in view['cases']:
         page.heading(f'{row["suite"]}: {row["id"]}', 2, f'case-{row["suite"]}-{row["id"]}')
         page.text(row['title'])
@@ -572,6 +608,10 @@ def cases(view):
                       source.get('title', 'not stated'), f', license {source.get("license")}, revision '
                       f'{source.get("revision")}'))
         page.items(items)
+        rows = values.get((row['suite'], row['id']))
+        if rows:
+            page.table(f'Measures of {row["suite"]}:{row["id"]} without a comparison', [
+                'Metric', 'Variant', 'Value', 'Unit', 'n', 'Minimum', 'Maximum', 'Operation and method'], rows)
     return page
 
 

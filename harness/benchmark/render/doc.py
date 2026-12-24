@@ -63,6 +63,8 @@ def show(value):
     if isinstance(value, bool):
         return 'yes' if value else 'no'
     if isinstance(value, float):
+        if value.is_integer() and abs(value) < 1e15:
+            return str(int(value))      # a count or a size keeps each digit
         return f'{value:.4g}'
     if isinstance(value, (list, tuple)):
         return ', '.join(map(show, value)) if value else 'none'

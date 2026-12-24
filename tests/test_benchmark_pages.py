@@ -232,6 +232,28 @@ class Pages(Temporary):
         self.assertIn('The run holds no planned execution', self.read(folder, 'README.md'))
         self.assertIn('0 cases.', self.read(folder, 'public/cases.html'))
 
+    def test_fewer_correct_results_refuse_a_benefit_and_not_a_regression(self):
+        def one_failure(number, variant):
+            return 'failed' if (number, variant) == (0, 'index') else 'successful'
+        for seconds, claim, reason in ((1.0, 'not supported', 'the candidate gives fewer correct results'), (3.0, 'supported', '')):
+            with self.subTest(seconds=seconds):
+                folder = self.run_folder(f'20260101T000000Z-test-{int(seconds)}', cases=8, status=one_failure, candidate_time=seconds)
+                row = next(row for row in json.loads(self.read(folder, 'metrics.json'))['comparisons']
+                           if row['level'] == 'suite' and row['metric'] == 'time.run')
+                self.assertEqual((row['claim'], row['claim_reason']), (claim, reason))
+
+    def test_measure_without_a_comparison_stands_at_its_case(self):
+        folder = self.run_folder()
+        self.assertNotIn('without a comparison\n', self.read(folder, 'cases.md'))
+        rows = [json.loads(line) for line in self.read(folder, 'observations.jsonl').splitlines()]
+        rows += [model.Observation('work.pages', 1234567, attempt_id=ident).to_json()
+                 for ident in {row['attempt_id'] for row in rows}]
+        (folder / 'observations.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        statistics.write_summary(folder)
+        self.assertEqual(render(folder)[1], {})
+        for name in ('cases.md', 'public/cases.html'):
+            self.assertEqual(self.read(folder, name).count('1234567'), 36)      # 6 cases, 2 variants, value and both bounds
+
     def test_run_without_metrics_file_still_renders(self):
         folder = self.run_folder()
         (folder / 'metrics.json').unlink()
