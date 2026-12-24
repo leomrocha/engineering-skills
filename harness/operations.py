@@ -5414,7 +5414,7 @@ def recorded_task_control(job):
     if status in {"CLAIMED", "HANDED_OFF"}:
         return dict(action="reconcile the active operation with its original request ID",
                     available_commands=[f'eng_sk cancel {job["request_id"]}'])
-    if status == "INTERRUPTED":
+    if status == "INTERRUPTED" or status == "QUARANTINED" and can_resume(job):
         return dict(command=f'eng_sk resume {job["request_id"]}', action="reconcile prepared request")
 
     evidence = job.get("evidence", {}).get("required_evidence", [])
@@ -5630,6 +5630,12 @@ def reconcile_local_publication(store, state, job, snapshot):
     return job
 
 
+def can_resume(job):
+    """Accept a transient failure, or a quarantine that only a failed journal write caused."""
+    return (job.get("status") in {"INTERRUPTED", "FAILED"}
+            or job.get("status") == "QUARANTINED" and job.get("quarantine_cause") == "journal_write")
+
+
 def require_goal_guard(state, guard, request_id):
     if not guard:
         return
@@ -5676,7 +5682,7 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                 and not job.get("request", {}).get("recheck"):
             selected = selected_conflict_receipt(comparison, projection)
             can_select = (job.get("status") in {"PENDING", "CONFLICT"}
-                          or (resume and job.get("status") in {"INTERRUPTED", "FAILED"}))
+                          or (resume and can_resume(job)))
             if selected is not None and can_select and not job.get("cancel_requested"):
                 snapshot = check(store, state, job)
                 revalidate(job, snapshot["contract"], project=store.project, store=store)
@@ -5740,10 +5746,13 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
             return job
         require(
             job["status"] == "PENDING"
-            or (resume and job["status"] in ("INTERRUPTED", "FAILED")),
+            or (resume and can_resume(job)),
             "job cannot run in current state",
         )
         snapshot = check(store, state, job, observations=observations)
+        if job.pop("quarantine_cause", None):
+            # The journal holds no publication of that run, so the same request can hand off again.
+            job.pop("effect_handoff", None)
         if job.get("stable_failure") and job["status"] == "FAILED":
             revalidate(job, snapshot["contract"], project=store.project, store=store)
             return job
@@ -5900,6 +5909,8 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                         )
                     )
                     active.update(status="QUARANTINED", gap=str(exc))
+                    if getattr(exc, "journal_write", False) and "publication" not in active:
+                        active["quarantine_cause"] = "journal_write"
                 else:
                     stable_failure = isinstance(exc, (ValueError, TypeError, KeyError)) and worker_started
                     if stable_failure:
@@ -6317,9 +6328,10 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
             blockers.append(dict(request_id=key,
                                  reason=job.get("gap", "recorded evidence continuation made no progress")))
             continue
-        if job.get("status") in {"FAILED", "VERIFIED", "QUARANTINED"}:
+        resumable_quarantine = job.get("status") == "QUARANTINED" and can_resume(job)
+        if job.get("status") in {"FAILED", "VERIFIED", "QUARANTINED"} and not resumable_quarantine:
             continue
-        if job.get("status") == "INTERRUPTED" and not (resume and key == request_id):
+        if (job.get("status") == "INTERRUPTED" or resumable_quarantine) and not (resume and key == request_id):
             blockers.append(dict(request_id=key, reason="interrupted request requires an explicit resume"))
             continue
         tried.add(signature)

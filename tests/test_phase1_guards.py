@@ -1053,6 +1053,119 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(list(self.project.glob("*.pending")), [unrelated])
         self.assertEqual(self.store.snapshot()["quarantine"][-1]["result"], {"result": 2})
 
+    def fail_journal_once(self, marker):
+        """Run with one failed journal write, at the first write that holds the marker."""
+        save = state_module.save
+        failed = []
+
+        def fail(target, data):
+            if not failed and marker in data:
+                failed.append(target)
+                raise OSError("synthetic journal failure")
+            save(target, data)
+
+        return patch.object(state_module, "save", side_effect=fail)
+
+    def test_journal_failure_after_the_worker_resumes_under_the_same_request(self):
+        for ident, marker in (("read-only", b'"output_digest"'), ("write", b'"PREPARED"')):
+            path = self.project / "write.json"
+            if ident == "write":
+                self.prepare_write(ident, path.name)
+            else:
+                self.conversion(ident)
+            with self.fail_journal_once(marker):
+                result = self.run_job(ident)
+            self.assertEqual(result["status"], "QUARANTINED", ident)
+            control = self.invoke("status", request_id=ident, detail="task", since=None, reference=None)["control"]
+            self.assertEqual(control["command"], f"eng_sk resume {ident}")
+            with patch.object(registry, "invoke") as worker:
+                with self.assertRaisesRegex(ValueError, "current state"):
+                    operations.run(self.store, ident)
+                worker.assert_not_called()
+            publish = operations.publish_candidate
+            with patch.object(operations, "publish_candidate", side_effect=publish) as published, \
+                    patch.object(registry, "invoke", side_effect=registry.invoke) as worker:
+                resumed = self.run_job(ident)
+                again = self.run_job(ident)
+            self.assertEqual((resumed["status"], again["status"]), ("VERIFIED", "VERIFIED"), ident)
+            worker.assert_called_once()
+            self.assertEqual(published.call_count, 1 if ident == "write" else 0)
+            self.assertEqual(resumed["request_id"], ident)
+            self.assertNotIn("quarantine_cause", resumed)
+            self.assertIn((ident, "QUARANTINED", "oserror", "VERIFIED"), self.failed_recall(ident))
+        self.assertEqual(json.loads(path.read_bytes()), {"result": 2})
+        self.assertEqual(list(self.project.glob("*.pending")), [])
+
+    def test_journal_failure_resume_checks_authority_target_and_evidence_again(self):
+        self.install_helper("searched", self.conditions, {"value": 2}, require_search=True)
+
+        def record(revision):
+            return dict(lookup=dict(sources=["local"]), search=dict(
+                outcome="complete", sources=[dict(kb="local", revision=revision, outcome="complete")],
+                matches=[dict(id="m")]))
+
+        request = dict(request_id="changed-evidence", input={"value": 2}, conditions=self.conditions,
+                       output_path="changed-evidence.json")
+        with patch.object(operations, "evidence", return_value=record("A")):
+            self.assertEqual(self.invoke("prepare", request, operation="searched")["status"], "PENDING")
+            with self.fail_journal_once(b'"PREPARED"'):
+                self.assertEqual(self.run_job("changed-evidence")["status"], "QUARANTINED")
+        for ident in ("withdrawn", "changed-target", "late-withdrawal"):
+            path = self.project / f"{ident}.json"
+            self.prepare_write(ident, path.name)
+            with self.fail_journal_once(b'"PREPARED"'):
+                self.assertEqual(self.run_job(ident)["status"], "QUARANTINED")
+        withdraw = lambda ident: self.fixture.event(
+            "local", "withdraw-" + ident, "withdraw", authorization_event_id="auth-" + ident)
+
+        (self.project / "changed-target.json").write_bytes(b'{"other": 1}')
+        with patch.object(registry, "invoke") as worker:
+            with self.assertRaisesRegex(ValueError, "stale output approval"):
+                self.run_job("changed-target")
+            with patch.object(operations, "evidence", return_value=record("B")):
+                changed = self.run_job("changed-evidence")
+            self.assertEqual((changed["status"], changed["gap"]), ("FAILED", "required knowledge changed"))
+            worker.assert_not_called()
+
+        def late(snapshot, inputs):
+            withdraw("late-withdrawal")
+            return {"result": 2}
+
+        with patch.object(registry, "invoke", side_effect=late):
+            self.assertEqual(self.run_job("late-withdrawal")["status"], "QUARANTINED")
+        withdraw("withdrawn")
+        with patch.object(registry, "invoke") as worker:
+            with self.assertRaisesRegex(ValueError, "current state"):
+                self.run_job("late-withdrawal")
+            with self.assertRaisesRegex(ValueError, "authorization"):
+                self.run_job("withdrawn")
+            worker.assert_not_called()
+        for ident in ("withdrawn", "changed-evidence", "late-withdrawal"):
+            self.assertFalse((self.project / f"{ident}.json").exists())
+        self.assertEqual((self.project / "changed-target.json").read_bytes(), b'{"other": 1}')
+
+    def test_goal_resumes_a_journal_failure_only_on_explicit_resume(self):
+        self.conversion("goal-journal")
+        request = dict(request_id="goal-journal", input={"value": 2}, conditions=self.conditions)
+        path = self.project / "goal-journal.json"
+        path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        operations.record_goal(self.store, dict(
+            goal_id="journal-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="goal-journal")],
+            completion_criterion="verified conversion", completion_checks=[dict(id="result", request_id="goal-journal")],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-journal", path=path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:journal-goal", preference="to_goal"))
+        with self.fail_journal_once(b'"output_digest"'):
+            operations.continue_goal(self.store, "goal-journal")
+        status = lambda: self.store.snapshot()["jobs"]["goal-journal"]["status"]
+        self.assertEqual(status(), "QUARANTINED")
+        operations.continue_goal(self.store, "goal-journal")
+        self.assertEqual(status(), "QUARANTINED")
+        operations.continue_goal(self.store, "goal-journal", resume=True)
+        self.assertEqual(status(), "VERIFIED")
+
     def test_registered_candidate_survives_a_failure_after_the_journal_write(self):
         self.prepare_write("registered", "kept.json")
         save = state_module.save

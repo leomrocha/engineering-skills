@@ -246,7 +246,12 @@ class Store:
                 state.setdefault(key, {})
             yield state
             if digest(state) != before:
-                save(path, encode(state))
+                data = encode(state)
+                try:
+                    save(path, data)
+                except OSError as error:
+                    error.journal_write = True
+                    raise
 RECALL_KEYS = ("object", "purpose", "stage", "input_revision")
 RECALL_CONTEXT_KEYS = ("function", "occurrence", "interface")
 
