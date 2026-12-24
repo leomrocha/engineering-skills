@@ -54,6 +54,18 @@ probe("signal", lambda: os.kill(os.getppid(), 0))
 # The Linux system call list of HEAD names fork and vfork. Python forks with clone on Linux.
 if sys.platform == "darwin":
     probe("fork", lambda: os.fork() or os._exit(0))
+    import ctypes
+    system = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    def checked(value):
+        if value:
+            raise OSError(ctypes.get_errno(), "denied")
+    def sysctl(*mib):
+        size = ctypes.c_size_t(0)
+        checked(system.sysctl((ctypes.c_int * len(mib))(*mib), len(mib), None, ctypes.byref(size), None, 0))
+    # CTL_KERN with KERN_PROCARGS2 gives arguments and environment; CTL_KERN, KERN_PROC, KERN_PROC_ALL lists processes.
+    probe("process_arguments", lambda: sysctl(1, 49, os.getppid()))
+    probe("process_list", lambda: sysctl(1, 14, 0, 0))
+    probe("process_path", lambda: checked(system.proc_pidpath(os.getppid(), ctypes.create_string_buffer(4096), 4096) <= 0))
 print(json.dumps(result))
 """
 SANDBOX = {"linux": "/usr/bin/setpriv", "darwin": "/usr/bin/sandbox-exec"}.get(sys.platform)

@@ -25,6 +25,14 @@ SYSTEM_FILES = {
     "linux": ("/dev/urandom", "/etc/ld.so.cache"),
     "darwin": ("/", "/dev/urandom"),
 }
+# Policy: the kernel values that a procedure can read on macOS. A list without kern.proc* names keeps the arguments, the
+# environment variables and the list of other processes closed.
+SYSCTL_NAMES = (
+    '(sysctl-name-prefix "hw.")',
+    '(sysctl-name "kern.argmax" "kern.hostname" "kern.maxfilesperproc" "kern.osproductversion" "kern.osrelease" "kern.ostype"'
+    ' "kern.osvariant_status" "kern.osversion" "kern.secure_kernel" "kern.usrstack64" "kern.version"'
+    ' "sysctl.proc_cputype" "sysctl.proc_translated")',
+)
 # Policy: the denied system calls. Pure computation, including BLAS threads, stays available. The lists close network,
 # process inspection, process signalling, new processes and alternate asynchronous input and output.
 DENIED_SYSCALLS = {
@@ -94,7 +102,9 @@ def _seatbelt(interpreter, directories, files):
         '(allow process-exec (literal (param "INTERPRETER")))',
         "(allow file-read-metadata)",
         f"(allow file-read* file-map-executable {' '.join(rules)})",
-        "(allow sysctl-read)",
+        f"(allow sysctl-read {' '.join(SYSCTL_NAMES)})",
+        "(deny process-info*)",
+        "(allow process-info* (target self))",
         f"(deny syscall-unix (syscall-number {' '.join(DENIED_SYSCALLS['darwin'])}))",
     ))
     return ["/usr/bin/sandbox-exec", *parameters, "-p", profile]
