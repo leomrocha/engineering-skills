@@ -340,6 +340,27 @@ def ungrounded(db):
     return sorted(set(proofs) - grounded(leaves, proofs.items()))
 
 
+SUPPORT_COLUMNS = ('passage_id', 'status', 'valid_from', 'valid_until', 'annotations')
+
+
+def fact_supports(db, fact_id, schema='main'):
+    """The passages that state an asserted fact, as dicts of SUPPORT_COLUMNS: the passage of kb_fact first, then the
+    others in the order of their insert. A derived fact gives an empty list. The passage of kb_fact without a row in
+    src_fact_passage, or in a database without this table, has the status active and the dates of kb_fact."""
+    stored = db.execute(f"SELECT 1 FROM {schema}.sqlite_schema WHERE name='src_fact_passage'").fetchone()
+    annotations = 'annotations' if stored or any(
+        row[1] == 'annotations' for row in db.execute(f'PRAGMA {schema}.table_info(kb_fact)')) else 'NULL'
+    fact = db.execute(f"SELECT passage_id,'active',valid_from,valid_until,{annotations} FROM {schema}.kb_fact "
+                      "WHERE fact_id=? AND origin='asserted'", (fact_id,)).fetchone()
+    if fact is None:
+        return []
+    rows = db.execute(f"SELECT {','.join(SUPPORT_COLUMNS)} FROM {schema}.src_fact_passage WHERE fact_id=? "
+                      'ORDER BY passage_id<>?,_created_at,passage_id', (fact_id, fact[0])).fetchall() if stored else []
+    if not rows or rows[0][0] != fact[0]:
+        rows.insert(0, fact)
+    return [dict(zip(SUPPORT_COLUMNS, row)) for row in rows]
+
+
 def clear_derived(db):
     write(db, 'kb_fact_premise', delete=True)
     write(db, 'kb_fact_trace', delete=True)

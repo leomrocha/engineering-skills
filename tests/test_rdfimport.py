@@ -440,8 +440,12 @@ class WriteTwoFiles(unittest.TestCase):
             rdfimport.write(db_path, first, 'S1')
             result = rdfimport.write(db_path, second, 'S2')
             self.assertNotIn('kb_meaning', result['inserted'])
-            self.assertEqual(result['inserted'].get('src_source_passage', 0), 0)
             db = sqlite3.connect(db_path)
+            # The second file adds no fact. Each new passage is a further support of a stored fact.
+            self.assertNotIn('kb_fact', result['inserted'])
+            self.assertEqual(db.execute("SELECT count(*),sum(passage_id IN (SELECT passage_id FROM src_fact_passage)) "
+                                        "FROM src_source_passage WHERE section_id='S2'").fetchone(),
+                             (result['inserted']['src_source_passage'],) * 2)
             self.assertEqual(db.execute("SELECT iri FROM kb_entity WHERE entity_id='ex:partOf'").fetchone()[0],
                              'http://example.org/partOf')
             self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE subject LIKE 'http%' OR object LIKE 'http%'"

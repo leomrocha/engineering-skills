@@ -23,7 +23,16 @@ primary key:
      result lists it.
   5. A user row with a null _last_updated_at and another content than the package row: update-kbs cannot tell a
      user change from a package change. update-kbs keeps the user row, and the result lists it as a conflict.
-The merge deletes no row. A package table that the user database does not hold: update-kbs creates it. A package
+The merge deletes no row.
+
+Passages that state one fact (src_fact_passage): when both databases assert a fact with different passages, the user
+database keeps both. The passage of a kb_fact row without a row in src_fact_passage counts as such a row, with the row
+times of the kb_fact row, and rules 1 to 5 apply to it. update-kbs then writes the passage, the dates and the annotations
+of kb_fact from these rows (ontology.settle_fact), so these columns of kb_fact give no conflict. A package row whose fact
+or passage the user database does not hold stays out and counts as deleted_by_user. A user table that this merge creates
+holds no deleted row: each package row enters it.
+
+A package table that the user database does not hold: update-kbs creates it. A package
 column that a user table does not hold: update-kbs adds it. A package index or view that the user database does not
 hold: update-kbs creates it after the tables and the columns.
 
@@ -61,6 +70,8 @@ from row_write import (TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns,
                        parse_time, time_tables, utc_now, write)
 
 PACKAGE = 'package'
+SUPPORTS = 'src_fact_passage'
+SETTLED = ('passage_id', 'valid_from', 'valid_until', 'annotations')     # columns of kb_fact that settle_fact writes
 
 
 def next_second(text):
@@ -115,12 +126,74 @@ def _sync_schema(db, schema=PACKAGE):
     return created, columns
 
 
-def _merge_table(db, table, installed, next_time, result):
-    columns = content_columns(db, f'{PACKAGE}.{table}')
-    key = _key_columns(db, table)
+def _first_supports(db, created):
+    """Write the row of the user passage of each fact that both databases assert and that has several passages.
+    created: the names of the tables that this merge created. Return None without an ontology layer in both databases,
+    else True when this merge created src_fact_passage."""
+    tables = {(schema, name) for schema in ('main', PACKAGE)
+              for name, in db.execute(f'SELECT name FROM {schema}.sqlite_schema')}
+    if not all((schema, name) in tables for schema in ('main', PACKAGE) for name in ('kb_fact', 'src_source_passage')) \
+            or 'annotations' not in content_columns(db, 'kb_fact'):
+        return None
+    several = ''.join(f' OR u.fact_id IN (SELECT fact_id FROM {schema}.{SUPPORTS})' for schema in ('main', PACKAGE)
+                      if (schema, SUPPORTS) in tables)
+    facts = [fact for fact, in db.execute(
+        f"SELECT u.fact_id FROM main.kb_fact u JOIN {PACKAGE}.kb_fact p USING(fact_id) WHERE u.origin='asserted' AND "
+        f"p.origin='asserted' AND (u.passage_id<>p.passage_id{several})")]
+    if facts:
+        import ontology
+        for fact in facts:
+            ontology.keep_first_support(db, fact)
+    return SUPPORTS in created or ('main', SUPPORTS) not in tables
+
+
+def _settled_facts(db):
+    """The asserted facts of the user database with rows in src_fact_passage."""
+    if not db.execute(f"SELECT 1 FROM main.sqlite_schema WHERE name='{SUPPORTS}'").fetchone():
+        return set()
+    return {fact for fact, in db.execute(f"SELECT DISTINCT fact_id FROM main.{SUPPORTS} JOIN main.kb_fact USING(fact_id) "
+                                         "WHERE origin='asserted'")}
+
+
+def _merge_supports(db, installed, next_time, now, result, created):
+    """Merge the package rows of src_fact_passage and the package passages of kb_fact without such a row, then settle
+    each fact with rows. created: the result of _first_supports."""
+    import ontology
+    if not ontology.has_support_table(db):
+        return
+    columns = content_columns(db, SUPPORTS)
+    explicit = db.execute(f"SELECT 1 FROM {PACKAGE}.sqlite_schema WHERE name='{SUPPORTS}'").fetchone()
+    names = ','.join(columns)
+    rows = db.execute(f"SELECT {names},{','.join(TIME_COLUMNS)} FROM {PACKAGE}.{SUPPORTS}").fetchall() if explicit else []
+    annotations = 'p.annotations' if 'annotations' in content_columns(db, f'{PACKAGE}.kb_fact') else 'NULL'
+    times = ','.join('p.' + c for c in TIME_COLUMNS) if has_times(db, f'{PACKAGE}.kb_fact') else 'NULL,NULL'
+    held = f' AND NOT EXISTS(SELECT 1 FROM {PACKAGE}.{SUPPORTS} s WHERE s.fact_id=p.fact_id AND s.passage_id=p.passage_id)'
+    implicit = db.execute(
+        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},{times} FROM {PACKAGE}.kb_fact p "
+        f"WHERE p.origin='asserted' AND p.fact_id IN (SELECT fact_id FROM main.{SUPPORTS})"
+        + (held if explicit else '')).fetchall()
+    first = {row[:2] for row in implicit}
+
+    def enters(key):
+        if not db.execute('SELECT 1 FROM main.kb_fact f,main.src_source_passage p WHERE f.fact_id=? AND '
+                          "f.origin='asserted' AND p.passage_id=?", key).fetchone():
+            return False
+        return True if created or key in first else None
+    _merge_table(db, SUPPORTS, installed, next_time, result, package=(columns, ['fact_id', 'passage_id'], rows + implicit),
+                 enters=enters)
+    for fact in sorted(_settled_facts(db)):
+        ontology.settle_fact(db, fact, (None, now))
+
+
+def _merge_table(db, table, installed, next_time, result, package=None, enters=lambda key: None, settled=()):
+    """Apply rules 1 to 5 to one table. package: (columns, key columns, rows with their row times), default the package
+    table. enters: a function of the key of a package row without a user row: True adds the row, False leaves it out,
+    None applies rules 1 and 2. settled: the facts whose columns SETTLED come from src_fact_passage."""
+    columns = package[0] if package else content_columns(db, f'{PACKAGE}.{table}')
+    key = package[1] if package else _key_columns(db, table)
     index = [columns.index(k) for k in key]
     count = len(columns)
-    package_times = has_times(db, f'{PACKAGE}.{table}')
+    package_times = bool(package) or has_times(db, f'{PACKAGE}.{table}')
     select = ','.join(columns)
     times = ',' + ','.join(TIME_COLUMNS)
     user = {}
@@ -132,13 +205,17 @@ def _merge_table(db, table, installed, next_time, result):
     where = ' AND '.join(f'{k} IS ?' for k in key)
     # written: the keys of the user rows that this merge wrote from the package rows.
     written = set()
-    for row in db.execute(f'SELECT {select}{times if package_times else ""} FROM {PACKAGE}.{table}').fetchall():
+    for row in package[2] if package else db.execute(
+            f'SELECT {select}{times if package_times else ""} FROM {PACKAGE}.{table}').fetchall():
         content = tuple(row[:count])
         created, updated = (row[count], row[count + 1]) if package_times else (None, None)
         key_values = tuple(content[i] for i in index)
         mine = user.get(key_values)
         if mine is None:
-            if not (user_times or package_times) or created is not None and parse_time(created) > installed:
+            entry = enters(key_values)
+            if entry is None:
+                entry = not (user_times or package_times) or created is not None and parse_time(created) > installed
+            if entry:
                 try:
                     write(db, table, content, columns=columns, times=(created, updated) if package_times else None)
                 except sqlite3.IntegrityError as error:
@@ -150,6 +227,10 @@ def _merge_table(db, table, installed, next_time, result):
                 counts['deleted_by_user'] += 1
             continue
         user_content, _, user_updated = mine
+        if key_values[0] in settled:
+            # A package without this assertion takes no passage of the user away.
+            content = user_content if content[columns.index('origin')] != 'asserted' else tuple(
+                old if name in SETTLED else new for name, old, new in zip(columns, user_content, content))
         if user_content == content:
             counts['unchanged'] += 1
             continue
@@ -240,8 +321,13 @@ def update(user_db, package_db, installed_at, output=None, now=None):
             result['time_columns_added'] = add_time_columns(db)
             result['created'], result['columns_added'] = _sync_schema(db)
             add_time_columns(db)
+            created = _first_supports(db, result['created'])
+            settled = _settled_facts(db) if created is not None else ()
             for table in time_tables(db, PACKAGE):
-                _merge_table(db, table, installed, next_time, result)
+                if table != SUPPORTS or created is None:
+                    _merge_table(db, table, installed, next_time, result, settled=settled if table == 'kb_fact' else ())
+            if created is not None:
+                _merge_supports(db, installed, next_time, now or utc_now(), result, created)
             if result['totals'].get('added') or result['totals'].get('updated'):
                 result['indexes_rebuilt'] = _rebuild_indexes(db)
         result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
