@@ -40,6 +40,19 @@ Held-out part, questions in English and in French, recall@1 and recall@10:
 - `multilingual-small`, size 256 and then 384: English 0.60 and 0.95, French 0.48 and 0.86. The full search with 384 gives the same numbers.
 - The joined search, vectors and 0.3 of the word rank: English 0.67 and 0.96, French 0.49 and 0.89.
 
+Complete knowledge base, 197,000 records, `multilingual-small` with 256 and then 384. 50 English and 50 French questions of the held-out part, one correct page each, recall@1, recall@10 and recall@100. Every correct page is in the knowledge base.
+
+- `exact`: English 0 and 0.02 and 0.02, French 0 and 0 and 0.
+- `auto`, all kinds: English 0.54, 0.66, 0.80, French 0.08, 0.26, 0.46. One English and 12 French pages have no word of the match.
+- `auto`, `kinds=["discovery"]`: English 0.54, 0.72, 0.84, French 0.08, 0.38, 0.52.
+- `semantic`, all kinds: English 0.38, 0.74, 1.00, French 0.22, 0.48, 0.78.
+- `hybrid`, all kinds: English 0.44, 0.80, 1.00, French 0.22, 0.52, 0.82.
+- `hybrid`, `kinds=["discovery"]`: English 0.46, 0.86, 1.00, French 0.26, 0.60, 0.90.
+
+In the vector modes every correct page is a match, so each question without its page in the first rows is a ranking error. On 100 questions of the development part, word weights from 0.15 to 1 changed recall@10 of all kinds by at most 0.06, and 0.3 kept the highest value in English.
+
+Median time of the first page: `auto` 0.7 to 1.2 seconds, `hybrid` 1.0 to 1.4 seconds, the next page 0.02 seconds without the read of stored proofs. The resident process needs 10 to 12 seconds to load and about 1.1 GB of memory for this knowledge base.
+
 Six languages, a question against 98 passages in the same language, recall@1 for English, French, Spanish, Japanese, Ukrainian and Chinese:
 
 - `multilingual-large`, size 256: 0.94, 0.92, 0.92, 0.90, 0.83, 0.95.
