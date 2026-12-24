@@ -257,3 +257,25 @@ Call `harness.comparison.investigate_and_compare(request, path, investigate, wri
 Review each branch separately. Preserve edits and retry in a new directory after a failure. The receipt measures elapsed seconds including investigation and worker overlap. Literal omissions can include paraphrases. Check them manually. Reported reuse and intervention counts come from supplied measurements. Missing counters remain unknown.
 
 Survey records can supply units, frame_definition, assumptions, exclude, hits_definition, assembly_sequence and images keyed by local PNG or JPEG filenames with SHA-256 values. The renderer lists supplied references. Verify the files independently before relying on them.
+
+### Select a report for the reader
+
+Pass `report_use` in the task when the project has several report conventions. Supply the project, reader, purpose and medium. Include stage, domain, report ID and revisions for source, procedure and disclosure rights when they affect the choice. The application supplies current project decisions and an optional authorized lookup. For example, a commissioning project can use a field issue log for the crew and a turnover index for the operator.
+
+```python
+request["report_use"] = dict(project="plant", reader="crew", purpose="field issue",
+                             medium="markdown", source_revision="R7")
+request["expected_checks"] = [
+    dict(id="alarm", target="panel 4", criterion="Trip the alarm at panel 4")
+]
+receipt = investigate_and_compare(
+    request, directory / "field.md", investigate, write_current, revision="R7",
+    decisions=project_decisions, lookup=read_reporting_examples, on_ready=show_result,
+)
+```
+
+The caller applies an explicit `instruction` or a single adopted decision matching the entire scope. Two competing decisions require arbitration. Otherwise the project lookup receives just the scope. It searches permitted collections and inspects original examples. Return `status` and `examples` with an ID, permission, currency, source, revision, locator, benefit, evidence required, limits and cost. A complete lookup can suggest a trial with `preferred` and `rationale` when the owner delegates the choice. Keep the decision in the existing project records. A trial never changes a project default. A failed lookup leaves the original request in force.
+
+The investigation reads `report_choice` and prepares its own sections, order, evidence and medium for that use. Return `check_results` with each criterion ID, target, revision, actual status and evidence. A failed test counts as a performed check. Both writers receive `coverage_gaps` for missing, disputed or stale checks. Read each notification before offering its output. Check `comparable` before comparing files. A clean sample cannot certify omitted checks.
+
+For confidential material, restrict the inputs in the project caller first. Use `withhold_fields` for additional exact field names at any depth in the investigation snapshot. Remove private free text and restrict attachment access at the source. Keep mandatory facts in every permitted version. Display settings control presentation only. The ordinary callback in `compare_reports` owns its separate project inputs. It must enforce the same limits. The pipeline omits links to the private JSON. If the project needs a fixed form or another medium, its ordinary writer can still deliver it. The pipeline reports the unsupported medium independently.

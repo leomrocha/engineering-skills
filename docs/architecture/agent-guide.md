@@ -92,15 +92,22 @@ The caller selects the [comparison entry point](../reporting.md#run-one-investig
 
 ```mermaid
 flowchart TD
-    A[Current duty and interface] --> B[Questions and applicable evidence]
-    B --> C[Independent assessments and evidence gaps]
-    C --> D[Ordinary writer]
-    C --> E[Saved findings]
+    A[Duty, reader and scope] --> B[Expected checks and questions]
+    A --> P{Applicable project choice}
+    P -->|No| Q[Review permitted examples]
+    P -->|Yes| C[Assess evidence against the requested checks]
+    Q --> C
+    B --> C
+    C --> R[Apply disclosure limits]
+    R --> D[Ordinary writer]
+    R --> E[Save private findings]
     E --> F[Pipeline renderer]
-    D --> G[Comparison receipt]
-    F --> G
+    D --> H[Notify ordinary result]
+    F --> I[Notify pipeline result]
+    H --> G[Check matching scope, revision and artifacts]
+    I --> G
 ```
 
-For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Inspect the returned follow_up questions separately from retrieval. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
+For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
 
 For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment names a travel claim, method claim, name, direction (reduce or increase), required application values in requires, and explicit one_to_one and compatible flags. Verify these flags against engineering evidence. Compare independent observations and limits in their own investigations before combining transfers. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.

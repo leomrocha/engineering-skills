@@ -33,56 +33,169 @@ def _publish(path, content):
 
 def verify_document(receipt):
     path = Path(receipt["path"])
-    return (not path.is_symlink() and path.is_file()
-            and digest(path.read_bytes()) == receipt["sha256"])
+    try:
+        return (not path.is_symlink() and path.is_file()
+                and digest(path.read_bytes()) == receipt["sha256"])
+    except OSError:
+        return False
+
+
+def select_report_choice(use, decisions=(), lookup=None):
+    """Match the caller's reader and task before either writer sees the evidence."""
+    scope = {k: text(use[k]) for k in ("project", "reader", "purpose", "medium")}
+    scope.update({k: text(use[k]) for k in ("stage", "rights_revision", "procedure_revision",
+                                           "source_revision", "domain", "report_id") if k in use})
+    result = dict(scope=scope, basis="request", rejected=[], discovery="not needed")
+    if "instruction" in use:
+        return dict(result, choice=text(use["instruction"]))
+    matches = []
+    for decision in decisions:
+        if decision.get("scope") != scope:
+            continue
+        if decision.get("status") != "adopted" or not decision.get("rationale"):
+            result["rejected"].append(dict(id=decision["id"], reason="no applicable adopted decision"))
+            continue
+        matches.append(decision)
+    if len(matches) == 1:
+        selected = matches[0]
+        return dict(result, basis="project", choice=text(selected["id"]),
+                    rationale=text(selected["rationale"]), sources=deepcopy(selected.get("sources", [])))
+    if matches:
+        return dict(result, basis="conflict", alternatives=[d["id"] for d in matches])
+    result.update(basis="request only", discovery="no authorized lookup")
+    if lookup is None:
+        return result
+    try:
+        # The project performs authorized search and source expansion. Never fetch while rendering.
+        response = lookup(deepcopy(scope))
+        result["discovery"] = text(response["status"])
+        ideas = []
+        for example in response["examples"]:
+            if (example.get("permitted") is not True or example.get("current") is not True
+                    or not all(example.get(k) for k in ("source", "revision", "locator", "benefit",
+                                                        "requires", "limitations", "cost"))):
+                result["rejected"].append(dict(reason="missing rights, source pin or applicability"))
+                continue
+            ideas.append({k: deepcopy(example[k]) for k in ("id", "source", "revision", "locator",
+                                                            "benefit", "requires", "limitations", "cost")})
+        result["ideas"] = ideas
+        if use.get("delegated") is True and response.get("status") == "complete":
+            candidates = [i for i in ideas if i["id"] == response.get("preferred")]
+            if len(candidates) == 1 and response.get("rationale"):
+                result.update(basis="trial", choice=candidates[0]["id"], rationale=text(response["rationale"]))
+    except (OSError, KeyError, TypeError, ValueError, AttributeError):
+        result["discovery"] = "lookup failed"
+    return result
+
+
+def _permitted(value, withheld):
+    """Apply the caller's disclosure restrictions recursively, including diagnostics and assets."""
+    if isinstance(value, dict):
+        return {key: _permitted(item, withheld) for key, item in value.items() if key not in withheld}
+    if isinstance(value, list):
+        return [_permitted(item, withheld) for item in value]
+    return value
+
+
+def _check_scope(expected, findings, revision):
+    """Check separately declared criteria against performed work, before publication."""
+    observed = {}
+    for item in findings.get("check_results", []):
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            observed.setdefault(item["id"], []).append(item)
+    gaps = []
+    for criterion in expected:
+        ident = text(criterion["id"])
+        rows = observed.get(ident, [])
+        reason = None
+        if not rows:
+            reason = "no check record"
+        elif len(rows) != 1:
+            reason = "conflicting or duplicate check records"
+        else:
+            row = rows[0]
+            if row.get("revision") != revision or row.get("target") != criterion.get("target"):
+                reason = "check applies to a different target or revision"
+            elif row.get("status") not in {"PASS", "FAIL"} or not row.get("evidence"):
+                reason = "check lacks a result or supporting evidence"
+        if reason:
+            gaps.append(dict(id=ident, missing=reason, criterion=text(criterion["criterion"])))
+    return gaps
+
+
+def _convert(record):
+    if "delivery" not in record and "assessments" in record:
+        from .decisions import combine_investigations, produce_characteristic_delivery
+        basis = (combine_investigations(record["investigations"]) if "investigations" in record
+                 else record["investigation"])
+        record["delivery"] = produce_characteristic_delivery(basis, record["assessments"])
+    return record
 
 
 def compare_reports(request, current_path, write_current, *, revision, store=None,
                     settings=None, on_ready=None, **draft_options):
-    """The normal writer owns its file. The pipeline owns only its two siblings.
-
-    write_current receives the usual path and work revision, and returns the
-    revision it actually wrote. It can use its existing project inputs throughout.
-    """
+    """Run the caller and the pipeline independently. Keep the saved work record private."""
     started = perf_counter()
     revision = text(revision)
     current = Path(current_path)
-    require(current.suffix == ".md", "expected a Markdown document path")
     target = current.with_suffix(".pipeline.md")
     source = current.with_name("result.json")
+    require(current != source, "ordinary output conflicts with the private work record")
+    record = deepcopy(request)
+    if isinstance(record, dict) and record.get("withhold_fields"):
+        record = _permitted(record, set(record["withhold_fields"]))
+    context = record.get("report_choice") if isinstance(record, dict) else None
+    scope = context.get("scope", {}) if isinstance(context, dict) else {}
+    coverage = record.get("coverage_gaps", []) if isinstance(record, dict) else []
 
     def ordinary():
+        require(not current.exists() and not current.is_symlink(), "preserve existing ordinary report")
         observed = write_current(current, revision)
+        if isinstance(observed, dict):
+            require(observed.get("scope") == scope, "ordinary report scope differs")
+            observed = observed.get("revision")
         require(observed == revision, "current report revision differs")
         require(current.is_file() and not current.is_symlink(), "current report missing")
         return dict(path=str(current), sha256=digest(current.read_bytes()))
 
     def pipeline():
-        record = deepcopy(request)
+        require(current.suffix == ".md" and scope.get("medium", "markdown") == "markdown",
+                "automatic output supports Markdown only")
         require(type(record) is dict and "markdown" not in record,
                 "supply structured findings without prior Markdown")
         require(record.get("work_revision", revision) == revision, "findings revision differs")
         record["work_revision"] = revision
+        if record.get("conversion_error"):
+            raise ValueError("assessment lacks the inputs for automatic conversion")
         raw = encode(record)
         fingerprint = _publish(source, raw)
         saved = source.read_bytes()
         require(digest(saved) == fingerprint, "saved findings changed")
         effective = reporting.read_settings(store) if store is not None else settings
         result = reporting.report(json.loads(saved), store=store, settings=effective, **draft_options)
-        require(result["markdown"], f'no report content. Check {result["gaps"]}')
-        require(digest(source.read_bytes()) == fingerprint, "findings changed during drafting")
-        body = f'Work revision {revision} · [Saved findings](result.json)\n\n' + result["markdown"]
+        require(result["markdown"], "renderer produced no supported content")
+        require(not source.is_symlink() and digest(source.read_bytes()) == fingerprint,
+                "findings changed during drafting")
+        body = result["markdown"]
+        if coverage:
+            body += "\n\n" + "\n".join(f"- {gap['criterion']} — {gap['missing']}." for gap in coverage)
+        body += f"\n\nWork revision {revision}\n"
+        delivery = result.get("delivery") or {}
         return dict(path=str(target), sha256=_publish(target, body.encode()),
                     source=str(source), source_sha256=fingerprint, source_bytes=len(raw),
-                    status=result["status"], gaps=result["gaps"], writing=result.get("writing", {}))
+                    status="REVIEW" if coverage and result["status"] == "RENDERED" else result["status"],
+                    gaps=result["gaps"], writing=result.get("writing", {}),
+                    counts={key: len(delivery.get(key, [])) for key in ("proposals", "gaps", "conflicts")})
 
     def timed(action):
         begin = perf_counter()
         try:
             result = action()
         except Exception as error:
-            result = dict(error=f"{type(error).__name__}: {error}")
-        return dict(result, revision=revision, start_s=begin-started, finish_s=perf_counter()-started)
+            result = dict(error=(type(error).__name__ if isinstance(record, dict) and record.get("withhold_fields")
+                                 else f"{type(error).__name__}: {error}"))
+        return dict(result, revision=revision, scope=deepcopy(scope), coverage_gaps=deepcopy(coverage),
+                    start_s=begin-started, finish_s=perf_counter()-started)
 
     receipts = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -95,53 +208,88 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
                 try:
                     on_ready(name, deepcopy(receipts[name]))
                 except Exception as error:
-                    receipts[name]["notification_error"] = str(error)
+                    receipts[name]["notification_error"] = type(error).__name__
     overlap = max(0.0, min(r["finish_s"] for r in receipts.values())
                   - max(r["start_s"] for r in receipts.values()))
-    return dict(revision=revision, elapsed_s=perf_counter()-started, overlap_s=overlap, **receipts)
+    comparable = all("error" not in r and verify_document(r) for r in receipts.values())
+    if comparable:
+        comparable = verify_document(dict(path=source, sha256=receipts["pipeline"]["source_sha256"]))
+    return dict(revision=revision, elapsed_s=perf_counter()-started, overlap_s=overlap,
+                comparable=comparable and not coverage and receipts["pipeline"].get("status") != "BLOCKED",
+                **receipts)
 
 
-def investigate_and_compare(request, current_path, investigate, write_current, *, revision, **options):
-    """Run one investigation and pass independent snapshots to both writers."""
+def investigate_and_compare(request, current_path, investigate, write_current, *, revision,
+                            decisions=(), lookup=None, **options):
+    """Keep preparation, engineering work, ordinary publication and rendering distinct."""
     start = perf_counter()
-    findings = deepcopy(investigate(deepcopy(request)))
-    require(findings.get("request_id") == request["request_id"], "investigation request differs")
+    task = deepcopy(request)
+    withheld = task.get("withhold_fields", [])
+    require(isinstance(withheld, list) and all(isinstance(k, str) and k for k in withheld),
+            "supply a list of restricted field names")
+    expected = deepcopy(task.get("expected_checks", []))
+    if "report_use" in task:
+        task["report_choice"] = select_report_choice(task["report_use"], decisions, lookup)
+    prepared = perf_counter()
+    findings = deepcopy(investigate(deepcopy(task)))
+    require(findings.get("request_id") == task["request_id"], "investigation request differs")
     require(findings.get("work_revision") == revision, "investigation revision differs")
-    if "delivery" not in findings and "assessments" in findings:
-        from .decisions import combine_investigations, produce_characteristic_delivery
-        basis = (combine_investigations(findings["investigations"]) if "investigations" in findings
-                 else findings["investigation"])
-        findings["delivery"] = produce_characteristic_delivery(basis, findings["assessments"])
-    rows = findings["delivery"]
-    delivery = reporting.grouped_delivery(rows)
-    elapsed = perf_counter() - start
+    if "report_choice" in task:
+        findings["report_choice"] = task["report_choice"]
+    if withheld:
+        findings = _permitted(findings, set(withheld))
+    # Both consumers can use the derived judgment. A missing adapter input affects only conversion.
+    try:
+        _convert(findings)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        findings["conversion_error"] = True
+    findings["coverage_gaps"] = _check_scope(expected, findings, revision)
+    if withheld:
+        findings = _permitted(findings, set(withheld))
+        require("request_id" in findings and "work_revision" in findings and "coverage_gaps" in findings,
+                "disclosure policy excludes required work identity or scope")
+        findings["withhold_fields"] = withheld
+    finished = perf_counter()
 
     def ordinary(path, rev):
-        require(not path.exists() and not path.is_symlink(), "preserve existing ordinary report")
         return write_current(path, rev, deepcopy(findings))
 
     receipt = compare_reports(findings, current_path, ordinary, revision=revision, **options)
-    checks = []
+    checks = list(findings["coverage_gaps"])
+    rows = findings.get("delivery")
+    rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)] if isinstance(rows, list) else []
     for row in rows:
         for field in ("requirement", "evidence", "check", "consequence"):
-            if field == "consequence" and row["verdict"] != "FAIL":
+            if field == "consequence" and row.get("verdict") != "FAIL":
                 continue
             if not row.get(field):
                 checks.append(dict(id=row["id"], missing=field))
     for name in ("current", "pipeline"):
-        if "error" not in receipt[name]:
-            body = Path(receipt[name]["path"]).read_text(encoding="utf-8")
-            receipt[name]["literal_omissions"] = [
+        branch = receipt[name]
+        if "error" not in branch and Path(branch["path"]).suffix == ".md":
+            try:
+                body = Path(branch["path"]).read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                branch["review_gap"] = "cannot read the saved Markdown"
+                receipt["comparable"] = False
+                continue
+            branch["literal_omissions"] = [
                 dict(id=r["id"], field=k) for r in rows
                 for k in ("subject", "action", "consequence", "check")
                 if isinstance(r.get(k), str) and r[k] not in body]
     metrics = findings.get("measurements", {})
+    if not isinstance(metrics, dict):
+        metrics = {}
+    context = findings.get("functional_context")
+    questions = context.get("questions") if isinstance(context, dict) else None
     receipt["reported_measurements"] = {key: metrics[key] for key in
-        ("reused_evidence", "repeated_lookups", "manual_interventions") if key in metrics}
-    receipt.update(incomplete_checks=checks, total_s=perf_counter()-start, investigation_s=elapsed,
-                   questions=len(findings.get("functional_context", {}).get("questions", [])),
-                   proposals=len(delivery["proposals"]), gaps=len(delivery["gaps"]),
-                   conflicts=len(delivery["conflicts"]),
+        ("reused_evidence", "repeated_lookups", "manual_interventions", "retrieval_attempts",
+         "required_interventions", "avoidable_interventions") if key in metrics}
+    receipt.update(incomplete_checks=checks, total_s=perf_counter()-start, preparation_s=prepared-start,
+                   investigation_s=finished-prepared, report_choice=findings.get("report_choice"),
+                   questions=len(questions) if isinstance(questions, list) else None,
                    unresolved=[r["id"] for r in rows if r.get("missing_facts") or
-                               r.get("conflict") or r["verdict"] == "UNKNOWN"])
+                               r.get("conflict") or r.get("verdict") == "UNKNOWN"])
+    for key in ("proposals", "gaps", "conflicts"):
+        receipt[key] = receipt["pipeline"].get("counts", {}).get(key)
     return receipt

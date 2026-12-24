@@ -152,3 +152,172 @@ def assessed_case():
     operations.investigation_result(contract, result, "R2")
     return dict(request, view="result", questions=questions, required_evidence=receipts,
                 investigation=result["investigation"], delivery=result["delivery"], procedure_revision="R2")
+
+
+class ReportWorkflows(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def publish(self, task, findings, ordinary=None, destination="note.md", **kwargs):
+        path = self.root / task["request_id"] / destination
+        path.parent.mkdir(exist_ok=True)
+        def write(path, rev, data):
+            path.write_text("Operator handoff for " + data["original_request"])
+            return rev
+        return comparison.investigate_and_compare(
+            task, path, lambda request: dict(request, **findings, work_revision="R7"),
+            ordinary or write, revision="R7", **kwargs)
+
+    def jobs(self):
+        yield ("build", "Check parsing", "answer", dict(question="Did parsing pass?",
+               answers=["Build 73 reads a tab."], locator="reader test 9"), None, "Build 73")
+        yield ("pressure", "Measure supply pressure", "measurement",
+               dict(object="Feed pressure", quantity=5, unit="bar", relationship="measures",
+                    source=dict(kind="project", id="gauge", revision="R7", locator="port 4")),
+               "result", "5 bar")
+        yield ("issue", "Track the field issue", "progress", dict(receipt_id="42",
+               stage="switch test", stage_state="DONE"), "progress", "switch test")
+
+    def test_section_and_typed_reports_need_no_occurrences(self):
+        for ident, purpose, kind, data, view, expected in self.jobs():
+            with self.subTest(case=ident):
+                task = dict(request_id=ident, original_request=purpose)
+                work = dict(sections=[dict(kind=kind, data=data)])
+                if view:
+                    work["view"] = view
+                result = self.publish(task, work)
+                self.assertTrue(result["comparable"], result)
+                self.assertEqual(result["incomplete_checks"], [])
+                self.assertEqual(result["pipeline"]["writing"].get("calls", 0), 0)
+                body = Path(result["pipeline"]["path"]).read_text()
+                self.assertIn(expected, body)
+                self.assertNotIn("result.json", body)
+                self.assertNotIn("Corrective proposal", body)
+                self.assertNotIn("![", body)
+
+    def test_independent_coverage_precedes_both_deliveries(self):
+        for ident, purpose, kind, data, view, _ in self.jobs():
+            expected = dict(id=ident, target=kind, criterion=purpose)
+            check = dict(id=ident, target=kind, revision="R7", evidence="trace", status="PASS")
+            for variant, observed in (
+                ("supported", [check]), ("absent", []), ("no-evidence", [dict(check, evidence="")]),
+                ("wrong-revision", [dict(check, revision="R6")]), ("not-run", [dict(check, status="NOT_RUN")]),
+                ("wrong-target", [dict(check, target="other")]), ("duplicate", [check, check]),
+                ("defect", [dict(check, status="FAIL")])):
+                with self.subTest(case=ident, variant=variant):
+                    calls = []
+                    task = dict(request_id=ident+variant, original_request=purpose, expected_checks=[expected])
+                    work = dict(sections=[dict(kind=kind, data=data)], check_results=observed)
+                    if view:
+                        work["view"] = view
+                    result = self.publish(task, work, on_ready=lambda name, rec: calls.append(rec))
+                    gap = variant not in ("supported", "defect")
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(result["comparable"], not gap, result)
+                    self.assertEqual(bool(result["incomplete_checks"]), gap)
+                    for item in calls:
+                        self.assertTrue(comparison.verify_document(item))
+                        self.assertEqual(bool(item["coverage_gaps"]), gap)
+                    if gap:
+                        self.assertIn(result["incomplete_checks"][0]["missing"],
+                                      Path(result["pipeline"]["path"]).read_text())
+
+    def test_conversion_and_publication_errors_do_not_block_the_project(self):
+        for ident, work in (("bad-record", dict(delivery=[{}])), ("missing", {}),
+                            ("bad-claim", dict(assessments={"characteristics": [{}]})),
+                            ("unserializable", dict(delivery=[set()])),
+                            ("malformed", dict(delivery=42))):
+            with self.subTest(case=ident):
+                result = self.publish(dict(request_id=ident, original_request="Check handoff."), work)
+                self.assertTrue(comparison.verify_document(result["current"]))
+                self.assertIn("error", result["pipeline"])
+                self.assertFalse(result["comparable"])
+        fixed = self.publish(dict(request_id="form", original_request="Return the form."), {},
+                             lambda p, rev, data: (p.write_bytes(b"X,42") and rev), "submission.csv")
+        self.assertEqual(Path(fixed["current"]["path"]).read_bytes(), b"X,42")
+        self.assertIn("Markdown only", fixed["pipeline"]["error"])
+
+    def test_ordinary_failure_preserves_automatic_and_notification_recovery(self):
+        def broken(*args):
+            raise OSError("private detail")
+        for (ident, purpose, kind, data, view, _), writer in zip(self.jobs(), [
+                broken, lambda *args: "R6", lambda *args: "R7"]):
+            work = dict(sections=[dict(kind=kind, data=data)])
+            if view:
+                work["view"] = view
+            result = self.publish(dict(request_id=ident, original_request=purpose), work,
+                                  writer, on_ready=broken)
+            self.assertIn("error", result["current"])
+            self.assertTrue(comparison.verify_document(result["pipeline"]))
+            self.assertEqual(result["pipeline"]["notification_error"], "OSError")
+            self.assertFalse(result["comparable"])
+
+    def test_disclosure_applies_to_both_snapshots_and_diagnostics(self):
+        for ident, purpose, kind, data, view, _ in self.jobs():
+            seen = []
+            task = dict(request_id=ident, original_request=purpose,
+                        withhold_fields=["review_notes", "attachments", "internal"])
+            work = dict(sections=[dict(kind=kind, data=data, internal="SECRET")],
+                        survey=dict(attachments=["SECRET"]), review_notes="SECRET")
+            if view:
+                work["view"] = view
+            def private(path, revision, findings):
+                seen.append(findings)
+                raise OSError("SECRET")
+            receipt = self.publish(task, work, private)
+            self.assertEqual(len(seen), 1)
+            for value in (json.dumps(seen), json.dumps(receipt), Path(receipt["pipeline"]["source"]).read_text(),
+                          Path(receipt["pipeline"]["path"]).read_text()):
+                self.assertNotIn("SECRET", value)
+
+    def test_same_revision_edit_or_interruption_invalidates_comparison(self):
+        for ident, purpose, kind, data, view, _ in self.jobs():
+            task = dict(request_id=ident, original_request=purpose)
+            work = dict(sections=[dict(kind=kind, data=data)])
+            if view:
+                work["view"] = view
+            def edit(name, receipt):
+                if name == "pipeline":
+                    Path(receipt["source" if ident == "pressure" else "path"]).write_text("owner edit")
+            result = self.publish(task, work, on_ready=edit)
+            self.assertFalse(result["comparable"])
+            again = self.publish(task, work)
+            self.assertIn("error", again["current"])
+            self.assertIn("error", again["pipeline"])
+            self.assertEqual(Path(result["pipeline"]["source" if ident == "pressure" else "path"]).read_text(), "owner edit")
+
+
+class ProjectChoices(unittest.TestCase):
+    def test_reuse_exact_scope_and_preserve_distinct_project_conventions(self):
+        for project, reader, purpose, layout in (("site", "crew", "issue", "field log"),
+                 ("site", "operator", "handover", "record index"), ("lab", "operator", "handover", "test sheet")):
+            scope = dict(project=project, reader=reader, purpose=purpose, medium="markdown", source_revision="A")
+            decision = dict(id=layout, scope=scope, status="adopted", rationale="requested record order")
+            selected = comparison.select_report_choice(scope, [decision], lambda _: self.fail("repeated lookup"))
+            self.assertEqual(selected["choice"], layout)
+            exact = comparison.select_report_choice(dict(scope, instruction="ordered submission"), [decision])
+            self.assertEqual(exact["choice"], "ordered submission")
+            self.assertEqual(comparison.select_report_choice(scope, [decision, dict(decision, id="other")])["basis"],
+                             "conflict")
+            for change in (dict(project="new"), dict(reader="external"), dict(purpose="budget"),
+                           dict(medium="pdf"), dict(source_revision="B"), dict(rights_revision="B")):
+                self.assertNotIn("choice", comparison.select_report_choice(dict(scope, **change), [decision]))
+
+    def test_source_pins_rights_and_delegation_limit_reuse(self):
+        scope = dict(project="lab", reader="operator", purpose="read uncertainty", medium="markdown")
+        idea = dict(id="estimate", benefit="shows precision", requires="paired readings", limitations="no verdict",
+                    cost="one column", permitted=True, current=True, revision="1", locator="clause 4", source="manual")
+        def select(item, status="complete", delegated=True):
+            return comparison.select_report_choice(dict(scope, delegated=delegated), [],
+                lambda _: dict(examples=[item], status=status, preferred="estimate", rationale="supports this use"))
+        self.assertEqual(select(idea)["basis"], "trial")
+        for changed in (dict(permitted=False), dict(current=False), dict(locator=""), dict(revision=None),
+                        dict(cost=""), dict(benefit="")):
+            result = select(dict(idea, **changed))
+            self.assertEqual(result["ideas"], [])
+            self.assertNotIn("choice", result)
+        self.assertNotIn("choice", select(idea, "partial"))
+        self.assertNotIn("choice", select(idea, delegated=False))
+        self.assertEqual(comparison.select_report_choice(scope, [], lambda _: {} )["discovery"], "lookup failed")
