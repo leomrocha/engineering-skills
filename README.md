@@ -89,6 +89,17 @@ The package also contains grammar models for French and German instructions. Fre
 9. [Engineering router](skills/engineering-router/SKILL.md) loads before the other package skills and selects them for a request.
 10. [Software engineering](skills/software-engineering/SKILL.md) selects software methods from the knowledge base with the software engineer profile and keeps each code fact with its file, line and commit.
 
+## Benchmark and knowledge base statistics
+
+`eng_sk benchmark` runs the public cases offline, scores each result and writes a report with every failure. `eng_sk kb-stats` counts the records, sources and indexes of the knowledge bases and changes none of them. In a checkout, run:
+
+```sh
+uv run --offline --no-sync python -B scripts/eng_sk.py benchmark
+uv run --offline --no-sync python -B scripts/eng_sk.py kb-stats
+```
+
+The project authors maintain the benchmark and selected its cases. [Commands, method and run files](benchmarks/README.md) · [Statistics of the knowledge bases](docs/kb-stats.md) · [Exported results](docs/benchmarks/index.html)
+
 ## Documentation
 
 - [Documentation index](DOCUMENTATION.md)

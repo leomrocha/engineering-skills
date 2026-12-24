@@ -44,13 +44,14 @@ Resume a task, reopen an original observation or find a source passage.
 - [Inspect a public fact annotation](docs/kb-fact-annotations.md)
 - [Inspect a media reference](docs/media-reference-interface.md)
 - [Prepare searchable text from a scan](docs/kb-ocr.md)
+- [Count the records of each knowledge base](docs/kb-stats.md)
 
 ## Architecture and implementation
 
 Trace a request across the client, runtime and project records.
 
 - [Understand the system and project setup](docs/architecture/overview.md)
-- [Inspect seven component and data-flow diagrams](docs/architecture/detailed.md)
+- [Inspect eight component and data-flow diagrams](docs/architecture/detailed.md)
 - [Trace an operation to its implementation](docs/architecture/agent-guide.md)
 - [Inspect the package contract](contracts/package.md)
 - [Inspect the search backend](docs/kb-search-backend.md)
@@ -64,6 +65,10 @@ Find a publication, distinguish research from implemented behavior, or inspect a
 - [Trace design influences](docs/design-sources.md)
 - [Check source rights and attribution](SOURCE-REGISTER.md)
 - [Inspect recorded validation](MANUAL-VALIDATION.md)
+- [Run and compare the benchmark](benchmarks/README.md)
+- [Find the place of each existing measure](benchmarks/existing-measures.md)
+- [Export a verified benchmark run](docs/benchmarks/publishing.md)
+- [Read the sources of the benchmark methods](docs/benchmarks/bibliography.md)
 - [Read engineering practice cases](research/engineering-practice/README.md)
 - [Compare search methods](docs/kb-search-research.md)
 - [Read graph and media research](docs/kb-exploration-research.md)
