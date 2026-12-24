@@ -1,0 +1,435 @@
+{
+  "name": "tool_call_matching",
+  "version": 1,
+  "source_ids": [
+    "bfcl",
+    "tau-bench"
+  ],
+  "verification": {
+    "status": "project_definition",
+    "reason": "This is a definition of this project. The evaluator code of the Berkeley Function Calling Leaderboard was not read in this run, so no result of this scorer is a result of that leaderboard."
+  },
+  "definition": {
+    "call_match": "Same name, every argument key of the actual call exists in accepted, every value has the same JSON type and equals one accepted value, and every key without absent_allowed is present.",
+    "matching": "One-to-one matching between actual and expected calls; the largest matching counts. Order has no effect.",
+    "exact_match": "matched = count(actual) = count(expected)",
+    "precision": "matched / count(actual); null when count(actual) = 0",
+    "recall": "matched / count(expected); null when count(expected) = 0",
+    "effects": "A matched call proves no effect. State checks are a separate measure."
+  },
+  "cases": [
+    {
+      "case_id": "exact",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "bearing",
+            "language": "en"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": true,
+        "matched": 1,
+        "actual": 1,
+        "expected": 1,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "optional-omitted",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "bearing"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": true,
+        "matched": 1,
+        "actual": 1,
+        "expected": 1,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "wrong-value",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "shaft"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "unexpected-argument",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "bearing",
+            "limit": 200
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "missing-required",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "language": "en"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "wrong-name",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "delete",
+          "arguments": {
+            "term": "bearing"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "parallel-order",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "a"
+              ]
+            }
+          }
+        },
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "b"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "id": "b"
+          }
+        },
+        {
+          "name": "get",
+          "arguments": {
+            "id": "a"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": true,
+        "matched": 2,
+        "actual": 2,
+        "expected": 2,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "duplicate-effect",
+      "expected_calls": [
+        {
+          "name": "send",
+          "accepted": {
+            "to": {
+              "absent_allowed": false,
+              "values": [
+                "a"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "send",
+          "arguments": {
+            "to": "a"
+          }
+        },
+        {
+          "name": "send",
+          "arguments": {
+            "to": "a"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 1,
+        "actual": 2,
+        "expected": 1,
+        "precision": 0.5,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "no-call-expected",
+      "expected_calls": [],
+      "actual_calls": [],
+      "expected": {
+        "exact_match": true,
+        "matched": 0,
+        "actual": 0,
+        "expected": 0,
+        "precision": null,
+        "recall": null
+      }
+    },
+    {
+      "case_id": "call-when-none-expected",
+      "expected_calls": [],
+      "actual_calls": [
+        {
+          "name": "delete",
+          "arguments": {
+            "id": "a"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 0,
+        "precision": 0.0,
+        "recall": null
+      }
+    },
+    {
+      "case_id": "missing-call",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 0,
+        "expected": 1,
+        "precision": null,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "integer-for-string",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "7"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "id": 7
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    }
+  ]
+}

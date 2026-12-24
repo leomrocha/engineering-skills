@@ -1,0 +1,80 @@
+{
+  "name": "task_resolution",
+  "version": 1,
+  "source_ids": [
+    "swe-bench-paper"
+  ],
+  "verification": {
+    "status": "verified_local",
+    "reason": "Rule read in the local copy of arXiv:2310.06770v3, PDF page 21: a failed patch application scores 0; a task is complete when every FAIL_TO_PASS and PASS_TO_PASS test is found and passes. The cases are invented."
+  },
+  "definition": {
+    "resolved": "patch_applied and every test in fail_to_pass and pass_to_pass has status passed",
+    "percent_resolved": "100 * resolved tasks / all tasks",
+    "percent_apply": "100 * tasks with an applied patch / all tasks"
+  },
+  "fail_to_pass": [
+    "t_fix"
+  ],
+  "pass_to_pass": [
+    "t_keep"
+  ],
+  "cases": [
+    {
+      "case_id": "both-pass",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "passed"
+      },
+      "expected_resolved": true
+    },
+    {
+      "case_id": "fix-fails",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "failed",
+        "t_keep": "passed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "regression",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "failed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "test-missing",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "test-skipped",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "skipped"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "patch-not-applied",
+      "patch_applied": false,
+      "status": {},
+      "expected_resolved": false
+    }
+  ],
+  "aggregate": {
+    "tasks": 6,
+    "resolved": 1,
+    "percent_resolved": 16.666666666666668,
+    "percent_apply": 83.33333333333333
+  }
+}

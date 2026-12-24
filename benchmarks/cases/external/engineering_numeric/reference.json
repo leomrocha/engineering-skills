@@ -1,0 +1,170 @@
+{
+  "name": "engineering_numeric",
+  "version": 1,
+  "source_ids": [
+    "opensees-primer-truss"
+  ],
+  "verification": {
+    "published_case": {
+      "status": "verified_local",
+      "reason": "Inputs and results read in a local copy of the publisher page. The closed-form direct stiffness solution of this file agrees with the published values."
+    },
+    "closed_form": {
+      "status": "derivation",
+      "reason": "Textbook formulas evaluated by arithmetic. No published source was read for these cases."
+    }
+  },
+  "tolerance": {
+    "published": "relative 5e-6, the resolution of 6 printed digits",
+    "closed_form": "relative 1e-12"
+  },
+  "units": "Each value names its unit. A result in another unit converts before the comparison; a result without a unit fails.",
+  "cases": [
+    {
+      "case_id": "opensees-example-1.1-truss",
+      "kind": "published_answer",
+      "inputs": {
+        "units": "kip, inch",
+        "E_ksi": 3000.0,
+        "nodes": {
+          "1": [
+            0.0,
+            0.0
+          ],
+          "2": [
+            144.0,
+            0.0
+          ],
+          "3": [
+            168.0,
+            0.0
+          ],
+          "4": [
+            72.0,
+            96.0
+          ]
+        },
+        "fixed_nodes": [
+          1,
+          2,
+          3
+        ],
+        "elements": [
+          {
+            "id": 1,
+            "from_node": 1,
+            "to_node": 4,
+            "area_in2": 10.0
+          },
+          {
+            "id": 2,
+            "from_node": 2,
+            "to_node": 4,
+            "area_in2": 5.0
+          },
+          {
+            "id": 3,
+            "from_node": 3,
+            "to_node": 4,
+            "area_in2": 5.0
+          }
+        ],
+        "load_node_4_kip": [
+          100.0,
+          -50.0
+        ]
+      },
+      "method": "u = K^-1 P with K = sum of (E A / L) [[c c, c s], [c s, s s]] over the three bars",
+      "expected_published": {
+        "ux_in": 0.530093,
+        "uy_in": -0.177894,
+        "axial_kip_1": 43.9352,
+        "axial_kip_2": -57.5463,
+        "axial_kip_3": -55.3114,
+        "strain_1": 0.00146451,
+        "strain_2": -0.00383642,
+        "strain_3": -0.00368743
+      },
+      "expected_computed": {
+        "ux_in": 0.5300927771322836,
+        "uy_in": -0.17789363846931774,
+        "strain_1": 0.0014645062958659665,
+        "axial_kip_1": 43.935188875978994,
+        "strain_2": -0.003836421475456869,
+        "axial_kip_2": -57.54632213185304,
+        "strain_3": -0.0036874292479250077,
+        "axial_kip_3": -55.31143871887512
+      }
+    },
+    {
+      "case_id": "axial-bar",
+      "kind": "closed_form_derivation",
+      "inputs": {
+        "P_N": 10000,
+        "L_mm": 1000,
+        "A_mm2": 100,
+        "E_MPa": 200000
+      },
+      "formula": "P L / (A E)",
+      "expected": 0.5,
+      "unit": "mm"
+    },
+    {
+      "case_id": "cantilever-tip",
+      "kind": "closed_form_derivation",
+      "inputs": {
+        "P_N": 1000,
+        "L_mm": 1000,
+        "E_MPa": 200000,
+        "I_mm4": 1000000
+      },
+      "formula": "P L^3 / (3 E I)",
+      "expected": 1.6666666666666667,
+      "unit": "mm"
+    },
+    {
+      "case_id": "simply-supported-uniform",
+      "kind": "closed_form_derivation",
+      "inputs": {
+        "w_N_per_mm": 2,
+        "L_mm": 2000,
+        "E_MPa": 200000,
+        "I_mm4": 4000000
+      },
+      "formula": "5 w L^4 / (384 E I)",
+      "expected": 0.5208333333333334,
+      "unit": "mm"
+    }
+  ],
+  "negative_controls": [
+    {
+      "case_id": "wrong-unit",
+      "case": "axial-bar",
+      "value": 0.5,
+      "unit": "m",
+      "passes": false
+    },
+    {
+      "case_id": "converted-unit",
+      "case": "axial-bar",
+      "value": 0.0005,
+      "unit": "m",
+      "passes": true
+    },
+    {
+      "case_id": "missing-unit",
+      "case": "axial-bar",
+      "value": 0.5,
+      "unit": null,
+      "passes": false
+    },
+    {
+      "case_id": "sign-error",
+      "case": "opensees-example-1.1-truss",
+      "quantity": "uy_in",
+      "value": 0.177894,
+      "unit": "in",
+      "passes": false
+    }
+  ]
+}
