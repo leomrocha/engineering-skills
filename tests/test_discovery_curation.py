@@ -33,6 +33,7 @@ class DiscoveryCurationTests(TestCase):
             batch = root / 'discovery-batch'
             discovery.prepare_batch(source_list, 'src-test', batch, edition_id='ed-1', page_records=pages)
             db_path = root / 'canonical.sqlite3'
+            (root / 'checks.json').write_text(json.dumps({'as_of': '2026-01-01'}), encoding='utf-8')
             db = ontology.open_db(db_path, 'init')
             try:
                 discovery.import_batch(db_path, batch)
