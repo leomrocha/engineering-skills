@@ -26,7 +26,7 @@ import package
 
 def operation_incident(store, job, status, *, attempt_id=None, output_digest=None,
                        expected=None, actual=None, failure_code=None, elapsed_s=None,
-                       goal_id=None, goal_revision=None):
+                       goal_id=None, goal_revision=None, reported_status=None, reused_from=None):
     """Append one observed operation transition and retain bounded retry links."""
     fields = dict(request_id=job["request_id"], operation=job["operation"],
                   status=status, input_digest=job["input_digest"])
@@ -49,6 +49,10 @@ def operation_incident(store, job, status, *, attempt_id=None, output_digest=Non
         fields["failure_code"] = failure_code
     if elapsed_s is not None:
         fields["elapsed_s"] = elapsed_s
+    if reported_status is not None:
+        fields["reported_status"] = reported_status
+    if reused_from is not None:
+        fields["reused_from"] = reused_from
     refs = job.get("operation_incident_refs", {})
     retry_of = refs.get("failure_event_id")
     if retry_of:
@@ -4083,10 +4087,13 @@ def stage_result(store, request):
         incident_status = (request["software_status"]
                            if request["software_status"] in {"FAILED", "NO_EFFECT", "UNKNOWN"}
                            else "VERIFIED" if job["status"] == "VERIFIED" else row["status"])
+        # A VERIFIED stage result rests on the caller's receipt. No check observes the effect here.
+        reported = incident_status == "VERIFIED"
         operation_incident(
             store, job, incident_status, attempt_id=row["handoff_id"],
-            output_digest=request.get("result_digest"), expected="PASS" if incident_status == "VERIFIED" else "current result",
-            actual=request["software_status"],
+            output_digest=request.get("result_digest"), expected=None if reported else "current result",
+            actual=None if reported else request["software_status"],
+            reported_status=request["software_status"] if reported else None,
             failure_code=("stage_result_" + request["software_status"].casefold()
                           if incident_status in {"FAILED", "NO_EFFECT", "UNKNOWN"} else None),
             **operation_goal_fields(store, state, job["request_id"]),
@@ -5484,6 +5491,8 @@ def finish_local(store, state, job, snapshot, output, checks):
     operation_incident(
         store, job, "VERIFIED", output_digest=job["output_digest"],
         expected="VERIFIED", actual="VERIFIED", elapsed_s=job.get("elapsed_s"),
+        # A reused calculation names its source, because this attempt runs no procedure check.
+        reused_from=job.get("calculation_record", {}).get("reused_from", {}).get("request_id"),
         **operation_goal_fields(store, state, job["request_id"]),
     )
     remember_verified_result(store, state, job)
