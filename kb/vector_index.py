@@ -31,6 +31,11 @@ from harness import local_models
 VERSION = '1'
 KINDS = ('discovery', 'fact', 'media', 'passage', 'resource', 'statement')
 BATCH = 512
+# The count of records that one read takes from the knowledge base.
+READ = 50_000
+RECORD_IDS = (('statement', 'source_statement', 'statement_id'), ('passage', 'src_source_passage', 'passage_id'),
+              ('fact', 'kb_fact', 'fact_id'), ('resource', 'resource_revision', 'resource_id'),
+              ('media', 'media_reference', 'media_reference_id'))
 QUERIES = 256
 # The part number of the vector of a picture. The text parts of a record count from 0.
 PICTURE_PART = 1_000_000
@@ -65,11 +70,19 @@ def record_texts(source, kinds):
             if not rows:
                 break
             last = rows[-1][0]
-    if set(kinds) - {'discovery'}:
-        for row in list(search_index._documents(source)):
-            kind, ident, revision, title, body = row[0], row[1], row[2], row[6], row[7]
-            if kind in kinds:
-                yield kind, ident, revision or 0, title, body
+    tables = {row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    for kind, table, column in RECORD_IDS:
+        if kind not in kinds or table not in tables:
+            continue
+        last = ''
+        while True:         # the memory holds the texts of one part of the records only
+            part = [row[0] for row in source.execute(
+                f'SELECT DISTINCT {column} FROM {table} WHERE {column}>? ORDER BY {column} LIMIT ?', (last, READ))]
+            if not part:
+                break
+            for row in list(search_index._documents(source, {kind: part})):
+                yield row[0], row[1], row[2] or 0, row[6], row[7]
+            last = part[-1]
 
 
 def text_parts(title, body):

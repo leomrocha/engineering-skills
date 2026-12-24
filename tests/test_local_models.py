@@ -276,6 +276,19 @@ class Vectors(Folders):
         with patch.dict(embedding.ENCODERS, image_text=Pictures):
             self.assertEqual(self.search('poutre', kinds=['media'])['records'][0][1], 'm1')
 
+    def test_records_come_in_parts_with_each_record_once(self):
+        self.db.execute('CREATE TABLE src_source_passage(passage_id TEXT, statement_id TEXT, locator TEXT, summary TEXT)')
+        self.db.executemany('INSERT INTO src_source_passage VALUES(?,NULL,?,?)', [
+            (f'n{number}', f'page {number}', 'beam steel') for number in range(5)])
+        self.db.commit()
+        expected = [row[1] for row in vector_index.search_index._documents(self.db)]
+        for count in (1, 2, 5, 50):
+            with patch.object(vector_index, 'READ', count):
+                rows = list(vector_index.record_texts(self.db, ('passage', 'fact')))
+            self.assertEqual([row[1] for row in rows], expected)
+            self.assertEqual(rows[0], ('passage', 'n0', 0, '', 'beam steel page 0'))
+        self.assertEqual(len(expected), 5)
+
     def test_download_with_another_digest_is_refused(self):
         import io
         (embedding.model_folder('small') / 'tokenizer.json').unlink()
