@@ -12,6 +12,10 @@ The command downloads the file only when no file exists at `--path`. It then add
 
 Invalid source mark: when the download fails (for example HTTP status 404), when the response or the file at `--path` holds no byte, or when the command cannot read the file at `--path`, the command writes the entry with the keys `"status": "invalid-source"` and `"reason"`. The key `reason` holds the cause as text, for example `HTTP status 404` or `empty file`. The key `sha256` then holds null when no readable file exists. The command prints the result and exits with code 2. A later call that reads the file removes both keys. An entry without the mark holds neither key. No database row holds the mark.
 
+Archive: each regular file of an archive becomes one entry. Two members with one ID, for example `a/b.json` and `a--b.json`, get two IDs: each later member gets `--` and the start of the SHA-256 of its name. A member that the command cannot read gets an entry with the invalid source mark and the reason `unpack failed: member NAME: ...`. The other members get their entries. The key `unpack_gaps` of the archive entry lists each member that gave no file and an early end of the archive. An archive with a read failure and without a readable member gets the mark. Without `--max-unpacked-bytes`, the command writes no member that leaves less than 1 GiB free on the disk. `--max-unpacked-bytes N` sets the limit of the written bytes of the call, and `0` sets no limit. The result lists each member over the limit under `refused` with the limit, the written bytes and the size that the archive states. A later call with another limit writes the absent files.
+
+Existing file and another `DOWNLOAD_URL`: the bytes come from the stored address, so the entry keeps `download_url`, `url` and `edition`. The key `other_addresses` lists the given address and edition with `observed` false. The key `notice` of the result names both addresses.
+
 2. **Converting the sources**
 
 `uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--extractions DIR] [--pdf-route docling|windows]`
