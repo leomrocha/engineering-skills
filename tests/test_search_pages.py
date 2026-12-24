@@ -205,6 +205,13 @@ class Pages(Case):
                 self.assertNotIn('unsupported-mode', page['sources'][0]['indexes'])
                 self.assertEqual(page['page']['total'], len(ALL))
 
+    def test_a_nul_character_separates_two_words(self):
+        self.add('one')
+        for mode in ('auto', 'phrase', 'prefix'):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.union('steel\0bearing', mode=mode, kinds=['fact']),
+                                 self.union('steel bearing', mode=mode, kinds=['fact']))
+
     def test_unsupported_part_states_its_reason_and_the_other_part_continues(self):
         self.add('one')
         rows = self.union('baering', mode='typo', complete=False)

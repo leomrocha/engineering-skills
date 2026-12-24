@@ -591,5 +591,14 @@ class AgentCommandTests(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+class Namespaces(unittest.TestCase):
+    def test_the_local_name_starts_after_the_last_mark(self):
+        for iri, space in (('https://example.org/o#Gear', 'https://example.org/o#'),
+                           ('https://example.org/o/Gear', 'https://example.org/o/'),
+                           ('urn:engineering-skills:kb:Gear', 'urn:engineering-skills:kb:'), ('Gear', 'Gear')):
+            with self.subTest(iri=iri):
+                self.assertEqual(benchmark._namespace(iri), space)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -152,10 +152,45 @@ class Loop(LoopCase):
             target = self.dir / name
             with closing(ontology.open_db(target, 'init')):
                 pass
-            with self.assertRaisesRegex(ValueError, 'different or unidentified database'):
+            with self.assertRaisesRegex(ValueError, 'different database'):
                 ingest_loop.Loop(target, self.work, [self.list], self.errors)
         self.run_loop()
         self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(1,)])
+
+    def without_identity(self, *sources):
+        for source in sources:
+            state = self.loaded(source)
+            state.pop('target')
+            for part in ('pages', 'records'):
+                state[part].pop('dependencies')
+            (self.work / 'loaded' / f'{source}.json').write_text(json.dumps(state))
+
+    def test_receipts_of_an_earlier_version_get_the_identity_of_the_database(self):
+        for i in range(3):
+            self.give(f'S{i}', records(f'S{i}', entity=f'ex:T{i}', label=f'gear{i}'))
+        self.run_loop()
+        before = [self.loaded(f'S{i}') for i in range(3)]
+        self.without_identity('S0', 'S1', 'S2')
+        self.pages('S2', page('S2'), page('S2', number=2))        # a file that changed after its receipt loads again
+        self.run_loop()
+        for i in range(2):
+            self.assertEqual(self.loaded(f'S{i}'), before[i])
+        self.assertNotEqual(self.loaded('S2')['pages'], before[2]['pages'])
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(3,)])
+
+    def test_receipt_without_a_proof_of_its_database_stays_aside_and_its_files_load(self):
+        self.give('S0', records('S0'))
+        self.run_loop()
+        self.without_identity('S0')
+        target = self.dir / 'second'
+        with closing(ontology.open_db(target, 'init')) as db, db:
+            db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label) VALUES('general','General')")
+        loop = ingest_loop.Loop(target, self.work, [self.list], self.errors)
+        self.addCleanup(loop.db.close)
+        loop.run(once=True)
+        self.assertEqual(loop.db.execute('SELECT count(*) FROM kb_meaning').fetchone(), (1,))
+        self.assertTrue((self.work / 'loaded' / 'unidentified' / 'S0.json').is_file())
+        self.assertEqual([e['status'] for e in self.error_lines() if 'names no database' in e['error']], ['receipt_set_aside'])
 
     def test_hold_applies_to_a_dependency_retry_then_releases(self):
         self.give('S0', records('S0', facts=[('ex:Gear', 'rdfs:subClassOf', 'ex:Late')]))

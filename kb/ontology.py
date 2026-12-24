@@ -165,6 +165,10 @@ class OntologyConnection(sqlite3.Connection):
     archive_copy = None
 
 
+# A writer waits this time in seconds for the lock of another writer or of a long reader.
+LOCK_WAIT = 120
+
+
 def file_digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -229,7 +233,7 @@ def open_db(path, mode='load', archive=None):
         db.archive_copy = copy
         return db
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
-    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
+    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=LOCK_WAIT)
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else mode
     return db

@@ -379,6 +379,7 @@ def _open_index(source: sqlite3.Connection, stale: bool=False):
 
 
 def _fts_query(term: str, mode: str):
+    term=term.replace('\0',' ')        # SQLite reads a query text up to its first NUL character
     if mode=='question':
         # Any subject word of a question. BM25 puts the records with more of the words first.
         from discovery import question_match

@@ -17,6 +17,7 @@ Work directory --work (the worker files and the state):
                              does not hold yet. The loop appends each stored entity that the file does not list
   checked/ID.*.json          output: the accepted, waiting and rejected records (kb/check_records.py)
   loaded/ID.json             output and state: the counts and the digest of each loaded input file
+  loaded/unidentified/       receipts of an earlier version that name no database and have no proof of this one
   unclear.jsonl              output: entities with an equal label and no decision (kb/merge_labels.py)
   links.pending              state: the loop has links without a target to read again
   logs/pipeline.jsonl        output: one line per source and part, with start, end, seconds and counts
@@ -149,11 +150,16 @@ class Loop:
         self.pending_held = set()
         self.seen = {}        # (part, source ID) -> signature of the input files of the last run
         self.state = {}       # source ID -> content of loaded/ID.json
+        unidentified = {}     # source ID -> receipt of an earlier version, which names no database
         self.merged = {}      # entity ID of a records file -> the stored entity that took its place
         for path in (self.work / 'loaded').glob('*.json'):
-            self.state[path.stem] = state = json.loads(path.read_text(encoding='utf-8'))
-            if state.get('target') != self.target:
-                raise ValueError('the work folder has receipts for a different or unidentified database; use a separate work folder')
+            state = json.loads(path.read_text(encoding='utf-8'))
+            if not state.get('target'):
+                unidentified[path.stem] = state
+                continue
+            if state['target'] != self.target:
+                raise ValueError('the work folder has receipts for a different database; use a separate work folder')
+            self.state[path.stem] = state
             self.merged.update((state.get('records') or {}).get('merged') or {})
         self.unclear = self.work / 'unclear.jsonl'
         self.unclear_known = merge_labels.unclear_keys(self.unclear)
@@ -174,10 +180,44 @@ class Loop:
             ontology.add_link_tables(self.db)
             public_only(self.db)
             self.read_lists()
+            self.identify_receipts(unidentified)
             self.loader = ontology.RecordLoader(self.db, self.languages, lambda e: self.meanings_of.get(e, ()))
             self.read_database()
             self.list_entities(export_entities.entity_lines(self.db))
         self.read_waiting()
+
+    def identify_receipts(self, receipts):
+        """Give the receipts of an earlier version the identity of this database.
+
+        The proof is the source in the database: its section has a passage, and its stored digest is that of the source
+        list. A part whose file is unchanged stays loaded. A receipt without the proof moves to loaded/unidentified/,
+        and its files load again."""
+        for source_id, state in sorted(receipts.items()):
+            entry, path = self.sources.get(source_id), self.work / 'loaded' / (source_id + '.json')
+            stored = self.db.execute('SELECT source_sha256 FROM discovery_source WHERE source_id=?', (source_id,)).fetchall()
+            passage = self.db.execute('SELECT 1 FROM src_source_passage WHERE section_id=? LIMIT 1', ('sec:' + source_id,)).fetchone()
+            if not (entry and entry.get('sha256') and passage and (entry['sha256'],) in stored):
+                aside = path.parent / 'unidentified'
+                aside.mkdir(exist_ok=True)
+                os.replace(path, aside / path.name)
+                self.log_error(source_id, path, 'the receipt names no database, and this database does not hold the source '
+                               'with the digest of the source list: the files of the source load again', status='receipt_set_aside')
+                continue
+            state.update(source_id=source_id, target=self.target)
+            for part, done in state.items():
+                if part in PARTS and part in self.files and isinstance(done, dict) and 'dependencies' not in done:
+                    file = self.path(part, source_id)
+                    if file.is_file() and done.get('sha256') == digest(file):
+                        done['dependencies'] = self.dependencies(part, source_id)
+            self.state[source_id] = state
+            self.merged.update((state.get('records') or {}).get('merged') or {})
+            self.save(source_id)
+
+    def dependencies(self, part, source_id):
+        """The inputs that a loaded part depends on: the source entry, its language and the digest of its page file."""
+        page_path = self.path('pages', source_id)
+        return dict(source=self.sources.get(source_id), language=self.languages.get('ed:' + source_id),
+                    pages=digest(page_path) if part != 'pages' and page_path.exists() else None)
 
     # Shared state
     @contextmanager
@@ -346,9 +386,7 @@ class Loop:
         try:
             with self.lock():
                 self.refresh()
-                page_path = self.path('pages', source_id)
-                dependencies = dict(source=self.sources.get(source_id), language=self.languages.get('ed:' + source_id),
-                                    pages=digest(page_path) if part != 'pages' and page_path.exists() else None)
+                dependencies = self.dependencies(part, source_id)
                 done = (self.state.get(source_id) or {}).get(part)
                 if (done and path.is_file() and done.get('sha256') == digest(path)
                         and done.get('dependencies') == dependencies and not any(
