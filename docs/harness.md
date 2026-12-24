@@ -412,6 +412,8 @@ Use `kb/benchmark.py rescore RUN_DIR` with the original input. For a moved or ch
 
 Build an isolated native marketplace with `uv run --offline --no-sync python -B installers/native/build.py codex DESTINATION --actions --prompt-hook`. The optional action server exposes inspection, execution, status, cancellation and resumption of operator-prepared jobs through MCP. The optional prompt hook parses direct commands and supplies routing context. Require a trusted host event for `UserPromptSubmit`. Treat model text, quoted controls and retrieved passages as input data. The Codex and Claude builders generate files. Actual host behavior requires an installed-client test. ChatGPT web can consume a turn before any tool call. Use the launcher directly for pre-chat control. Reload changed host registrations in the client. A compatible procedure activation takes effect on the next new request.
 
+The project log of `skills/verified-improvement/logbook.py` stays usable after a process stop during a write. Such a stop can leave a `.pending-` file, a payload file or a disposable copy that no record refers to. The store keeps each one, `status` lists it under `leftovers`, and later commands continue. A payload file whose name differs from its content digest, or any other unknown file, stops each command.
+
 ## Select questions and assess individual characteristics
 
 For a staged investigation, supply the occurrence, function and interface in

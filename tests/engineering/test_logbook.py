@@ -21,12 +21,24 @@ import zipfile
 PKG=Path(__file__).resolve().parents[2]
 SCRIPT=PKG/'skills/verified-improvement/logbook.py'
 sys.path.insert(0, str(PKG / 'tests'))
-from old_schema import OLD_SCHEMA_DB as KB, needs_old_schema  # noqa: E402
+from old_schema import OLD_SCHEMA_DB  # noqa: E402
 spec=importlib.util.spec_from_file_location('logbook',SCRIPT)
 log=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)
 CONFIG=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-jsonl',
             context=2048,instructions=100,inputs=100,output=100)
+
+
+def citation_database(path,locator,statement='ST1'):
+    """Write invented rows in the three tables of the old schema that a citation reads."""
+    with contextlib.closing(sqlite3.connect(path)) as db,db:
+        db.executescript('CREATE TABLE document_edition(edition_id TEXT,revision TEXT,url TEXT);'
+                         'CREATE TABLE document_section(section_id TEXT,edition_id TEXT,locator TEXT);'
+                         'CREATE TABLE source_statement(statement_id TEXT,section_id TEXT);')
+        db.execute("INSERT INTO document_edition VALUES('E1','1','u')")
+        db.execute("INSERT INTO document_section VALUES('S1','E1',?)",(locator,))
+        db.execute("INSERT INTO source_statement VALUES(?,'S1')",(statement,))
+    return path
 
 
 class LogbookHostTests(unittest.TestCase):
@@ -37,15 +49,7 @@ class LogbookHostTests(unittest.TestCase):
         self.base=Path(self.tmp.name).resolve()
 
     def database(self,name,locator):
-        path=self.base/name
-        with contextlib.closing(sqlite3.connect(path)) as db,db:
-            db.executescript('CREATE TABLE document_edition(edition_id TEXT,revision TEXT,url TEXT);'
-                             'CREATE TABLE document_section(section_id TEXT,edition_id TEXT,locator TEXT);'
-                             'CREATE TABLE source_statement(statement_id TEXT,section_id TEXT);')
-            db.execute("INSERT INTO document_edition VALUES('E1','1','u')")
-            db.execute("INSERT INTO document_section VALUES('S1','E1',?)",(locator,))
-            db.execute("INSERT INTO source_statement VALUES('ST1','S1')")
-        return path
+        return citation_database(self.base/name,locator)
 
     def test_source_resolution_reads_the_file_that_passed_the_digest_check(self):
         path=self.database('kb.sqlite3','checked')
@@ -88,6 +92,48 @@ class LogbookHostTests(unittest.TestCase):
         outside=self.base/'moved'
         moved=cli('relocate',outside,'--approve-destination',outside)
         self.assertEqual(moved.returncode,0,moved.stderr)
+
+    def test_a_stopped_write_leaves_a_leftover_and_the_retry_appends_one_time(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        # os._exit at one rename of the append: no cleanup code runs, as after a kill.
+        code="""import importlib.util,json,os,sys
+s=importlib.util.spec_from_file_location('log',sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)
+n,when=int(sys.argv[3]),sys.argv[4]; real=os.replace; count=[0]
+def replace(*a,**k):
+    count[0]+=1
+    if count[0]==n and when=='before': os._exit(9)
+    real(*a,**k)
+    if count[0]==n and when=='after': os._exit(9)
+os.replace=replace
+with m.directory(sys.argv[2]) as fd:
+    store=m.load(fd); store.append(json.loads(sys.argv[5]),m.tokenizer(store.state['reader']))
+"""
+        def cli(root,*args,data=None,status=0):
+            proc=subprocess.run([sys.executable,'-B',SCRIPT,root,*args],input=json.dumps(data),
+                                capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,status,proc.stderr)
+            return json.loads(proc.stdout or proc.stderr)
+        stops=(('small',1,'before',1),('small',2,'before',1),('small',1,'after',0),
+               ('long '*700,1,'after',1),('long '*700,2,'before',2),('long '*700,3,'after',0))
+        for number,(text,n,when,left) in enumerate(stops):
+            with self.subTest(n=n,when=when,size=len(text)):
+                root=self.base/f'log-{number}'
+                cli(root,'init','--reader',str(reader),'--reserve','0')
+                event=dict(kind='test',author='A',text=text,event_id='E1')
+                stopped=subprocess.run([sys.executable,'-B','-c',code,SCRIPT,root,str(n),when,json.dumps(event)],timeout=20)
+                self.assertEqual(stopped.returncode,9)
+                first=cli(root,'append',data=event)
+                self.assertEqual(cli(root,'append',data=event)['ref'],first['ref'])
+                self.assertEqual(cli(root,'append',data=dict(event,event_id='E2',text='other'))['ref'],'1:2')
+                self.assertEqual(len(cli(root,'status')['leftovers']),left)
+        root=self.base/'log-0'
+        for name,content in (('payload-'+'0'*64+'.json','{}'),('notes.txt','x'),('.pending-short','x')):
+            with self.subTest(unknown=name):
+                (root/name).write_text(content)
+                (root/name).chmod(0o600)
+                self.assertIn('unowned entries',cli(root,'status',status=2)['error'])
+                (root/name).unlink()
 
     def test_candidate_reads_one_reference_and_changes_no_byte(self):
         reader=self.base/'reader.json'
@@ -180,8 +226,8 @@ class LogbookHostTests(unittest.TestCase):
         self.assertEqual([name for name in fields if name in absent],['first_failing_step','counterexample'])
 
 
-@needs_old_schema
 class LogbookTests(unittest.TestCase):
+    """Cases on a logbook with a pinned knowledge snapshot: KB_TEST_DB, or a new database with invented rows."""
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -189,11 +235,12 @@ class LogbookTests(unittest.TestCase):
         self.root=self.base/'log'
         self.reader=self.base/'reader.json'
         self.reader.write_text(json.dumps(CONFIG))
-        self.cli('init','--reader',self.reader,'--kb',KB,'--kb-sha256',log.digest(KB.read_bytes()))
-        with contextlib.closing(sqlite3.connect(KB.as_uri()+'?mode=ro',uri=True)) as db:
+        kb=OLD_SCHEMA_DB or citation_database(self.base/'kb.sqlite3','page-1')
+        self.cli('init','--reader',self.reader,'--kb',kb,'--kb-sha256',log.digest(kb.read_bytes()))
+        with contextlib.closing(sqlite3.connect(kb.as_uri()+'?mode=ro',uri=True)) as db:
             self.source,self.edition,self.locator=db.execute(
                 'SELECT statement_id,edition_id,locator FROM source_statement JOIN document_section USING(section_id) '
-                "WHERE statement_id LIKE 'NASA%' ORDER BY statement_id LIMIT 1").fetchone()
+                'ORDER BY statement_id').fetchone()
 
     def cli(self,*args,data=None,error=False,root=None):
         proc=subprocess.run([sys.executable,'-B',SCRIPT,root or self.root,*map(str,args)],
