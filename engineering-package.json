@@ -196,6 +196,7 @@
     "kb/model_worker.py",
     "kb/request-examples.jsonl",
     "kb/request_model.py",
+    "kb/rule_search.py",
     "kb/vector-models.json",
     "kb/vector_index.py",
     "kb/knowledge.py",
