@@ -1,0 +1,155 @@
+[
+  {
+    "id": "CQ-SE-57",
+    "question": "Which page of the FDA guidance on computer software assurance defines or explains unscripted testing?",
+    "query": "unscripted testing",
+    "expected_source_id": "SE-BIB-BIOMEDICAL-ROBOTICS-FDA-CSA",
+    "equal_file_source_ids": [],
+    "expected_page": 16,
+    "max_rank": 5,
+    "quote": "Unscripted testing: Dynamic testing in which the tester’s actions are not prescribed by written instructions in a test case.",
+    "also_accepted": [
+      [
+        "SE-BIB-BIOMEDICAL-ROBOTICS-FDA-CSA",
+        17
+      ]
+    ]
+  },
+  {
+    "id": "CQ-SE-58",
+    "question": "On which page does the paper on Dynamo describe hinted handoff?",
+    "query": "hinted handoff",
+    "expected_source_id": "SE-BIB-RESEARCH-PREPRINTS-DECANDIA-2007-DYNAMO",
+    "equal_file_source_ids": [
+      "SE-BIB-INDUSTRY-RESEARCH-DYNAMO",
+      "SE-BIB-DATA-ENGINEERING-DYNAMO-SOSP2007"
+    ],
+    "expected_page": 8,
+    "max_rank": 5,
+    "quote": "4.6 Handling Failures: Hinted Handoff"
+  },
+  {
+    "id": "CQ-SE-59",
+    "question": "On which page does the paper on data abstraction and hierarchy state the substitution property for subtypes?",
+    "query": "substitution property",
+    "expected_source_id": "SE-BIB3-ESSAYS-PRACTITIONERS-LISKOV-1987-DATA-ABSTRACTION-HIERARCHY",
+    "equal_file_source_ids": [],
+    "expected_page": 9,
+    "max_rank": 5,
+    "quote": "What is wanted here is something like the following substitution property"
+  },
+  {
+    "id": "CQ-SE-60",
+    "question": "Which page of the glossary of NPR 7150.2D or of the NASA tutorial on MC/DC (NASA/TM-2001-210876) defines or explains MC/DC?",
+    "query": "MC/DC",
+    "expected_source_id": "SE-BIB-BODIES-STANDARDS-NASA-NPR-7150-2D",
+    "equal_file_source_ids": [
+      "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-NASA-NPR-7150-2D"
+    ],
+    "expected_page": 48,
+    "max_rank": 5,
+    "quote": "MC/DC. Modified condition/decision coverage ( MC/DC) is a code coverage criterion used in software testing.",
+    "also_accepted": [
+      [
+        "SE-BIB4-TESTING-VERIFICATION-NASA-TM-2001-210876",
+        20
+      ],
+      [
+        "SE-BIB4-TESTING-VERIFICATION-NASA-TM-2001-210876",
+        61
+      ],
+      [
+        "SE-BIB4-TESTING-VERIFICATION-NASA-TM-2001-210876",
+        82
+      ]
+    ]
+  },
+  {
+    "id": "CQ-SE-61",
+    "question": "Which page of SUBSET-091 introduces or explains the tolerable hazard rate (THR)?",
+    "query": "THR",
+    "expected_source_id": "SE-BIB3-INDUSTRY-FINANCE-TELECOM-AUTO-GAMES-ERA-SUBSET-091-SAFETY",
+    "equal_file_source_ids": [],
+    "expected_page": 13,
+    "max_rank": 5,
+    "quote": "The safety requirements are given as Tolerable hazard rates (THRs) in section 4.2",
+    "also_accepted": [
+      [
+        "SE-BIB3-INDUSTRY-FINANCE-TELECOM-AUTO-GAMES-ERA-SUBSET-091-SAFETY",
+        16
+      ]
+    ]
+  },
+  {
+    "id": "CQ-SE-62",
+    "question": "Which page of the NASA Software Safety Guidebook, of ECSS-Q-HB-80-03A or of the report SRI-CSL-93-7 defines or explains software fault tree analysis (SFTA)?",
+    "query": "SFTA",
+    "expected_source_id": "SE-BIB-BODIES-STANDARDS-NASA-GB-8719-13",
+    "equal_file_source_ids": [
+      "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-NASA-GB-8719-13"
+    ],
+    "expected_page": 315,
+    "max_rank": 5,
+    "quote": "Appendix C Software Fault Tree Analysis (SFTA)",
+    "also_accepted": [
+      [
+        "SE-BIB-BODIES-STANDARDS-NASA-GB-8719-13",
+        316
+      ],
+      [
+        "SE-BIB-BODIES-STANDARDS-NASA-GB-8719-13",
+        317
+      ],
+      [
+        "SE-BIB-BODIES-STANDARDS-NASA-GB-8719-13",
+        319
+      ],
+      [
+        "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-NASA-GB-8719-13",
+        316
+      ],
+      [
+        "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-NASA-GB-8719-13",
+        317
+      ],
+      [
+        "SE-BIB-AEROSPACE-HEAVY-INDUSTRY-NASA-GB-8719-13",
+        319
+      ],
+      [
+        "SE-BIB2-AEROSPACE-DEFENCE-SPACE-ECSS-Q-HB-80-03A-REV1",
+        29
+      ],
+      [
+        "SE-BIB4-TESTING-VERIFICATION-RUSHBY-CSL-93-7",
+        55
+      ]
+    ]
+  },
+  {
+    "id": "CQ-SE-63",
+    "question": "On which page does the paper on AFLFast introduce coverage-based greybox fuzzing (CGF)?",
+    "query": "CGF",
+    "expected_source_id": "SE-BIB2-RESEARCH-CLASSICS-BOHME-AFLFAST",
+    "equal_file_source_ids": [],
+    "expected_page": 1,
+    "max_rank": 5,
+    "quote": "Coverage-based Greybox Fuzzing (CGF) is a random testing"
+  },
+  {
+    "id": "CQ-SE-64",
+    "question": "Which page of the paper on the Goal Question Metric approach (GQM) introduces or explains the approach?",
+    "query": "GQM",
+    "expected_source_id": "SE-BIB-RESEARCH-PREPRINTS-BASILI-1994-GQM",
+    "equal_file_source_ids": [],
+    "expected_page": 2,
+    "max_rank": 5,
+    "quote": "The Goal Question Metric (GQM) approach is based upon the assumption",
+    "also_accepted": [
+      [
+        "SE-BIB-RESEARCH-PREPRINTS-BASILI-1994-GQM",
+        7
+      ]
+    ]
+  }
+]
