@@ -207,6 +207,28 @@ class TestSandbox(unittest.TestCase):
                 sandbox.run(self.tree, [self.test_id])
         self.assertLess(time.monotonic() - started, 15)
 
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_a_child_with_its_own_session_stops_with_the_run(self):
+        child = ("import time\nfor i in range(40):\n    time.sleep(.1)\n"
+                 "    open('written', 'a').write('.')\n")
+        for wait, limit in ((0.5, 60), (30, 3)):
+            with self.subTest(limit=limit):
+                (self.tree / 'written').write_text('')
+                (self.tree / 'tests/test_sample.py').write_text(
+                    'import subprocess, sys, time, unittest\nclass Marker(unittest.TestCase):\n'
+                    '    def test_example(self):\n'
+                    f'        subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)\n'
+                    f'        time.sleep({wait})\n')
+                with mock.patch.object(sandbox, 'TIMEOUT', limit):
+                    if wait < limit:
+                        self.assertEqual(sandbox.run(self.tree, [self.test_id]).returncode, 0)
+                    else:
+                        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'timed out'):
+                            sandbox.run(self.tree, [self.test_id])
+                written = (self.tree / 'written').read_text()
+                time.sleep(0.5)
+                self.assertEqual((self.tree / 'written').read_text(), written)
+
     def test_linux_arguments_stay_the_same(self):
         for name in ('.env', 'tmp/state.json'):
             path = self.tree / name

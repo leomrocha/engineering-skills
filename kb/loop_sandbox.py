@@ -5,7 +5,8 @@ libraries. It writes the disposable tree and its own temporary folder. It has no
 disposable tree. A child process stays in the same sandbox. Linux translates the policy to Bubblewrap mounts and
 namespaces. macOS translates it to a Seatbelt profile of sandbox-exec. Each other host raises SandboxUnavailable.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+import ctypes
 import importlib.util
 import os
 from pathlib import Path
@@ -106,9 +107,46 @@ def invoke(argv):
         raise SandboxUnavailable(f'sandbox invocation failed: {error}') from error
 
 
+def sandboxed_processes(scratch):
+    """The processes that run under the profile of this run: each one is sandboxed, can write scratch, the folder that
+    only this run names, and cannot write the parent folder. A child keeps the profile when it starts its own session."""
+    system, processes = ctypes.CDLL('/usr/lib/libSystem.B.dylib'), ctypes.CDLL('/usr/lib/libproc.dylib')
+    check = system.sandbox_check
+    check.argtypes, check.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int], ctypes.c_int
+    # Filter type 1 is a path. The flag stops the violation report.
+    path_filter = 1 | ctypes.c_int.in_dll(system, 'SANDBOX_CHECK_NO_REPORT').value
+    inside, outside = (ctypes.c_char_p(os.fsencode(p)) for p in (scratch, scratch.parent))
+    pids = (ctypes.c_int * 100000)()
+    count = processes.proc_listallpids(pids, ctypes.sizeof(pids))
+    if count <= 0:
+        raise OSError('cannot list the processes of the test sandbox')
+    return {pid for pid in pids[:count] if pid > 0 and pid != os.getpid() and check(pid, None, 0) == 1
+            and check(pid, b'file-write-data', path_filter, inside) == 0
+            and check(pid, b'file-write-data', path_filter, outside) == 1}
+
+
+def stop_sandboxed(scratch):
+    """Suspend each process of the run until no new one appears, so none can start another. Then kill them."""
+    found = set()
+    for _ in range(100):
+        new = sandboxed_processes(scratch) - found
+        if not new:
+            break
+        found |= new
+        for pid in new:
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGSTOP)
+    else:
+        raise OSError('processes of the test sandbox stay alive')
+    for pid in found:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def invoke_group(argv):
-    """Run argv in its own session and stop the process group at the end: macOS has no --die-with-parent.
-    The output goes to files, so a child process that stays alive cannot hold the caller past the timeout."""
+    """Run argv in its own session. At the end, stop the process group and each process that left it and keeps the
+    profile: macOS has no --die-with-parent. The output goes to files, so a child process cannot hold the caller."""
+    scratch = next((Path(a[len('TMPDIR='):]) for a in argv if a.startswith('TMPDIR=')), None)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         process = subprocess.Popen(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=err, start_new_session=True)
@@ -120,6 +158,8 @@ def invoke_group(argv):
             except (ProcessLookupError, PermissionError):
                 pass  # No process of the group remains.
             process.wait()
+            if scratch is not None:  # The probe of available() runs no proposed code.
+                stop_sandboxed(scratch)
         texts = []
         for stream in (out, err):
             stream.seek(0)
