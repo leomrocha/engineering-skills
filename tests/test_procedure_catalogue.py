@@ -245,7 +245,7 @@ class Catalogue(unittest.TestCase):
                               ([amount(5, "mm"), amount(1, "inch")], "two readings differ")):
             with self.subTest(value=value):
                 job = self.execute("shim", dict(gap=value), code=1)
-                self.assertNotEqual(job["status"], "VERIFIED")
+                self.assertEqual(job["status"], "BLOCKED")  # the preparation refuses it, and no run starts
                 self.assertNotIn("result", job)
                 self.assertRegex(job["gap"], "input gap: .*" + reason)
         self.assertEqual(self.execute("shim", dict(gap=amount(6, "mm")))["result"], {"shim": 3.0})

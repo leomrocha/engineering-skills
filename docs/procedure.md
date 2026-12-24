@@ -69,7 +69,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    A caller gives an input with a declared unit as an object with `value` and `unit`. The launcher converts another unit of the same dimension with the table of `kb/units.py`. With `{"gap":{"value":1,"unit":"inch"}}` the procedure above receives 25.4 mm and gives `{"shim": 12.7}`. The job keeps the request as the caller wrote it.
 
-   A missing input, a missing unit, a wrong type, a unit of another dimension or two readings that differ stop the run before the procedure starts. `gap` of the job names the input, for example `input gap: no conversion from s to mm`. The message shows the first 60 characters of a longer unit and its length. Correct the input and send it with a new request ID. An output of another type or unit gives no result, and the message names the output. Correct the procedure and stage it again. A number without a declared unit accepts no unit, because the definition states no unit to compare.
+   A missing input, a missing unit, a wrong type, a unit of another dimension or two readings that differ stop the preparation. The job is `BLOCKED` and no run starts. `gap` of the job names the input, for example `input gap: no conversion from s to mm`. The message shows the first 60 characters of a longer unit and its length. Correct the input and send it with a new request ID. An output of another type or unit gives no result, and the message names the output. Correct the procedure and stage it again. A number without a declared unit accepts no unit, because the definition states no unit to compare.
 
 
 6. **Read the stored procedures**

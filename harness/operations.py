@@ -5611,6 +5611,7 @@ def prepare(store, op, request):
                 encode(registry.field(data, key)) == encode(value),
                 f"inapplicable input {key}",
             )
+        registry.check_input(contract, data)
         job["execution_key"] = execution_key(job, snapshot)
         job["status"] = "PENDING"
     except CATALOGUE_ERRORS as exc:
