@@ -46,6 +46,30 @@ class SearchTimeLimitTests(unittest.TestCase):
             # search_kbs removes its progress handler: a later query on the same connection runs to the end.
             self.assertEqual(slow.execute(FINITE).fetchone()[0], 200000)
 
+    def test_slow_source_leaves_time_for_the_links_of_a_page(self):
+        with closing(sqlite3.connect(':memory:')) as slow, closing(sqlite3.connect(':memory:')) as fast:
+            for db in (slow, fast):
+                db.row_factory = sqlite3.Row
+            def fallback(db, alias, args, deadline, cap=None):
+                if alias == 'slow':
+                    while time.monotonic() < deadline:
+                        time.sleep(.01)
+                    return [], dict(kb=alias, index='bounded-readonly-fallback', outcome='incomplete', count=0, has_more=False)
+                return [], dict(kb=alias, index='bounded-readonly-fallback', outcome='complete', count=0, has_more=False)
+
+            catalog = {'slow': {'tools': ['statements']}, 'fast': {'tools': ['statements']}}
+            import search_index
+            with mock.patch.object(catalog_search, 'SOURCE_SECONDS', .5), \
+                    mock.patch.object(search_index, 'bounded_fallback', fallback), \
+                    mock.patch.object(search_index, 'search', lambda *_: ([], dict(index='missing'))):
+                start = time.monotonic()
+                result = catalog_search.search_bounded({'slow': slow, 'fast': fast}, catalog, dict(term='match', page_size=5),
+                                                       lambda *_: dict(result=[]), records, None, None)
+                self.assertLess(time.monotonic() - start, 5)
+            self.assertEqual({state['kb']: state['outcome'] for state in result['sources']},
+                             {'slow': 'incomplete', 'fast': 'complete_no_match'})
+            self.assertEqual(result['links'], [])
+
     def test_slow_link_search_gives_an_incomplete_link(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.execute('CREATE VIEW statement_relationship AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL '

@@ -300,6 +300,29 @@ def passage_with_evidence(db, row):
     return row
 
 
+# A list of facts gives at most this count of different written forms for an entity object, each with one source.
+FACT_OBJECT_FORMS = 5
+
+
+def short_object_forms(entity):
+    """Keep one record for each written form and language, at most FACT_OBJECT_FORMS for each form type.
+
+    forms_total counts the stored records, and more names the calls that return all of them.
+    """
+    result = dict(entity_id=entity['entity_id'])
+    total = kept = 0
+    for name in ('canonical_forms', 'aliases'):
+        first = {}
+        for form in entity[name]:
+            first.setdefault((form['written_form'].casefold(), form['language']), form)
+        result[name] = list(first.values())[:FACT_OBJECT_FORMS]
+        total += len(entity[name])
+        kept += len(result[name])
+    if kept < total:
+        result.update(forms_total=total, more='fact_record with the fact ID returns every form with its source')
+    return result
+
+
 def fact_object_forms(db, entity_ids):
     """Return source-linked forms for entity objects on fact records."""
     if not {'kb_meaning','kb_meaning_form','kb_lexical_form'} <= table_names(db):
@@ -482,6 +505,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
                     or fact['object_kind']=='entity' and fact['object'].startswith(OCCURRENCE_PREFIX)):
                 fact['record_role'] = 'source-evidence-occurrence'
         object_forms=fact_object_forms(db,object_entities)
+        if exact_id is None:
+            object_forms={entity:short_object_forms(forms) for entity,forms in object_forms.items()}
         for fact in result:
             forms=object_forms.get(fact.get('object'))
             if forms:

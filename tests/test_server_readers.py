@@ -81,7 +81,7 @@ class PausingConnection(sqlite3.Connection):
 class ServerReaderTests(unittest.TestCase):
     def test_dbopen_enforces_query_only_without_changing_journal_mode(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'source.sqlite3'
+            path = Path(folder).resolve() / 'source.sqlite3'
             make_source(path)
             with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as raw:
                 before = raw.execute('PRAGMA journal_mode').fetchone()[0]
@@ -103,7 +103,7 @@ class ServerReaderTests(unittest.TestCase):
     def test_catalog_stdio_writer_commits_while_server_is_idle_and_after_tool_error(self):
         for journal in ('delete', 'wal'):
             with self.subTest(journal=journal), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
+                root = Path(folder).resolve()
                 path = root / 'source.sqlite3'
                 make_source(path, journal=journal, rows=2)
                 config = root / 'catalog.json'
@@ -144,7 +144,7 @@ class ServerReaderTests(unittest.TestCase):
     def _active_search_and_writer(self, journal, interrupt):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve()
         path = root / 'source.sqlite3'
         make_source(path, journal=journal)
         config = root / 'catalog.json'

@@ -19,8 +19,11 @@ TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover'
 ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id',
       'media':'media_reference_id'}
 # A search_kbs call with no source list gives the source search SEARCH_SECONDS in total. Each local source gets an
-# equal part of the time that remains. The link search then gets LINK_SECONDS. A call with a source list has no limit.
+# equal part of the time that remains, and at most SOURCE_SECONDS when the call selects several sources, so that one
+# source without a search index leaves time for the records and links of the others. The link search then gets
+# LINK_SECONDS. A call with a source list and no page size has no limit.
 SEARCH_SECONDS = 30
+SOURCE_SECONDS = 6
 LINK_SECONDS = 10
 
 
@@ -510,8 +513,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     def stopped():
         return time.monotonic()>=deadline or (cancel_event is not None and cancel_event.is_set())
     used_sidecar = set()
+    source_deadline=[deadline]
+    def source_stopped():
+        return stopped() or time.monotonic()>=source_deadline[0]
     def indexed_with_fallback(db,alias,local_args):
-        rows,index_state=indexed_search(db,alias,local_args,deadline)
+        rows,index_state=indexed_search(db,alias,local_args,source_deadline[0])
         if index_state.get('index') == 'ready':
             used_sidecar.add(alias)
         if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
@@ -519,7 +525,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if local_args.get('annotation_filters'):
                 return [],dict(kb=alias,index=cause,outcome='incomplete',count=0,has_more=False,
                                reason='structured annotation filters require a ready search index')
-            rows,fallback_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
+            rows,fallback_state=bounded_fallback(db,alias,local_args,source_deadline[0],cap=per_source)
             fallback_reason=fallback_state.get('reason')
             fallback_state['index_cause']=cause
             fallback_state['reason']=f'search index is {cause}; bounded read-only fallback used'
@@ -543,6 +549,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             states.append(dict(kb=alias,outcome='incomplete',match_count=0,
                                reason='search cancelled' if cancel_event is not None and cancel_event.is_set() else 'search deadline reached'))
             continue
+        if not requested and len(selected)>1:
+            source_deadline[0]=min(deadline,time.monotonic()+SOURCE_SECONDS)
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
         if 'discovery_record' in info.get('tools',[]):supported.add('discovery')
@@ -584,7 +592,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     query_args.update(query=discovery_query,mode='auto' if mode=='hybrid' else mode)
                     try:
                         discovery_rows,discovery_state=search_discoveries(db,{**query_args,'page_size':per_source},
-                                                                          deadline,catalog_order=True)
+                                                                          source_deadline[0],catalog_order=True)
                     except ValueError as error:
                         discovery_rows=[]
                         discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
@@ -618,7 +626,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             elif private_requested:
                 private_args={**local_args,'limit':per_source+1}
-                db.set_progress_handler(lambda:int(stopped()),1000)
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
                 try:
                     found_private=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
                 finally:
@@ -816,7 +824,12 @@ def search_within_limit(databases, catalog, args, dispatch, records, providers, 
             observe('Catalog search', kb=alias)
         if limited:
             now = time.monotonic()
-            deadline[0] = now + max(0, search_end - now) / max(1, len(remaining))
+            share = max(0, search_end - now) / max(1, len(remaining))
+            limit_reason = f'time limit of {SEARCH_SECONDS} s reached'
+            if len(selected) > 1 and share > SOURCE_SECONDS:
+                share = SOURCE_SECONDS
+                limit_reason = f'time limit of {SOURCE_SECONDS} s for one of several sources reached'
+            deadline[0] = now + share
             remaining.remove(alias)
         gaps = []
         for op, kind in TOOLS.items():

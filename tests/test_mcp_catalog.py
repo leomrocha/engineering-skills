@@ -314,6 +314,8 @@ class Catalog(unittest.TestCase):
             db.executescript((KB/'schema.sql').read_text())
             db.executescript((KB/'ontology.sql').read_text())
             db.create_function('as_of_date',0,lambda:'2026-12-16',deterministic=True)
+            for view in [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='view' AND sql LIKE '%annotations%'")]:
+                db.execute(f'DROP VIEW {view}')
             db.execute('ALTER TABLE kb_fact DROP COLUMN annotations')
             db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
                        "VALUES('fact-legacy','legacy:subject','label','legacy','literal','asserted','source')")
