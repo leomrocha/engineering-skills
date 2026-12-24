@@ -5,6 +5,10 @@ The synthetic database uses the repository statement/ontology schema. Search goe
 catalog_search.search_kbs(page_size=...), production FTS5 index construction, production
 bounded fallback, and production record hydration. The script creates no source-data copy.
 All generated databases and index sidecars belong under tmp/kb-exploration-search/.
+
+benchmarks/kb_search.py defines the scores, the row counts, exit code 4 and the marks of the times (score_version 2). A
+censored run here is a run whose search gave the outcome incomplete: it keeps its measured time, and the time of a
+complete result is at least this value.
 """
 from __future__ import annotations
 
@@ -13,16 +17,17 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import resource
 import sqlite3
-import statistics
 import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 KB = ROOT / 'kb'
-sys.path.insert(0, str(KB))
+sys.path[:0] = [str(KB), str(ROOT / 'benchmarks')]
+from kb_search import ROW_COUNT_DIFFERS, SCORE_VERSION, draw, row_count_note, row_counts, score, time_statistics
 DEFAULT_ROOT = ROOT / 'tmp/kb-exploration-search/production'
 DEFAULT_REAL_KB = ROOT / 'kb/controlled-language/ontology.sqlite3'
 
@@ -164,13 +169,15 @@ def api_search(db, args, alias='benchmark'):
 
 
 def judged(result, relevant):
-    ids = [row['id'] for row in result.get('matches', [])[:10]]
-    expected = set(relevant)
-    found = expected.intersection(ids)
-    return {'precision_at_10': len(found) / 10,
-            'recall': len(found) / len(expected) if expected else None,
-            'hits_at_10': len(found), 'judged_relevant': len(expected),
-            'false_positive_count_at_10': len([ident for ident in ids if ident not in expected]) if expected else len(ids)}
+    values = score([row['id'] for row in result.get('matches', [])], relevant)
+    values['judged_relevant'] = values.pop('relevant_count')
+    return values
+
+
+def search_times(first, total):
+    return {**time_statistics({'first_result_ms_p50': None, 'first_result_ms_p95': .95}, first, percentile),
+            **time_statistics({'page10_total_ms_p50': None, 'page10_total_ms_p95': .95}, total, percentile),
+            'censored_count': sum(censored for _, censored in total)}
 
 
 def query_samples(db, cases, repeats):
@@ -186,28 +193,23 @@ def query_samples(db, cases, repeats):
             total_started = time.perf_counter()
             final = api_search(db, {'term': case['term'], 'mode': case['mode'], 'page_size': 10})
             total_ms = (time.perf_counter() - total_started) * 1000
-            first_times.append(first_ms)
-            total_times.append(total_ms)
-            all_first.append(first_ms)
-            all_total.append(total_ms)
-            if first.get('outcome') == 'incomplete' or final.get('outcome') == 'incomplete':
+            first_open, total_open = (row.get('outcome') == 'incomplete' for row in (first, final))
+            first_times.append((first_ms, first_open))
+            total_times.append((total_ms, total_open))
+            if first_open or total_open:
                 error_values.append('incomplete outcome')
+        all_first += first_times
+        all_total += total_times
         rows.append({'name': case['name'], 'mode': case['mode'], 'term': case['term'],
                      'expected_relevant_ids': case['relevant'],
                      'top_ids': [item['id'] for item in (final or {}).get('matches', [])[:10]],
                      'quality': judged(final or {}, case['relevant']),
                      'source_index': (final or {}).get('sources', [{}])[0].get('index'),
                      'source_outcome': (final or {}).get('sources', [{}])[0].get('outcome'),
-                     'first_result_ms_p50': statistics.median(first_times) if first_times else None,
-                     'first_result_ms_p95': percentile(first_times, .95),
-                     'page10_total_ms_p50': statistics.median(total_times) if total_times else None,
-                     'page10_total_ms_p95': percentile(total_times, .95),
+                     **search_times(first_times, total_times),
                      'errors': error_values})
     summary = {'first_result_page_size': 1,
-               'first_result_ms_p50': statistics.median(all_first) if all_first else None,
-               'first_result_ms_p95': percentile(all_first, .95),
-               'page10_total_ms_p50': statistics.median(all_total) if all_total else None,
-               'page10_total_ms_p95': percentile(all_total, .95),
+               **search_times(all_first, all_total),
                'query_count': len(all_total), 'queries': rows}
     return summary
 
@@ -220,15 +222,15 @@ def fallback_baseline(db, cases, repeats=1):
         for _ in range(repeats):
             started = time.perf_counter()
             final = api_search(db, {'term': case['term'], 'mode': case['mode'], 'page_size': 10})
-            samples.append((time.perf_counter() - started) * 1000)
+            samples.append(((time.perf_counter() - started) * 1000, final.get('outcome') == 'incomplete'))
             states.append((final.get('sources') or [{}])[0].get('index'))
         results.append({'name': case['name'], 'mode': case['mode'], 'term': case['term'],
                         'index': states[-1] if states else None,
                         'outcome': final.get('outcome') if final else None,
                         'ids': [item['id'] for item in (final or {}).get('matches', [])[:10]],
                         'quality': judged(final or {}, case['relevant']),
-                        'latency_ms_p50': statistics.median(samples) if samples else None,
-                        'latency_ms_p95': percentile(samples, .95)})
+                        **time_statistics({'latency_ms_p50': None, 'latency_ms_p95': .95}, samples, percentile),
+                        'censored_count': sum(censored for _, censored in samples)})
     return results
 
 
@@ -295,7 +297,7 @@ def build_and_run_synthetic(path, rows, repeats, fallback_repeats, rebuild):
         refreshed_ids = [row['id'] for row in refreshed_search.get('matches', [])]
         old_after_refresh = api_search(db, {'term': 'legacy valve calibration', 'mode': 'auto', 'page_size': 10})
         old_ids = [row['id'] for row in old_after_refresh.get('matches', [])]
-    return {'corpus': {'path': str(path), 'rows': count, 'source_bytes': path.stat().st_size,
+    return {'corpus': {'path': str(path), **row_counts(rows, count), 'source_bytes': path.stat().st_size,
                        'source_build_seconds': generation['seconds'], 'schema': 'kb/schema.sql + kb/ontology.sql'},
             'index': {'path': str(index_path), 'build_status': build.get('status'),
                       'documents_changed': build.get('changed_documents'), 'build_seconds': index_build_seconds,
@@ -318,41 +320,41 @@ def build_and_run_synthetic(path, rows, repeats, fallback_repeats, rebuild):
             'peak_rss_scope': 'worker process high-water mark including schema, source generation, FTS5 build, refresh, fallback, and indexed API queries'}
 
 
-def real_cases(db):
-    row = db.execute("SELECT statement_id,statement_text FROM source_statement WHERE length(statement_text)>=20 ORDER BY statement_id LIMIT 1").fetchone()
-    if row is None:
-        return []
-    ident, text = row['statement_id'], row['statement_text']
-    import re
-    all_words = [match.group(0) for match in re.finditer(r"[^\W_]+", text, re.UNICODE)]
-    words = [word for word in all_words if len(word) >= 4]
-    if not words:
-        words = [ident]
-    phrase_pair = next((all_words[i:i + 2] for i in range(len(all_words) - 1)
-                        if len(all_words[i]) >= 4 and len(all_words[i + 1]) >= 3), all_words[:2])
-    phrase = ' '.join(phrase_pair) if phrase_pair else words[0]
-    multiword = ' '.join(dict.fromkeys(words[:3]))
-    typo_word = next((word for word in words if len(word) >= 6), words[0])
-    pos = len(typo_word) // 2
-    wrong = 'x' if typo_word[pos].casefold() != 'x' else 'z'
-    typo = typo_word[:pos] + wrong + typo_word[pos + 1:]
-    alias = db.execute('SELECT label,statement_id FROM term_alias WHERE length(label)>=4 ORDER BY label,statement_id LIMIT 1').fetchone()
-    cases = [
-        {'name': 'identifier', 'mode': 'exact', 'term': ident, 'relevant': [ident]},
-        {'name': 'phrase', 'mode': 'phrase', 'term': phrase, 'relevant': [ident]},
-        {'name': 'multiword', 'mode': 'auto', 'term': multiword, 'relevant': [ident]},
-        {'name': 'typo', 'mode': 'typo', 'term': typo, 'relevant': [ident]},
-        {'name': 'substring', 'mode': 'substring', 'term': typo_word[1:min(7, len(typo_word))], 'relevant': [ident]},
-        {'name': 'wildcard', 'mode': 'wildcard', 'term': typo_word[:max(3, len(typo_word)//2)] + '*', 'relevant': [ident]},
-        {'name': 'negative', 'mode': 'auto', 'term': 'zzqvnonexistenttoken', 'relevant': []},
-    ]
-    if alias:
+def real_cases(db, seed=1):
+    """The cases of an existing database and their draw. Each kind of case has its own drawn statement, so that the cases
+    cover the complete table. The same seed gives the same cases."""
+    kinds = ('identifier', 'phrase', 'multiword', 'typo', 'substring', 'wildcard')
+    total, drawn = draw(db, 'statement_id,statement_text', 'source_statement WHERE length(statement_text)>=20',
+                        'statement_id', len(kinds), seed)
+    case_draw = {'seed': seed, 'statements': total}
+    if not drawn:
+        return [], case_draw
+
+    def parts(row):
+        ident, text = row['statement_id'], row['statement_text']
+        every = re.findall(r"[^\W_]+", text)
+        words = [word for word in every if len(word) >= 4] or [ident]
+        pair = next((every[i:i + 2] for i in range(len(every) - 1)
+                     if len(every[i]) >= 4 and len(every[i + 1]) >= 3), every[:2])
+        return ident, words, ' '.join(pair) or words[0], next((word for word in words if len(word) >= 6), words[0])
+
+    row = {kind: parts(drawn[i % len(drawn)]) for i, kind in enumerate(kinds)}
+    wrong, short, stem = (row[kind][3] for kind in ('typo', 'substring', 'wildcard'))
+    pos = len(wrong) // 2
+    terms = {'identifier': ('exact', row['identifier'][0]), 'phrase': ('phrase', row['phrase'][2]),
+             'multiword': ('auto', ' '.join(dict.fromkeys(row['multiword'][1][:3]))),
+             'typo': ('typo', wrong[:pos] + ('x' if wrong[pos].casefold() != 'x' else 'z') + wrong[pos + 1:]),
+             'substring': ('substring', short[1:min(7, len(short))]),
+             'wildcard': ('wildcard', stem[:max(3, len(stem) // 2)] + '*')}
+    cases = [{'name': kind, 'mode': terms[kind][0], 'term': terms[kind][1], 'relevant': [row[kind][0]]} for kind in kinds]
+    cases.append({'name': 'negative', 'mode': 'auto', 'term': 'zzqvnonexistenttoken', 'relevant': []})
+    for alias in draw(db, 'label,statement_id', 'term_alias WHERE length(label)>=4', 'label,statement_id', 1, seed)[1]:
         cases.insert(3, {'name': 'alias', 'mode': 'exact', 'term': alias['label'], 'relevant': [alias['statement_id']]})
-    cases.append({'name': '_pagination_term', 'term': words[0]})
-    return cases
+    cases.append({'name': '_pagination_term', 'term': row['identifier'][1][0]})
+    return cases, case_draw
 
 
-def run_real(path, repeats, fallback_repeats):
+def run_real(path, repeats, fallback_repeats, seed=1):
     from search_index import _cache_path, build_index, _source_token
     if not path.is_file():
         return {'path': str(path), 'status': 'unavailable'}
@@ -363,7 +365,7 @@ def run_real(path, repeats, fallback_repeats):
     before = path.stat()
     with readonly(path) as db:
         layers, tools = __import__('mcp_catalog').capabilities(db)
-        cases = real_cases(db)
+        cases, case_draw = real_cases(db, seed)
         search_cases = [case for case in cases if not case['name'].startswith('_')]
         pagination_term = next((case['term'] for case in cases if case['name'] == '_pagination_term'), 'the')
         source_token_before = _source_token(db)
@@ -380,7 +382,7 @@ def run_real(path, repeats, fallback_repeats):
         current_seconds = time.perf_counter() - current_started
     after = path.stat()
     return {'path': str(path), 'read_only': True, 'layers': layers, 'catalog_tools': tools,
-            'source_rows': count, 'source_bytes_before': before.st_size, 'source_bytes_after': after.st_size,
+            'source_rows': count, 'case_draw': case_draw, 'source_bytes_before': before.st_size, 'source_bytes_after': after.st_size,
             'source_mtime_unchanged': before.st_mtime_ns == after.st_mtime_ns,
             'source_token_unchanged': source_token_before == token_after,
             'index': {'path': str(index_path), 'status': build.get('status'),
@@ -400,7 +402,7 @@ def worker(args):
         result = build_and_run_synthetic(args.synthetic_db, args.rows, args.repeats,
                                          args.fallback_repeats, args.rebuild_synthetic)
     elif args.worker == 'existing':
-        result = run_real(args.existing_db, args.repeats, args.fallback_repeats)
+        result = run_real(args.existing_db, args.repeats, args.fallback_repeats, args.seed)
     else:
         raise ValueError('worker must be synthetic or existing')
     print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -433,7 +435,9 @@ def main(argv=None):
     parser.add_argument('--fallback-repeats', type=int, default=1)
     parser.add_argument('--max-runtime-seconds', type=float, default=1800,
                         help='wall-clock limit shared by all isolated benchmark workers')
-    parser.add_argument('--reuse-synthetic', action='store_true', help='reuse an existing fixture with the requested row count')
+    parser.add_argument('--reuse-synthetic', action='store_true', help='reuse the fixture of --synthetic-db; when it holds another row count than --rows, the result '
+                             'names both counts and the exit code is 4')
+    parser.add_argument('--seed', type=int, default=1, help='seed of the drawn cases of an existing database')
     parser.add_argument('--worker', choices=('synthetic', 'existing'), help=argparse.SUPPRESS)
     parser.add_argument('--existing-db', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--worker-cache', type=Path, help=argparse.SUPPRESS)
@@ -445,7 +449,7 @@ def main(argv=None):
             args.existing_db = args.existing_db.resolve()
         args.rebuild_synthetic = not args.reuse_synthetic
         worker(args)
-        return
+        return 0
     if not 10 <= args.rows <= 1_000_000 or not 1 <= args.repeats <= 25 or not 1 <= args.fallback_repeats <= 3:
         parser.error('rows must be 10..1,000,000; repeats 1..25; fallback repeats 1..3')
     if not 30 <= args.max_runtime_seconds <= 7200:
@@ -464,8 +468,8 @@ def main(argv=None):
         existing_results.append(run_worker(Path(__file__), ['--worker', 'existing', '--existing-db', path,
             '--synthetic-db', args.synthetic_db, '--repeats', args.repeats,
             '--fallback-repeats', args.fallback_repeats, '--max-runtime-seconds', args.max_runtime_seconds,
-            '--worker-cache', args.cache_root / f'existing-{i}'], deadline))
-    result = {'schema_version': 1, 'benchmark': 'production catalog search_kbs page API',
+            '--seed', args.seed, '--worker-cache', args.cache_root / f'existing-{i}'], deadline))
+    result = {'schema_version': 1, 'score_version': SCORE_VERSION, 'benchmark': 'production catalog search_kbs page API',
               'repeats': args.repeats, 'fallback_repeats': args.fallback_repeats,
               'max_runtime_seconds': args.max_runtime_seconds,
               'source_query_deadline_seconds': 30,
@@ -475,7 +479,12 @@ def main(argv=None):
                               'peak RSS is a per-worker high-water mark, including fixture/index build for the synthetic worker']}
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if not synthetic['corpus']['row_count_match']:
+        print(row_count_note(args.synthetic_db, synthetic['corpus'])
+              + ' A run without --reuse-synthetic builds a fixture with the requested count.', file=sys.stderr)
+        return ROW_COUNT_DIFFERS
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
