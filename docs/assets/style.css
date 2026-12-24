@@ -87,3 +87,21 @@ pre {
     border-bottom: 1px solid var(--line);
   }
 }
+blockquote { margin: 1.2rem 0; padding: .2rem 1rem; border-left: .25rem solid var(--link); background: var(--panel); }
+.pages { font-size: .9rem; }
+.table { max-width: 100%; margin-block: 1rem; overflow-x: auto; }
+table { border-collapse: collapse; font-size: .9rem; line-height: 1.4; }
+caption { padding-block: .4rem; font-weight: 700; text-align: start; }
+th, td { padding: .3rem .55rem; border: 1px solid var(--line); text-align: start; vertical-align: top; overflow-wrap: normal; }
+th { background: var(--panel); }
+td bdi, td code { display: inline-block; max-width: 24rem; overflow-wrap: break-word; }
+@media print {
+  :root { --canvas: #fff; --panel: #fff; --line: #555; --text: #000; --muted: #000; --link: #000; }
+  nav, .skip, .repository, .pages { display: none; }
+  .shell { display: block; padding: 0; }
+  main { max-width: none; }
+  .table { overflow: visible; }
+  table { font-size: .7rem; }
+  td bdi, td code { max-width: none; overflow-wrap: anywhere; }
+  img, tr { break-inside: avoid; }
+}

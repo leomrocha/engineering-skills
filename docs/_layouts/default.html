@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="{{ site.description | escape }}">
-  <title>{{ site.title | escape }}</title>
+  <title>{% if page.title %}{{ page.title | escape }} · {% endif %}{{ site.title | escape }}</title>
   <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
 </head>
 <body>
@@ -25,6 +25,7 @@
       <a href="{{ '/' | relative_url }}#engineering-language">Engineering language</a>
       <a href="{{ '/' | relative_url }}#technical-details">Technical details</a>
       <a href="{{ '/' | relative_url }}#skills">Skills</a>
+      <a href="{{ '/benchmarks/' | relative_url }}">Benchmarks</a>
       <a href="{{ '/' | relative_url }}#documentation">Documentation</a>
       <a href="{{ '/' | relative_url }}#related-projects-and-sources">Related projects and sources</a>
       <a href="{{ '/' | relative_url }}#license">License</a>
