@@ -283,6 +283,111 @@ def next_test(question):
                 final_decision="owner")
 
 
+DIRECTIONS = ("at_least", "at_most", "equal")
+
+
+def answer(question):
+    """Weigh one question. A cause question with tests also returns the next test."""
+    result = dict(question=question, weighing=weigh(question))
+    if question.get("question_type") == "cause" and question.get("tests"):
+        result["next_test"] = next_test(question)
+    return result
+
+
+def _measure(row, name):
+    _check(type(row) is dict and type(row.get("value")) in (int, float) and math.isfinite(row["value"])
+           and isinstance(row.get("unit"), str) and row["unit"], f"{name}: expected a finite value and a unit")
+    uncertainty = row.get("uncertainty", 0)
+    _check(type(uncertainty) in (int, float) and 0 <= uncertainty < math.inf, f"{name}: invalid uncertainty")
+    return row
+
+
+def record_choice(record):
+    """Check the owner's choice and return the state of the question at the time of the choice.
+
+    The owner can choose each option, also an excluded one. The result states the difference from the recommendation.
+    """
+    question = record.get("question")
+    weighed = weigh(question)
+    _check(isinstance(question.get("id"), str) and question["id"], "the question needs an id")
+    options = {row["id"]: row for row in question["options"]}
+    chosen = record.get("option_id")
+    _check(chosen in options, "option_id names no option of the question")
+    reasons = record.get("reasons")
+    _check(type(reasons) is list and reasons and all(isinstance(row, str) and row.strip() for row in reasons),
+           "a choice needs at least one reason")
+    stated = record.get("rejected", {})
+    _check(type(stated) is dict and set(stated) <= options.keys() - {chosen}, "rejected names an unknown or the chosen option")
+    excluded = {row["option_id"]: row["excluded_by"] for row in weighed["excluded"]}
+    beaten = {row["option_id"]: row["by"] for row in weighed["dominated"]}
+    expected = record.get("expected_outcome")
+    if expected is not None:
+        _measure(expected, "expected_outcome")
+        _check(expected.get("direction") in DIRECTIONS and isinstance(expected.get("quantity"), str) and expected["quantity"],
+               "expected_outcome needs a quantity and the direction at_least, at_most or equal")
+    recommended = weighed["recommendation"]["option_id"]
+    return dict(
+        question_id=question["id"], object=question.get("object"), option_id=chosen, weighing=weighed,
+        agrees_with_recommendation=None if recommended is None else recommended == chosen,
+        rejected=[dict(option_id=ident, reason=stated.get(ident), excluded_by=excluded.get(ident, []),
+                       dominated_by=beaten.get(ident)) for ident in options if ident != chosen])
+
+
+def compare_outcome(expected, record):
+    """Compare a later observation with the expected outcome: met, not_met or unknown.
+
+    unknown means that the uncertainty of the observation reaches over the limit, or that the units do not convert.
+    """
+    from .reporting import in_base_unit
+
+    _check(isinstance(record.get("evidence_id"), str) and record["evidence_id"], "an outcome needs an evidence_id")
+    observed = _measure(record.get("observed"), "observed")
+    if expected is None:
+        return dict(result="unknown", reason="the decision states no expected outcome", reopen=False)
+    want, limit, tolerance = in_base_unit(expected["value"], expected["unit"], expected.get("uncertainty", 0))
+    have, value, spread = in_base_unit(observed["value"], observed["unit"], observed.get("uncertainty", 0))
+    if want != have:
+        return dict(result="unknown", reason="the units do not convert", reopen=False)
+    tolerance += 1e-9 * max(abs(limit), abs(value))
+    low, high = value - spread, value + spread
+    inside = {"at_least": (limit - tolerance, math.inf), "at_most": (-math.inf, limit + tolerance),
+              "equal": (limit - tolerance, limit + tolerance)}[expected["direction"]]
+    if inside[0] <= low and high <= inside[1]:
+        return dict(result="met", reason="the observation is inside the expected range", reopen=False)
+    if high < inside[0] or low > inside[1]:
+        return dict(result="not_met", reason="the observation is outside the expected range", reopen=True)
+    return dict(result="unknown", reason="the uncertainty of the observation reaches over the limit", reopen=False)
+
+
+def choice_states(events, actor):
+    """The current choice of each question of one actor, with its outcomes.
+
+    status is open (an expected outcome waits for an observation), recorded, met, unknown or reopen.
+    """
+    rows = sorted((event for event in events.values() if event.get("actor") == actor), key=lambda event: event["sequence"])
+    current = {}
+    for event in rows:
+        if event["record"].get("action") == "select_option":
+            current[event["result"]["question_id"]] = event
+    outcomes = {}
+    for event in rows:
+        if event["record"].get("action") == "outcome":
+            outcomes.setdefault(event["record"]["decision_event_id"], []).append(event)
+    result = []
+    for question_id, event in current.items():
+        seen = outcomes.get(event["record"]["event_id"], [])
+        if seen:
+            last = seen[-1]["result"]["result"]
+            status = "reopen" if any(row["result"]["reopen"] for row in seen) else last
+        else:
+            status = "open" if event["record"].get("expected_outcome") else "recorded"
+        result.append(dict(question_id=question_id, object=event["result"]["object"], option_id=event["result"]["option_id"],
+                           event_id=event["record"]["event_id"], status=status,
+                           agrees_with_recommendation=event["result"]["agrees_with_recommendation"],
+                           outcome_event_ids=[row["record"]["event_id"] for row in seen]))
+    return result
+
+
 def produce_characteristic_delivery(investigation, assessment):
     """Return grouped_delivery-compatible occurrence records.
 

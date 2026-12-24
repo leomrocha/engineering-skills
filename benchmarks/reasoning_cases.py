@@ -1,7 +1,7 @@
 """Score the reasoning, decision and diagnosis functions on invented cases with a known answer.
 
 Each case is one function that returns true when the framework gives the expected behavior. An exception or an absent
-function counts as a failed case. The groups are contradiction, decision, diagnosis, inference and control. A control
+function counts as a failed case. The groups are contradiction, decision, diagnosis, record, inference and control. A control
 case holds a behavior that every change must keep. No case reads a shipped knowledge base or calls a language model.
 
     python -B benchmarks/reasoning_cases.py [--json FILE] [--compare FILE]
@@ -530,6 +530,133 @@ def all_causes_excluded_leaves_other():
     result = weigh(question_type='cause', options=options('leak', 'lock'), tests=TESTS,
                    observations=[dict(test_id='count handles', result='falls', evidence_id='log')])
     return result['close_options'] == ['other'] and result['recommendation']['option_id'] is None
+
+
+QUESTION = dict(id='q1', object='intake', options=options('queue', 'direct'), criteria=[goal('durability')],
+                claims=[says('queue', 'durability', 9), says('direct', 'durability', 3)])
+LIMIT = dict(quantity='latency', value=20, unit='ms', direction='at_most')
+
+
+class Journal:
+    """A temporary project journal. The confirmation in the terminal belongs to the command and not to this function."""
+
+    def __enter__(self):
+        from unittest.mock import patch
+        from harness import operations
+        from harness.state import Store
+        self.folder = tempfile.TemporaryDirectory()
+        root = Path(self.folder.name).resolve()
+        self.environment = patch.dict('os.environ', XDG_STATE_HOME=str(root / 'state'))
+        self.environment.start()
+        self.project = root / 'project'
+        (self.project / '.engineering-skills').mkdir(parents=True)
+        self.operations, self.store = operations, lambda session=None: Store(self.project, session)
+        self.count = 0
+        return self
+
+    def __exit__(self, *_):
+        self.environment.stop()
+        self.folder.cleanup()
+
+    def record(self, action, **fields):
+        self.count += 1
+        event = dict(event_id=f'e{self.count}', action=action, **fields)
+        return self.operations.record_conflict_decision(self.store(), event)
+
+    def choose(self, option='queue', **fields):
+        fields = dict(dict(question=QUESTION, reasons=['No order is lost.'], expected_outcome=LIMIT), **fields)
+        return self.record('select_option', option_id=option, **fields)
+
+    def observe(self, value, unit='ms', decision='e1', **fields):
+        return self.record('outcome', decision_event_id=decision, evidence_id='load test',
+                           observed=dict(value=value, unit=unit, **fields))['result']
+
+    def recalled(self, item='intake', session='later'):
+        store = self.store(session)
+        rows = self.operations.recall_projection(store, store.snapshot(), dict(object=item))['references']
+        return [row for row in rows if row['reference']['kind'] == 'option-decision']
+
+
+def refused(function, *arguments, **fields):
+    try:
+        function(*arguments, **fields)
+    except ValueError:
+        return True
+    return False
+
+
+@case('record')
+def choice_without_a_reason_is_refused():
+    """A choice needs a reason of the owner."""
+    with Journal() as journal:
+        return refused(journal.choose, reasons=[]) and not refused(journal.choose)
+
+
+@case('record')
+def choice_keeps_the_rejected_option():
+    """The journal holds the rejected option, its claims and the reason."""
+    with Journal() as journal:
+        event = journal.choose(rejected=dict(direct='It loses orders at a restart.'))
+        return (event['result']['rejected'][0]['option_id'] == 'direct'
+                and 'It loses orders' in json.dumps(event) and 'direct-durability-3' in json.dumps(event))
+
+
+@case('record')
+def choice_against_the_recommendation_is_visible():
+    """The owner can choose the other option. The record states the difference."""
+    with Journal() as journal:
+        event = journal.choose('direct')
+        return (event['result']['agrees_with_recommendation'] is False
+                and event['result']['weighing']['recommendation']['option_id'] == 'queue')
+
+
+@case('record')
+def second_choice_names_the_first():
+    """A new choice for one question names the current choice. A stale choice is refused."""
+    with Journal() as journal:
+        journal.choose()
+        return refused(journal.choose, 'direct') and not refused(journal.choose, 'direct', previous_decision_id='e1')
+
+
+@case('record')
+def contrary_outcome_reopens_the_choice():
+    """20 ms was the limit and 0.05 s is observed. The next session sees the choice as reopened."""
+    with Journal() as journal:
+        journal.choose()
+        result = journal.observe(0.05, 's')
+        return result['result'] == 'not_met' and [r['status'] for r in journal.recalled()] == ['reopen']
+
+
+@case('record')
+def good_outcome_confirms_the_choice():
+    """15 ms is inside the limit of 20 ms."""
+    with Journal() as journal:
+        journal.choose()
+        return journal.observe(15)['result'] == 'met' and [r['status'] for r in journal.recalled()] == ['met']
+
+
+@case('record')
+def uncertain_outcome_decides_nothing():
+    """21 +/- 3 ms reaches over the limit of 20 ms. The choice stays closed and the outcome is unknown."""
+    with Journal() as journal:
+        journal.choose()
+        result = journal.observe(21, uncertainty=3)
+        return result['result'] == 'unknown' and not result['reopen']
+
+
+@case('record')
+def open_follow_up_is_recalled():
+    """A later session on the same object sees the choice with its open outcome. Another object sees nothing."""
+    with Journal() as journal:
+        journal.choose()
+        return [r['status'] for r in journal.recalled()] == ['open'] and journal.recalled('other') == []
+
+
+@case('record')
+def choice_grants_no_stage_authority():
+    """A choice that carries a stage or an authorization is refused."""
+    with Journal() as journal:
+        return refused(journal.choose, stage_id='s1') and refused(journal.choose, authorization_event_id='a1')
 
 
 def rule(ident, body, head, **fields):

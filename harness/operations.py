@@ -2174,7 +2174,7 @@ def render_prompt_route(store, selected, context=None, *, state=None):
         current_job = state["jobs"].get(current_request.get("request_id"), {}) if current_request else {}
         projection = recall_projection(store, state, scope, current_request=current_request,
                                        operation=current_job.get("operation"))
-        kinds = ("case-memory", "decision", "decision-rule", "failure", "knowledge", "decision-route", "stage-result", "working-state")
+        kinds = ("case-memory", "decision", "option-decision", "decision-rule", "failure", "knowledge", "decision-route", "stage-result", "working-state")
         references = [{key: row[key] for key in ("reference", "eligibility", "reason")}
                       for kind in kinds for row in projection["references"] if row["reference"]["kind"] == kind]
         for candidate in references:
@@ -2809,7 +2809,8 @@ def record_conflict_decision(store, record, *, origin="operator"):
     require(type(record) is dict, "expected a conflict decision")
     action = text(record["action"])
     actions = {"select", "limit", "require_decision", "correct", "withdraw",
-               "acknowledge", "preference", "rule_approve", "rule_withdraw", "goal"}
+               "acknowledge", "preference", "rule_approve", "rule_withdraw", "goal",
+               "select_option", "outcome"}
     require(action in actions, "unsupported conflict decision action")
     if action == "limit":
         require(record.get("continuation_limit") in {"draft", "through_stage", "to_goal"},
@@ -2915,7 +2916,22 @@ def record_conflict_decision(store, record, *, origin="operator"):
                                       session=store.session, event_id=key,
                                       revision=target_revision, fingerprint=fingerprint,
                                       withdrawal_of=current["event_id"]))
-        event = dict(record=record, fingerprint=fingerprint, actor=store.actor,
+        extra = {}
+        if action in {"select_option", "outcome"}:
+            from .decisions import choice_states, compare_outcome, record_choice
+
+            choices = {row["question_id"]: row for row in choice_states(state["decision_events"], store.actor)}
+            if action == "select_option":
+                extra["result"] = record_choice(record)
+                active = choices.get(extra["result"]["question_id"])
+                require(record.get("previous_decision_id") == (active["event_id"] if active else None),
+                        "prior decision revision changed")
+            else:
+                require(any(row["event_id"] == record.get("decision_event_id") for row in choices.values()),
+                        "the outcome names no current option decision")
+                choice = state["decision_events"][record["decision_event_id"]]["record"]
+                extra["result"] = compare_outcome(choice.get("expected_outcome"), record)
+        event = dict(record=record, fingerprint=fingerprint, actor=store.actor, **extra,
                      session=store.session, authority="owner-private journal",
                      sequence=len(state["decision_events"]) + 1, time=time.time())
         state["decision_events"][key] = event
@@ -7081,6 +7097,23 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                      expiry=rule["expiry"]),
                 "ELIGIBLE" if result["rule"] else "UNKNOWN", result["reason"],
                 state.get("decision_events", {}).get(original.get("event_id"), {}).get("time"))
+
+    # A choice between options stays valid in each later session of the same actor and object.
+    if scope.get("object") and only is None:
+        from .decisions import choice_states
+
+        events = state.get("decision_events", {})
+        for choice in choice_states(events, store.actor):
+            if choice["object"] != scope["object"]:
+                continue
+            event = events[choice["event_id"]]
+            reopen = choice["status"] == "reopen"
+            add("option-decision", choice["event_id"], event["sequence"], event, scope, "decision_events",
+                {key: choice[key] for key in ("question_id", "option_id", "status", "agrees_with_recommendation",
+                                              "outcome_event_ids")},
+                "STALE" if reopen else "UNKNOWN",
+                "an observation contradicts the expected outcome" if reopen else "historical choice of the owner",
+                event.get("time"))
 
     for pointer in refs.values():
         if only is not None:

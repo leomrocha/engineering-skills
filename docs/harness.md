@@ -293,6 +293,21 @@ Replaying a request ID returns its journal record. After a timeout, obtain the p
 
 Financial reconciliation and result verification can use separate receipts in either order. Include the same attempt ID in both. The launcher retains one charge, releases that reservation and rejects conflicting amounts. The usage report groups attempts by task, billing unit and rate version. It withholds the per-result cost for pending attempts or unknown charges. The HTTP and command adapters stop at 8 MiB for CAD and other text tasks or 64 MiB for vision. They discard oversized output before adding it to the journal. Confirm provider effects before retrying.
 
+## Decision between options
+
+`eng_sk plan` accepts a request with the single field `question` and weighs its options. `question_type` is `design`, `value` or `cause`. A claim names its option, its side (`for` or `against`), its criterion and its `evidence_id`. The result states:
+
+- the recommendation with its reasons, the reasons against it and the condition that changes it, or no recommendation and what the decision needs
+- the options that stay close, and each excluded option with the claim or the test that excludes it
+- the claims that disagree, and the absent evidence
+- for a cause, the next test that separates the open causes
+
+An option without evidence stays open. Two sources that give two values widen the range of the option. The system recommends and the owner decides.
+
+`eng_sk decide` records the choice through the confirmation on `/dev/tty`. The record of the action `select_option` holds `event_id`, `question` with an `id`, `option_id`, `reasons`, and optionally `rejected` (option ID to reason), `expected_outcome` and `previous_decision_id` of the current choice for this question. The owner can choose each option. The journal keeps the question, every option and claim, the recommendation and its difference from the choice. A later change of a case file changes none of them.
+
+`expected_outcome` holds `quantity`, `value`, `unit`, `direction` (`at_least`, `at_most` or `equal`) and optionally `uncertainty` and `check_by`. The action `outcome` holds `event_id`, `decision_event_id`, `observed` (value, unit, uncertainty) and `evidence_id`. The result is `met`, `not_met` or `unknown`. `not_met` marks the choice `reopen` and changes nothing else. The recall of a later task on the same `object` lists the choice and its state for the same user. These records grant no stage authority.
+
 ## Receipt conflict notices and decisions
 
 Every conflict response carries `receipt_conflict` and a readable `conflict_notice`. The notice names the conflict ID, request ID, competing outcomes and receipt IDs, selected outcome or unresolved decision, governing rule, work state and correction route. CLI JSON retains the full fields; CLI prints the readable notice to standard error. MCP includes the notice in text and structured content for compact and full replies. `eng_sk report --view markdown` appends the notice after rendered sections, regardless of report field visibility or reference limits. `eng_sk status REQUEST_ID --detail task` returns the complete current projection and decision history reference. A read-only status call does not persist a newly observed conflict.

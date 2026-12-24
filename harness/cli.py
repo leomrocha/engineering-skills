@@ -246,7 +246,7 @@ def conflict_menu_action(store, state):
             if record["continuation_limit"] == "through_stage":
                 record["endpoint_stage_id"] = input("Recorded route endpoint stage ID: ").strip()
         require(action in {"select", "correct", "limit", "require_decision", "withdraw", "acknowledge",
-                           "preference", "rule_approve", "rule_withdraw", "goal"}, "unsupported owner action")
+                           "preference", "rule_approve", "rule_withdraw", "goal", "select_option", "outcome"}, "unsupported owner action")
     print("Proposed local decision:", json.dumps(record, ensure_ascii=False))
     if input("Type `confirm` to record this decision: ") == "confirm":
         print(json.dumps(operations.record_conflict_decision(store, record, origin="operator"), ensure_ascii=False))
@@ -391,6 +391,11 @@ def plan_request(store, value):
 
     state = store.snapshot()
     require_planning(store, state)
+    if type(value) is dict and "question" in value:
+        from .decisions import answer
+
+        require(set(value) == {"question"}, "a question request holds only the field question")
+        return answer(value["question"])
     return plan(case_request(store.project, value), store=store, state=state)
 
 
