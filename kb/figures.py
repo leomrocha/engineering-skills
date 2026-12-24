@@ -1,7 +1,8 @@
 """Find, render, check and register the figures of PDF sources. Every path is an argument.
 
   find    one file per source in OUT/found: region, caption, figure number and mentioning pages of each figure
-  render  one PNG file per figure in OUT/png
+  render  one PNG file per figure in OUT/png; also the upgrade of an output folder of an earlier version, whose
+          picture records name no source digest
   import  descriptions of earlier page windows become description files in OUT/json
   queue   work lists in OUT/queue: figures with a caption and without a description
   check   tests each description file; errors go to OUT/errors.jsonl; writes OUT/index.jsonl and OUT/README.md
@@ -749,8 +750,10 @@ def load_figures(args):
         rows = list(found['figures'])
         added = args.out / 'imported' / f'{identifier}.json'
         if added.exists():
+            # An earlier version stored no digest here. render draws such a region from the present file, and check
+            # compares the digest of a description with that picture, so the region of another file stays invalid.
             rows += [item for item in json.loads(added.read_text(encoding='utf-8'))
-                     if item.get('source_sha256') == entry['sha256']]
+                     if item.get('source_sha256', entry['sha256']) == entry['sha256']]
         rendered = args.out / 'rendered' / f'{identifier}.json'
         rendered = json.loads(rendered.read_text(encoding='utf-8')) if rendered.exists() else {}
         for row in sorted(rows, key=lambda r: (r['page_number'], r['name'])):
@@ -1005,7 +1008,9 @@ def check_description(value, figure, entities=None):
         if key in value:
             test(value[key] == figure[key], key, 'the value differs from the figure', True)
     if value.get('image_sha256'):
-        test(value['image_sha256'] == figure.get('image_sha256'), 'image_sha256', 'the digest differs from the PNG file', True)
+        test(value['image_sha256'] == figure.get('image_sha256'), 'image_sha256',
+             'the digest differs from the PNG file' if figure.get('image_sha256') else
+             'the figure has no PNG file that belongs to the present source file and region: run render', True)
     if 'kind' in value:
         test(isinstance(value['kind'], str) and value['kind'] in KINDS, 'kind', f'allowed: {", ".join(sorted(KINDS))}', True)
     if 'useful' in value:

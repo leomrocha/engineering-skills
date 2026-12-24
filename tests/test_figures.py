@@ -180,6 +180,35 @@ class FigureTests(Fixture):
         self.assertEqual((rows[0]['license_name'], rows[0]['creator']), ('CC BY 4.0', None))
         self.assertIn('Example Institute', rows[0]['attribution'])
 
+    def test_render_upgrades_an_output_folder_without_source_digests(self):
+        self.run_command('find', '--workers', 1)
+        first = self.found()['figures'][0]
+        extra = {**first, 'name': 'p000001-a01', 'figure_id': 'fig:PUMP:p000001-a01', 'region_method': 'imported'}
+        added = self.out / 'imported/PUMP.json'
+        figures.write_json(added, [extra])                         # an earlier version wrote no source_sha256
+        self.run_command('render', '--workers', 1)
+        for figure in (first, extra):
+            value, path = self.description(figure)
+            figures.write_json(path, value)
+        self.assertEqual(self.run_command('check', '--fill')['valid'], 2)
+        records = self.out / 'rendered/PUMP.json'
+        old = json.loads(records.read_text())
+        for record in old.values():
+            del record['source_sha256']
+        figures.write_json(records, old)
+
+        self.assertEqual(self.run_command('check')['valid'], 0)
+        messages = {row['error'] for row in figures.read_lines(self.out / 'errors.jsonl') if row.get('field') == 'image_sha256'}
+        self.assertEqual(len(messages), 1)
+        self.assertIn('run render', messages.pop())
+        self.run_command('render', '--workers', 1)
+        self.assertEqual(self.run_command('check')['valid'], 2)
+
+        (self.root / 'a.pdf').write_bytes(pdf(PAGES[1:]))          # another source file under the same name
+        self.run_command('find', '--workers', 1)
+        self.run_command('render', '--workers', 1)
+        self.assertEqual(self.run_command('check')['valid'], 0)
+
     def test_a_later_description_keeps_the_row_that_the_database_holds(self):
         self.run_command('find', '--workers', 2)
         self.run_command('refs')
