@@ -106,7 +106,7 @@ assignments.
 
 18. For a requested execution-status report, cover the current session
     unless the author requests another period. Use exactly these columns:
-    “Vague”, “Nom”, “Tâches exécutées ici”, “Modèle”, “Statut”.
+    “Wave”, “Name”, “Tasks executed here”, “Model”, “Status”.
     Use observed states such as DONE, RUNNING, BLOCKED, FAILED or UNKNOWN.
     Separate individual check failures from the overall assignment status.
 
@@ -265,6 +265,97 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 5. Keep software checks, numerical comparison, physical validation and
    author acceptance separately identified.
+
+## Information is always incomplete
+
+
+1. Treat incomplete information as the normal case. The system never refuses a
+   request because information is missing.
+
+
+2. Use only the data that is there. Never invent data: no value, unit, date,
+   tolerance, language, source, name, condition or result. An absent value stays
+   empty in the record, and the reply lists it as missing. Example: a source
+   gives “length 12” without a unit. The record holds 12 without a unit. Show a
+   derived value as derived, with its inputs.
+
+
+3. No date means no date. A command without a date runs, stores no date and says
+   that the question gives none. It never uses the current date in its place. The
+   reply shows each known start and end date of the facts and rules that it used.
+
+
+4. In each reply, give every possible result. State what is missing and name
+   the part of the result that it affects.
+
+
+5. A reply gives information: the values, the sources and the difference. It
+   gives the user no instruction to choose. Example: “Two results disagree: 12 mm
+   from calculation A with 5 kN, 14 mm from calculation B with 6 kN.”
+
+
+6. A missing source is a missing source. The reply names it. The user decides to
+   send agents to improve the knowledge base or to work with what is there.
+
+
+7. Show three flags in each answer to a check: result, information and validity.
+   One flag never hides another. An answer with several checks shows the flags
+   of each check.
+
+
+8. Use these words for the result:
+
+   - `PASS`: the known facts meet the check. Example: 9.8 mm, limit 10 mm.
+     `PASS` never means that the user accepts the result.
+   - `FAIL`: the known facts do not meet the check. Example: 10.4 mm, limit 10 mm.
+   - `CONFLICT`: two facts, sources or results disagree. Example: 12 mm and
+     14 mm for one length.
+   - `INCONCLUSIVE`: the check ran with all facts, and they do not decide the
+     result. Example: 9.9 mm ± 0.2 mm, limit 10 mm.
+   - `UNKNOWN`: a fact that the check needs is missing, so the check gives no
+     result. Example: no length measurement exists.
+   - `UNDETERMINED`: the check has not run. Example: the stress check has not
+     started.
+   - `NOT_APPLICABLE`: the check does not concern this case. Example: a weld
+     check on a part without a weld.
+
+
+9. Use these words for the information:
+
+   - `COMPLETE`: no item is missing.
+   - `INCOMPLETE`: at least one item is missing, and the reply lists each one.
+     It can stand beside `PASS`.
+
+
+10. Use these words for the validity. The examples use a limit that is valid from
+    2015 to 2020:
+
+    - `VALID`: the question is about 2018.
+    - `EXPIRED`: the question is about 2023.
+    - `NOT_YET_VALID`: the question is about 2012.
+    - `NO_DATE_IN_QUESTION`: the question gives no date. The reply shows 2015 to
+      2020.
+    - `NO_DATE_IN_SOURCE`: the source gives no validity dates.
+
+
+11. Give each status word one written definition with an example. The word
+    `PROVISIONAL` is forbidden. A plain sentence states what is open.
+
+
+12. The level that the user gives decides when the system asks: `stop`, `ask`,
+    `draft`, `through_stage` or `to_goal`. At `to_goal` the system continues and
+    carries each warning into every later result. At `ask`, `draft` and
+    `through_stage` it shows what is missing or expired and asks before the next
+    stage. The default is `through_stage`. A level never replaces the
+    authorization of a write.
+
+
+13. Tell the user what the system decided and why: the facts and rules used, the
+    level and who set it, the alternatives not taken, and what was missing.
+    Record each decision when the system makes it, and never rewrite an earlier
+    record. The user can follow the complete chain from the final report back to
+    each source, at `to_goal` too.
+
 
 ## Graceful degradation
 
