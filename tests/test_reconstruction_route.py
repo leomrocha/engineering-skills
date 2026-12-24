@@ -41,6 +41,10 @@ class ReconstructionRouteTests(unittest.TestCase):
         self.assertIn("satisfy-evidence-obligation", route["obligation_ids"])
         self.assertEqual({row["reference"]["id"] for row in route["recall"]}, {"matching"})
         self.assertTrue(all(row["eligibility"] != "ELIGIBLE" for row in route["recall"]))
+        self.assertEqual(route["recall_total"], len(route["recall"]))
+        with patch.object(self.store, "snapshot", return_value=state):
+            changed = self.route(title.replace("Bay", "bay") + ".")
+        self.assertEqual([row["reference"] for row in changed["recall"]], [row["reference"] for row in route["recall"]])
         self.assertEqual(route.pop("digest"), digest(route))
         bodies = {}
         for ref in route["skill_references"]:
@@ -86,8 +90,9 @@ class ReconstructionRouteTests(unittest.TestCase):
                 route = self.route("Audit " + query + " again and propose fixes. Leave the model unchanged.")
                 self.assertEqual(route["intent"], "audit")
                 self.assertIn("Leave the model unchanged", route["constraints"])
-                self.assertEqual([r["reference"]["id"] for r in route["recall"]], ["original"])
-                self.assertEqual(route["recall"][0]["eligibility"], "UNKNOWN")
+                # Earlier work of another operation on the same object is found. Other owners stay hidden.
+                self.assertEqual({r["reference"]["id"] for r in route["recall"]}, {"original", "purpose"})
+                self.assertNotIn("ELIGIBLE", {r["eligibility"] for r in route["recall"]})
                 self.assertEqual(route.pop("digest"), digest(route))
                 self.assertNotIn("recall", self.route("Audit " + query + "1."))
 
@@ -100,8 +105,10 @@ class ReconstructionRouteTests(unittest.TestCase):
             with patch.object(self.store, "snapshot", return_value=state):
                 route = self.route("Audit Track.")
             self.assertTrue(route["more_references"])
-            self.assertEqual(route["recall_total"], size)
+            # Each failed task gives two references: the task and its failure.
+            self.assertEqual(route["recall_total"], 2 * size)
             self.assertLess(len(route["recall"]), size)
+            self.assertIn("recall_next", route)
             self.assertEqual(route.pop("digest"), digest(route))
 
     def test_short_retrieval_never_selects_a_write(self):

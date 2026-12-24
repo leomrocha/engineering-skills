@@ -31,7 +31,7 @@ class ChatGPTControls(unittest.TestCase):
     def test_archive_individual_entries_and_card_match_catalogue(self):
         result = chatgpt_controls.build(self.root / "output")
         expected = {entry["slash"].removeprefix("/") for entry in commands.FAMILIES.values()}
-        self.assertEqual(len(expected), 15)
+        self.assertEqual(len(expected), len(commands.FAMILIES))
         with ZipFile(result["archive"]) as archive:
             members = archive.namelist()
             self.assertEqual(len(members), len(set(members)))

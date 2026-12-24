@@ -4,6 +4,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from harness import cli, operations, registry
 from harness.planning import plan
-from harness.state import Store, digest, reference_identity, store_reference
+from harness.state import Store, digest, object_match, reference_identity, store_reference
 import test_phase1_retrieval as retrieval
 from test_planning import case, route, stage
 
@@ -23,7 +24,7 @@ SECRET = "SYNTHETIC_PROTECTED_CONVERSATION"
 SCOPE = dict(object="fixture", purpose="audit", stage="review", input_revision="A")
 
 
-class RecallTests(unittest.TestCase):
+class RecallProject(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -75,6 +76,8 @@ class RecallTests(unittest.TestCase):
     def rows(task, kind):
         return {row["reference"]["id"]: row for row in task["references"] if row["reference"]["kind"] == kind}
 
+
+class RecallTests(RecallProject):
     def test_task_control_reports_recorded_recovery_without_retry(self):
         blocked = self.job("blocked", status="BLOCKED")
         blocked["gap"] = "required source receipt unavailable"
@@ -637,6 +640,340 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(len(persisted["phase1"]["references"]), 1)
         self.assertEqual(self.rows(self.task(), "case-memory")["original"]["provenance"],
                          ["jobs", "phase1.references"])
+
+
+class RelatedWorkTests(RecallProject):
+    """Find earlier work by the object of a request through the hook and `eng_sk recall`."""
+
+    TARIFF, ANCHOR, VALVE = "Tariff spreadsheet import", "Wall anchor A-12", "Inlet valve leakage"
+
+    def open(self, *objects, **changes):
+        state = self.store.empty()
+        for number, name in enumerate(objects):
+            job = self.job(f"task-{number}", scope={"object": name}, status="FAILED", clock=10 + number)
+            job["gap"] = "limit has no source"
+            state["jobs"][job["request_id"]] = dict(job, **changes)
+        self.write(state)
+        return state
+
+    def ask(self, prompt, **event):
+        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt, **event))
+        self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+        self.assertNotIn(SECRET, json.dumps(reply))
+        text = reply.get("hookSpecificOutput", {}).get("additionalContext", "")
+        for lead in ("Earlier work: ", "Routing decision: "):
+            if lead in text:
+                return json.loads(text.split(lead, 1)[1])
+        return {}
+
+    def found(self, prompt):
+        return {row.get("task", row["reference"]["id"]) for row in self.ask(prompt).get("recall", ())}
+
+    def pages(self, command):
+        rows = []
+        while command:
+            page = self.cli(*shlex.split(command)[1:])
+            self.assertEqual(page["offset"], len(rows))
+            rows += page["references"]
+            command = page["next"]
+        self.assertEqual(len(rows), page["total"])
+        self.assertEqual(len({digest(row["reference"]) for row in rows}), len(rows))
+        return rows
+
+    def test_each_subject_is_found_in_other_words(self):
+        self.open(self.TARIFF, self.ANCHOR, self.VALVE)
+        before = self.journal.read_bytes()
+        for expected, prompts in {
+            "task-0": ("Tariff spreadsheet import", "Explain the software for the tarif spreadsheet import.",
+                       "Why did importing the TARIFF spreadsheet fail? Do not touch the inlet valve leakage."),
+            "task-1": ("Review the drawing of wall anchor a12.", "Is the anchor A12 safe again?",
+                       "Plan the structural repair of WALL ANCHOR A-12."),
+            "task-2": ("Check the mechanical clearance of the inlet valve, leakage is back.",
+                       "Fix the inlet valve leakage.", "Look at the leaking inlet valves."),
+        }.items():
+            for prompt in prompts:
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(self.found(prompt), {expected})
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertFalse((self.store.base / "state.lock").exists())
+
+    def test_the_reply_names_the_task_the_match_and_the_open_issue(self):
+        self.open(self.TARIFF, self.ANCHOR)
+        page = self.cli("recall", "tariff spreadsheet import")
+        self.assertEqual((page["status"], page["total"], page["next"]), ("FOUND", 2, None))
+        self.assertEqual(page["objects"], [dict(object=self.TARIFF, match="same object", tasks=1)])
+        self.assertEqual(page["searched"], dict(tasks=2, without_object=0))
+        for row in page["references"]:
+            self.assertEqual((row["task"], row["scope"]["object"], row["authority"], row["eligibility"]),
+                             ("task-0", self.TARIFF, "NONE", "UNKNOWN"))
+            self.assertEqual(row["unresolved"]["reason"], "limit has no source")
+            self.assertEqual(row["reference"]["digest"], digest(self.store.snapshot()["jobs"]["task-0"]))
+        self.assertNotIn(SECRET, json.dumps(page))
+
+    def test_an_object_in_the_request_input_is_found(self):
+        state = self.open(self.VALVE)
+        state["jobs"]["task-0"]["request"].update(conditions={}, input={"object": self.VALVE})
+        self.write(state)
+        self.assertEqual(self.found("Audit the inlet valve leakage."), {"task-0"})
+
+    def test_other_requests_recall_nothing(self):
+        self.open(self.TARIFF, self.ANCHOR, self.VALVE)
+        for prompt in ("Good morning, how are you?", "Review the mechanical design of the gearbox.",
+                       "Review the drawing of wall anchor A-13.",
+                       'Explain the software message "Tariff spreadsheet import".',
+                       "Explain the software design. Do not change the wall anchor A-12."):
+            with self.subTest(prompt=prompt):
+                self.assertNotIn("recall", self.ask(prompt))
+        for prompt in ("Stop the inlet valve leakage analysis.", "Load the CAD expert and wait."):
+            with self.subTest(prompt=prompt):
+                self.assertNotIn("inlet", json.dumps(self.ask(prompt).get("recall", [])).casefold())
+
+    def test_records_of_another_owner_stay_hidden(self):
+        for changes in (dict(actor="other"), dict(project="other"), dict(session="other")):
+            with self.subTest(changes=changes):
+                self.open(self.ANCHOR, **changes)
+                self.assertNotIn("recall", self.ask("Review the drawing of wall anchor A-12."))
+                page = self.cli("recall", "wall anchor A-12")
+                self.assertEqual((page["status"], page["total"], page["searched"]["tasks"]), ("EMPTY", 0, 0))
+                self.assertNotIn(self.ANCHOR, json.dumps(page))
+                self.cli("recall", "wall anchor A-12", "--task", "task-0", success=False)
+
+    def test_controls_stop_recall_and_recovery_restores_it(self):
+        self.open(self.TARIFF)
+        prompt = "Look at the tariff spreadsheet import again."
+        cli.control(self.store, "/eng_sk_hook off")
+        self.assertEqual(self.ask(prompt), {})
+        cli.control(self.store, "/eng_sk_hook on")
+        self.assertEqual(self.ask(prompt)["recall_total"], 2)
+        cli.control(self.store, "/eng_sk_harness off")
+        self.assertEqual(self.ask(prompt), {})
+        self.cli("recall", "tariff spreadsheet import", success=False)
+        cli.control(self.store, "/eng_sk_harness on")
+        self.assertEqual(self.ask(prompt)["recall_total"], 2)
+
+    def test_only_the_verified_current_scope_can_be_eligible(self):
+        prompt = "Review the mechanical design of the inlet valve."
+        selected = operations.classify_prompt(prompt)
+        state = self.store.empty()
+        state["active"]["audit"] = "method-A"
+        scope = dict(SCOPE, object=selected["subject"], purpose=selected["operation"])
+        state["jobs"]["current"] = self.job("current", scope=scope)
+        state["jobs"]["earlier"] = self.job("earlier", scope=dict(SCOPE, object="Inlet valve"))
+        self.write(state)
+        current = dict(request_id="current", project=self.store.key, receipt_digest=digest(state["jobs"]["current"]))
+
+        def rows(**event):
+            return {row["reference"]["id"]: row for row in self.ask(prompt, **event)["recall"]
+                    if row["reference"]["kind"] == "case-memory"}
+
+        self.assertEqual({key: row["eligibility"] for key, row in rows().items()},
+                         {"current": "UNKNOWN", "earlier": "UNKNOWN"})
+        verified = rows(task_context={"current_task": current})
+        self.assertEqual({key: row["eligibility"] for key, row in verified.items()},
+                         {"current": "ELIGIBLE", "earlier": "UNKNOWN"})
+        self.assertIn("related task", verified["earlier"]["reason"])
+        (self.project / "earlier.json").write_text('{"value":2}', encoding="utf-8")
+        changed = rows(task_context={"current_task": current})
+        self.assertEqual({key: row["eligibility"] for key, row in changed.items()},
+                         {"current": "ELIGIBLE", "earlier": "STALE"})
+
+    def test_malformed_records_keep_independent_work(self):
+        state = self.open(self.TARIFF, self.VALVE)
+        state["phase1"] = {"version": 2, "references": {}}
+        state["jobs"]["task-1"]["request"] = None
+        self.write(state)
+        page = self.cli("recall", "tariff spreadsheet import")
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(page["diagnostics"], ["malformed task record", "unsupported or malformed phase1 references"])
+        self.assertEqual(page["searched"], dict(tasks=2, without_object=1))
+        self.assertTrue(self.ask("Tariff spreadsheet import")["recall_diagnostics"])
+        self.journal.write_text("{", encoding="utf-8")
+        self.assertEqual(self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt="Thank you.")), {})
+
+    def test_every_reference_is_reached(self):
+        self.open(self.VALVE, *[self.ANCHOR] * 230)
+        for prompt in ("Review the drawing of wall anchor A-12.", "Wall anchor A-12 again, please.",
+                       "Wall anchor A-12 again. " + "Read each earlier note about it. " * 400):
+            with self.subTest(prompt=prompt[:40]):
+                reply = self.ask(prompt)
+                self.assertEqual(reply["recall_total"], 460)
+                self.assertLess(len(reply["recall"]), 460)
+                rows = self.pages(reply["recall_next"])
+                self.assertEqual(len(rows), 460)
+                self.assertEqual([row["reference"] for row in reply["recall"]],
+                                 [row["reference"] for row in rows[:len(reply["recall"])]])
+                self.assertEqual(rows[0]["reference"]["id"], "task-230")
+        # An older record stays reachable behind more than 200 newer records.
+        self.assertEqual(self.found("Inlet valve leakage"), {"task-0"})
+
+    def test_recall_blocks_no_long_request_that_has_a_route(self):
+        self.open(*[self.ANCHOR] * 30)
+        state = self.store.snapshot()
+        for length in range(1400, 2400, 25):
+            prompt = "Review the drawing of wall anchor A-12 with note " + "x" * length
+            reply = operations.prompt_route(self.store, prompt, state=state)
+            other = operations.prompt_route(self.store, prompt.replace("anchor A-12", "bracket"), state=state)
+            self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+            self.assertEqual("decision" in reply, "decision" in other, length)
+            if "decision" not in reply:
+                self.assertIn('"recall_total":60', reply["hookSpecificOutput"]["additionalContext"])
+
+    def test_a_cursor_of_a_changed_record_set_gives_no_reference(self):
+        state = self.open(*[self.ANCHOR] * 30)
+        first = self.cli("recall", "wall anchor A-12")
+        following = shlex.split(first["next"])[1:]
+        self.assertEqual(self.cli(*following), self.cli(*following))
+        state["jobs"]["task-3"]["gap"] = "limit found"
+        self.write(state)
+        stale = self.cli(*following, success=False)
+        self.assertEqual((stale["status"], stale["references"]), ("UNKNOWN", []))
+        self.assertIn("start the search again", stale["reason"])
+        self.assertEqual(len(self.pages(stale["next"])), 60)
+        for cursor in ("", ":", "x:20", following[-1].split(":")[0] + ":0"):
+            self.assertEqual(self.cli("recall", "wall anchor A-12", "--after", cursor, success=False)["references"], [])
+
+    def test_owner_rules_come_first_and_are_counted(self):
+        prompt = "Review the drawing of wall anchor A-12."
+        operation = operations.classify_prompt(prompt)["operation"]
+        self.open(*[self.ANCHOR] * 40)
+
+        def approve(ident):
+            operations.record_conflict_decision(self.store, dict(
+                event_id="approve-" + ident, action="rule_approve", rule_id=ident, rule=dict(
+                    project=self.store.key, domain="engineering", operation=operation, field="result." + ident,
+                    purpose="unspecified", conditions={}, exclusions=[], source_priority=["original"],
+                    continuation_limit="draft", revision=1, expiry=4102444800, rationale=SECRET, owner="operator")))
+
+        approve("rule-0")
+        reply = self.ask(prompt)
+        self.assertEqual(reply["recall"][0]["reference"]["kind"], "decision-rule")
+        self.assertNotIn("recall_rules_omitted", reply)
+        self.assertEqual(reply["recall_total"], 81)
+        for number in range(1, 15):
+            approve(f"rule-{number}")
+        reply = self.ask(prompt)
+        self.assertEqual({row["reference"]["kind"] for row in reply["recall"]}, {"decision-rule"})
+        self.assertEqual(reply["recall_rules_omitted"], 15 - len(reply["recall"]))
+        rows = self.pages(reply["recall_next"])
+        self.assertEqual(len(rows), reply["recall_total"])
+        self.assertEqual({row["reference"]["kind"] for row in rows[:15]}, {"decision-rule"})
+
+    def test_two_objects_with_one_name_are_both_given(self):
+        self.open("Cooling loop L1", "Cooling loop L2")
+        page = self.cli("recall", "check the cooling loop")
+        self.assertEqual({row["object"] for row in page["objects"]}, {"Cooling loop L1", "Cooling loop L2"})
+        self.assertEqual(self.found("Look at cooling loop L2 again."), {"task-1"})
+
+    def test_an_empty_project_stays_empty(self):
+        page = self.cli("recall", "wall anchor A-12")
+        self.assertEqual((page["status"], page["total"], page["references"], page["next"]), ("EMPTY", 0, [], None))
+        self.assertEqual(self.ask("Wall anchor A-12 again."), {})
+        self.assertFalse(self.store.base.exists())
+
+    def test_the_text_can_come_from_standard_input(self):
+        self.open(*[self.ANCHOR] * 15)
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), "recall", "-"],
+                              cwd=self.project, input="Look at this:\nwall anchor 'A-12'\nwall anchor A-12\n",
+                              capture_output=True, text=True, timeout=15, check=True)
+        page = json.loads(done.stdout)
+        self.assertEqual((page["total"], len(page["references"])), (30, 20))
+        rest = self.cli(*shlex.split(page["next"])[1:])
+        self.assertEqual((rest["status"], len(rest["references"]), rest["next"]), ("FOUND", 10, None))
+
+    def test_each_number_of_a_list_or_a_range_is_found(self):
+        self.open("Fan 1", "Fan 2", "Fan 3", "Fan 9", "Relay K-3", "Relay K-4", "Relay K-5", "Batch 6", "Batch 7", "Batch 8")
+        for expected, prompts in {
+            (0, 1, 2): ("Review the mechanical design of fans 1, 2 and 3.", "Review the mechanical design of fans 1 to 3.",
+                        "Review the mechanical design of fans 01-03.", "Are fans 1/2/3 safe?", "Look at fans 1, 2; 3.",
+                        "Check the fans between 1 and 3.", "Compare from fan 1 to fan 3."),
+            (4, 5, 6): ("Review the electrical design of relays K-3, 4 and 5.", "Why do relays K-3 to K-5 fail?"),
+            (7, 8, 9): ("Why did the import of batches 6, 7, 8 fail?", "Batches 6,7,8 again."),
+            (1,): ("Review the mechanical design of fan 2.",),
+        }.items():
+            for prompt in prompts:
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(self.found(prompt), {f"task-{number}" for number in expected})
+                    page = self.cli("recall", prompt)
+                    self.assertEqual(page["total"], 2 * len(expected))
+        self.open("Fan 2")
+        self.assertEqual(self.cli("recall", "Review the mechanical design of fans 1, 2 and 3.")["total"], 2)
+
+    def test_the_short_command_keeps_a_range(self):
+        self.open(*["Fan 1", "Fan 2", "Fan 3"] * 20)
+        for prompt in ("Review the mechanical design of fans 1 to 3.", "Explain why the fans 1 - 3 are loud."):
+            with self.subTest(prompt=prompt):
+                reply = self.ask(prompt)
+                self.assertEqual(reply["recall_total"], 120)
+                self.assertEqual(len(self.pages(reply["recall_next"])), 120)
+
+    def test_a_restriction_inside_a_sentence_is_named_and_comes_last(self):
+        self.open("Fan 1", "Fan 2")
+        restricted = "the request names the object only in a restriction"
+        for prompt in ("Review the drawing of fan 1, do not touch fan 2.", "Review the drawing of fan 1 without touching fan 2.",
+                       "Review the drawing of fan 1, leave fan 2 unchanged."):
+            with self.subTest(prompt=prompt):
+                page = self.cli("recall", prompt)
+                self.assertEqual([(row["object"], row["match"]) for row in page["objects"]],
+                                 [("Fan 1", "the request names the object"), ("Fan 2", restricted)])
+                self.assertEqual([row["task"] for row in page["references"]], ["task-0"] * 2 + ["task-1"] * 2)
+                self.assertEqual({row["authority"] for row in page["references"]}, {"NONE"})
+                self.assertEqual([row["match"] for row in self.ask(prompt)["recall"]][-1], restricted)
+        for prompt in ("Review the drawing of fan 1. Do not touch fan 2.", "Do not touch fan 2, repair fan 1."):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.found(prompt), {"task-0"})
+        page = self.cli("recall", "Review fan 2 without changing fan 2.")
+        self.assertEqual(page["objects"][0]["match"], "the request names the object")
+
+    def test_a_quotation_is_the_subject_when_no_other_word_names_one(self):
+        self.open("Fan 1", "Fan 2")
+        for prompt in ('Review the drawing of "Fan 1".', "Review the drawing of `Fan 1`.", '"fan 1"'):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.found(prompt), {"task-0"})
+        for prompt in ('Explain the label "Fan 1".', 'Stop "Fan 1".', 'Do not touch "Fan 1".',
+                       'Review the drawing of fan 2 for the text "Fan 1".'):
+            with self.subTest(prompt=prompt):
+                self.assertNotIn("task-0", self.found(prompt))
+
+    def test_a_command_for_standard_input_says_what_to_supply(self):
+        self.open(*["Pump\nskid"] * 30, *["Fan 1"] * 30)
+        related = operations.related_recall(self.store, self.store.snapshot(), "Fan 1")
+        prompt = "Fan 1 again, please."
+        reply = self.ask(prompt)
+        self.assertNotIn("recall_input", reply)
+        with patch.object(operations.RelatedObjects, "short_text", return_value=""):
+            reply = operations.prompt_route(self.store, "Fan 1 again.\nIt is loud.")
+        payload = json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Earlier work: ", 1)[1])
+        self.assertEqual((payload["recall_next"], payload["recall_input"]), ("eng_sk recall -", operations.RECALL_INPUT))
+        self.assertEqual(payload["recall_total"], len(related["references"]))
+        long = operations.recall_page(self.store, self.store.snapshot(), "Fan 1 " + "again " * 1000)
+        self.assertEqual(long["next_input"], operations.RECALL_INPUT)
+        self.assertNotIn("next_input", operations.recall_page(self.store, self.store.snapshot(), "Fan 1"))
+
+    def test_object_match(self):
+        for recorded, request in (
+            ("Crémaillère du portail", "vérifie la CREMAILLERE du portail"), ("第3ポンプ", "第3ポンプを確認してください"),
+            ("ガス配管", "ガス配管の漏れ"), ("Probe 1.5", "probe 1.5 again"), ("P-101", "check P101"),
+            ("Bay 04", "compare bay 07 with bay 4"), ("Bay 07", "bays 04 and 07"), ("Tower A", "crane of tower A"),
+            ("Probe 1.5", "probe 1,5"), ("Probe 1,5", "probe 1.5"), ("Batch 1000", "batch 1,000"),
+            ("水泵3号", "请检查3号水泵"), ("3号水泵", "检查水泵3号"), ("水泵2号", "检查水泵1号、2号和3号"),
+            ("Bays 4-6", "bay 5"), ("Panel LP-4B", "panels LP-3A, 4B"), ("Bay 06", "bays 4 as well as 6"),
+            ("Flange gasket", "replace the flagne gasket"), ("Pump skid revision 3", "pump skid revision 4"),
+        ):
+            with self.subTest(recorded=recorded, request=request):
+                self.assertTrue(object_match(recorded, request)["reason"])
+        for recorded, request in (
+            ("Probe 1.5", "probe 1-5"), ("Probe 1.05", "probe 1,5"), ("水泵5号", "请检查3号水泵"), ("5号水泵", "检查水泵3号"),
+            ("Bay 07", "bays 4 to 6"), ("Bay 05", "bays 4 and 6"), ("Bay 12", "bay 4 2026-12-24"), ("第3ポンプ", "第7ポンプを確認してください"), ("ガス", "カス"), ("Bay 04", "bay 07"),
+            ("P-101", "P-102"), ("Valve V-3A", "valve V-3B"), ("Hall 2 IFC reconstruction", "Bay 4 IFC reconstruction"),
+            ("Review the mechanical design of the pump", "Review the mechanical design of the gearbox"),
+            ("", "pump"), ("pump", ""), (None, "pump"),
+        ):
+            with self.subTest(recorded=recorded, request=request):
+                self.assertIsNone(object_match(recorded, request))
+        self.assertIn("similar spelling only: flange", object_match("Flange gasket", "flagne gasket")["reason"])
+        self.assertIn("the request gives 4 to 6 and the record gives 5", object_match("Bay 05", "bays 4 to 6")["reason"])
+        self.assertIn("number 5 read from a list", object_match("Bay 05", "bays 4, 5")["reason"])
+        self.assertIn("building 2", object_match("Building 2 bay 4", "building 3 bay 4")["reason"])
 
 
 if __name__ == "__main__":
