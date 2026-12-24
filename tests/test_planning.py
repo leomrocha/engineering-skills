@@ -789,3 +789,22 @@ class DisciplineSelectionTest(unittest.TestCase):
             ("Check bearing clearance using the supplier software", "mechanical-engineer"),
         ):
             self.assertEqual(classify_prompt(prompt)["owner_profile"], role, prompt)
+        # Software that a sentence only mentions, negates or uses as a reference is no subject.
+        for prompt, role in (
+            ("Calculate the bearing clearance for the software team.", "mechanical-engineer"),
+            ("Check the bearing clearance against the software result.", "mechanical-engineer"),
+            ("Compare the bearing clearance to the software output.", "mechanical-engineer"),
+            ("Check the bearing clearance after the software update.", "mechanical-engineer"),
+            ("Check the bearing clearance before the software release.", "mechanical-engineer"),
+            ("Do not change the software. Check the bearing clearance.", "mechanical-engineer"),
+            ("Ignore the software. Calculate the bearing clearance.", "mechanical-engineer"),
+            ("The software is correct. Check the bearing clearance of the shaft.", "mechanical-engineer"),
+            ("Check the bearing clearance; the software is unchanged.", "mechanical-engineer"),
+            ("Check the mechanical design of the pump. The software is out of scope.", "mechanical-engineer"),
+            ("Check the load case without software.", "structural-engineer"),
+            ("Calculate the load case. The software team needs the result.", "structural-engineer"),
+            ("Review the structural beam design according to the software report.", "structural-engineer"),
+            ("Review the electrical wiring of the panel without software changes.", "electrical-engineer"),
+        ):
+            self.assertEqual(discipline(prompt), role, prompt)
+            self.assertEqual((classify_prompt(prompt) or {}).get("owner_profile", role), role, prompt)

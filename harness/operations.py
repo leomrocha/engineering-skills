@@ -1562,10 +1562,15 @@ SOFTWARE_SUBJECT = re.compile(
     r"python implementation|software (?:architecture|design|product|requirements?|interface|implementation|"
     r"maintenance|verification))\b", re.I
 )
-# Software is the object of the sentence when no tool preposition, second object or specialist cue comes before it.
+# Software is the object of a sentence when a request verb opens the sentence and no preposition, second object,
+# negation or specialist cue stands between the verb and "software". A noun after "software" can make it a modifier.
 SOFTWARE_OBJECT = re.compile(
-    r"(?:^|[.;:!?]\s+)(?:(?!(?:with|using|use|in|on|from|by|via|through|and|or|that|which|"
-    r"cad|ifc|drawing|geometry|projection|3d|simulation|knowledge|ontology)\b)[\w'’-]+\s+){0,10}software\b(?!-)", re.I
+    r"(?:^|[.;:!?]\s+)(?:(?:please|also|then|(?:i|we) (?:want|need)(?: you)? to|can you|could you)\s+){0,2}"
+    r"(?:review|check|verify|test|improve|fix|debug|analy[sz]e|design|develop|write|implement|refactor|maintain|update|"
+    r"change|audit|inspect|document|build|repair|assess|evaluate|examine|validate|investigate|modify|rewrite)\s+"
+    r"(?:(?!(?:with|without|using|use|in|on|from|by|via|through|for|to|against|after|before|according|and|or|not|no|"
+    r"that|which|cad|ifc|drawing|geometry|projection|3d|simulation|knowledge|ontology)\b)[\w'’-]+\s+){0,8}"
+    r"software\b(?!-|\s+(?:team|updates?|results?|outputs?|release|reports?|changes?|version|validation)\b)", re.I
 )
 MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
 STEP_FORMAT = (
