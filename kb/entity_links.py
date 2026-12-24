@@ -43,7 +43,7 @@ PREPOSITIONS = set('a an the and or as at by for from in into is of on than to w
 
 
 def base(language):
-    return (language or 'en').lower().split('-')[0]
+    return (language or 'und').lower().split('-')[0]
 
 
 def exact_case(form):

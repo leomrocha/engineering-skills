@@ -165,7 +165,7 @@ def proposed_forms(rows, pairs, document, meanings, written, languages):
         if len(found) == 1 and p['short'] not in written[row['target_entity_id']] and (found[0][0], p['short']) not in seen:
             seen.add((found[0][0], p['short']))
             out.append(dict(meaning_id=found[0][0], written_form=p['short'], form_type='abbreviation',
-                            language=languages.get(p['line']['page_number']) or p['line'].get('language') or 'en', passage_id=row['passage_id']))
+                            language=languages.get(p['line']['page_number']) or p['line'].get('language') or 'und', passage_id=row['passage_id']))
     return sorted(out, key=lambda row: (row['meaning_id'], row['written_form']))
 
 
