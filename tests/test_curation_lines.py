@@ -1,0 +1,78 @@
+"""kb/curation_lines.py with invented pages."""
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'kb'))
+import check_records  # noqa: E402
+import curation_lines as cl  # noqa: E402
+
+S = 'SE-BIB2-GEARS-HANDBOOK'
+PAGES = [dict(passage_id=f'psg:{S}:page-{n:06d}', page_number=n, ordinal=n, text=t) for n, t in (
+    (3, 'A gear train is a set of gears that trans-\nmits torque\nfrom one shaft to another. See page 9.'),
+    (4, 'The designer should check the backlash of each gear train.\nThe controller moves the shaft.'))]
+
+
+def known():
+    return cl.Entities([
+        dict(entity_id='se:Gear', kind='class', labels=[['gear', 'en', 'canonical']]),
+        dict(entity_id='se:Controller', kind='class', labels=[['controller', 'en', 'canonical']]),
+        dict(entity_id='se:DataController', kind='class', labels=[['controller', 'en', 'synonym']]),
+        dict(entity_id='dcterms:hasPart', kind='rdf_property', labels=[['Has Part', 'en', 'canonical']])])
+
+
+class Build(unittest.TestCase):
+    def build(self, *lines, language='en'):
+        return cl.build(S, lines, PAGES, known(), language, '2026-01-01')
+
+    def test_records_of_each_line_type(self):
+        data, problems = self.build(
+            'F || 3 || gear train || part || gears',
+            'M || 3 || gear train || || class || A gear train is ... to another. || GT; gearing',
+            'R || 4 || A design has a gear train. || The designer should check the backlash.')
+        self.assertEqual(problems, [])
+        self.assertEqual(data['entities'], [dict(entity_id='se:GearTrain', kind='class', status='active')])
+        self.assertEqual(data['meanings'][0]['definition'],
+                         'A gear train is a set of gears that transmits torque from one shaft to another.')
+        self.assertEqual(data['facts'][0]['triple'], ['se:GearTrain', 'dcterms:hasPart', 'se:Gear'])
+        self.assertEqual([(f['written_form'], f['form_type']) for f in data['forms']],
+                         [('gear train', 'canonical'), ('GT', 'acronym'), ('gearing', 'synonym')])
+        self.assertEqual(data['rules'][0]['kind'], 'case')
+
+    def test_check_records_accepts_the_result(self):
+        data, _ = self.build('M || 3 || gear train || || class || A gear train is ... to another. ||',
+                             'F || 3 || gear train || part || gear', 'R || 4 || A design. || Should check the backlash.')
+        result = check_records.check(data, {p['passage_id']: p for p in PAGES}, known().kinds, S, rules_as_case=True)
+        accepted, waiting, rejected = result
+        self.assertEqual({name: len(rows) for name, rows in accepted.items() if rows},
+                         dict(entities=1, meanings=1, forms=1, facts=1, rules=1))
+        self.assertEqual((list(waiting), list(rejected)), ([], []))
+
+    def test_wrong_quote_keeps_the_meaning_without_definition(self):
+        data, problems = self.build('M || 3 || gear train || || class || A gear train is a kind of belt ||')
+        self.assertEqual(data['meanings'][0]['definition'], '')
+        self.assertIn('not on the page', problems[0]['error'])
+
+    def test_wrong_lines_stay_out_and_good_lines_stay(self):
+        data, problems = self.build('X || 3 || a', 'M || 99 || gear || || class || ||', 'F || 3 || gear || likes || gear',
+                                    'F || 3 || gear || part || tooth', 'M || 4 || controller || || class || ||',
+                                    'M || 4 || shaft || || class || ||')
+        self.assertEqual([p['line'] for p in problems], [1, 2, 3, 4, 5])
+        self.assertIn('se:Controller, se:DataController', problems[4]['error'])
+        self.assertEqual([m['entity_id'] for m in data['meanings']], ['se:Shaft'])
+
+    def test_source_in_another_language(self):
+        data, problems = self.build('M || 3 || engrenage || gear || class || ||', language='fr')
+        self.assertEqual(problems, [])
+        self.assertEqual((data['entities'], data['meanings'][0]['entity_id']), ([], 'se:Gear'))
+        self.assertEqual([(f['written_form'], f['language']) for f in data['forms']], [('engrenage', 'fr'), ('gear', 'en')])
+
+    def test_packet_names_terms_with_several_senses(self):
+        text = cl.packet(S, 'Gears', 'en', PAGES, known())
+        self.assertIn('controller: se:Controller, se:DataController', text)
+        self.assertIn('=== 3 ===', text)
+
+
+if __name__ == '__main__':
+    unittest.main()

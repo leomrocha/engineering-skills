@@ -1,0 +1,303 @@
+"""Prepare short reading files for curators and build record files from their short lines.
+
+packet   writes one text file per source: the selected pages and the known entities whose label occurs with several senses.
+compile  reads the line file of a curator and writes ID.records.json in the form that kb/check_records.py accepts.
+
+A curator writes one line per finding. The fields stand between ' || ':
+
+  M || page || term || English term || kind || quote || other forms
+  F || page || subject || predicate || object
+  R || page || condition || action
+
+- page: the page number or, for a source without pages, the ordinal of the passage.
+- term: the canonical form as the source prints it, singular. English term: only for a source in another language.
+- kind: class, concept or individual. An entity that exists keeps its stored kind.
+- quote: the exact words of the definition. 'first words ... last words' takes the whole span between them.
+  An empty quote gives a meaning without definition.
+- other forms: synonyms and abbreviations of the source, separated by ';'.
+- subject and object: an English term or an entity ID such as se:DataController.
+- predicate: subclass, broader, part, requires, type or related.
+
+The script builds each ID, copies each quote from the page text, and links a term to the stored entity with the same label.
+A line that it cannot use goes to the problem list with its number, and all other lines stay.
+"""
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import re
+import sys
+import unicodedata
+
+PREDICATES = {'subclass': 'rdfs:subClassOf', 'broader': 'skos:broader', 'part': 'dcterms:hasPart',
+              'requires': 'dcterms:requires', 'type': 'rdf:type', 'related': 'dcterms:relation'}
+KINDS = ('class', 'concept', 'individual')
+FIELDS = {'M': 7, 'F': 5, 'R': 4}
+LONGEST_QUOTE = 700
+MOST_SENSES = 40
+
+
+def fold(text):
+    """The comparison key of a label: no case, no diacritics, single spaces."""
+    text = unicodedata.normalize('NFKD', str(text)).casefold()
+    text = ''.join(c for c in text if not unicodedata.combining(c))
+    return ' '.join(re.sub(r'[-_/\s]+', ' ', text).split())
+
+
+def singular(key):
+    if len(key) > 4 and key.endswith('ies'):
+        return key[:-3] + 'y'
+    if len(key) > 3 and key.endswith('s') and not key.endswith(('ss', 'us', 'is')):
+        return key[:-1]
+    return key
+
+
+def entity_name(term):
+    """'fault-tree analysis' -> 'FaultTreeAnalysis'; 'MC/DC' -> 'MCDC'."""
+    text = ''.join(c for c in unicodedata.normalize('NFKD', term) if not unicodedata.combining(c))
+    return ''.join(w[0].upper() + w[1:] for w in re.findall(r'[A-Za-z0-9]+', text))
+
+
+def slug(text):
+    text = ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
+    return '-'.join(re.findall(r'[a-z0-9]+', text.lower()))
+
+
+def source_key(source_id):
+    return slug(re.sub(r'^SE-BIB\d*-', '', source_id))
+
+
+class Entities:
+    """The stored entities by ID and by label. The labels of the vocabularies take no part."""
+
+    def __init__(self, rows=()):
+        self.kinds, self.labels, self.names = {}, defaultdict(set), {}
+        for row in rows:
+            self.add(row['entity_id'], row['kind'], [label[0] for label in row.get('labels', ())])
+
+    def add(self, ident, kind, labels):
+        self.kinds.setdefault(ident, kind)
+        if ident.startswith('se:') and kind in KINDS:
+            self.names.setdefault(ident.casefold(), ident)
+            for label in labels:
+                self.labels[fold(label)].add(ident)
+
+    def find(self, term):
+        """The entity IDs of a term: the ID itself, an equal label, or the ID that the term gives."""
+        if term in self.kinds:
+            return {term}
+        key = fold(term)
+        found = self.labels.get(key) or self.labels.get(singular(key))
+        if found:
+            return set(found)
+        named = self.names.get('se:' + entity_name(term).casefold())
+        return {named} if named else set()
+
+
+def read_jsonl(path):
+    with open(path, encoding='utf-8') as lines:
+        return [json.loads(line) for line in lines if line.strip()]
+
+
+def number(row):
+    return row.get('page_number') or row['ordinal']
+
+
+def read_selection(selection, pages, source_id):
+    """(title, language, passages) of a source: its selection file, or all its passages."""
+    path = Path(selection) / f'{source_id}.json'
+    if path.is_file():
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if data['passages']:
+            return data.get('title') or source_id, data.get('language') or 'en', data['passages']
+    return source_id, 'en', read_jsonl(Path(pages) / f'{source_id}.jsonl')
+
+
+def packet(source_id, title, language, passages, entities):
+    """The reading file of a source."""
+    text = ' ' + fold(' '.join(row['text'] for row in passages)) + ' '
+    senses = sorted((label, sorted(ids)) for label, ids in entities.labels.items()
+                    if len(ids) > 1 and len(label) > 2 and f' {label} ' in text)
+    lines = [f'SOURCE {source_id}', f'TITLE {title}', f'LANGUAGE {language}']
+    if senses:
+        lines.append('TERMS WITH SEVERAL STORED SENSES (write the ID that fits, or a more exact term):')
+        lines += [f'  {label}: {", ".join(ids)}' for label, ids in senses[:MOST_SENSES]]
+    for row in passages:
+        body = re.sub(r'[ \t]+', ' ', row['text'])
+        lines.append(f'\n=== {number(row)} ===\n' + re.sub(r'\n\s*\n+', '\n', body).strip())
+    return '\n'.join(lines) + '\n'
+
+
+def pattern(words):
+    """A pattern for words that allows line ends, a hyphen at a line end and other quote marks between them."""
+    parts = []
+    for word in words.split():
+        chars = [r'[\'\u2018\u2019]' if c in "'\u2018\u2019" else r'["\u201c\u201d]' if c in '"\u201c\u201d' else re.escape(c)
+                 for c in word]
+        parts.append(r'(?:-\s*\n\s*)?'.join(chars))
+    return r'\s+'.join(parts)
+
+
+def find_quote(quote, text):
+    """The exact span of the page for a quote, with single spaces, or None."""
+    quote = quote.strip().strip('"\u201c\u201d')
+    ends = [part.strip() for part in re.split(r'\s*(?:\.\.\.|\u2026)\s*', quote)]
+    if len(ends) == 2 and all(ends):
+        found = re.search(pattern(ends[0]) + r'(.{0,%d}?)' % LONGEST_QUOTE + pattern(ends[1]), text, re.S | re.I)
+    else:
+        found = re.search(pattern(quote), text, re.S | re.I)
+    return re.sub(r'\s+', ' ', re.sub(r'(?<=[a-z])-\s*\n\s*(?=[a-z])', '', found[0])).strip() if found else None
+
+
+def build(source_id, lines, passages, entities, language='en', valid_from=None):
+    """(records, problems) of the lines of one source."""
+    pages = {number(row): row for row in passages}
+    key, own = source_key(source_id), {}
+    data = dict(entities=[], meanings=[], forms=[], facts=[], rules=[])
+    problems, meanings, forms, facts, rules = [], {}, set(), set(), {}
+
+    def resolve(term, kind=None):
+        """The ID of a term. A term without an entity gives a new entity when its line states a kind."""
+        named = own.get(fold(term)) or own.get(singular(fold(term)))
+        if named:
+            return named
+        found = entities.find(term)
+        if len(found) > 1:
+            raise ValueError(f'"{term}" has several stored senses: {", ".join(sorted(found))}')
+        if found:
+            return found.pop()
+        if kind is None:
+            raise ValueError(f'"{term}" has no M line and no stored entity')
+        name = entity_name(term)
+        if not name:
+            raise ValueError(f'"{term}" needs an English term')
+        ident = term if term.startswith('se:') else 'se:' + name
+        if not any(row['entity_id'] == ident for row in data['entities']):
+            data['entities'].append(dict(entity_id=ident, kind=kind, status='active'))
+        return ident
+
+    parsed = []
+    for count, line in enumerate(lines, 1):
+        if not line.strip() or line.startswith('#'):
+            continue
+        cells = [cell.strip() for cell in line.strip().split('||')]
+        letter = cells[0]
+        try:
+            if letter not in FIELDS:
+                raise ValueError('the line starts with M, F or R')
+            if len(cells) > FIELDS[letter] or len(cells) < FIELDS[letter] - (letter == 'M'):
+                raise ValueError(f'{letter} has {FIELDS[letter]} fields, found {len(cells)}')
+            page = int(re.sub(r'\D', '', cells[1]) or -1)
+            if page not in pages:
+                raise ValueError(f'page {cells[1]} is not in the reading file')
+            parsed.append((count, letter, pages[page], cells[2:]))
+        except ValueError as error:
+            problems.append(dict(line=count, error=str(error), text=line.strip()[:200]))
+    # The M lines come first: they declare the entities that the facts use.
+    for count, letter, row, cells in sorted(parsed, key=lambda item: item[1] != 'M'):
+        ident = row['passage_id']
+        try:
+            if letter == 'M':
+                term, english, kind, quote, *more = cells
+                if kind not in KINDS:
+                    raise ValueError(f'the kind is class, concept or individual, found "{kind}"')
+                entity = resolve(english or term, kind)
+                definition = find_quote(quote, row['text']) if quote else ''
+                if definition is None:
+                    problems.append(dict(line=count, error='the quote is not on the page; stored without definition',
+                                         text=quote[:200]))
+                    definition = ''
+                for label in filter(None, (term, english)):
+                    own.setdefault(fold(label), entity)
+                name = f'm-se-{slug(entity.split(":", 1)[1]) if not english and not slug(term) else slug(english or term)}-{key}'
+                known = meanings.get(entity)
+                if known is None:
+                    meanings[entity] = known = dict(
+                        meaning_id=name, entity_id=entity, domain_id='software-engineering', definition=definition,
+                        definition_kind='textual', authority='domain_passage', passage_id=ident)
+                    data['meanings'].append(known)
+                elif definition and not known['definition']:
+                    known.update(definition=definition, passage_id=ident)
+                written = [(term, language, 'canonical')]
+                if english and fold(english) != fold(term):
+                    written.append((english, 'en', 'canonical'))
+                for form in filter(None, (part.strip() for part in (more[0] if more else '').split(';'))):
+                    short = len(form) < 9 and sum(c.isupper() for c in form) > 1
+                    written.append((form, language, 'acronym' if short else 'synonym'))
+                for form, tongue, form_type in written:
+                    if form_type == 'canonical' and (known['meaning_id'], tongue) in forms:
+                        form_type = 'synonym'
+                    if (known['meaning_id'], fold(form), tongue) in forms:
+                        continue
+                    forms |= {(known['meaning_id'], fold(form), tongue)} | (
+                        {(known['meaning_id'], tongue)} if form_type == 'canonical' else set())
+                    data['forms'].append(dict(meaning_id=known['meaning_id'], written_form=form, language=tongue,
+                                              form_type=form_type))
+            elif letter == 'F':
+                if cells[1] not in PREDICATES:
+                    raise ValueError(f'the predicate is one of {", ".join(PREDICATES)}, found "{cells[1]}"')
+                triple = resolve(cells[0]), PREDICATES[cells[1]], resolve(cells[2])
+                if triple[0] == triple[2]:
+                    raise ValueError('subject and object are the same entity')
+                if triple not in facts:
+                    facts.add(triple)
+                    data['facts'].append(dict(triple=list(triple), object_kind='entity', passage_id=ident))
+            else:
+                if not all(cells):
+                    raise ValueError('a rule needs a condition and an action')
+                name = 'rule-se-' + '-'.join(slug(cells[1]).split('-')[:7]) + '-' + key
+                rules[name] = rules.get(name, 0) + 1
+                data['rules'].append(dict(
+                    rule_id=name if rules[name] == 1 else f'{name}-{rules[name]}', version=1, kind='case', stratum=0,
+                    priority=0, condition=cells[0], action=cells[1], passage_id=ident,
+                    **(dict(valid_from=valid_from) if valid_from else {})))
+        except ValueError as error:
+            problems.append(dict(line=count, error=str(error), text=' || '.join(cells)[:200]))
+    return data, sorted(problems, key=lambda p: p['line'])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('action', choices=('packet', 'compile'))
+    parser.add_argument('source', nargs='+', help='source IDs')
+    parser.add_argument('--selection', type=Path, required=True, help='folder of the selection files')
+    parser.add_argument('--pages', type=Path, required=True, help='folder of the page files')
+    parser.add_argument('--entities', type=Path, required=True, help='entities.jsonl')
+    parser.add_argument('--packets', type=Path, help='packet: output folder')
+    parser.add_argument('--lines', type=Path, help='compile: folder of the files ID.txt')
+    parser.add_argument('--records', type=Path, help='compile: output folder')
+    parser.add_argument('--valid-from', help='compile: date of the rules, YYYY-MM-DD')
+    parser.add_argument('--done', action='store_true', help='compile: write the marker ID.done')
+    args = parser.parse_args(argv)
+    if args.action == 'packet' and not args.packets or args.action == 'compile' and not (args.lines and args.records):
+        parser.error('packet needs --packets; compile needs --lines and --records')
+    entities = Entities(read_jsonl(args.entities))
+    for source_id in args.source:
+        title, language, passages = read_selection(args.selection, args.pages, source_id)
+        if args.action == 'packet':
+            args.packets.mkdir(parents=True, exist_ok=True)
+            text = packet(source_id, title, language, passages, entities)
+            (args.packets / f'{source_id}.txt').write_text(text, encoding='utf-8')
+            print(json.dumps(dict(source_id=source_id, characters=len(text))))
+            continue
+        lines = (args.lines / f'{source_id}.txt').read_text(encoding='utf-8').splitlines()
+        data, problems = build(source_id, lines, passages, entities, language, args.valid_from)
+        args.records.mkdir(parents=True, exist_ok=True)
+        path = args.records / f'{source_id}.records.json'
+        part = path.with_suffix('.part')
+        part.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding='utf-8')
+        part.replace(path)
+        if args.done:
+            (args.records / f'{source_id}.done').touch()
+        print(json.dumps(dict(source_id=source_id, **{name: len(rows) for name, rows in data.items()},
+                              with_definition=sum(bool(m['definition']) for m in data['meanings']), problems=problems),
+                         ensure_ascii=False))
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        print(json.dumps({'error': f'{type(error).__name__}: {error}'}), file=sys.stderr)
+        sys.exit(2)
