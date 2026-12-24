@@ -6,6 +6,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -254,6 +255,19 @@ class StaleIndex(Case):
                            ('substring', 'oise ga'), ('typo', 'gaskat'), ('auto', 'which gasket would someone order?')):
             with self.subTest(mode=mode, term=term):
                 self.assertEqual(self.union(term, mode=mode, kinds=['fact']), [('one', 'fact', 'f00003')])
+
+    def test_the_time_limit_of_a_source_starts_after_the_read_of_its_changes(self):
+        self.add('one', facts=20, pages=0)
+        self.add('two', facts=5, pages=0)
+        self.write('one', "UPDATE kb_fact SET object='steel gasket' WHERE fact_id='f00003'")
+        read = search_index._read_changes
+
+        def slow(*args):
+            time.sleep(.6)
+            return read(*args)
+        with patch.object(search_index, '_read_changes', slow), patch.object(catalog_search, 'SOURCE_SECONDS', .5):
+            page = self.call('steel', sources=[])
+        self.assertEqual((page['outcome'], page['page']['total']), ('complete', 25))
 
     def test_too_many_changes_and_a_replaced_file_use_the_scan(self):
         self.add('one', facts=30, pages=0)

@@ -578,6 +578,13 @@ def _open_layers(source):
     return index, state, changes
 
 
+def read_changes(source):
+    """Read the changed records of a source with an older index, so that the next query finds them in memory."""
+    index = _open_layers(source)[0]
+    if index is not None:
+        index.close()
+
+
 class Hits:
     """All matches of one query in one source, in their order. A row is (layer, row number, kind, ID, revision, score)."""
 

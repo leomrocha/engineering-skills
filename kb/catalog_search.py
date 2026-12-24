@@ -705,7 +705,7 @@ def rank_source(db, lexical, match, vectors, filters, private, weight):
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Order every match, then read the records and the links of one page only."""
     from discovery import describe_discoveries, match_discoveries
-    from search_index import Hits, bounded_fallback, match_keys, validate_annotation_filters
+    from search_index import Hits, bounded_fallback, match_keys, read_changes, validate_annotation_filters
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
     if type(page_size) is not int or not 1<=page_size<=100:
@@ -914,6 +914,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                index='cancelled' if cancelled() else 'deadline-exceeded'))
             continue
         if not requested and len(selected)>1:
+            # The first query after a change of a file reads the changed records. The next queries reuse them, so the
+            # time limit of one source starts after this step.
+            read_changes(db)
             source_deadline[0]=min(deadline,time.monotonic()+SOURCE_SECONDS)
         try:
             key=None
