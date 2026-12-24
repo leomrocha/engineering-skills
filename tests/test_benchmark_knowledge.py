@@ -69,7 +69,7 @@ class Contract(unittest.TestCase):
             names, metrics = {row.id for row in item.variants}, core | {row.id for row in item.metrics}
             for row in item.comparisons:
                 self.assertTrue({row.baseline, row.candidate} <= names, f'{item.id} {row.id}')
-                self.assertTrue({name for name in row.metrics if not name.startswith('time.')} <= metrics, f'{item.id} {row.id}')
+                self.assertTrue(set(row.metrics) <= metrics, f'{item.id} {row.id}')
 
     def test_development_and_held_out_queries_are_different(self):
         for group in json.loads((ROOT / 'benchmarks/cases/search/corpus.json').read_text())['groups']:

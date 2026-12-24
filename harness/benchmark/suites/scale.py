@@ -123,7 +123,7 @@ class Scale(Suite):
         *(Comparison(f'{n}-readers-against-one', f'What does the work of {n} readers give?', 'readers-1', f'readers-{n}',
                      ['scale.throughput', 'scale.latency_p99', 'scale.errors', 'scale.fairness'], ['readers']) for n in READERS[1:]),
         *(Comparison(f'{n}-workers-against-one', f'What does the work of {n} workers save?', 'workers-1', f'workers-{n}',
-                     ['time.extract', 'outcome.correct_answers'], ['workers']) for n in WORKERS[1:]))
+                     ['time.run', 'outcome.correct_answers'], ['workers']) for n in WORKERS[1:]))
     metrics = (
         *(kb.metric(f'scale.latency_p{share}', f'Latency, percentile {share}', 'How long does one query take, with every page of its result?', 's',
                     'duration', 'lower', f'percentile {share} of the query times of one attempt, linear interpolation', point='timer around each query',

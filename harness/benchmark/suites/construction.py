@@ -96,9 +96,9 @@ class Construction(Suite):
                 Variant('shuffled', 'Other record order', 'load FILE with each list in a random order.', dict(mode='batch', order='random')))
     comparisons = (
         Comparison('record-by-record-against-one-transaction', 'What does the record mode cost, and does it store the same content?',
-                   'batch', 'per-record', ['outcome.correct_answers', 'time.load', 'construction.bytes'], ['mode']),
+                   'batch', 'per-record', ['outcome.correct_answers', 'construction.records_per_second', 'construction.bytes'], ['mode']),
         Comparison('record-order', 'Does the order of the records change the content?', 'batch', 'shuffled',
-                   ['outcome.correct_answers', 'time.load'], ['order']))
+                   ['outcome.correct_answers', 'construction.records_per_second'], ['order']))
     metrics = (
         kb.metric('construction.absent_rows', 'Absent rows', 'How many input records does the database lack?', 'rows', 'count', 'lower',
                   'input rows that the database does not hold'),
