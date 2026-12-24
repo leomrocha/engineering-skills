@@ -354,3 +354,11 @@ The pipeline records drafting and publication durations separately. The comparis
 Pin `subject` on a criterion when the finding must preserve a specific subject. Supply `finding_evidence_digest` from the independent reviewed evidence list using `harness.state.digest` to detect substitution in the finding itself. The check record and the finding can carry different evidence sets. Review each against its own source. A missing finding cannot satisfy either pin.
 
 For repeated observations with an identical procedure, select `shared_method=True` to print the function, requirement, common verification and explicit scope once before the observations. A different condition, scope, permission, source or check restores local descriptions. Each observation keeps its own subject, result and evidence.
+
+### Reconcile the investigation with the project inventory
+
+When a caller supplies `scope_baseline`, keep its full investigation before passing the results to the comparison. The comparison records each duty's origin in `duty_sources`. It isolates duplicate identities and records outside the combined inventory. Empty nested placeholders supply no evidence. It also isolates a finding if its region, role, source or permitted operations differ from any bound duty. Both writers receive the remaining rows and a scope warning. The receipt identifies each isolated record by collection, position, digest and reason. Verify the scope change against the project instructions before creating a new revision. A discovered hazard warrants a separate review even when the current request excludes action.
+
+Use separate check IDs for distinct observations. Several checks may identify one shared finding via `finding_id`. Each check must agree with the shared finding. If one duty needs different findings, record distinct checks for each interface under the same source and occurrence. An added finding never expands authority. Without a project baseline the comparison retains the existing partial-list behavior.
+
+The pipeline excludes its own generated coverage warnings when it checks required report text. A warning that names a missing subject cannot replace the finding.

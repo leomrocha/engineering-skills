@@ -163,6 +163,43 @@ def _scope_inputs(task, baseline, revision):
     return task["expected_checks"]
 
 
+def _reconcile_inventory(expected, findings):
+    """Trace results back to independent duties and isolate unapproved scope changes."""
+    owners = {}
+    check_ids = set()
+    for duty in expected:
+        check_ids.add(duty["id"])
+        owners.setdefault(duty.get("finding_id", duty["id"]), []).append(duty)
+    gaps, withheld = [], []
+    for field, permitted in (("check_results", check_ids), ("delivery", owners)):
+        rows = findings.get(field, [])
+        require(isinstance(rows, list), "invalid investigation records")
+        duplicates = {key for key, items in _by_id(rows).items() if len(items) > 1}
+        retained = []
+        for index, row in enumerate(rows):
+            ident = row.get("id") if isinstance(row, dict) else None
+            reason = None
+            if not isinstance(ident, str) or ident not in permitted:
+                reason = "no matching duty in the independent inventory"
+            elif ident in duplicates:
+                reason = "duplicate result identity"
+            elif field == "delivery":
+                for duty in owners[ident]:
+                    if any(k in duty and encode(row.get(k)) != encode(duty[k])
+                           for k in ("scope_role", "region", "scope_source", "permitted_operations")):
+                        reason = "the finding changes the authorized scope"
+                        break
+            if reason:
+                # The caller retains the original investigation. Writers receive no unscoped advice.
+                withheld.append(dict(field=field, index=index, digest=digest(row), reason=reason))
+                gaps.append(dict(id=f"{field}-{index}", criterion="Review the investigation scope", missing=reason))
+            else:
+                retained.append(row)
+        if field in findings:
+            findings[field] = retained
+    return gaps, withheld
+
+
 def _reader_gaps(coverage, expected, delivery=None):
     """One entry per occurrence. Preserve all reasons in the machine record."""
     findings = _by_id(delivery)
@@ -201,6 +238,17 @@ def _reader_gaps(coverage, expected, delivery=None):
     return "\n".join(lines)
 
 
+def _has_evidence(value):
+    """Reject nested empty placeholders. A measured zero inside a record remains data."""
+    if isinstance(value, dict):
+        return any(_has_evidence(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_evidence(item) for item in value)
+    if isinstance(value, str):
+        return bool(value.strip())
+    return value is not None
+
+
 def _check_scope(expected, findings, revision):
     """Keep the caller's independent work list even when both writers omit an item."""
     observed = _by_id(findings.get("check_results"))
@@ -228,7 +276,7 @@ def _check_scope(expected, findings, revision):
             if verdict not in ("PASS", "FAIL"):
                 reasons.append("no conclusive engineering result")
             proof = row.get("evidence")
-            if (not proof or (isinstance(proof, str) and not proof.strip())
+            if (not proof or not _has_evidence(proof)
                     or row.get("evidence_status", "complete") != "complete"):
                 reasons.append("missing or incomplete supporting evidence")
             if "evidence_digest" in criterion and digest(row.get("evidence")) != criterion["evidence_digest"]:
@@ -302,7 +350,15 @@ def _questions(findings):
     return sum(len(group["questions"]) for group in result), result
 
 
-def _publication_checks(path, expected):
+def _without_diagnostics(body, diagnostic):
+    if diagnostic:
+        before, separator, after = body.rpartition(diagnostic)
+        if separator:
+            return before + after
+    return body
+
+
+def _publication_checks(path, expected, diagnostic=None):
     """Check only explicit literal and local illustration obligations in the saved document."""
     import re
     issues = []
@@ -310,6 +366,7 @@ def _publication_checks(path, expected):
         return issues
     body = path.read_text(encoding="utf-8") if path.suffix == ".md" else None
     if body is not None:
+        body = _without_diagnostics(body, diagnostic)
         body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
         body = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)", "", body)
     headings = list(re.finditer(r"^(#{1,6})[ \t]+(.+?)[ \t]*$", body or "", re.M))
@@ -374,6 +431,8 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
     scope = context.get("scope", {}) if isinstance(context, dict) else {}
     coverage = record.get("coverage_gaps", []) if isinstance(record, dict) else []
 
+    diagnostic = None
+
     def ordinary():
         require(not current.exists() and not current.is_symlink(), "preserve existing ordinary report")
         observed = write_current(current, revision)
@@ -385,6 +444,7 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
         return dict(path=str(current), sha256=digest(current.read_bytes()))
 
     def pipeline():
+        nonlocal diagnostic
         require(current.suffix == ".md" and scope.get("medium", "markdown") == "markdown",
                 "automatic output supports Markdown only")
         require(type(record) is dict and "markdown" not in record,
@@ -406,8 +466,9 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
                 "findings changed during drafting")
         body, marker, sources = result["markdown"].partition("\n## Sources\n")
         if coverage:
-            body += "\n\n## Checks that need more evidence or review\n\n" + _reader_gaps(
+            diagnostic = "\n\n## Checks that need more evidence or review\n\n" + _reader_gaps(
                 coverage, record.get("expected_checks", []), record.get("delivery"))
+            body += diagnostic
         body += f"\n\nWork revision {revision}\n"
         body += marker + sources
         delivery = result.get("delivery") or {}
@@ -448,7 +509,7 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
             continue
         path = Path(branch["path"])
         try:
-            issues = _publication_checks(path, publication_checks)
+            issues = _publication_checks(path, publication_checks, diagnostic if path == target else None)
             if review_document is not None:
                 review = review_document(path, revision, deepcopy(scope))
                 require(type(review) is list, "document review must return a list of issues")
@@ -503,6 +564,8 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
                  "request_id", "work_revision", "coverage_gaps", "report_choice", "check_results",
                  "criterion", "status", "target", "evidence", "verdict", "requirement", "consequence",
                  "missing_facts", "conflict", "uncertainty", "unit", "units", "conditions", "action", "check"}
+    if scope_baseline is not None:
+        protected.update({"scope_role", "id"})
     if any("subject" in duty for duty in expected):
         protected.add("subject")
     require(not protected.intersection(withheld), "disclosure policy excludes required work identity or scope")
@@ -514,6 +577,8 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
         # Use the project-selected procedure before any observations exist.
         context, _ = prepare_functional_context(dict(task, work_revision=revision), procedure, {}, {})
         task["functional_context"] = context
+    source_ids = {"request": {d["id"] for d in request.get("expected_checks", [])},
+                  "project": {d["id"] for d in (scope_baseline or {}).get("expected_checks", [])}}
     prepared = perf_counter()
     findings = deepcopy(investigate(deepcopy(task)))
     require(findings.get("request_id") == task["request_id"], "investigation request differs")
@@ -530,7 +595,11 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
         _convert(findings)
     except (ValueError, KeyError, TypeError, AttributeError):
         findings["conversion_error"] = True
+    cross_checks, isolated = [], []
+    if scope_baseline is not None:
+        cross_checks, isolated = _reconcile_inventory(expected, findings)
     findings["coverage_gaps"], outcomes = _check_scope(expected, findings, revision)
+    findings["coverage_gaps"].extend(cross_checks)
     if procedure is not None:
         record_functional_question_coverage(context, findings)
         findings["functional_context"] = context
@@ -582,6 +651,9 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
         metrics = {}
     questions, question_groups = _questions(findings)
     receipt.update(request_id=task["request_id"], question_groups=question_groups, check_outcomes=outcomes,
+                   isolated_results=isolated,
+                   duty_sources={item["id"]: [origin for origin, ids in source_ids.items() if item["id"] in ids]
+                                 for item in expected},
                    scope_baseline_sha256=digest(scope_baseline) if scope_baseline else None,
                    scope_source_revision=scope_baseline["source_revision"] if scope_baseline else None,
                    expected_checks_sha256=digest(expected) if expected else None,

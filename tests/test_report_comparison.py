@@ -715,3 +715,51 @@ class IndependentScope(unittest.TestCase):
                                  [dict(id=name, missing="unique required heading", heading=name)])
                 for branch in ("current","pipeline"):
                     self.assertTrue(comparison.verify_document(result[branch]))
+
+    def test_reverse_scope_keeps_independent_work(self):
+        for name in ("seal", "accounting import", "oscillator"):
+            item = dict(id=name, region="visible", permitted_operations=["inspect"])
+            other = dict(id="control")
+            duties = [item, dict(item, id="second", finding_id=name), other]
+            for change in ({}, {"region":"hidden"}, {"permitted_operations":["inspect","advise"]},
+                           {"id":"outside"}, {"id":None}):
+                row = dict(item, **change)
+                findings = dict(delivery=[row, other], check_results=[item, other])
+                issues, isolated = comparison._reconcile_inventory(duties, findings)
+                self.assertEqual(findings["delivery"], [other] if change else [item,other])
+                self.assertEqual(bool(issues), bool(change))
+                if change:
+                    self.assertEqual(isolated[0]["digest"], comparison.digest(row))
+                findings["check_results"].append(dict(id="new"))
+                _, isolated = comparison._reconcile_inventory(duties, findings)
+                self.assertEqual(isolated[0]["field"], "check_results")
+                self.assertEqual(findings["check_results"], [item,other])
+
+    def test_duplicates_and_empty_proof_do_not_hide_independent_results(self):
+        for name in ("reservoir", "gain", "handover"):
+            for key in ("delivery","check_results"):
+                first = dict(id=name)
+                other = dict(id="other")
+                findings = {key:[first, other, dict(first)]}
+                issues, held = comparison._reconcile_inventory([first, other], findings)
+                self.assertEqual(len(held),2)
+                self.assertEqual(findings[key],[other])
+            duty = dict(id=name, target=name, criterion="Verify")
+            for proof in ([" "], [{}], [{"record":[None]}], [{"value":0}]):
+                row = dict(duty, verdict="PASS", revision="R", evidence=proof)
+                gaps, _ = comparison._check_scope([duty],dict(check_results=[row]),"R")
+                self.assertEqual(bool(gaps),proof != [{"value":0}])
+
+    def test_pipeline_diagnostic_cannot_replace_the_finding(self):
+        for name in ("Intake fan", "Route filter", "Duty cycle"):
+            with TemporaryDirectory() as folder:
+                path = Path(folder)/"readme.md"
+                case = mixed_case()
+                case["coverage_gaps"] = [dict(id="omitted", criterion=name, missing="missing finding")]
+                duty = dict(id="omitted", required_literals=[name])
+                def ordinary(filename, revision):
+                    filename.write_text("Other subjects")
+                    return revision
+                result = comparison.compare_reports(case, path, ordinary, revision="R2", publication_checks=[duty])
+                self.assertIn(name, Path(result["pipeline"]["path"]).read_text())
+                self.assertEqual(result["shared_publication_gaps"][0]["value"], name)

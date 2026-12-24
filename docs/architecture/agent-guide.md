@@ -90,7 +90,7 @@ Keep user documentation understandable without a source checkout. Keep implement
 
 Check [stage context and reuse](../stage-context.md) before relying on prior observations. Verify [decision evidence](../decision-evidence.md) before choosing an alternative. Compare both reports against independent evidence requirements and inspect common omissions.
 
-The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Before investigation, pass independently sourced project duties through `scope_baseline` when available. Check the source revision and compare the resulting scope with the request. For a project that prohibits HTML, select `markdown_only=True` through the report choice. Each branch receives the same revision. The ordinary writer remains independent.
+The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Before investigation, pass independently sourced project duties through `scope_baseline` when available. Check the source revision and compare the resulting scope with the request. Retain the investigation and reconcile isolated results against the original duties before retrying. For a project that prohibits HTML, select `markdown_only=True` through the report choice. Each branch receives the same revision. The ordinary writer remains independent.
 
 ```mermaid
 flowchart TD
@@ -98,7 +98,8 @@ flowchart TD
     S[Independent project duties at the work revision] --> B
     B --> T[Select procedure questions by duty and condition]
     T --> U[Match observed evidence with source and reference]
-    U --> C
+    U --> Z[Isolate unmatched results, duplicate IDs and changes to permissions]
+    Z --> C
     A --> P{Applicable project choice}
     P -->|Absent, stale or restricted| Q[Check examples against permitted original sources]
     P -->|Yes| C[Assess evidence against the requested checks]
