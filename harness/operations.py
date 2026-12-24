@@ -67,13 +67,22 @@ def operation_incident(store, job, status, *, attempt_id=None, output_digest=Non
     return event_id
 
 
+def keep_failed_attempt(job, failure_code):
+    """Keep the cause of a failed attempt, so a later repair of the same request cannot erase it."""
+    job["failed_attempts"] = [*job.get("failed_attempts", ()), dict(
+        status=job["status"], failure_code=failure_code, gap=job.get("gap"), time=time.time())]
+
+
 def persist_prepare_blocked(store, state, job, previous):
     """Persist a blocked prepare transition once, retaining its incident links."""
     if previous and previous.get("operation_incident_refs"):
         job["operation_incident_refs"] = dict(previous["operation_incident_refs"])
+    if previous and previous.get("failed_attempts"):
+        job["failed_attempts"] = previous["failed_attempts"]
     state["jobs"][job["request_id"]] = job
     if previous and previous.get("status") == "BLOCKED" and previous.get("gap") == job.get("gap"):
         return job
+    keep_failed_attempt(job, "prepare_blocked")
     operation_incident(
             store, job, "BLOCKED",
             attempt_id=digest([store.key, job["request_id"], job["prepared_at"]]),
@@ -4788,6 +4797,8 @@ def prepare(store, op, request):
         else:
             if old and old.get("operation_incident_refs"):
                 job["operation_incident_refs"] = dict(old["operation_incident_refs"])
+            if old and old.get("failed_attempts"):
+                job["failed_attempts"] = old["failed_attempts"]
             state["jobs"][ident] = job
     reply = dict(job, receipt=reused) if job.get("reuse") else job
     reply["functional_context"] = functional
@@ -5741,6 +5752,7 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                                   stable_failure=stable_failure,
                                   recovery_reference=dict(id=ident, action="resume"))
                 if active["status"] in {"FAILED", "INTERRUPTED", "QUARANTINED"}:
+                    keep_failed_attempt(active, type(exc).__name__.casefold())
                     operation_incident(
                         store, active, active["status"], attempt_id=job.get("claim"),
                         output_digest=active.get("output_digest"), expected="VERIFIED",
@@ -6784,6 +6796,13 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                      dependency_state=recall_metadata(job.get("dependency_state"), ("status", "id", "revision")),
                      recovery_reference=recall_metadata(job.get("recovery_reference"), ("id", "revision", "digest"))),
                 timestamp=clock)
+        elif job.get("failed_attempts"):
+            earlier = job["failed_attempts"][-1]
+            add("failure", ident, revision, job, original_scope, "jobs",
+                dict(fields, failure_code=earlier.get("failure_code"), failed_status=earlier.get("status"),
+                     affected_input=job.get("input_digest"), attempted_action=job.get("operation")),
+                reason=f"earlier attempt {earlier.get('status')}; request status is {status}",
+                timestamp=clock)
 
     if store.session is None and only is None:
         for route_key, route in state["decision_routes"].items():
@@ -7032,6 +7051,7 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
         if action == "recover":
             require(job["status"] == "CLAIMED", "no active claim")
             job["status"] = "INTERRUPTED"
+            keep_failed_attempt(job, "INTERRUPTED")
         return job
 
 

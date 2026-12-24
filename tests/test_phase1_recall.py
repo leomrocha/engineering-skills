@@ -253,6 +253,21 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(self.journal.read_bytes(), before)
         self.assertFalse((self.store.base / "state.lock").exists())
 
+    def test_repaired_request_keeps_its_failed_attempt(self):
+        state = self.seeded()
+        repaired = self.job("repaired")
+        operations.keep_failed_attempt(dict_job := dict(repaired, status="FAILED", gap=SECRET), "oserror")
+        repaired["failed_attempts"] = dict_job["failed_attempts"]
+        state["jobs"]["repaired"] = repaired
+        self.write(state)
+        task = self.task()
+        failures = self.rows(task, "failure")
+        self.assertEqual(set(failures), {"repaired"})
+        self.assertEqual((failures["repaired"]["failed_status"], failures["repaired"]["status"],
+                          failures["repaired"]["failure_code"]), ("FAILED", "VERIFIED", "oserror"))
+        self.assertIn("repaired", self.rows(task, "case-memory"))
+        self.assertNotIn(SECRET, json.dumps(task))
+
     def test_functional_context_scopes_recall_without_changing_legacy_scope(self):
         legacy = operations.recall_scope({"object": "fixture"}, purpose="audit")
         self.assertEqual(set(legacy), {"object", "purpose", "stage", "input_revision"})

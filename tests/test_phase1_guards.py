@@ -933,6 +933,30 @@ class GuardTests(unittest.TestCase):
         recovered = self.run_job("transient")
         self.assertEqual(recovered["status"], "VERIFIED")
         self.assertEqual(recovered["fingerprint"], failed["fingerprint"])
+        self.assertEqual(self.failed_recall("transient"), [("transient", "FAILED", "oserror", "VERIFIED")])
+
+    def failed_recall(self, request_id):
+        state = self.store.snapshot()
+        scope = operations.job_recall_scope(state["jobs"][request_id])
+        return [(row["reference"]["id"], row.get("failed_status"), row["failure_code"], row["status"])
+                for row in operations.recall_projection(self.store, state, scope)["references"]
+                if row["reference"]["kind"] == "failure"]
+
+    def test_repaired_block_and_recovered_claim_stay_in_failure_recall(self):
+        target = self.project / "late.json"
+        target.write_text("{}", encoding="utf-8")
+        blocked = self.conversion("late", output_path=target.name)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        target.unlink()
+        self.assertEqual(self.conversion("late", output_path=target.name)["status"], "PENDING")
+        self.assertEqual(self.failed_recall("late"), [("late", "BLOCKED", "prepare_blocked", "PENDING")])
+
+        self.conversion("stopped")
+        with self.store.transaction() as state:
+            state["jobs"]["stopped"]["status"] = "CLAIMED"
+        self.invoke("recover", request_id="stopped")
+        self.assertEqual(self.run_job("stopped")["status"], "VERIFIED")
+        self.assertIn(("stopped", "INTERRUPTED", "INTERRUPTED", "VERIFIED"), self.failed_recall("stopped"))
 
     def test_interruption_and_uncertain_publication_recover_original_id(self):
         self.conversion("independent")
