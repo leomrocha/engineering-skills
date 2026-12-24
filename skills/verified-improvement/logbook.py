@@ -662,7 +662,7 @@ def source_resolution(row,config):
         path=Path(config['path'])
         with path.open('rb') as stream:
             check(hashlib.file_digest(stream,'sha256').hexdigest()==config['sha256'],'snapshot digest changed')
-            uri='file:/proc/self/fd/'+str(stream.fileno())+'?mode=ro&immutable=1'
+            uri='file:/dev/fd/'+str(stream.fileno())+'?mode=ro&immutable=1'
             with contextlib.closing(sqlite3.connect(uri,uri=True)) as db:
                 for id_ in row['sources']:
                     hit=db.execute('SELECT s.statement_id,e.edition_id,e.revision,x.locator,e.url '
@@ -782,8 +782,10 @@ def dispatch(root,key):
 def relocate(store,dest,approval):
     check(dest.is_absolute() and str(dest)==approval and '..' not in dest.parts,'exact absolute approved destination required')
     check(not any(j['state']=='processing' for j in store.state['jobs'].values()),'active compaction')
-    source=Path('/proc/self/fd/'+str(store.fd)).resolve()
-    check(not dest.is_relative_to(source),'destination inside source store')
+    # Compare file identity, so no host needs the path of the open store folder.
+    source=os.fstat(store.fd)
+    check(not any(p.exists() and os.path.samestat(source,p.stat()) for p in (dest,*dest.parents)),
+          'destination inside source store')
     store.inspect()
     with directory(dest,create=True) as fd:
         target=Store(fd)

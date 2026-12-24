@@ -13,7 +13,7 @@ During construction, exercise a resource where it applies and where it should st
 
 During engineering discussion, obtain write authorization. Use this private log when decisions, failures, tests, corrections or findings need a replayable record. Keep project originals and KB checkpoints outside its dedicated directory. Use the installed knowledge-curation skill to review proposed changes against the original publisher and pinned edition.
 
-**Setup.** Run from the installed package with Python 3.11+ on Linux. The store must be a new owner-private directory on a filesystem supporting flock, fsync and Linux file leases for cleanup. Only the owner and this tool should modify it. Keep a separate backup against device loss. A 0.4.4 store is preserved on detection. Read it with its original tool and start a new destination for this format.
+**Setup.** Run from the installed package with Python 3.11+ on Linux or macOS. The store must be a new owner-private directory on a filesystem supporting flock and fsync. Cleanup requires Linux file leases: a host without them removes no file. Only the owner and this tool should modify it. Keep a separate backup against device loss. A 0.4.4 store is preserved on detection. Read it with its original tool and start a new destination for this format.
 
     # Installed project: tool="$PROJECT_ROOT/.agents/skills/verified-improvement/logbook.py"
     # Source checkout:  tool=skills/verified-improvement/logbook.py

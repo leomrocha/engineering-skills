@@ -1,4 +1,4 @@
-"""Linux project-local CLI tests; each store and every removal target is a disposable fixture."""
+"""Project-local CLI tests; each store and every removal target is a disposable fixture."""
 import base64
 import contextlib
 import gzip
@@ -27,6 +27,55 @@ log=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)
 CONFIG=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-jsonl',
             context=2048,instructions=100,inputs=100,output=100)
+
+
+class LogbookHostTests(unittest.TestCase):
+    """Cases that need no knowledge base file: each database holds invented rows."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base=Path(self.tmp.name).resolve()
+
+    def database(self,name,locator):
+        path=self.base/name
+        with contextlib.closing(sqlite3.connect(path)) as db,db:
+            db.executescript('CREATE TABLE document_edition(edition_id TEXT,revision TEXT,url TEXT);'
+                             'CREATE TABLE document_section(section_id TEXT,edition_id TEXT,locator TEXT);'
+                             'CREATE TABLE source_statement(statement_id TEXT,section_id TEXT);')
+            db.execute("INSERT INTO document_edition VALUES('E1','1','u')")
+            db.execute("INSERT INTO document_section VALUES('S1','E1',?)",(locator,))
+            db.execute("INSERT INTO source_statement VALUES('ST1','S1')")
+        return path
+
+    def test_source_resolution_reads_the_file_that_passed_the_digest_check(self):
+        path=self.database('kb.sqlite3','checked')
+        other=self.database('other.sqlite3','replaced')
+        config=dict(path=str(path),sha256=log.digest(path.read_bytes()))
+        digest_of=hashlib.file_digest
+        def replace_after_digest(stream,name):
+            value=digest_of(stream,name)
+            os.replace(other,path)
+            return value
+        with patch.object(log.hashlib,'file_digest',replace_after_digest):
+            result=log.source_resolution({'ref':'r','sources':['ST1'],'versions':['E1']},config)
+        self.assertEqual((result['state'],result['citations'][0]['locator']),('verified','checked'),result)
+
+    def test_relocate_rejects_a_destination_inside_the_store(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        store=self.base/'log'
+        def cli(*args):
+            return subprocess.run([sys.executable,'-B',SCRIPT,store,*map(str,args)],
+                                  capture_output=True,text=True,timeout=20)
+        self.assertEqual(cli('init','--reader',reader,'--reserve',0).returncode,0)
+        inside=store/'inside'
+        refused=cli('relocate',inside,'--approve-destination',inside)
+        self.assertIn('destination inside source store',refused.stderr)
+        self.assertFalse(inside.exists())
+        self.assertEqual(cli('status').returncode,0)
+        outside=self.base/'moved'
+        moved=cli('relocate',outside,'--approve-destination',outside)
+        self.assertEqual(moved.returncode,0,moved.stderr)
 
 
 @needs_old_schema
@@ -201,7 +250,6 @@ class LogbookTests(unittest.TestCase):
             self.assertLessEqual(len(receipt['errors']),14)
             self.assertIn('expanded beyond',str(receipt))
 
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'source_resolution needs /proc/self/fd (Linux)')
     def test_summary_signals_knowledge_pin_prior_and_resolution_gate(self):
         groups=[
             [self.event(kind='decision',subject='units',units='mm',conditions='nominal',versions=['v1'])],
