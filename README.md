@@ -1,8 +1,42 @@
 # Engineering skills
 
-This repository provides engineering profiles, procedures, knowledge tools and local operator controls. Install the user-facing skills in a project, choose a profile for an engineering question, and use the router to select the applicable procedure. Keep project evidence, calculations and decisions in the project where the work takes place.
+Check a measurement against a drawing, find the source of a requirement, or pick up a design review where you left it. Engineering Skills gives your AI assistant engineering procedures and keeps the evidence for each decision in your project.
 
-[How the system works](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/overview.md) · [Agent workflow and documentation procedure](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/agent-guide.md)
+## TLDR Install
+
+From your project directory, select the skills and client you use:
+
+```sh
+npx skills add leomrocha/engineering-skills
+```
+
+Then tell your agent to use those skills.
+
+For the local knowledge base and task recall, follow [Set up a client project](README.md#set-up-a-client-project). That setup adds the project launcher and connects it to a versioned runtime.
+
+## First task: check a bore diameter
+
+> Use Feature Tolerances. Drawing A specifies a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Compare the measurement with the drawing limits and show which limits you used.
+
+In this example, the comparison returns `WITHIN`. It applies to the measured diameter. To record the result, ask the assistant to append the drawing revision, limits, measurement and outcome to your initialized private project logbook. Keep the entry reference so you can reopen the original record.
+
+## Architecture
+
+![The project owner supplies the task and permissions. Engineering Skills selects procedures and consults project evidence.](docs/architecture/engineering-context.svg)
+
+Choose a **profile** for the discipline and a **skill** for the task. For example, a mechanical engineer can use Feature Tolerances to check a bore, then Engineering Format to write the inspection record. [Architecture and project setup](docs/architecture/overview.md)
+
+## Memory, recall and knowledge search
+
+![Task recall follows project records. Knowledge search retrieves procedures and sources from enabled collections.](docs/architecture/recall-and-knowledge.svg)
+
+**Read a saved observation.** Use the logbook entry reference to reopen the measurement and its drawing revision.
+
+**Resume a task.** Use its request ID to see earlier decisions, competing observations and references that need review after an input changes.
+
+**Find a procedure.** Ask Knowledge Search for a checklist from an enabled collection. Use the source edition and locator to identify the procedure behind the result.
+
+[Save and recall project evidence](docs/memory-and-knowledge.md) · [Sources and design references](docs/design-sources.md)
 
 ## Installation and use
 

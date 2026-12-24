@@ -1,0 +1,24 @@
+---
+layout: default
+title: Save and recall project evidence
+---
+
+# Save and recall project evidence
+
+## Reopen a logbook entry
+
+1. **Save the observation.** Start with an initialized private project logbook. Ask the assistant to append a test record for the bore. Include the drawing revision, both diameter limits, the measured diameter and the comparison result. [Logbook setup and append example](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)
+2. **Keep the reference.** The logbook gives each entry a segment and ordinal. Keep both numbers with the inspection record.
+3. **Read the original.** From the package root, run `uv run python -B skills/verified-improvement/logbook.py project-log original 1:1`. Substitute your logbook path and entry reference for the example values. Check the drawing revision before using the measurement again.
+
+## Resume a launcher task
+
+1. **Select the task.** In a project with the runtime configured, use the request ID from the launcher receipt.
+2. **Read the prior evidence.** Run `eng_sk status REQUEST_ID --detail task`. Task status follows links among that request’s records and reports candidates for reuse. An exact logbook entry lookup uses the segment and ordinal instead.
+3. **Inspect an affected result.** If the drawing limits change, inspect the diameter comparison again. The launcher can identify dependent stages when the records contain those links. It reports uncertainty when the evidence cannot establish reuse. [Task status and scoped recall](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#read-task-status-and-scoped-recall)
+
+## Find and apply a knowledge-base checklist
+
+1. **Select the source.** Ask Knowledge Search for the NASA verification preparation checklist, resource `R-SEH-VERIFY-READY`, revision 1, snapshot `nasa-base-03`.
+2. **Supply the observations.** In the example, article `unit A` is available and the plan reference is `VP-9/3`. Ask the skill to evaluate product verification preparation with those facts.
+3. **Read the result.** The example returns `UNKNOWN` at `procedure_approved`. Obtain the procedure approval record before concluding that the article is ready. [Knowledge Search procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/knowledge-search/SKILL.md)
