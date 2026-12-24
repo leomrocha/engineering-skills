@@ -1,0 +1,315 @@
+"""Write the text of each PDF page as JSON Lines files. The script writes no database.
+
+For each PDF source of the source lists the script writes ``OUT/pages/SOURCE_ID.jsonl`` with one line per physical
+page. A page that ``discovery_record`` holds keeps the stored text. The script reads each other page from the PDF
+file with the method of ``kb/discovery.py`` (``pdftotext -layout``), so that the text of all pages is uniform. When
+that command fails on a page, the script reads the PDF text layer with ``pypdfium2`` and logs the page.
+
+Page kinds: ``body``, ``contents``, ``index``, ``blank`` and ``no_text``. A ``no_text`` page has fewer than 30
+characters and shows an image or a drawing. A ``blank`` page shows nothing except a page number or a blank notice.
+
+A restart skips each source with a finished file. The script writes a temporary name first and renames it.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import discovery  # noqa: E402
+
+SHORT_TEXT = 30
+CHUNK = 100
+IMAGE_AREA = 0.02   # smallest part of the page that an image covers when the page shows an image
+INK_AREA = 0.01     # smallest part of the page with drawn pixels when the page shows a drawing
+
+BLANK_NOTICE = re.compile(
+    r'(intentionally (left )?blank|laiss[ée]e? (intentionnellement )?(en )?(blanche?|vide)|absichtlich (frei|leer)|'
+    r'dejada? en blanco|lasciata (intenzionalmente )?(in )?bianc[ao]|deixada em branco)', re.I)
+CONTENTS_TITLE = re.compile(
+    r'^\s*(table of )?contents\s*(\(?continued\)?)?\s*$|^\s*(list of (figures|tables)|table des mati[èe]res|sommaire|'
+    r'liste des (figures|tableaux)|inhalt(sverzeichnis)?|(abbildungs|tabellen)verzeichnis|[íi]ndice( general| geral)?|'
+    r'tabla de contenidos?|contenidos?|sommario|indice generale|sum[áa]rio|lista de (figuras|tablas|tabelas))\s*$', re.I)
+INDEX_TITLE = re.compile(
+    r'^\s*((subject |general |author |alphabetical )?index|(stichwort|sach)(verzeichnis|register)|sachregister|'
+    r'index alphab[ée]tique|[íi]ndice (alfab[ée]tico|anal[íi]tico|remissivo|onom[áa]stico)|indice analitico)\s*$', re.I)
+CONTENTS_LINE = re.compile(r'(\.{3}|(\. ){3}|…|\s{3})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
+LEADER_LINE = re.compile(r'(\.{4}|(\. ){4}|…{2})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
+INDEX_LINE = re.compile(r'[^\d\s,][,\s]\s*\d{1,4}([-–]\d{1,4})?(\s*,\s*\d{1,4}([-–]\d{1,4})?)*$')
+COLUMN_GAP = re.compile(r'(?:^|(?<=\S)) {2,}(?=\S)')
+LINE_END = 60       # characters at the end of a line that the line patterns read; long gaps stay cheap
+
+
+def utc_now():
+    return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def text_sha256(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def read_sources(paths):
+    """Return the source rows of the lists in their order. The first row of a repeated ID stays."""
+    rows = {}
+    for path in map(Path, paths):
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if line.strip():
+                row = json.loads(line)
+                row['file'] = str((path.parent / row['path']).resolve())
+                rows.setdefault(row['id'], row)
+    return list(rows.values())
+
+
+def is_pdf(row):
+    return row['file'].lower().endswith('.pdf')
+
+
+def classify_text(text, page=1, total=1):
+    """Return the kind of a page from its text. The caller handles pages with almost no text."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(text) < 200 and BLANK_NOTICE.search(text):
+        return 'blank'
+    if len(lines) < 4:
+        return 'body'
+    head = lines[:4]
+    leaders = sum(bool(LEADER_LINE.search(line.rstrip()[-LINE_END:])) for line in lines) / len(lines)
+    numbered = sum(bool(CONTENTS_LINE.search(line.rstrip()[-LINE_END:])) for line in lines) / len(lines)
+    if leaders >= .4 or any(map(CONTENTS_TITLE.search, head)) and max(leaders * 2, numbered) >= .4:
+        return 'contents'
+    entries = [part for line in lines for part in re.split(r'\s{3,}', line.strip()) if part]
+    indexed = sum(len(entry) < 70 and bool(INDEX_LINE.search(entry[-LINE_END:])) for entry in entries) / len(entries)
+    if any(map(INDEX_TITLE.search, head)) and indexed >= .3 or page > total * .7 and indexed >= .6 and len(entries) > 20:
+        return 'index'
+    return 'body'
+
+
+def reading_text(text):
+    """Return ``(text, columns)`` with the left column before the right column on a page with two text columns.
+
+    ``pdftotext -layout`` writes both columns on one line, so a sentence of one column has parts of the other column
+    between its lines. The function returns every other page without a change and ``columns`` 1.
+    """
+    lines = [line.rstrip() for line in text.expandtabs(8).split('\n')]
+    width = max(map(len, lines), default=0)
+    used = [line for line in lines if len(line) > width * .3]
+    if width < 60 or len(used) < 12:
+        return text, 1
+    starts = Counter()
+    for line in used:
+        starts.update({gap.end() for gap in COLUMN_GAP.finditer(line) if .35 * width <= gap.end() <= .65 * width})
+    if not starts:
+        return text, 1
+    start = max(starts, key=lambda column: sum(starts[column + step] for step in (-1, 0, 1)))
+
+    def split(line):
+        gaps = [gap for gap in COLUMN_GAP.finditer(line) if abs(gap.end() - start) <= 6]
+        if not gaps:
+            return None
+        gap = min(gaps, key=lambda found: abs(found.end() - start))
+        return line[:gap.start()], line[gap.end():]
+    pairs = [pair for pair in map(split, used) if pair and pair[0].strip()]
+    if len(pairs) < .5 * len(used) or min(
+            sum(len(' '.join(pair[side].split())) for pair in pairs) / len(pairs) for side in (0, 1)) < start * .5:
+        return text, 1
+    result, left, right = [], [], []
+
+    def flush():
+        result.extend(left + right)
+        left.clear()
+        right.clear()
+    for line in lines:
+        pair = split(line)
+        if pair:
+            left.append(pair[0])
+            right.append(pair[1])
+        elif len(line) <= start:
+            left.append(line)
+            right.append('')
+        else:
+            flush()
+            result.append(line)
+    flush()
+    return '\n'.join(result), 2
+
+
+def shows_picture(document, page_number):
+    """Return true when the page shows an image or a drawing. A page rule or a page number is no drawing."""
+    import pypdfium2.raw as raw
+    page = document[page_number - 1]
+    try:
+        width, height = page.get_size()
+        kinds, image_area = set(), 0
+        for item in page.get_objects(max_depth=3):
+            kinds.add(item.type)
+            if item.type == raw.FPDF_PAGEOBJ_IMAGE:
+                left, bottom, right, top = item.get_bounds() if hasattr(item, 'get_bounds') else item.get_pos()
+                image_area += max(0, right - left) * max(0, top - bottom)
+        if not kinds & {raw.FPDF_PAGEOBJ_IMAGE, raw.FPDF_PAGEOBJ_PATH, raw.FPDF_PAGEOBJ_SHADING, raw.FPDF_PAGEOBJ_FORM}:
+            return False
+        bitmap = page.render(scale=min(1, 400 / max(width, height, 1)), grayscale=True)
+        counts = bitmap.to_pil().convert('L').histogram()
+        ink = 1 - max(sum(counts[max(0, level - 8):level + 9]) for level in range(256)) / max(sum(counts), 1)
+        return ink >= INK_AREA or image_area >= IMAGE_AREA * width * height and ink >= INK_AREA / 5
+    finally:
+        page.close()
+
+
+def read_missing(path, pages, method, log):
+    """Return the text of the pages. ``method`` is the pdftotext command, or None for the PDF text layer."""
+    texts = {}
+    pages = sorted(pages)
+    runs = []
+    for page in pages if method else []:
+        if runs and page == runs[-1][-1] + 1 and len(runs[-1]) < CHUNK:
+            runs[-1].append(page)
+        else:
+            runs.append([page])
+    for run in runs:
+        try:
+            texts.update(discovery._range_page_text(path, run[0], run[-1], method))
+        except Exception as range_error:
+            log(run[0], 'range', range_error, f'pages {run[0]}-{run[-1]}, each page read alone')
+            for page in run:
+                try:
+                    texts[page] = discovery._single_page_text(path, page, method)
+                except Exception as error:
+                    log(page, 'page', error, 'PDF text layer read')
+    left = [page for page in pages if page not in texts]
+    if left:
+        import pypdfium2
+        with pypdfium2.PdfDocument(path) as document:
+            for page in left:
+                try:
+                    handle = document[page - 1]
+                    texts[page] = handle.get_textpage().get_text_range().replace('\r\n', '\n').strip()
+                    handle.close()
+                except Exception as error:
+                    log(page, 'page', error, 'no text')
+    return texts
+
+
+def stored_pages(database, source_id, source_sha256=None):
+    """Return the stored page texts of a source. A stored page of another file digest does not count."""
+    if not database:
+        return {}
+    with closing(sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True, timeout=120)) as db:
+        rows = db.execute('SELECT page_number, content, source_sha256 FROM discovery_record '
+                          'WHERE source_id=? AND page_number IS NOT NULL ORDER BY page_number', (source_id,)).fetchall()
+    return {page: content for page, content, sha in rows if not source_sha256 or sha == source_sha256}
+
+
+def write_atomic(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    temporary.write_text(text, encoding='utf-8')
+    os.replace(temporary, path)
+
+
+def build_source(row, database, out, force=False):
+    """Write the page file of one source. Return its counts and its log lines."""
+    import pypdfium2
+    source_id, target = row['id'], Path(out) / 'pages' / f"{row['id']}.jsonl"
+    result = {'source_id': source_id, 'pages': 0, 'added': 0, 'skipped': False, 'failed': False, 'log': []}
+
+    def log(page, stage, error, action):
+        result['log'].append({'time': utc_now(), 'script': 'pdf_pages.py', 'source_id': source_id, 'page_number': page,
+                              'stage': stage, 'error': f'{type(error).__name__}: {error}'[:500], 'action': action})
+    try:
+        digest = discovery._digest(row['file'])
+        if row.get('sha256') and digest != row['sha256']:
+            raise ValueError('the file digest differs from the source list')
+        if target.exists() and not force:
+            cached = [json.loads(line) for line in target.read_text(encoding='utf-8').splitlines() if line.strip()]
+            if cached and all(page.get('source_sha256') == digest
+                              and page.get('sha256') == text_sha256(page['text']) for page in cached):
+                return {**result, 'skipped': True}
+            raise ValueError('page identity differs or is missing; review the source before using --force')
+        stored = stored_pages(database, source_id, digest)
+        with pypdfium2.PdfDocument(row['file']) as document:
+            total = len(document)
+            missing = [page for page in range(1, total + 1) if page not in stored]
+            texts = stored | read_missing(row['file'], missing, shutil.which('pdftotext'), log)
+            lines = []
+            for page in range(1, total + 1):
+                text = texts.get(page, '')
+                kind = classify_text(text, page, total)
+                if len(text) < SHORT_TEXT:
+                    try:
+                        picture = shows_picture(document, page)
+                    except Exception as error:
+                        log(page, 'picture', error, 'page kept as a page with a picture')
+                        picture = True
+                    kind = 'no_text' if picture else 'body' if re.search(r'[^\W\d_]{3}', text) else 'blank'
+                lines.append({'passage_id': f'psg:{source_id}:page-{page:06d}', 'section_id': f'sec:{source_id}',
+                              'ordinal': page, 'locator': f'PDF physical page {page}', 'page_number': page, 'text': text,
+                              'source_sha256': digest, 'sha256': text_sha256(text), 'in_discovery': page in stored, 'page_kind': kind})
+        if discovery._digest(row['file']) != digest:
+            raise ValueError('source changed during extraction')
+        write_atomic(target, ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines))
+        result.update(pages=total, added=len(missing))
+    except Exception as error:
+        log(None, 'source', error, 'no page file written')
+        result['failed'] = True
+    return result
+
+
+def scan_pages(out, source_ids):
+    """Return the page numbers with almost no text and a picture, per source."""
+    found = {}
+    for source_id in source_ids:
+        path = Path(out) / 'pages' / f'{source_id}.jsonl'
+        if path.exists():
+            rows = map(json.loads, path.read_text(encoding='utf-8').split('\n')[:-1])
+            pages = [row['page_number'] for row in rows if row.get('page_kind') == 'no_text']
+            if pages:
+                found[source_id] = pages
+    return found
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--sources', type=Path, nargs='+', required=True, help='source lists (JSON Lines)')
+    parser.add_argument('--database', type=Path, help='knowledge base with discovery_record, opened read-only')
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--log', type=Path, help='default: OUT/logs/pdf-pages.jsonl')
+    parser.add_argument('--scan-pages', type=Path, help='write the pages with a picture and almost no text')
+    parser.add_argument('--jobs', type=int, default=os.cpu_count())
+    parser.add_argument('--force', action='store_true', help='write each page file again')
+    args = parser.parse_args(argv)
+    rows = [row for row in read_sources(args.sources) if is_pdf(row)]
+    log = args.log or args.out / 'logs/pdf-pages.jsonl'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    counts = dict(sources=len(rows), written=0, skipped=0, failed=0, pages=0, pages_added=0, log_lines=0)
+    with ProcessPoolExecutor(args.jobs) as pool, log.open('a', encoding='utf-8') as stream:
+        jobs = [pool.submit(build_source, row, args.database, args.out, args.force) for row in rows]
+        for job in as_completed(jobs):
+            result = job.result()
+            for line in result['log']:
+                stream.write(json.dumps(line, ensure_ascii=False) + '\n')
+            stream.flush()
+            counts['log_lines'] += len(result['log'])
+            counts['pages'] += result['pages']
+            counts['pages_added'] += result['added']
+            counts['skipped' if result['skipped'] else 'failed' if result['failed'] else 'written'] += 1
+    if args.scan_pages:
+        found = scan_pages(args.out, [row['id'] for row in rows])
+        write_atomic(args.scan_pages, json.dumps(found, ensure_ascii=False, indent=1) + '\n')
+        counts.update(scan_sources=len(found), scan_pages=sum(map(len, found.values())))
+    print(json.dumps(counts))
+    return 1 if counts['failed'] else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,6 +1,7 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -85,7 +86,10 @@ CATALOG_TOOLS = {
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
                    'Add page_size for indexed bounded search; omit it for exhaustive compatibility search. Continue '
                    'bounded searches with page.next_offset and page.snapshot. Read index, reason and action of each '
-                   'source state. Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
+                   'source state. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
+                   'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
+                   'the term and names them in added_forms; mode phrase searches the typed text only. '
+                   'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
                    'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term.',
@@ -94,13 +98,15 @@ CATALOG_TOOLS = {
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
-              'object form contains term, with public annotations and attestations. Call it to read facts by a literal substring. '
+              'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
               'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
               'kb term limit offset', 'kb'),
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
                  'citations. Supply as_of (YYYY-MM-DD) to filter by validity. Call it to define a term. Call facts for '
                  'the facts about the entity of a meaning.', 'kb term language as_of limit offset', 'kb term'),
-    'fact_record': ('Read one fact by exact ID and optional catalog source revision.',
+    'fact_record': ('Read one fact by exact ID and optional catalog source revision. derivation gives the rule, run '
+                    'date, premises and limits of the one stored proof. origin and the validity dates describe the '
+                    'stored assertion. conflicts lists the violations that use a fact of the proof.',
                     'kb id source_revision', 'kb id'),
     'private_record_exact': ('Read one project-authorized private record by exact ID and revision.',
                              'kb id revision source_revision', 'kb id revision'),
@@ -133,9 +139,15 @@ FIELD_TYPES.setdefault('depth', ('integer', int))
 FIELD_TYPES.setdefault('aliases', ('array', list))
 FIELD_TYPES.setdefault('revision', ('integer', int))
 ARGUMENTS.update({
-    'detail': 'Output detail: full or references. Default full preserves the existing response.',
-    'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection.',
-    'source_revision': 'Current catalog source SHA-256 pin returned with a compact reference.',
+    'detail': 'Output detail: full or references. Default full preserves the existing response. '
+              'Example: "references".',
+    'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection. '
+               'Example: ["engineering"].',
+    'source_revision': 'Current catalog source SHA-256 pin returned with a compact reference. '
+                       'Example: "c606f9db31175aedbe82e3e6e443a11c69f937e5d15e5a840129de545a2a9596".',
+    'record_id': 'Discovery record ID from a search_kbs discovery match, exact match. '
+                 'Example: "disc:000077ee7021dc3bb3a6a8f31f9a044e385f9999fecc0fb292d8441c757e58e9".',
+    'revision': 'Revision number of a private record. Example: 1.',
     'kb': 'KB alias from list_kbs. Example: "engineering".',
     'sources': 'KB aliases to search; an empty or missing list selects every alias. Example: ["engineering"].',
     'access': 'Provider access: local, external or live. Example: "local".',
@@ -195,6 +207,11 @@ TOOL_ARGUMENTS.update({
 })
 
 
+# File path -> stamp, layers and tools of the last file that passed capabilities in this process.
+CHECKED_FILES = {}
+FILE_CHECK_VERSION = 1      # a change of check_file gets a new number
+
+
 def table_names(db):
     return {row['name'] for row in db.execute('PRAGMA main.table_list') if row['type'] == 'table'}
 
@@ -210,7 +227,17 @@ def public_fact_annotations(value):
     return public_annotations(value)
 
 
-def capabilities(db):
+def check_file(db, *, foreign_keys=True):
+    """Read the whole file: the foreign keys and the SQLite integrity."""
+    db.execute('PRAGMA mmap_size=4294967296')      # the check reads each page once: a mapped file saves the copies
+    if foreign_keys and db.execute('PRAGMA foreign_key_check').fetchone():
+        raise ValueError('broken source or KB reference')
+    if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
+        raise ValueError('SQLite integrity check failed')
+
+
+def capabilities(db, *, file_checked=False):
+    """Return the layers and the tools of a database. file_checked: this file already passed check_file."""
     tables = table_names(db)
     if not set(BASE_TABLES) <= tables:
         raise ValueError('unsupported schema: missing common statement tables')
@@ -253,10 +280,8 @@ def capabilities(db):
         db.execute('SELECT discovery_id,source_id,edition_id,locator,page_number FROM discovery_record LIMIT 0')
         ops.append('discovery_record')
         layers.append('discovery')
-    if 'resources' not in layers and db.execute('PRAGMA foreign_key_check').fetchone():
-        raise ValueError('broken source or KB reference')
-    if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
-        raise ValueError('SQLite integrity check failed')
+    if not file_checked:
+        check_file(db, foreign_keys='resources' not in layers)
     return layers, ops
 
 
@@ -273,6 +298,29 @@ def passage_with_evidence(db, row):
             'SELECT sha256 FROM acquisition_receipt WHERE edition_id=?', (row['edition_id'],)))
     row['source_digest'] = next(iter(digests)) if len(digests) == 1 else None
     return row
+
+
+# A list of facts gives at most this count of different written forms for an entity object, each with one source.
+FACT_OBJECT_FORMS = 5
+
+
+def short_object_forms(entity):
+    """Keep one record for each written form and language, at most FACT_OBJECT_FORMS for each form type.
+
+    forms_total counts the stored records, and more names the calls that return all of them.
+    """
+    result = dict(entity_id=entity['entity_id'])
+    total = kept = 0
+    for name in ('canonical_forms', 'aliases'):
+        first = {}
+        for form in entity[name]:
+            first.setdefault((form['written_form'].casefold(), form['language']), form)
+        result[name] = list(first.values())[:FACT_OBJECT_FORMS]
+        total += len(entity[name])
+        kept += len(result[name])
+    if kept < total:
+        result.update(forms_total=total, more='fact_record with the fact ID returns every form with its source')
+    return result
 
 
 def fact_object_forms(db, entity_ids):
@@ -457,6 +505,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
                     or fact['object_kind']=='entity' and fact['object'].startswith(OCCURRENCE_PREFIX)):
                 fact['record_role'] = 'source-evidence-occurrence'
         object_forms=fact_object_forms(db,object_entities)
+        if exact_id is None:
+            object_forms={entity:short_object_forms(forms) for entity,forms in object_forms.items()}
         for fact in result:
             forms=object_forms.get(fact.get('object'))
             if forms:
@@ -534,6 +584,59 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     return canonical, paths, extensions, discoveries, settings_record
 
 
+def passed_check_file(path):
+    """The file of the user cache that keeps the stamp of the last passed check_file of one database file."""
+    root = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'engineering-skills' / 'kb-checks'
+    return root / (hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:24] + '.json')
+
+
+def read_passed_check(path):
+    try:
+        return json.loads(passed_check_file(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def passed_check(stamp):
+    # JSON keeps the tuples of a stamp as lists.
+    return dict(version=FILE_CHECK_VERSION, stamp=json.loads(json.dumps(stamp)))
+
+
+def store_file_check(path):
+    """Run check_file and keep the passed check for each later server process. Return True when the file stayed unchanged.
+
+    kb/search_index.py build calls this function. A server only reads the result: an answer writes no file.
+    """
+    path = Path(path).resolve()
+    stamp = catalog_file_stamp(path)
+    with closing(dbopen(path)) as db:
+        check_file(db)
+    if catalog_file_stamp(path) != stamp:
+        return False
+    target = passed_check_file(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f'{target.name}.{os.getpid()}.part')
+    part.write_text(json.dumps(passed_check(stamp)), encoding='utf-8')
+    os.replace(part, target)
+    return True
+
+
+def checked_capabilities(db, path):
+    """Return capabilities(db), and keep the result of one file until its stamp changes.
+
+    check_file reads the whole file: on a file of 1 GB outside the memory cache it takes up to one minute. A file with
+    a passed check of store_file_check skips check_file. The schema checks run in each process.
+    """
+    stamp = catalog_file_stamp(path)
+    known = CHECKED_FILES.get(str(path))
+    if known is not None and known[0] == stamp:
+        return list(known[1]), list(known[2])
+    layers, ops = capabilities(db, file_checked=read_passed_check(path) == passed_check(stamp))
+    if catalog_file_stamp(path) == stamp:
+        CHECKED_FILES[str(path)] = stamp, tuple(layers), tuple(ops)
+    return layers, ops
+
+
 def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None):
     if metadata is None:
         metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None)
@@ -586,7 +689,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     layers,ops = ['private'],['private_records']
                     access[alias] = (project,path,identity)
                 else:
-                    layers, ops = capabilities(db)
+                    layers, ops = checked_capabilities(db, path)
                 if alias in canonical:
                     expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
                     if alias == 'engineering' and 'engineering-resources' not in canonical:

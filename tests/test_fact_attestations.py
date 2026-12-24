@@ -98,7 +98,8 @@ class FactAttestationTests(unittest.TestCase):
             self.assertEqual([(v['locator'], v['sha256'], v['primary']) for v in result['direct_attestations']],
                              [(PINS[0].locator, PINS[0].sha256, True), (PINS[1].locator, PINS[1].sha256, False)])
             self.assertEqual(lookup(db, 'project')['direct_attestations'], [])
-            self.assertEqual(records(db, 'facts', {'term': PINS[1].occurrence_id()}, alias=ALIAS), [])
+            occurrences = records(db, 'facts', {'term': PINS[1].occurrence_id()}, alias=ALIAS)
+            self.assertEqual({v.get('record_role') for v in occurrences}, {'source-evidence-occurrence'})
             self.assertEqual(db.total_changes, before)
 
     def test_verified_skos_representations_keep_both_direct_attestations(self):
@@ -342,6 +343,8 @@ class FactAttestationTests(unittest.TestCase):
             ontology.load(db, {'facts': [base_fact, other, *occurrence(PINS[1], ('fixture:other', *TRIPLE[1:]))]})
             bad = records(db, 'facts', {'term': reasoning.fact_id('fixture:other', *TRIPLE[1:])}, alias=ALIAS)[0]
             hits = records(db, 'facts', {'term': 'Shared term'}, alias=ALIAS)
-            self.assertEqual(len(hits), 2)
+            answers = [v for v in hits if v.get('record_role') != 'source-evidence-occurrence']
+            self.assertEqual({v['subject'] for v in answers}, {TRIPLE[0], 'fixture:other'})
+            self.assertEqual(len(answers), 2)
             self.assertEqual(bad['direct_attestations'], [])
             self.assertEqual([v['locator'] for v in lookup(db)['direct_attestations']], [PINS[0].locator])

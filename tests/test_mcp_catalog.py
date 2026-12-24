@@ -57,7 +57,7 @@ class Catalog(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.config = self.root/'catalog.json'
 
     def call(self, send, name, **args):
@@ -314,6 +314,9 @@ class Catalog(unittest.TestCase):
             db.executescript((KB/'schema.sql').read_text())
             db.executescript((KB/'ontology.sql').read_text())
             db.create_function('as_of_date',0,lambda:'2026-12-16',deterministic=True)
+            # A layer without the column stores no view that names it.
+            for view in [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='view'")]:
+                db.execute(f'DROP VIEW {view}')
             db.execute('ALTER TABLE kb_fact DROP COLUMN annotations')
             db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
                        "VALUES('fact-legacy','legacy:subject','label','legacy','literal','asserted','source')")
@@ -390,7 +393,7 @@ class Catalog(unittest.TestCase):
             tools = send('tools/list')['tools']
             self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
             listed = {r['kb']: r for r in self.call(send, 'list_kbs')}
-            self.assertEqual(set(listed), {'project', 'engineering', 'ontology-engineering', 'controlled-language'})
+            self.assertEqual(set(listed), {'project', *files})
             self.assertEqual(self.call(send, 'statements', kb='project'), [])
             retired = send('tools/call', dict(name='discover',arguments={'kb':'engineering-resources'}))
             self.assertTrue(retired['isError'])
@@ -539,6 +542,7 @@ TOOL_REQUIRED = {
     'list_kbs': [], 'search_kbs': [], 'search_autocomplete': ['term'], 'discover': ['kb'],
     'select': ['kb', 'kind', 'goal', 'scope'], 'get': ['kb', 'id'], 'evaluate': ['kb', 'id'], 'source': ['kb', 'id'],
     'statements': ['kb'], 'passages': ['kb'], 'facts': ['kb'], 'meanings': ['kb', 'term'], 'private_records': ['kb'],
+    'fact_record': ['kb', 'id'], 'private_record_exact': ['kb', 'id', 'revision'],
     'media_record': ['kb', 'id'], 'discovery_record': ['kb', 'source_id'], 'statement_source': ['kb', 'id'],
     'passage_source': ['kb', 'id'], 'impact': ['kb', 'kind', 'id'],
 }

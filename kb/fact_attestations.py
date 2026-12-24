@@ -254,7 +254,7 @@ def reviewed_skos_pins(triple, alias):
                  for (title, filename, sha), line in zip(SKOS_SOURCES, lines, strict=True))
 
 
-CITATION_FIELDS = "p.passage_id, s.edition_id, p.locator, d.issuer, d.title, e.revision, e.url"
+CITATION_FIELDS = "p.passage_id, s.edition_id, p.locator, d.document_id, d.issuer, d.title, e.revision, e.url"
 CITATION_PATH = """
 FROM src_source_passage p JOIN document_section s USING(section_id)
 JOIN document_edition e USING(edition_id) JOIN source_document d USING(document_id)
@@ -379,8 +379,15 @@ def unique_stored_proposition(db, fact):
 
 
 def add_attestations(db, records, alias, pins=None):
+    """Add the direct citations, the passages of the stored proof, its trace and the violations to each fact record.
+
+    A fact with a trace gets derivation. origin and the validity dates still describe the stored assertion.
+    """
     if not records:
         return records
+    from reasoning import LIMIT_ROWS, ProofReader
+
+    proof = ProofReader(db)
     schema = dict(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN "
                              "('kb_namespace','kb_entity','src_extraction_record','fact_source_passage')"))
     use_reviewed = pins is None
@@ -391,11 +398,17 @@ def add_attestations(db, records, alias, pins=None):
     for fact in records:
         direct = fact['direct_attestations'] = []
         inferred = fact['inferred_support'] = []
-        if fact['origin'] == 'derived' and schema.get('fact_source_passage') == 'view':
+        derivation = proof.derivation(fact['fact_id'])
+        if derivation:
+            fact['derivation'] = derivation
+        conflicts = proof.conflicts(fact['fact_id'])
+        if conflicts:
+            fact.update(conflicts=conflicts[:LIMIT_ROWS], conflict_count=len(conflicts))
+        if (derivation or fact['origin'] == 'derived') and proof.available and schema.get('fact_source_passage') == 'view':
             inferred.extend(dict(row) for row in db.execute(CITATION + """
-                WHERE p.passage_id IN (SELECT passage_id FROM fact_source_passage WHERE fact_id=?)
+                WHERE p.passage_id IN (SELECT value FROM json_each(?))
                 ORDER BY p.passage_id
-                """, (fact['fact_id'],)))
+                """, (json.dumps(proof.support(fact['fact_id'])),)))
         if not expand:
             continue
         asserted = fact['origin'] == 'asserted' and fact['run_id'] is None

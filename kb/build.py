@@ -993,7 +993,7 @@ def run_reasoner(db):
     """Step reason (module text, Reasoning steps). Result: the run summary of kb/reasoning.py reason."""
     as_of = reasoning_as_of(db)
     with closing(ontology.open_db(db, 'load')) as connection:
-        return reasoning.reason(connection, as_of)
+        return reasoning.reason(connection, as_of, leave_out_unstratified=True)
 
 
 def rdf_text(out, source_id, source):

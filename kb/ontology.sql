@@ -279,9 +279,33 @@ CREATE TABLE IF NOT EXISTS tmp_build_decision_review(
 CREATE VIEW IF NOT EXISTS current_entity AS
   SELECT e.* FROM kb_entity e WHERE (e.valid_from IS NULL OR e.valid_from<=as_of_date())
     AND (e.valid_until IS NULL OR e.valid_until>as_of_date());
+-- current_fact also gives an assertion outside its validity dates that a trace of the last run supports. That row
+-- shows the derivation: origin 'derived', the run_id of the trace, and null for the passage, the dates and the
+-- annotations of the assertion. kb_fact keeps the assertion. The row needs each premise of the proof at as_of_date().
 CREATE VIEW IF NOT EXISTS current_fact AS
-  SELECT f.* FROM kb_fact f WHERE (f.valid_from IS NULL OR f.valid_from<=as_of_date())
-    AND (f.valid_until IS NULL OR f.valid_until>as_of_date());
+  SELECT f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.datatype,f.language,
+         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN 'derived' ELSE f.origin END AS origin,
+         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.passage_id END AS passage_id,
+         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date()
+           THEN (SELECT t.run_id FROM kb_fact_trace t WHERE t.fact_id=f.fact_id) ELSE f.run_id END AS run_id,
+         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.valid_from END AS valid_from,
+         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.valid_until END AS valid_until,
+         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.annotations END AS annotations,
+         f._created_at,f._last_updated_at
+  FROM kb_fact f WHERE (f.origin='asserted' AND (f.valid_from IS NULL OR f.valid_from<=as_of_date())
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date()))
+    OR (EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=f.fact_id
+      AND t.run_id=(SELECT u.run_id FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1)
+      AND as_of_date()=(SELECT u.as_of FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1))
+    -- No premise of the proof is outside its dates without a trace of its own.
+    AND NOT EXISTS(WITH RECURSIVE proof(fact_id) AS (
+        SELECT f.fact_id
+        UNION
+        SELECT p.premise_fact_id FROM proof JOIN kb_fact_premise p USING(fact_id) JOIN kb_fact x USING(fact_id)
+        WHERE x.fact_id=f.fact_id OR x.origin='derived' OR x.valid_from>as_of_date() OR x.valid_until<=as_of_date())
+      SELECT 1 FROM proof JOIN kb_fact y USING(fact_id)
+      WHERE (y.valid_from>as_of_date() OR y.valid_until<=as_of_date())
+        AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=y.fact_id)));
 -- A meaning is current when it and its entity are current.
 CREATE VIEW IF NOT EXISTS current_meaning AS
   SELECT m.* FROM kb_meaning m JOIN current_entity e USING(entity_id)
@@ -317,8 +341,13 @@ CREATE VIEW IF NOT EXISTS fact_explanation AS
   SELECT step.root_id,f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
          t.rule_id,t.version,r.passage_id AS rule_passage_id
   FROM step JOIN kb_fact f USING(fact_id) LEFT JOIN kb_fact_trace t USING(fact_id) LEFT JOIN kb_inference_rule r USING(rule_id,version);
+-- The passages that support a fact: its assertions and rules. An asserted fact with a trace that is outside its
+-- validity dates is active through its rule only, so its own passage is history: kb_fact.passage_id and
+-- fact_explanation keep it.
 CREATE VIEW IF NOT EXISTS fact_source_passage AS
-  SELECT DISTINCT root_id AS fact_id,passage_id FROM fact_explanation WHERE passage_id IS NOT NULL
+  SELECT DISTINCT root_id AS fact_id,passage_id FROM fact_explanation e WHERE passage_id IS NOT NULL
+    AND (rule_id IS NULL OR origin='derived' OR EXISTS(SELECT 1 FROM kb_fact f WHERE f.fact_id=e.fact_id
+      AND (f.valid_from IS NULL OR f.valid_from<=as_of_date()) AND (f.valid_until IS NULL OR f.valid_until>as_of_date())))
   UNION SELECT DISTINCT root_id,rule_passage_id FROM fact_explanation WHERE rule_passage_id IS NOT NULL;
 CREATE VIEW IF NOT EXISTS unresolved_occurrence AS
   SELECT o.* FROM src_entity_occurrence o WHERE o.meaning_id IS NULL

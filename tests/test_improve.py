@@ -748,11 +748,11 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
         self.assertEqual((selection['findings_per_iteration'], selection['open_in_target'], selection['reached']),
                          (5, 9, 8))
         self.assertEqual([(r['check'], r['item'], r['affected'], r['input']) for r in selection['selected']], [
+            ('source.cq.not_passed', 'CQ-DM-02', 1, [2]),
             ('tests.failure', TEST_FAILURE, 2, [0, 1, 2]),
             ('oops.pitfalls.P04', 'ex:Alpha', 1, [0]),
             ('oops.pitfalls.P04', 'ex:Gamma', 1, [1]),
             ('open_work.structure.class_without_superclass', 'ex:Alpha', 1, [0]),
-            ('open_work.structure.class_without_superclass', 'ex:Gamma', 1, [1]),
         ])
 
     def test_open_work_input_and_pages_input(self):
@@ -917,14 +917,14 @@ class ContentChangeTest(MeasureRepoTestCase):
                          ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json', 'link.json'])
         self.assertEqual(self.items('facts'), [
             ('open_work.structure.class_without_superclass', 'ex:Alpha', True),
-            ('open_work.structure.class_without_superclass', 'ex:Gamma', True),
+            ('open_work.structure.class_without_superclass', 'ex:Gamma', False),
             ('source.structure.entity_without_relation', 'ex:Alpha', False),
             ('source.structure.entity_without_relation', 'ex:Gamma', False),
         ])
         self.assertEqual(self.items('checks'), [
             ('oops.pitfalls.P04', 'ex:Alpha', True),
             ('oops.pitfalls.P04', 'ex:Gamma', True),
-            ('source.cq.not_passed', 'CQ-DM-02', False),
+            ('source.cq.not_passed', 'CQ-DM-02', True),
         ])
         facts = self.repo.read('tmp/loop/iteration-1/content-change/facts.json')
         self.assertEqual((facts['step'], facts['prompt'], facts['input'], facts['target']),

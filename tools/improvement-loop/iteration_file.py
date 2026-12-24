@@ -13,7 +13,9 @@ Input of the iteration, by code:
   3. Without 1 and 2: one entry of kind sources with one source of the source list (--variant selects it).
 Target of the iteration: one entry of kind domain with the domain_id of the target (or the key domain of kb.json for a
 target with domain_id null) when the database holds this kb_domain row; else one entry of kind checks with the
-sections source.closure, source.coverage and source.structure.
+sections source.closure, source.coverage and source.structure. When the last measure of LOOP_DIR holds failing
+competency questions of the knowledge base (kb/gaps.py), one entry of kind questions names at most QUESTIONS of them in
+the input and in the target (--variant shifts the choice), so that a failing question gets a finding and a task.
 held_out: HELD_OUT/KB_NAME/TARGET_NAME.sql (HELD_OUT: common.py) when this file exists. The command reads only its existence.
 The command writes LOOP_DIR/RUN/iteration.json and LOOP_DIR/RUN/run-config.json (a copy of RUN_CONFIG, common.py) and
 checks the iteration file with kb/improve.py check_iteration_file when this function exists.
@@ -27,6 +29,11 @@ import sys
 
 from common import HELD_OUT, RUN_CONFIG, ROOT, emit, read_json, read_jsonl, targets, write_json
 from promote_sources import promote
+
+sys.path.insert(0, str(ROOT / 'kb'))
+import gaps  # noqa: E402
+
+QUESTIONS = 5
 
 parser = argparse.ArgumentParser()
 parser.add_argument('targets')
@@ -81,6 +88,17 @@ if domain_id and domain_id in rows:
 else:
     target_entries = [dict(kind='checks', names=['source.closure', 'source.coverage', 'source.structure'])]
 
+questions = []
+measure = gaps.last_measure(ROOT / kb['loop_dir'])
+if measure is not None:
+    from improve import question_ids  # noqa: E402
+    failing = [name for name in gaps.failures(measure)[0] if name in question_ids(folder, ROOT)]
+    start = (shift * QUESTIONS) % len(failing) if failing else 0
+    questions = (failing[start:] + failing[:start])[:QUESTIONS]
+if questions:
+    inputs.append(dict(kind='questions', ids=questions))
+    target_entries.append(dict(kind='questions', ids=questions))
+
 entry = dict(kb=kb['kb'], db=kb['db'], build_out=kb['build_out'], input=inputs, target=target_entries)
 held = HELD_OUT / kb['name'] / f"{target['name']}.sql"
 if held.is_file():
@@ -91,11 +109,11 @@ shutil.copyfile(RUN_CONFIG, run_dir / 'run-config.json')
 
 refusals = [] if inputs else ['the knowledge base folder gives no input: no open work and no source']
 try:
-    sys.path.insert(0, str(ROOT / 'kb'))
     import improve
     refusals += list(improve.check_iteration_file(dict(iterations=[entry]), ROOT))
 except Exception as error:  # the check is a help: kb/improve.py checks the file again at its start
     refusals.append(f'check not run: {type(error).__name__}: {error}')
 emit(dict(ok=bool(inputs) and not [r for r in refusals if not r.startswith('check not run')], refusals=refusals,
           input_kinds=[i['kind'] for i in inputs], new_sources=len(new_sources), target_kind=target_entries[0]['kind'],
+          questions=len(questions),
           held_out='held_out' in entry))

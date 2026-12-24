@@ -157,6 +157,21 @@ class SearchIndexTests(unittest.TestCase):
             self.assertIn('M-URI',fallback_ids,term)
             self.assertEqual(fallback_ids,indexed_ids[term],term)
 
+    def test_fallback_finds_a_fact_through_the_written_form_of_its_object(self):
+        from search_index import bounded_fallback,_cache_path
+        cases=[dict(term='渡りあご',mode='substring'),dict(term='渡りあご工法',mode='exact'),
+               dict(term='渡りあご工法',mode='auto',language='ja')]
+        indexed=[[row['id'] for row in search(self.db,'fixture',dict(case,kind='fact',page_size=10))[0]] for case in cases]
+        _cache_path(self.db_path).unlink()
+        for case,expected in zip(cases,indexed):
+            with self.subTest(case=case):
+                rows,state=bounded_fallback(self.db,'fixture',dict(case,kind='fact'),time.monotonic()+2)
+                self.assertEqual([row['id'] for row in rows],['F-JA'])
+                self.assertEqual(expected,['F-JA'])
+                self.assertEqual(state['outcome'],'complete')
+        rows,_=bounded_fallback(self.db,'fixture',dict(term='absent form',mode='substring',kind='fact'),time.monotonic()+2)
+        self.assertEqual(rows,[])
+
     def test_fallback_kind_filter_skips_subject_map_prepass(self):
         from search_index import bounded_fallback,_cache_path
         _cache_path(self.db_path).unlink()
@@ -256,6 +271,7 @@ class SearchIndexTests(unittest.TestCase):
         batch = self.root/'discovery-batch'
         discovery.prepare_batch(source_list,'src-japanese',batch,edition_id='rev-1',page_records=page_file,
             source_kind='pdf',text_status='metadata_only',ocr_status='not_applicable')
+        (self.root/'checks.json').write_text(json.dumps({'as_of':'2026-01-01'}),encoding='utf-8')
         discovery.import_batch(self.db_path,batch)
 
         metadata_source=self.root/'metadata-only.txt'

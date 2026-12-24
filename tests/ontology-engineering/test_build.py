@@ -510,13 +510,13 @@ class BuildTest(unittest.TestCase):
         return state
 
     def test_build_loads_the_owl2rl_rules_and_runs_the_reasoner_after_the_agent_steps(self):
-        # The statement records of the 5 OWL 2 RL rule tables: 1 document, 1 edition, 5 sections, 5 statements.
+        # The statement records of the 6 OWL 2 RL rule tables: 1 document, 1 edition, 6 sections, 6 statements.
         state = self.complete_build()
         self.assertEqual(state['status'], 'complete')
         self.assertEqual(state['finished'][-4:], ['checks', 'load-owl2rl', 'reason', 'gate'])
         as_of = date.today().isoformat()
         rules = state['records']['load-owl2rl']
-        self.assertEqual((rules['as_of'], rules['statements'], len(rules['added'])), (as_of, 12, rules['rules']))
+        self.assertEqual((rules['as_of'], rules['statements'], len(rules['added'])), (as_of, 14, rules['rules']))
         run = state['records']['reason']
         self.assertEqual(run['as_of'], as_of)
         self.assertGreater(run['derived'], 0)

@@ -41,6 +41,7 @@ def seed_document(db, alias, key):
 
 def fixture(db, source=':memory:'):
     db.execute("ATTACH DATABASE ? AS incoming",(str(source),))
+    db.create_function('as_of_date', 0, lambda: '2026-01-01')  # fact_source_passage reads it.
     for alias in ('main','incoming'):
         install(db, alias, 'schema.sql')
     install(db, 'main', 'resources.sql')
@@ -73,8 +74,8 @@ def fixture(db, source=':memory:'):
         CREATE VIEW passage_citation AS SELECT title FROM source_document;
         CREATE VIEW legacy_lookup AS SELECT title FROM passage_citation WHERE title='resource';
     """)
-    db.execute("CREATE VIEW fact_explanation AS SELECT 'legacy' AS root_id,'legacy' AS passage_id,"
-               "'legacy' AS rule_passage_id")
+    db.execute("CREATE VIEW fact_explanation AS SELECT 'legacy' AS root_id,'legacy' AS fact_id,'legacy' AS passage_id,"
+               "'legacy' AS rule_passage_id,'legacy' AS rule_id,'derived' AS origin")
     same_sql, = db.execute("SELECT sql FROM incoming.sqlite_schema WHERE name='fact_source_passage'").fetchone()
     db.execute(same_sql)
     rebuild_resource_index(db)

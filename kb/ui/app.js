@@ -1317,7 +1317,7 @@ function reader(preview=null) {
       }
     } else p.append(sub('This reply supplies no proof premises.'));
     if (w.traces.has(k)) p.append(proofTrace(w.traces.get(k),true));
-    else if (r.origin === 'derived') p.append(button('Read stored rule and proof',async e => {
+    else if (r.origin === 'derived' || r.derivation) p.append(button('Read stored rule and proof',async e => {
       const b = e.currentTarget;
       b.disabled = true;
       try {

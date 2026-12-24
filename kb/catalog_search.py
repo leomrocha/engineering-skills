@@ -1,5 +1,6 @@
 """Search selected local catalogs and follow exact stored links in one request."""
 from collections import deque
+from contextlib import contextmanager
 from itertools import islice
 import json
 import hashlib
@@ -11,6 +12,7 @@ import secrets
 
 from catalog_ranking import candidates as partial_candidates, rank
 from external_sources import PROVIDERS, query_edition
+from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -18,8 +20,11 @@ TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover'
 ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id',
       'media':'media_reference_id'}
 # A search_kbs call with no source list gives the source search SEARCH_SECONDS in total. Each local source gets an
-# equal part of the time that remains. The link search then gets LINK_SECONDS. A call with a source list has no limit.
+# equal part of the time that remains, and at most SOURCE_SECONDS when the call selects several sources, so that one
+# source without a search index leaves time for the records and links of the others. The link search then gets
+# LINK_SECONDS. A call with a source list and no page size has no limit.
 SEARCH_SECONDS = 30
+SOURCE_SECONDS = 6
 LINK_SECONDS = 10
 
 
@@ -44,7 +49,8 @@ def targets(db, key, record):
         for field in ('direct_attestations','inferred_support'):
             for cite in record.get(field, ()):
                 yield field,(alias,'passage',cite['passage_id'],None)
-        if record['origin']=='derived' and db.execute(
+        # An asserted fact outside its dates can hold a trace: its premises come from the trace, not from its origin.
+        if db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_fact_premise'").fetchone():
             for position, premise in db.execute(
                     'SELECT position,premise_fact_id FROM kb_fact_premise WHERE fact_id=? ORDER BY position',(identifier,)):
@@ -172,6 +178,7 @@ REFERENCE_FIELDS = (
     'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
     'statement_id', 'passage_id', 'status', 'valid_from', 'valid_until', 'span_sha256',
     'missing_definitions', 'language', 'source_revision', 'publication_date', 'page_number', 'source_kind',
+    'other_source_ids', 'page_role',
 )
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
@@ -212,6 +219,13 @@ def reference_row(hit, versions=None):
     for name in ('edition_id', 'locator', 'status', 'document_id', 'statement_id', 'publication_date'):
         if citation.get(name) is not None:
             metadata[name] = citation[name]
+    if kind == 'fact':
+        proof = record.get('derivation')
+        if proof:
+            metadata['derivation'] = {name: proof[name] for name in (
+                'rule_id', 'version', 'as_of', 'freshness', 'assertion_active', 'incomplete_count') if name in proof}
+        if record.get('conflict_count'):
+            metadata['conflict_count'] = record['conflict_count']
     if metadata:
         reference['metadata'] = metadata
     if versions is not None:
@@ -500,8 +514,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     def stopped():
         return time.monotonic()>=deadline or (cancel_event is not None and cancel_event.is_set())
     used_sidecar = set()
+    source_deadline=[deadline]
+    def source_stopped():
+        return stopped() or time.monotonic()>=source_deadline[0]
     def indexed_with_fallback(db,alias,local_args):
-        rows,index_state=indexed_search(db,alias,local_args,deadline)
+        rows,index_state=indexed_search(db,alias,local_args,source_deadline[0])
         if index_state.get('index') == 'ready':
             used_sidecar.add(alias)
         if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
@@ -509,7 +526,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if local_args.get('annotation_filters'):
                 return [],dict(kb=alias,index=cause,outcome='incomplete',count=0,has_more=False,
                                reason='structured annotation filters require a ready search index')
-            rows,fallback_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
+            rows,fallback_state=bounded_fallback(db,alias,local_args,source_deadline[0],cap=per_source)
             fallback_reason=fallback_state.get('reason')
             fallback_state['index_cause']=cause
             fallback_state['reason']=f'search index is {cause}; bounded read-only fallback used'
@@ -533,6 +550,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             states.append(dict(kb=alias,outcome='incomplete',match_count=0,
                                reason='search cancelled' if cancel_event is not None and cancel_event.is_set() else 'search deadline reached'))
             continue
+        if not requested and len(selected)>1:
+            source_deadline[0]=min(deadline,time.monotonic()+SOURCE_SECONDS)
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
         if 'discovery_record' in info.get('tools',[]):supported.add('discovery')
@@ -572,34 +591,16 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     index_states.append('unsupported-mode');more_flags.append(False);index_outcomes.append('incomplete')
                 else:
                     query_args.update(query=discovery_query,mode='auto' if mode=='hybrid' else mode)
-                    discovery_rows=[];discovery_offset=0;discovery_states=[]
-                    while discovery_offset < per_source and not stopped():
-                        chunk_size=min(100,per_source-discovery_offset)
-                        try:
-                            chunk,chunk_state=search_discoveries(db,{**query_args,'page_size':chunk_size,
-                                'offset':discovery_offset},deadline,catalog_order=True)
-                        except ValueError as error:
-                            chunk=[]
-                            chunk_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
+                    try:
+                        discovery_rows,discovery_state=search_discoveries(db,{**query_args,'page_size':per_source},
+                                                                          source_deadline[0],catalog_order=True)
+                    except ValueError as error:
+                        discovery_rows=[]
+                        discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
                                              reason=str(error))
-                        discovery_states.append(chunk_state)
-                        discovery_rows.extend(chunk)
-                        if chunk_state.get('index') != 'ready' or len(chunk)<chunk_size:
-                            break
-                        discovery_offset+=len(chunk)
-                    discovery_state=(discovery_states[-1] if discovery_states else
-                        dict(index='deadline-exceeded',outcome='incomplete',count=0,has_more=False,
-                             reason='search deadline reached'))
-                    if discovery_states:
-                        discovery_state=dict(discovery_states[0],
-                        has_more=(len(discovery_rows)<discovery_states[0].get('count',0)),
-                            outcome='incomplete' if any(s.get('outcome')=='incomplete' for s in discovery_states)
-                                   else discovery_states[0].get('outcome','complete'))
-                        failed=next((s for s in discovery_states if s.get('index')!='ready'),None)
-                        if failed:
-                            discovery_state.update(index=failed['index'],reason=failed.get('reason'))
                     if cancel_event is not None and cancel_event.is_set():
                         discovery_state.update(index='cancelled',outcome='incomplete',reason='search cancelled')
+                    # Relevance rises with the rank of search_discoveries, so the candidate score keeps that order.
                     for hit in discovery_rows:
                         hit['relevance']=hit.pop('score',0.0)
                         fields=hit.get('matches',{}).get('fields',[])
@@ -626,7 +627,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             elif private_requested:
                 private_args={**local_args,'limit':per_source+1}
-                db.set_progress_handler(lambda:int(stopped()),1000)
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
                 try:
                     found_private=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
                 finally:
@@ -754,6 +755,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                  'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
                                                  'bounded read-only fallback'),
                                        'source_rank':candidate['_local_rank']}
+            if key[1]=='discovery' and record.get('added_forms'):
+                item['match_explanation']['added_forms']=record['added_forms']
             matches.append(item);known[key]=record
         except ERRORS as exc:
             for connection in locals().get('connections',[]):
@@ -822,7 +825,12 @@ def search_within_limit(databases, catalog, args, dispatch, records, providers, 
             observe('Catalog search', kb=alias)
         if limited:
             now = time.monotonic()
-            deadline[0] = now + max(0, search_end - now) / max(1, len(remaining))
+            share = max(0, search_end - now) / max(1, len(remaining))
+            limit_reason = f'time limit of {SEARCH_SECONDS} s reached'
+            if len(selected) > 1 and share > SOURCE_SECONDS:
+                share = SOURCE_SECONDS
+                limit_reason = f'time limit of {SOURCE_SECONDS} s for one of several sources reached'
+            deadline[0] = now + share
             remaining.remove(alias)
         gaps = []
         for op, kind in TOOLS.items():
@@ -1164,20 +1172,6 @@ def _incoming(db, tables, key, selected, predicates):
             'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position',
             (ident,)))
 
-DERIVED_MARKS = """
-WITH RECURSIVE step(fact_id) AS (
-  SELECT fact_id FROM kb_fact_trace WHERE fact_id=?
-  UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
-SELECT DISTINCT f.fact_id,m.entity_id,m.meaning_id,m.definition_mark,g.case_id
-FROM step JOIN kb_fact f USING(fact_id)
-JOIN kb_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
-LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id
-JOIN kb_entity e ON e.entity_id=m.entity_id
-WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
-  AND (m.valid_from IS NULL OR m.valid_from<=?2) AND (m.valid_until IS NULL OR m.valid_until>?2)
-  AND (e.valid_from IS NULL OR e.valid_from<=?2) AND (e.valid_until IS NULL OR e.valid_until>?2)
-ORDER BY 1,2,3,5"""
-
 
 def _confirmed(relation, record, key):
     """Check that a computed attestation link of record names the passage of key."""
@@ -1195,6 +1189,7 @@ class _Reader:
         columns = {r[1] for r in db.execute('PRAGMA table_info(kb_fact)')} if 'kb_fact' in tables else set()
         self.status = 'annotations' if 'annotations' in columns else 'NULL'
         self.derived = {'kb_fact_trace', 'kb_fact_premise'} <= tables
+        self.proof = ProofReader(db) if 'kb_fact' in tables else None
 
     def record(self, key):
         if key not in self.full:
@@ -1218,7 +1213,10 @@ class _Reader:
 
     def confirmed(self, relation, source, target, fields):
         if relation == 'inferred_support':
-            return fields['origin'] == 'derived'
+            if fields['origin'] != 'derived' and not (self.proof.available and self.db.execute(
+                    'SELECT 1 FROM kb_fact_trace WHERE fact_id=?', (source[2],)).fetchone()):
+                return False
+            return not self.proof.available or target[2] in self.proof.support(source[2])
         # Rejecting an attestation must not retain an unbounded set of candidates.
         record = resolve(source, self.databases, self.dispatch, self.records)
         return _confirmed(relation, record, target)
@@ -1281,6 +1279,24 @@ def impact_kinds(info):
     return sorted(kinds)
 
 
+@contextmanager
+def _as_of_date(db, day):
+    """The view fact_source_passage calls as_of_date(). Register it with the date of the request on a connection
+    without it, and remove it at the end. After the removal, a call of the function raises OperationalError."""
+    try:
+        db.execute('SELECT as_of_date()')
+    except sqlite3.OperationalError:
+        pass  # No function: never registered, or removed by an earlier request.
+    else:
+        yield
+        return
+    db.create_function('as_of_date', 0, lambda: day, deterministic=True)
+    try:
+        yield
+    finally:
+        db.create_function('as_of_date', 0, None)
+
+
 def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=IMPACT_NODES,
            max_edges=IMPACT_EDGES, today=None, wrap=None):
     """List the records that depend on one record through stored links, level by level, read-only."""
@@ -1323,8 +1339,9 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
     selected, predicates = _impact_relations(db, tables, args.get('relations'))
     today = today or (date.fromisoformat(args['as_of']).isoformat() if 'as_of' in args else date.today().isoformat())
-    result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
-                            offset, max_nodes, max_edges, today, observe)
+    with _as_of_date(db, today):
+        result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
+                                offset, max_nodes, max_edges, today, observe)
     if before != catalog_revision(db, catalog[alias])[0]:
         raise ValueError('database changed, restart impact')
     if compact:

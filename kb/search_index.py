@@ -349,7 +349,8 @@ def _open_index(source: sqlite3.Connection):
 
 
 def _fts_query(term: str, mode: str):
-    raw=term.strip()
+    # The index stores normalized text. A query word needs the same form, for example without a voiced sound mark.
+    raw=_normalize(term)
     if mode=='exact': return 'exact',_normalize(raw)
     if mode=='phrase':
         phrase=raw[1:-1] if len(raw)>=2 and raw[0]==raw[-1]=='"' else raw
@@ -815,15 +816,25 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     docs.append(('passage',ident,None,'',' '.join(str(v) for v in values if v),'',subject_text))
                     if len(docs)>=cap:break
         if 'kb_fact' in tables and len(docs)<cap and (not kinds or 'fact' in kinds):
+            # The index holds the written forms of the subject and the object of a fact. The scan reads the same forms.
+            forms={}
+            if (term or language) and {'kb_meaning','kb_meaning_form','kb_lexical_form'} <= tables:
+                forms={entity:(labels or '',languages or '') for entity,labels,languages in source.execute(
+                    "SELECT m.entity_id,group_concat(lf.written_form,char(31)),group_concat(lf.language,',') "
+                    "FROM kb_meaning m JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form lf USING(form_id) "
+                    "GROUP BY m.entity_id")}
             with closing(source.execute(
                     'SELECT fact_id,subject,predicate,object,language FROM kb_fact ORDER BY fact_id')) as cursor:
                 for ident,subj,pred,obj,lang in cursor:
                     if kinds and 'fact' not in kinds:continue
-                    if language and language not in {part for part in (lang or '').casefold().split(',') if part}:continue
+                    named=[forms[entity] for entity in (subj,obj) if entity in forms]
+                    languages=','.join([lang or '',*(row[1] for row in named)])
+                    if language and language not in {part for part in languages.casefold().split(',') if part}:continue
                     if subject and subject not in _normalize(subj or ''):continue
                     values=(ident,subj,pred,obj,lang)
-                    if term and not matches(values,ident):continue
-                    docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),'',subj or ''))
+                    labels=[label for row in named for label in row[0].split(chr(31)) if label]
+                    if term and not matches((*values,*labels),ident,labels):continue
+                    docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),' '.join(labels),subj or ''))
                     if len(docs)>=cap:break
         if 'resource_revision' in tables and len(docs)<cap and (not kinds or 'resource' in kinds):
             with closing(source.execute(
@@ -877,7 +888,10 @@ def main(argv=None):
     build.add_argument('--db',required=True)
     build.add_argument('--index')
     args=parser.parse_args(argv)
-    print(build_index(args.db,args.index))
+    result=build_index(args.db,args.index)
+    # A knowledge server skips the check of the whole file when this command already ran it on the unchanged file.
+    from mcp_catalog import store_file_check
+    print({**result,'file_checked':store_file_check(args.db)})
 
 
 if __name__=='__main__':
