@@ -1,10 +1,10 @@
-# Engineering skills
+# Engineering Skills
 
-Check a measurement against a drawing, find the source of a requirement, or resume a design review from its recorded decisions. Engineering Skills gives the assistant procedures for each task. The project keeps the observations, sources and results.
+Engineering Skills is a collection of instructions and tools for engineering work with an AI assistant. A profile describes the responsibilities of a discipline, such as architecture or mechanical engineering. A skill describes how to do a task, such as finding the source of a requirement or writing a technical report.
 
 ## TLDR Install
 
-Run the installer from the project directory and select the client and skills.
+From the project directory, run the installer. Select the assistant application and the skills to install.
 
 ```sh
 npx skills add leomrocha/engineering-skills
@@ -12,33 +12,28 @@ npx skills add leomrocha/engineering-skills
 
 Then tell the agent to use those skills.
 
-For the local knowledge base and task recall, follow [Set up a client project](README.md#set-up-a-client-project). That setup adds the project launcher and connects it to a versioned runtime.
+To search a local knowledge base or reopen records from an earlier task, follow [Set up a client project](#set-up-a-client-project).
 
-## Documentation
+## Contents
 
-| Task | Guide |
-|---|---|
-| Start an inspection | [Bore diameter example](#first-task-check-a-bore-diameter) · [Roles and skills](DOCUMENTATION.md#tasks-roles-and-reports) |
-| Configure a project or client | [Setup and controls](DOCUMENTATION.md#setup-and-client-controls) |
-| Recover earlier work or find a source | [Memory and knowledge](DOCUMENTATION.md#memory-and-knowledge) · [Engineering resource catalogue](reference/engineering-resources.md) |
-| Understand the components | [Architecture diagrams](docs/architecture/detailed.md) · [Implementation guides](DOCUMENTATION.md#architecture-and-implementation) |
-| Check a source or proposed change | [Bibliography](BIBLIOGRAPHY.md) · [Validation](MANUAL-VALIDATION.md) · [Roadmap](ROADMAP.md) |
-
-[Complete documentation index](DOCUMENTATION.md)
-
-## First task: check a bore diameter
-
-> Use Feature Tolerances. Drawing A specifies a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Compare the measurement with the drawing limits and identify the limits used in the comparison.
-
-In this example, the comparison returns `WITHIN`. It applies to the measured diameter. To record the result, ask the assistant to append the drawing revision, limits, measurement and outcome to the initialized private project logbook. Keep the entry reference to reopen the original record.
+- [TLDR Install](#tldr-install)
+- [Architecture](#architecture)
+- [Memory, recall and knowledge search](#memory-recall-and-knowledge-search)
+- [Engineering language](#engineering-language)
+- [Installation and use](#installation-and-use)
+- [Technical details](#technical-details)
+- [Examples](#examples)
+- [Documentation](#documentation)
+- [Related projects and sources](#related-projects-and-sources)
+- [License](#license)
 
 ## Architecture
 
 [![Client hooks supply procedures to the agent. Local checks draw on project records and knowledge sources and produce a report.](images/engineering-skills-overview.png)](docs/architecture/detailed.md)
 
-Engineering Skills supplies the profiles, skills and hooks. The client runs enabled hooks. The project launcher records operations and recalls task state. The knowledge reader retrieves source evidence from enabled collections. [Detailed architecture and data flows](docs/architecture/detailed.md)
+The **client** is the application that runs the assistant. A **hook** is a script the client runs on an event such as the start of a session. Engineering Skills hooks can supply the procedures for the task.
 
-Choose a **profile** for the discipline and a **skill** for the task. For example, a mechanical engineer can use Feature Tolerances to check a bore, then Engineering Format to write the inspection record. [Architecture and project setup](docs/architecture/overview.md)
+The **project launcher** checks permissions before it runs a local operation and records the outcome. The **knowledge reader** finds procedures and source passages in the collections enabled for the project. [Architecture overview](docs/architecture/overview.md) · [Component diagrams](docs/architecture/detailed.md)
 
 ## Memory, recall and knowledge search
 
@@ -46,21 +41,21 @@ Choose a **profile** for the discipline and a **skill** for the task. For exampl
 
 **Read a saved observation.** Use the logbook entry reference to reopen the measurement and its drawing revision.
 
-**Resume a task.** Use its request ID to see earlier decisions, competing observations and references that need review after an input changes.
+**Resume a task.** Open the task by its request ID to read the earlier decisions. If an input changed, check which results depended on it.
 
-**Find a procedure.** Ask Knowledge Search for a checklist from an enabled collection. Use the source edition and locator to identify the procedure behind the result.
+**Find a procedure.** Ask Knowledge Search for a procedure. Its citation identifies the source edition and the section to read.
 
 [Save and recall project evidence](docs/memory-and-knowledge.md) · [Sources and design references](docs/design-sources.md)
 
 ## Engineering language
 
-The writing and review skills use Simplified Technical English. They check the meaning of technical terms, name the actor and keep quantities, units and operating conditions with each claim. The project records ASD-STE100 Issue 9 as a standard for edition-specific review. [Controlled-language procedures and examples](docs/controlled-language.md)
+The writing and review skills use Simplified Technical English. They check the meaning of technical terms, name the actor and keep quantities, units and operating conditions with each claim. The reference for Simplified Technical English is ASD-STE100, Issue 9. [Controlled-language procedures and examples](docs/controlled-language.md)
 
-The package also contains grammar models for French and German instructions. French examples cover infinitive commands and subject–verb agreement. German examples cover formal address and separable verbs. The language collection includes French, German, Italian and Portuguese writing references. The search research also covers Multilingual E5 text embeddings. [Language sources and models](BIBLIOGRAPHY.md#controlled-language-and-multilingual-models)
+The package also contains grammar models for French and German instructions. French examples cover infinitive commands and subject–verb agreement. German examples cover formal address and separable verbs. The language collection includes French, German, Italian and Portuguese writing references. The search study examines Multilingual E5 for finding text across languages. [Language sources and models](BIBLIOGRAPHY.md#controlled-language-and-multilingual-models)
 
 ## Installation and use
 
-Start with a task prompt such as “Use Engineering Skills to review the architectural decisions and available evidence for this building.” Select a profile and procedure that match the task. Choose one installation route for the client. Build a native marketplace only for the selected client.
+The skills installer adds instructions to the assistant. Project setup adds the local tools for task records and knowledge search. For a client that loads Engineering Skills as a native plugin, use the plugin instructions below.
 
 ### General installation with Node.js and npx
 
@@ -234,7 +229,9 @@ From the Engineering Skills checkout, run `uv run --locked python -B scripts/eng
 
 ### Associative Memory and Retrieval Module
 
-The Associative Memory and Retrieval Module follows links between existing records to identify candidate prior decisions, results and evidence for the current task. Scoped recall uses `recall_projection`; stage checks use `stage_kb_impacts` and `affected_stages` to identify changed dependencies and affected stages. The module preserves competing records and marks reuse `UNKNOWN` when required evidence is missing. A candidate reference grants no execution authority. See [task status and scoped recall](docs/harness.md#read-task-status-and-scoped-recall) for caller inputs, status output and reference expansion.
+The module finds earlier decisions, measurements and results for the current task. It keeps conflicting records so the reviewer can inspect both. If the records cannot establish whether a result still applies, the module reports `UNKNOWN`.
+
+The launcher uses `recall_projection` to find related records. It uses `stage_kb_impacts` and `affected_stages` to identify steps that depend on changed evidence. The launcher checks permission separately before running an operation. [Task status and recall](docs/harness.md#read-task-status-and-scoped-recall)
 
 ### Profiles
 
@@ -251,15 +248,15 @@ The command returns `mode: wait`. Add `--mode discussion` to load the discussion
 1. [Engineering discussion](skills/engineering-discussion/SKILL.md) investigates a question with the selected profile and identifies evidence for a decision.
 2. [Engineering writing](skills/engineering-writing/SKILL.md) gives the shared format for plans, reports, summaries and technical replies.
 3. [Engineering format](skills/engineering-format/SKILL.md) renders records such as requirements, decisions and verification reports from templates.
-4. [Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and compares scalar observations with sourced limits.
+4. [Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and compares a measured value with the limits in its source.
 5. [Knowledge search](skills/knowledge-search/SKILL.md) finds versioned procedures and checklists, then evaluates project observations against their source records.
 6. [Knowledge curation](skills/knowledge-curation/SKILL.md) registers approved publisher material and builds and checks candidate snapshots for local use.
 7. [Verified improvement](skills/verified-improvement/SKILL.md) records project-local decisions, failures and tests in a private logbook.
-8. [Engineering controlled language](skills/engineering-controlled-language/SKILL.md) reviews authored English, runs located checks and inventories release review. See the [controlled-language operator guide](docs/controlled-language.md).
+8. [Engineering controlled language](skills/engineering-controlled-language/SKILL.md) checks technical wording, identifies the passages that need attention and records which sections a release review covered. See the [controlled-language operator guide](docs/controlled-language.md).
 9. [Engineering router](skills/engineering-router/SKILL.md) loads before the other package skills and selects them for a request.
 10. [Software engineering](skills/software-engineering/SKILL.md) selects software methods from the knowledge base with the software engineer profile and keeps each code fact with its file, line and commit.
 
-The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
+Verified Improvement checks the reviewed patch against the original package. Its routing checks cover packages both with and without the `route` command.
 
 ### Knowledge search and project data
 
@@ -277,21 +274,21 @@ The shared Python environment uses `uv.lock`. Run scripts with `uv run`. Do not 
 
 `tokenizers` (`skills/verified-improvement/logbook.py`), `openseespy` (`benchmarks/opensees_axial.py`) and `lammps` (`benchmarks/lammps_pair.py`) belong to other skills and do not appear in `pyproject.toml`.
 
-### Examples
+## Examples
 
-#### Check a bore diameter
+### Check a bore diameter
 
 1. **Input.** Synthetic inspection value of `20.03 mm` and drawing limits of `19.95–20.05 mm`, inclusive.
-2. **Instruction.** “Use Feature Tolerances to record the drawing limits and inspection value, then run the scalar comparison.”
+2. **Instruction.** “Use Feature Tolerances. Drawing A allows a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Does the bore meet the drawing limits?”
 3. **Expected result.** `WITHIN` for the supplied diameter. See the [scalar record and checker](skills/feature-tolerances/SKILL.md#scalar-record-and-operation).
 
-#### Review verification readiness
+### Review verification readiness
 
 1. **Input.** NASA verification preparation checklist `R-SEH-VERIFY-READY`, revision 1, snapshot `nasa-base-03`. Synthetic facts are article `unit A`, plan `VP-9/3`, and article availability `true`.
 2. **Instruction.** “Use Knowledge Search to evaluate the pinned checklist for product verification preparation with these facts.”
 3. **Expected result.** `UNKNOWN` at `procedure_approved`. Request the procedure approval record. See the [encoded procedure example](skills/knowledge-search/SKILL.md).
 
-#### Record a test in a private project logbook
+### Record a test in a private project logbook
 
 1. **Input.** An initialized private logbook and a synthetic test result.
 2. **Command.** From the directory containing the skill files and initialized `project-log`, append the result:
@@ -303,7 +300,13 @@ The shared Python environment uses `uv.lock`. Run scripts with `uv run`. Do not 
 
 3. **Expected result.** A stable `segment:ordinal` reference to the saved test record. See [logbook setup and commands](skills/verified-improvement/SKILL.md#project-local-log-for-skill-development).
 
-### Related projects and sources
+## Documentation
+
+- [Documentation index](DOCUMENTATION.md)
+- [Technical reference index](reference/technical.md)
+- [Engineering resource catalogue](reference/engineering-resources.md)
+
+## Related projects and sources
 
 Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for reusable parts, assemblies and drawings. Use the [3D CAD Modeling guides](https://leomrocha.github.io/3d-cad-modeling/) to inspect drawings, build geometry or translate model files.
 
@@ -313,6 +316,6 @@ Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for r
 
 Use [manual validation](MANUAL-VALIDATION.md) for the recorded arithmetic review and software benchmark checks. The [source register](SOURCE-REGISTER.md) identifies source material and attribution.
 
-### License
+## License
 
 Use the [MIT license](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.
