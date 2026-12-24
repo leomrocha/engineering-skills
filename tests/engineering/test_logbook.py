@@ -77,6 +77,69 @@ class LogbookHostTests(unittest.TestCase):
         moved=cli('relocate',outside,'--approve-destination',outside)
         self.assertEqual(moved.returncode,0,moved.stderr)
 
+    def test_candidate_reads_one_reference_and_changes_no_byte(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        root=self.base/'log'
+        def cli(*args,data=None):
+            proc=subprocess.run([sys.executable,'-B',SCRIPT,root,*map(str,args)],
+                                input=json.dumps(data),capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            return json.loads(proc.stdout)
+        def files():
+            return {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in root.iterdir()}
+        def lookup(ref):
+            before=files()
+            found=cli('candidate',ref)
+            self.assertEqual(files(),before)
+            return found
+        def event(**fields):
+            return dict(dict(kind='failure',author='A',text='synthetic step failed'),**fields)
+        cli('init','--reader',reader,'--reserve',0)
+        cli('append',data=event(candidate='skill',replay_tests=['test_scope'],refs={'request':'R'}))
+        cli('append',data=event())
+
+        found=lookup('1:1')
+        self.assertEqual((found['state'],found['batch'],found['results']),('recorded',None,[]))
+        self.assertEqual((found['entry']['replay_tests'],found['entry']['refs']),(['test_scope'],{'request':'R'}))
+        self.assertEqual(found['absent'],['conditions','sources','versions','repair','result'])
+        self.assertIn('candidate',lookup('1:2')['absent'])
+        self.assertEqual(lookup('1:3'),dict(ref='1:3',state='missing',absent=['entry']))
+        self.assertEqual(lookup('9:1'),dict(ref='9:1',state='missing',absent=['segment']))
+
+        # An interrupted append stays pending: the lookup does not recover it.
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            with patch.object(store,'finish_append',side_effect=OSError('stop')):
+                with self.assertRaises(OSError):
+                    store.append(event(),log.tokenizer(CONFIG))
+        self.assertEqual(lookup('1:3'),dict(ref='1:3',state='pending',absent=['entry']))
+        self.assertEqual(lookup('1:1')['state'],'recorded')
+        self.assertIn('intent',json.loads((root/'state.json').read_text()))
+
+        # Archived entry with a recorded result and a rejected earlier trial.
+        cli('close')
+        cli('compress',1)
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            trial=dict(owner='O',test_ref='case:1',outcome='replay failed',status='failure',
+                       dispositions={'1:1':'rejected'})
+            later=dict(trial,test_ref='case:2',outcome='replayed',status='closed',dispositions={'1:1':'accepted'})
+            store.state['jobs']['1']=dict(segments=[1],state='success',attempts=1,improvement=later,
+                                          history=[trial,later])
+            store.save()
+        (root/log.seg(1)).unlink()
+        found=lookup('1:1')
+        self.assertEqual(found['batch'],dict(id='1',state='success'))
+        self.assertEqual([(r['test_ref'],r['disposition']) for r in found['results']],
+                         [('case:1','rejected'),('case:2','accepted')])
+        self.assertNotIn('result',found['absent'])
+
+        absent=self.base/'absent'
+        proc=subprocess.run([sys.executable,'-B',SCRIPT,absent,'candidate','1:1'],
+                            capture_output=True,text=True,timeout=20)
+        self.assertEqual((proc.returncode,absent.exists()),(2,False))
+
 
 @needs_old_schema
 class LogbookTests(unittest.TestCase):

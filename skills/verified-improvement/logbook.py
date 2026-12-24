@@ -808,6 +808,43 @@ def relocate(store,dest,approval):
         return dict(store=target.state['id'],destination=str(dest),files=len(sizes),original='retained')
 
 
+def candidate(store,ref):
+    """Read one committed entry and its recorded results. Write nothing and recover nothing."""
+    n,j=map(int,ref.split(':'))
+    check(n>=1 and j>=1,'invalid reference')
+    state=store.state
+    name=seg(n)
+    c=state['cursors'].get(name)
+    if not c or j>c['count']:
+        intent=state.get('intent') or {}
+        pending=intent.get('kind')=='append' and (intent['number'],intent['ordinal'])==(n,j)
+        return dict(ref=ref,state='pending' if pending else 'missing',absent=['entry' if c else 'segment'])
+    if name in os.listdir(store.fd):
+        # Bytes after the cursor are not committed.
+        lines=store.read(name)[:c['bytes']].splitlines(keepends=True)
+        chain=EMPTY
+        for line in lines:
+            chain=extend(chain,line)
+        check(len(lines)==c['count'] and chain==c['chain'],'original chain mismatch; retained')
+    else:
+        lines=store.segment(n).splitlines()
+    entry=store.blob(json.loads(lines[j-1]))
+    batch=next((dict(id=k,state=job['state']) for k,job in state['jobs'].items() if n in job['segments']),None)
+    # A later batch can record a disposition for an earlier entry, so read each batch.
+    results=[dict(batch=k,disposition=r['dispositions'][ref],
+                  **{f:r[f] for f in ('status','owner','outcome','test_ref')})
+             for k,job in sorted(state['jobs'].items(),key=lambda item:int(item[0]))
+             for r in job.get('history',[]) if ref in r.get('dispositions',{})]
+    absent=[k for k in ('candidate','conditions','refs','sources','versions','replay_tests','repair')
+            if not entry.get(k)]
+    if not results:
+        absent.append('result')
+    found=dict(ref=ref,state='recorded',entry=entry,batch=batch,results=results,absent=absent)
+    if entry.get('candidate')=='knowledge':
+        found['resolution']=source_resolution(dict(entry,ref=ref),state.get('kb'))
+    return found
+
+
 def action(store,args):
     op=args.action
     state=store.state
@@ -822,6 +859,8 @@ def action(store,args):
         store.save()
         return dict(budget=state['budget'],reserve=state['reserve'])
     store.inspect()
+    if op=='candidate':
+        return candidate(store,args.ref)
     store.recover()
     if state.get('pending_archive'):
         check(op=='compress' and seg(args.segment)==state['pending_archive']['name'],'a compression is pending')
@@ -935,6 +974,7 @@ def main():
     for op in ('close','status','append','index','preview','apply','extract','common-zip'):
         subs.add_parser(op)
     subs.add_parser('original').add_argument('ref')
+    subs.add_parser('candidate',help='read one entry and its results; write nothing').add_argument('ref')
     for op in ('worker','improvement-start','result'):
         subs.add_parser(op).add_argument('batch')
     for op in ('compress','register-copy','hold','release'):
