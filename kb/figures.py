@@ -528,6 +528,10 @@ def caption_regions(captions, groups, lines, body, column, scan, width, height):
     sides = {side: [candidates(c, side) for c in captions] for side in ('above', 'below', 'beside')}
     served = {side: sum(bool(chosen) for _, chosen in found) for side, found in sides.items()}
     side = max(('above', 'below', 'beside'), key=lambda name: served[name])      # the first one of equal sides
+    # A page with columns has short lines, and few of them cross its middle. A page with a list has short lines too.
+    long = [box for box, text in lines if len(text) >= 25]
+    crossing = sum(box[0] < width / 2 - 15 and box[2] > width / 2 + 15 for box in long)
+    columns = column < 0.55 * width and crossing <= 0.25 * len(long)
     results = []
     for number, caption in enumerate(captions):
         window, chosen = sides[side][number]
@@ -549,7 +553,7 @@ def caption_regions(captions, groups, lines, body, column, scan, width, height):
             continue
         for name in ('above', 'below'):            # no graphic object: the text area between caption and running text
             window, _ = sides[name][number]
-            if column < 0.55 * width:              # a page with columns: stay in the half of the caption
+            if columns:                            # stay in the half of the caption
                 middle, place = width / 2, caption['box']
                 window = (max(window[0], middle - 5) if place[0] >= middle - 5 else window[0], window[1],
                           min(window[2], middle + 5) if place[2] <= middle + 5 else window[2], window[3])
@@ -663,7 +667,9 @@ def page_figures(content, repeated, counts):
     figures.sort(key=lambda f: (round(f['box'][1] / 10), f['box'][0]))
     outside = set(body) | content['caption_lines']
     for figure in figures:                         # after the sort, so that a border never changes a figure ID
-        figure['box'] = whole_border(figure['box'], lines, outside, width, height)
+        # the region of a caption without graphics already holds its labels: no line of the other column comes in
+        area_only = figure['region_method'].startswith('area_')
+        figure['box'] = whole_border(figure['box'], lines, range(len(lines)) if area_only else outside, width, height)
     return figures, scan
 
 

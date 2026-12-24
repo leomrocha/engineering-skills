@@ -324,6 +324,24 @@ class WholeBorder(unittest.TestCase):
     def test_a_paragraph_does_not_come_in_line_by_line(self):
         self.assertEqual(self.border(*[(100, y, 200, y + 10) for y in range(202, 400, 12)]), (95, 95, 205, 214))
 
+    def test_a_scanned_list_is_no_page_with_columns(self):
+        def region(lines):
+            caption = {'box': (200, 700, 400, 712), 'lines': {len(lines)}, 'label': 'Figure 1', 'number': '1',
+                       'text': 'Figure 1. Contents'}
+            lines = lines + [((200, 700, 400, 712), 'Figure 1. Contents')]
+            return figures.caption_regions([caption], [], lines, set(), 250, True, 600, 800)[0][0]
+        text = 'a line of a list with more than 25 letters'
+        rows = range(100, 680, 20)
+        whole = region([((100, y, 480, y + 12), text) for y in rows])
+        self.assertLess(whole[0], 101)
+        self.assertGreater(whole[2], 479)
+        halves = [((x, y, x + 240, y + 12), text) for y in rows for x in (40, 320)]
+        caption = {'box': (60, 700, 250, 712), 'lines': {len(halves)}, 'label': 'Figure 1', 'number': '1',
+                   'text': 'Figure 1. Contents'}
+        half = figures.caption_regions([caption], [], halves + [((60, 700, 250, 712), 'Figure 1. Contents')], set(),
+                                       250, True, 600, 800)[0][0]
+        self.assertLess(half[2], 310)
+
     def test_a_large_text_block_is_no_label(self):
         self.assertEqual(self.border((100, 202, 200, 400)), (95, 95, 205, 202))
 
