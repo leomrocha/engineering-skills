@@ -68,6 +68,14 @@ class Build(unittest.TestCase):
         self.assertEqual((data['entities'], data['meanings'][0]['entity_id']), ([], 'se:Gear'))
         self.assertEqual([(f['written_form'], f['language']) for f in data['forms']], [('engrenage', 'fr'), ('gear', 'en')])
 
+    def test_id_selects_one_of_several_senses(self):
+        data, problems = self.build('M || 4 || controller || se:DataController || class || ||',
+                                    'F || 4 || controller || part || gear')
+        self.assertEqual(problems, [])
+        self.assertEqual(data['meanings'][0]['entity_id'], 'se:DataController')
+        self.assertEqual([f['written_form'] for f in data['forms']], ['controller'])
+        self.assertEqual(data['facts'][0]['triple'][0], 'se:DataController')
+
     def test_packet_names_terms_with_several_senses(self):
         text = cl.packet(S, 'Gears', 'en', PAGES, known())
         self.assertIn('controller: se:Controller, se:DataController', text)

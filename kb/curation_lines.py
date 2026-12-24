@@ -10,7 +10,8 @@ A curator writes one line per finding. The fields stand between ' || ':
   R || page || condition || action
 
 - page: the page number or, for a source without pages, the ordinal of the passage.
-- term: the canonical form as the source prints it, singular. English term: only for a source in another language.
+- term: the canonical form as the source prints it, singular. English term: only for a source in another language, or
+  the ID of the stored entity when the term has several stored senses.
 - kind: class, concept or individual. An entity that exists keeps its stored kind.
 - quote: the exact words of the definition. 'first words ... last words' takes the whole span between them.
   An empty quote gives a meaning without definition.
@@ -199,9 +200,14 @@ def build(source_id, lines, passages, entities, language='en', valid_from=None):
         try:
             if letter == 'M':
                 term, english, kind, quote, *more = cells
+                if term in entities.kinds and english:
+                    term, english = english, term          # the ID stands in the term field
+                stored = english if english in entities.kinds else None
                 if kind not in KINDS:
                     raise ValueError(f'the kind is class, concept or individual, found "{kind}"')
-                entity = resolve(english or term, kind)
+                entity = stored or resolve(english or term, kind)
+                if stored:
+                    english = ''
                 definition = find_quote(quote, row['text']) if quote else ''
                 if definition is None:
                     problems.append(dict(line=count, error='the quote is not on the page; stored without definition',
