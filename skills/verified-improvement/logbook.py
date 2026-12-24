@@ -537,6 +537,11 @@ def tokenizer(config):
     raise ValueError('unsupported reader/model tokenizer; select a verified tokenizer explicitly')
 
 
+# Fields that describe the observed failure of a candidate. Each one is optional bounded text.
+CANDIDATE_TEXT=('first_failing_step','expected_behavior','counterexample')
+CANDIDATE_TEXT_LIMIT=2000
+
+
 def validate_event(row,dated=False):
     check(isinstance(row,dict),'expected an event object')
     row.setdefault('scope','PROJECT')
@@ -546,13 +551,16 @@ def validate_event(row,dated=False):
     check(row['kind'] in ('decision','failure','test','finding','interaction','correction','conflict'),'bad kind')
     check(row['scope'] in ('PROJECT','LOCAL','COMMON'),'invalid scope')
     allowed={'event_id','author','text','kind','scope','case','project','component','subject','conditions','units',
-             'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources'}
+             'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources',*CANDIDATE_TEXT}
     if dated:
         allowed.add('date')
     check(not set(row)-allowed,'unrecognized event fields')
     for key in ('event_id','case','project','component','subject','repair','candidate'):
         if key in row:
             check(isinstance(row[key],str) and row[key].strip(),'invalid '+key)
+    for key in CANDIDATE_TEXT:
+        if key in row:
+            check(isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT,'invalid '+key)
     if row['kind']=='interaction':
         check(row.get('signal') in ('correction','repetition','insistence','confusion','unreadability','frustration'),
               'explicit user signal required')
@@ -835,7 +843,7 @@ def candidate(store,ref):
                   **{f:r[f] for f in ('status','owner','outcome','test_ref')})
              for k,job in sorted(state['jobs'].items(),key=lambda item:int(item[0]))
              for r in job.get('history',[]) if ref in r.get('dispositions',{})]
-    absent=[k for k in ('candidate','conditions','refs','sources','versions','replay_tests','repair')
+    absent=[k for k in ('candidate','conditions','refs','sources','versions','replay_tests','repair',*CANDIDATE_TEXT)
             if not entry.get(k)]
     if not results:
         absent.append('result')

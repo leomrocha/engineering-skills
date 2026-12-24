@@ -102,7 +102,8 @@ class LogbookHostTests(unittest.TestCase):
         found=lookup('1:1')
         self.assertEqual((found['state'],found['batch'],found['results']),('recorded',None,[]))
         self.assertEqual((found['entry']['replay_tests'],found['entry']['refs']),(['test_scope'],{'request':'R'}))
-        self.assertEqual(found['absent'],['conditions','sources','versions','repair','result'])
+        self.assertEqual(found['absent'],['conditions','sources','versions','repair',
+            'first_failing_step','expected_behavior','counterexample','result'])
         self.assertIn('candidate',lookup('1:2')['absent'])
         self.assertEqual(lookup('1:3'),dict(ref='1:3',state='missing',absent=['entry']))
         self.assertEqual(lookup('9:1'),dict(ref='9:1',state='missing',absent=['segment']))
@@ -139,6 +140,32 @@ class LogbookHostTests(unittest.TestCase):
         proc=subprocess.run([sys.executable,'-B',SCRIPT,absent,'candidate','1:1'],
                             capture_output=True,text=True,timeout=20)
         self.assertEqual((proc.returncode,absent.exists()),(2,False))
+
+    def test_candidate_fields_are_bounded_text_and_return_with_the_entry(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        root=self.base/'log'
+        def cli(*args,data=None,code=0):
+            proc=subprocess.run([sys.executable,'-B',SCRIPT,root,*map(str,args)],
+                                input=json.dumps(data),capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,code,proc.stderr)
+            return json.loads(proc.stdout if code==0 else proc.stderr)
+        cli('init','--reader',reader,'--reserve',0)
+        fields=dict(first_failing_step='step 2 reads the unit',expected_behavior='the unit stays mm',
+                    counterexample='x'*log.CANDIDATE_TEXT_LIMIT)
+        event=dict(kind='failure',author='A',text='synthetic step failed',candidate='skill',replay_tests=['test_scope'])
+        for name in fields:
+            for value in ('',' ',7,['a'],'x'*(log.CANDIDATE_TEXT_LIMIT+1)):
+                with self.subTest(name=name,value=value):
+                    refused=cli('append',data=dict(event,**{name:value}),code=2)
+                    self.assertIn('invalid '+name,json.dumps(refused))
+        ref=cli('append',data=dict(event,**fields))['ref']
+        found=cli('candidate',ref)
+        self.assertEqual({name:found['entry'][name] for name in fields},fields)
+        self.assertFalse(set(fields)&set(found['absent']))
+        partial=cli('append',data=dict(event,expected_behavior='the unit stays mm'))['ref']
+        absent=cli('candidate',partial)['absent']
+        self.assertEqual([name for name in fields if name in absent],['first_failing_step','counterexample'])
 
 
 @needs_old_schema
