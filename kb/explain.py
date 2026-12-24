@@ -367,7 +367,11 @@ def what_if(case, add=(), withdraw=(), full=False):
                 **result, start_from_conclusions=not full, final_decision='owner')
 
 
-def _breaks(case, roots):
+class _Late(Exception):
+    """The time limit of what_changes ended the search inside a step."""
+
+
+def _breaks(case, roots, late=lambda: False):
     """The smallest sets of assertions and observations whose absence leaves no derivation of the facts roots.
 
     One derivation that is left must lose one of its leaves, so each set of the search grows by each leaf of one derivation.
@@ -378,6 +382,8 @@ def _breaks(case, roots):
     while level:
         found, following = [], []
         for gone in level:
+            if late():
+                raise _Late
             height, chosen = heights(case, proofs, gone)
             root = next((root for root in roots if root in height), None)
             if root is None:
@@ -447,11 +453,11 @@ def _ways_out(row):
                [*row.get('conditions', []), *(limit for _, part in picked for limit in part)])
 
 
-def _candidates(case, goal, roots):
+def _candidates(case, goal, roots, late):
     """The changes to try, in a fixed order: {withdraw: fact IDs, add: patterns, conditions}."""
     texts = _Texts(case)
     if roots:
-        yield from _breaks(case, roots)
+        yield from _breaks(case, roots, late)
         done = []
         for fid, rows in sorted(derivations(case, roots).items()):
             for premises, rule_id, version in rows:
@@ -468,7 +474,7 @@ def _candidates(case, goal, roots):
         if any(reason['kind'] == 'rule_left_out' for reason in row['reasons']):
             continue
         # Each met exception must lose one of its facts.
-        ways = [[one for fid in facts for one in _breaks(case, [fid])] for facts in blocked]
+        ways = [[one for fid in facts for one in _breaks(case, [fid], late)] for facts in blocked]
         asks = list(_ways_out(row))
         for picked in product(*ways):
             gone = sorted({fid for one in picked for fid in one['withdraw']})
@@ -484,21 +490,36 @@ def what_changes(case, goal, after=0, seconds=None):
     A goal that does not hold: the facts to add for each rule and each way through the rules, and the facts of a met
     exception to withdraw. unconfirmed holds the tried changes that leave the status as it is, for example because
     another rule gives the goal.
-    seconds ends the search early. search_incomplete is then true, and a call with after=next continues the search.
+    seconds ends the search early. search_incomplete is then true, and a call with after=next continues the search. The
+    search for the sets of facts to withdraw starts again in each call: when next equals after, the call needs more seconds.
     """
     goal = _goal(goal)
     roots, start = goal_facts(case, goal), time.monotonic()
-    changes, unconfirmed, following, seen = [], [], None, []
-    for index, change in enumerate(_candidates(case, goal, roots)):
-        if index < after:
-            continue
-        if seconds is not None and index > after and time.monotonic() - start > seconds:
+    changes, unconfirmed, following, seen, index = [], [], None, set(), -1
+
+    def late():
+        return seconds is not None and time.monotonic() - start > seconds
+
+    candidates = _candidates(case, goal, roots, late)
+    while True:
+        try:
+            change = next(candidates, None)
+        except _Late:
+            following = max(after, index + 1)
+            break
+        if change is None:
+            break
+        index += 1
+        if index > after and late():
             following = index
             break
         add, withdraw = change.get('add', []), change.get('withdraw', [])
-        if (add, withdraw) in seen:
+        key = json.dumps([add, withdraw])
+        if key in seen:
             continue
-        seen.append((add, withdraw))
+        seen.add(key)
+        if index < after:
+            continue
         tried = _observations(add, change.get('conditions', ()))
         row = dict(add=[triple[:3] for triple in add], withdraw=[
             dict(fact_id=fid, triple=list(case.terms(fid)[:3]), **(dict(observations=[o['id'] for o in case.own[fid]])

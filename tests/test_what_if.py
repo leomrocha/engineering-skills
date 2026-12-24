@@ -2,7 +2,9 @@
 from pathlib import Path
 import random
 import sys
+import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
@@ -160,10 +162,39 @@ class WhatChangesTests(unittest.TestCase):
 
     def test_a_search_with_a_time_limit_continues(self):
         whole = self.changes(BASE, [LEAK, PART], GOAL)
-        first = self.changes(BASE, [LEAK, PART], GOAL, seconds=0)
+        none = self.changes(BASE, [LEAK, PART], GOAL, seconds=0)
+        self.assertEqual((none['search_incomplete'], none['next'], none['changes']), (True, 0, []))
+        clock = [0]
+
+        def tick():
+            clock[0] += 1
+            return clock[0]
+        # The search for the sets reads the clock three times before its first result.
+        with patch.object(explain.time, 'monotonic', tick):
+            first = self.changes(BASE, [LEAK, PART], GOAL, seconds=3)
         self.assertEqual((first['search_incomplete'], first['next'], len(first['changes'])), (True, 1, 1))
         rest = self.changes(BASE, [LEAK, PART], GOAL, after=first['next'])
         self.assertEqual((first['changes'] + rest['changes'], rest['next']), (whole['changes'], None))
+
+    def test_the_time_limit_ends_the_search_for_the_facts_to_withdraw(self):
+        """Seventeen proofs with two leaves each give 131,072 smallest sets."""
+        rules = [rule(f'r{i}', [['?x', f'ex:a{i}', 'ex:On'], ['?x', f'ex:b{i}', 'ex:On']], ['?x', 'ex:needs', 'ex:Repair']) for i in range(17)]
+        records = [record('ex:s', f'ex:{letter}{i}', 'ex:On') for i in range(17) for letter in 'ab']
+        with opened(records, rules) as case:
+            start = time.process_time()
+            result = explain.what_changes(case, GOAL, seconds=.2)
+            self.assertLess(time.process_time() - start, 2)
+        self.assertEqual((result['search_incomplete'], result['next'], result['changes']), (True, 0, []))
+
+    def test_a_continued_search_repeats_no_change(self):
+        body, head = [['?x', 'ex:shows', 'ex:Leak'], ['?x', 'ex:on', 'ex:Yes']], ['?x', 'ex:needs', 'ex:Repair']
+        rules = [rule('one', body, head), rule('two', body, head), rule('three', body[:1], head)]
+        whole = self.changes([], rules, GOAL)
+        found, following = [], 0
+        while following is not None:
+            page = self.changes([], rules, GOAL, after=following, seconds=0)
+            found, following = found + page['changes'], page['next']
+        self.assertEqual((len(whole['changes']), found), (2, whole['changes']))
 
 
 class ChoiceTests(unittest.TestCase):

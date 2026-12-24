@@ -28,7 +28,6 @@ from rule_evaluation import (  # noqa: F401  (the names of the compiler stay ava
     EVALUATION, NUMERIC, SAME, SHARED_VALUE_RULES, VIOLATION, Evaluation, _is_var, _literal, compile_pattern, drop_facts,
     fact_id, number, number_test, open_facts, patterns_of, read_only, register, rule_only, run_rule, stored_fact_id)
 
-LIMIT_ROWS = 20  # rows of one list in a fact record of kb/fact_attestations.py; explain lists every row
 POSSIBLE_IDENTITY = 'kb:possibleSameAs'
 NEGATION = re.compile(r'\bNOT\s+EXISTS\b|\bNOT\s+IN\b|\bEXCEPT\b', re.IGNORECASE)
 AGGREGATE = re.compile(r'\b(count|sum|avg|total|group_concat|string_agg|json_group_array|json_group_object|min|max)\s*\(', re.IGNORECASE)

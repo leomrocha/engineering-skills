@@ -73,7 +73,7 @@ A fact with a trace has these fields:
 
 `conflicts` lists each `kb:violates` fact whose premises include the fact or a fact of its proof. Each entry has the rule, all premises of the violation (`premise_fact_ids`) and the shared premises (`shared_premise_fact_ids`). Each entry also has the run date (`as_of`), `freshness` and, for a `stale` violation, `mismatches` and `mismatch_count`, as `derivation` does. A `stale` violation stays stored until the next run. The database stores no resolution policy, and the order of the list gives no priority. A record without `conflicts` has no stored violation. A contradiction between two source statements is a `contradicts` link of `statement_relationship`.
 
-`mismatches`, `incomplete` and `conflicts` hold at most 20 entries. `mismatch_count`, `incomplete_count` and `conflict_count` give the totals. A compact reference (`detail: references`) has `metadata.derivation` with the rule, `as_of`, `freshness` and the count of marks, and `metadata.conflict_count`. Its `expand` call returns the full record.
+`mismatches`, `incomplete` and `conflicts` hold every entry. `mismatch_count`, `incomplete_count` and `conflict_count` give the totals. A compact reference (`detail: references`) has `metadata.derivation` with the rule, `as_of`, `freshness` and the count of marks, and `metadata.conflict_count`. Its `expand` call returns the full record.
 
 Each citation has `document_id` and `edition_id`. Two citations with one `document_id` are editions or passages of one document. They are no independent confirmation. Two different `document_id` values do not establish independence: the ancestry stays unknown until a record states it.
 

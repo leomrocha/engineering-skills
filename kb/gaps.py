@@ -44,7 +44,6 @@ KINDS = {
     'source_gap': 'a review of the source location',
     'vocabulary_gap': 'a definition from a source',
 }
-ITEMS = 5
 
 
 def last_measure(loop):
@@ -122,7 +121,7 @@ def _tables(db, add):
     if 'kb_vocabulary_gap' in tables:
         for table, count in db.execute('SELECT record_table,count(*) FROM kb_vocabulary_gap GROUP BY record_table'):
             items = [row[0] for row in db.execute(
-                'SELECT record_id FROM kb_vocabulary_gap WHERE record_table=? ORDER BY record_id LIMIT ?', (table, ITEMS))]
+                'SELECT record_id FROM kb_vocabulary_gap WHERE record_table=? ORDER BY record_id', (table,))]
             add('vocabulary_gap', count, items, record_table=table)
 
 
@@ -133,7 +132,7 @@ def gaps(root, entry, limit=None):
 
     def add(kind, count, items, **fields):
         if count:
-            groups.append(dict(kind=kind, count=count, items=list(items)[:ITEMS], **fields, closed_by=KINDS[kind]))
+            groups.append(dict(kind=kind, count=count, items=list(items), **fields, closed_by=KINDS[kind]))
 
     def attempt(name, function, *arguments):
         try:
