@@ -103,6 +103,21 @@ class RuleSearch(unittest.TestCase):
         self.assertEqual(sum(row['rules'] for row in result['conditions']), 6)
         self.assertEqual(len(result['conditions']), 5)
 
+    def test_the_order_special_puts_a_general_condition_last_and_keeps_every_rule(self):
+        rules = [rule('general', 'A team builds a pump.', 'Plan the work.')] + [
+            rule(f'other-{number}', f'A team builds a pump of the type {name}.', 'Plan the work.')
+            for number, name in enumerate(('alpha', 'gamma', 'delta'))] + [
+            rule('special', 'The motor of a hospital pump overheats after one hour.', 'Measure the winding.')]
+        answers = [dict(condition=row['condition'], answer=True, evidence='the task') for row in rules]
+        special = rule_search.search(rules, 'A team builds a pump. The motor overheats.', answers, show=['applies'], order='special')
+        order = [row['rules'][0]['rule_id'] for row in special['entries']]
+        self.assertEqual((order[0], sorted(order)), ('special', sorted(row['rule_id'] for row in rules)))
+        self.assertEqual([row['position'] for row in special['entries']], [1, 2, 3, 4, 5])
+        weights = rule_search.special_first([dict(rules=[row]) for row in (rules[1], rules[0])], rules)
+        self.assertEqual(weights[0]['rules'][0]['rule_id'], 'other-0')
+        with self.assertRaisesRegex(ValueError, 'order'):
+            rule_search.search(rules, 'A pump.', conditions=True, order='special')
+
     def test_faulty_answers_are_named(self):
         good = dict(condition='A motor gets hot.', answer=True, evidence='x')
         for change in (dict(answer='yes'), dict(answer=1), dict(evidence=' '), dict(condition='No such text.'), dict(answer='unknown')):

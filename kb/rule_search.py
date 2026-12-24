@@ -2,6 +2,7 @@
 
 Usage: rule_search.py DB TASK.txt [--answers ANSWERS.json] [--vectors auto|on|off] [--as-of DATE]
                       [--show NAME ...] [--from POSITION] [--page-size N|all] [--conditions]
+                      [--order task|special]
        rule_search.py DB --build-vectors
 TASK.txt holds the task as its writer wrote it, in any language. The knowledge base does not change.
 
@@ -23,6 +24,8 @@ Result (JSON):
   vectors     on, or the reason why the ranking used words only
 --conditions lists the conditions without an answer in place of the entries, the condition with the most rules first.
 --show selects states. Without it the result shows all states.
+--order special numbers the shown entries again and puts the general conditions last ("A team develops software."). It
+serves the rules that apply, after the answers: --show applies --order special. No entry leaves the result.
 """
 from __future__ import annotations
 
@@ -43,6 +46,7 @@ sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in
 # The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
 PAGE = 1000
 STATES = ('applies', 'open', 'not_judged', 'excluded')
+ORDERS = ('task', 'special')
 # Two rules of different sources state the same when their full texts and their conditions reach these similarities.
 SAME_RULE, SAME_CONDITION = .94, .85
 
@@ -73,9 +77,23 @@ def sentences(task):
     return [task] + (parts if len(parts) > 1 else [])
 
 
+def words(text):
+    return [word[:7] for word in re.findall(r'[^\W\d_]{3,}', text.casefold())]
+
+
+def special_first(rows, rules):
+    """The entries with the special conditions first and the general ones last, for example "A team develops software."
+
+    A condition is special when it holds many words, or words that few conditions hold. The place of an entry is the sum
+    of its place in the reading order and of its place by this weight."""
+    count = collections.Counter(word for rule in rules for word in set(words(rule['condition'])))
+    weight = [sum(math.log(len(rules) / count[word]) for word in sorted(set(words(row['rules'][0]['condition'])))) for row in rows]
+    place = {number: place for place, number in enumerate(sorted(range(len(rows)), key=lambda number: (-weight[number], number)))}
+    return [rows[number] for number in sorted(range(len(rows)), key=lambda number: (number + place[number], number))]
+
+
 def word_scores(rules, texts):
     """BM25 of the word beginnings, one list of scores for each text. The condition counts two times."""
-    words = lambda text: [word[:7] for word in re.findall(r'[^\W\d_]{3,}', text.casefold())]
     documents = [words(rule['condition']) * 2 + words(rule['action']) for rule in rules]
     average = sum(map(len, documents)) / max(1, len(documents)) or 1
     places = collections.defaultdict(list)
@@ -246,7 +264,7 @@ def read_answers(rows, rules):
 
 
 def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=STATES, start=1, page_size=PAGE,
-           conditions=False):
+           conditions=False, order='task'):
     """The result that the module text describes. page_size=None gives every entry."""
     if not isinstance(task, str) or not task.strip():
         raise ValueError('the task is empty')
@@ -258,13 +276,15 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
     state = lambda rule: answers.get(rule['condition_id'], {}).get('state', 'not_judged')
     count = collections.Counter(map(state, rules))
     size = collections.Counter(rule['condition_id'] for rule in rules)
-    order, group = reading_order(rules, task, vectors, encoder, name), same_rules(rules, vectors)
+    if order not in ORDERS or order == 'special' and conditions:
+        raise ValueError('the order of the entries is task or special, and conditions have no order special')
+    reading, group = reading_order(rules, task, vectors, encoder, name), same_rules(rules, vectors)
     result = dict(rules=dict({key: count[key] for key in STATES}, total=len(rules)), questions=sorted(
         (dict(condition_id=ident, question=row['question'], rules=size[ident])
          for ident, row in answers.items() if row['state'] == 'open'), key=lambda row: (-row['rules'], row['condition_id'])))
     if conditions:
         text, left = {}, []
-        for number in order:
+        for number in reading:
             rule = rules[number]
             if state(rule) == 'not_judged' and text.setdefault(rule['condition_id'], rule['condition']) is rule['condition']:
                 left.append(rule['condition_id'])
@@ -274,13 +294,15 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
     else:
         # A rule with a false condition leaves its group, so that it hides no rule that another source states.
         groups = {}
-        for number in order:
+        for number in reading:
             rule = rules[number]
             groups.setdefault((group[number], state(rule) == 'excluded'), []).append(dict(rule, state=state(rule), **{
                 key: value for key, value in answers.get(rule['condition_id'], {}).items() if key in ('evidence', 'question')}))
         rows = [dict(position=position, state=min((rule['state'] for rule in members), key=STATES.index), rules=members)
                 for position, members in enumerate(groups.values(), 1)]
         rows = [row for row in rows if row['state'] in show]
+        if order == 'special':
+            rows = [dict(row, position=position) for position, row in enumerate(special_first(rows, rules), 1)]
     result['total'] = len(rows)
     rows = [row for row in rows if row['position'] >= start]
     page = rows if page_size is None else rows[:page_size]
@@ -305,6 +327,8 @@ def main(argv=None):
     parser.add_argument('--from', dest='start', type=int, default=1)
     parser.add_argument('--page-size', type=lambda text: None if text == 'all' else int(text), default=PAGE)
     parser.add_argument('--conditions', action='store_true')
+    parser.add_argument('--order', choices=ORDERS, default='task',
+                        help='special puts the general conditions last, for the rules that apply')
     a = parser.parse_args(argv)
     with closing(open_db(a.db, 'read')) as db:
         rules = read_rules(db, a.as_of)
@@ -323,7 +347,7 @@ def main(argv=None):
         answers = json.loads(Path(a.answers).read_text(encoding='utf-8')) if a.answers else []
         try:
             result = search(rules, Path(a.task).read_text(encoding='utf-8'), answers, vectors, show=a.show, start=a.start,
-                            page_size=a.page_size, conditions=a.conditions)
+                            page_size=a.page_size, conditions=a.conditions, order=a.order)
         except ValueError as error:
             parser.exit(2, f'{error}\n')
         result['vectors'] = reason
