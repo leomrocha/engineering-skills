@@ -13,7 +13,7 @@ class WorkflowUsageTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         (self.root / ".engineering-skills").mkdir(mode=0o700)
         (self.root / "_local").mkdir(mode=0o700)
         self.log = self.root / "_local/incidents.md"

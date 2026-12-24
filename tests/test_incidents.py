@@ -12,7 +12,7 @@ from harness import incidents
 class IncidentTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         (self.root / ".engineering-skills").mkdir(mode=0o700)
         (self.root / "_local").mkdir(mode=0o700)
         self.config = self.root / ".engineering-skills/capture.json"

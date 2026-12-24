@@ -119,7 +119,8 @@ class ScopedUnionTests(unittest.TestCase):
                     position = 1 if triple[2] == 'skos:Concept' else 2
                     self.assertTrue(all(entry['source_list_position'] == position for entry in both))
                 self.assertNotIn('scoped_source_occurrences', records(db, 'facts', {'term': fid}, alias='project')[0])
-            self.assertEqual(records(db, 'facts', {'term': PRIVATE_UNION_PREFIX}, alias='ontology-engineering'), [])
+            occurrences = records(db, 'facts', {'term': PRIVATE_UNION_PREFIX}, alias='ontology-engineering')
+            self.assertEqual({v.get('record_role') for v in occurrences}, {'source-evidence-occurrence'})
             self.assertEqual(db.total_changes, changed)
 
     def test_scope_validation_rejects_wrong_owner_members_order_and_passage(self):
