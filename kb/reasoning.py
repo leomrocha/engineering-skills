@@ -453,13 +453,7 @@ class ProofReader:
             'ORDER BY position', (rule_id, version)).fetchall()
         if negated:
             result['exceptions'] = [dict(negated_predicate=r[0], description=r[1], passage_id=r[2]) for r in negated]
-        if as_of is not None:
-            changes = [dict(reason='rule version differs', rule_id=r[0], version=r[1], selected_version=r[2])
-                       for r in self.db.execute(RULE_CHANGES, (fact_id, as_of))]
-            changes += [dict(reason='premise outside its validity dates', premise_fact_id=r[0], valid_from=r[1],
-                             valid_until=r[2]) for r in self.db.execute(INACTIVE_PREMISES, (fact_id, as_of))]
-            if changes:
-                result.update(freshness='stale', mismatches=changes[:LIMIT_ROWS], mismatch_count=len(changes))
+        result.update(self.staleness(fact_id, as_of))
         if not self.marks:
             marks = [dict(missing='completeness check', reason='meaning mark columns unavailable')]
         else:
@@ -468,6 +462,18 @@ class ProofReader:
         if marks:
             result.update(incomplete=marks[:LIMIT_ROWS], incomplete_count=len(marks))
         return result
+
+    def staleness(self, fact_id, as_of):
+        """The stale mark of the proof of one fact against the run date, or nothing."""
+        if as_of is None:
+            return {}
+        changes = [dict(reason='rule version differs', rule_id=r[0], version=r[1], selected_version=r[2])
+                   for r in self.db.execute(RULE_CHANGES, (fact_id, as_of))]
+        changes += [dict(reason='premise outside its validity dates', premise_fact_id=r[0], valid_from=r[1],
+                         valid_until=r[2]) for r in self.db.execute(INACTIVE_PREMISES, (fact_id, as_of))]
+        if not changes:
+            return {}
+        return dict(freshness='stale', mismatches=changes[:LIMIT_ROWS], mismatch_count=len(changes))
 
     def conflicts(self, fact_id):
         """The stored violations whose premises include the fact or a fact of its proof, with every premise of each."""
@@ -486,10 +492,12 @@ class ProofReader:
         for violation, premises in self._violations.items():
             shared = [premise for premise in premises if premise in tree]
             if shared and violation != fact_id:
-                subject, rule_id = self.db.execute('SELECT subject,object FROM kb_fact WHERE fact_id=?',
-                                                   (violation,)).fetchone()
+                subject, rule_id, as_of = self.db.execute(
+                    'SELECT f.subject,f.object,u.as_of FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) '
+                    'LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id WHERE f.fact_id=?', (violation,)).fetchone()
                 found.append(dict(violation_fact_id=violation, subject=subject, rule_id=rule_id,
-                                  premise_fact_ids=premises, shared_premise_fact_ids=shared))
+                                  premise_fact_ids=premises, shared_premise_fact_ids=shared, as_of=as_of,
+                                  freshness='unknown') | self.staleness(violation, as_of))
         return found
 
 

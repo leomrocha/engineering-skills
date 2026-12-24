@@ -294,6 +294,11 @@ class CurrentDerivationTests(unittest.TestCase):
         unrelated = self.record('cf:y', 'rdf:type', 'cf:C')
         self.assertNotIn('conflicts', unrelated)
         self.assertEqual(unrelated['derivation']['rule_id'], 'owl2rl:cax-sco')
+        self.assertEqual((conflict['freshness'], conflict['as_of']), ('unknown', unrelated['derivation']['as_of']))
+        load(self.path, {'facts': [self.fact('cf:x', 'rdf:type', 'cf:B', 'p:against', valid_until='2020-01-01')]})
+        stale, = self.record('cf:x', 'rdf:type', 'cf:A')['conflicts']
+        self.assertEqual((stale['freshness'], stale['mismatch_count'], stale['mismatches'][0]['premise_fact_id']),
+                         ('stale', 1, other))
 
     def gate_rule(self, version=1, passage='p:rule', **extra):
         """A message needs an acknowledgement when its channel is durable, except a message with a stated exemption."""
