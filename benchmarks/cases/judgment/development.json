@@ -174,7 +174,95 @@
   "scored_by": "deterministic scorer of the suite",
   "known_bias": "The authors of the software wrote the case after they read the software.",
   "timeout_s": 120.0,
-  "task_group": ""
+  "task_group": "bore-over"
+ },
+ {
+  "id": "assembly-scope-pass",
+  "title": "The same difference under the assembly limit",
+  "purpose": "Two valid conclusions: another stated scope has another limit.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "assembly",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.1,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "assembly",
+     "intended_claim": "fit",
+     "delta": 0.08
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "d53e19de0b659e075b7d789ebe79a57bc174a02a7c23b090291b148bd91754ef"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "PASS",
+   "reference": {
+    "measured": "25.08",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.1",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Two valid conclusions: another stated scope has another limit.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "45e0b3a4c9ce26ad080ea0477499613039c7cd109c85b6351ba54183339e2b98"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": "bore-over"
  },
  {
   "id": "unit-mismatch",

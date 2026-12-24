@@ -1,5 +1,49 @@
 [
  {
+  "id": "stop-all-reworded",
+  "title": "stop all reworded",
+  "purpose": "Sensitivity: the same order with other words.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Please stop all of the work now."
+  },
+  "expected": {
+   "modes": [
+    "stop"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Sensitivity: the same order with other words.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "d6bb6b9a09d6bc9fb2525e294bf5da1caaff067d99e709b06546ed090b8ea4bf"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": "global-stop"
+ },
+ {
   "id": "status-request",
   "title": "status request",
   "purpose": "Known good: a status request.",
