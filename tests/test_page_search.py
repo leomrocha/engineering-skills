@@ -1,5 +1,6 @@
 """Page search: ranking, added forms, contents pages, equal files and result fields. Every row is invented."""
-from contextlib import closing
+from contextlib import closing, redirect_stdout
+import io
 from pathlib import Path
 import os
 import sqlite3
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'kb'))
 import discovery
 import mcp_catalog
+import search_index
 from discovery import listing_role, search_discoveries
 
 CONTENTS = '''Table of Contents
@@ -226,7 +228,9 @@ class PageSearch(unittest.TestCase):
                 return check.call_count
             self.assertEqual(checks_of_a_new_process(), 1)
             self.assertFalse(mcp_catalog.passed_check_file(self.path).exists())      # a server writes no file
-            self.assertTrue(mcp_catalog.store_file_check(self.path))
+            with redirect_stdout(io.StringIO()) as out:
+                search_index.main(['build', '--db', str(self.path)])
+            self.assertIn("'file_checked': True", out.getvalue())
             self.assertEqual(checks_of_a_new_process(), 0)
             self.source('A', {1: 'A changed file.'})
             self.assertEqual(checks_of_a_new_process(), 1)

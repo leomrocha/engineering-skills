@@ -582,6 +582,7 @@ def store_file_check(path):
 
     kb/search_index.py build calls this function. A server only reads the result: an answer writes no file.
     """
+    path = Path(path).resolve()
     stamp = catalog_file_stamp(path)
     with closing(dbopen(path)) as db:
         check_file(db)
