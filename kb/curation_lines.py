@@ -14,7 +14,7 @@ A curator writes one line per finding. The fields stand between ' || ':
   the ID of the stored entity when the term has several stored senses.
 - kind: class, concept or individual. An entity that exists keeps its stored kind.
 - quote: the exact words of the definition. 'first words ... last words' takes the whole span between them.
-  An empty quote gives a meaning without definition.
+  An empty quote gives a meaning without definition; it stays only when an F line links the term.
 - other forms: synonyms and abbreviations of the source, separated by ';'.
 - subject and object: an English term or an entity ID such as se:DataController.
 - predicate: subclass, broader, part, requires, type or related.
@@ -35,6 +35,7 @@ PREDICATES = {'subclass': 'rdfs:subClassOf', 'broader': 'skos:broader', 'part': 
 KINDS = ('class', 'concept', 'individual')
 FIELDS = {'M': 7, 'F': 5, 'R': 4}
 LONGEST_QUOTE = 700
+LONGEST_REST = 250       # characters that complete the last sentence of a quote
 MOST_SENSES = 40
 
 
@@ -143,11 +144,20 @@ def find_quote(quote, text):
     """The exact span of the page for a quote, with single spaces, or None."""
     quote = quote.strip().strip('"\u201c\u201d')
     ends = [part.strip() for part in re.split(r'\s*(?:\.\.\.|\u2026)\s*', quote)]
-    if len(ends) == 2 and all(ends):
+    span = len(ends) == 2 and all(ends)
+    if span:
         found = re.search(pattern(ends[0]) + r'(.{0,%d}?)' % LONGEST_QUOTE + pattern(ends[1]), text, re.S | re.I)
     else:
         found = re.search(pattern(quote), text, re.S | re.I)
-    return re.sub(r'\s+', ' ', re.sub(r'(?<=[a-z])-\s*\n\s*(?=[a-z])', '', found[0])).strip() if found else None
+    if not found:
+        return None
+    words = found[0]
+    if span and not re.search(r'[.;:!?)\]"\u201d]\s*$', words):
+        # The last words of the curator stand in the middle of a sentence: end the quote at a sentence end.
+        cut = re.match(r'(.{40,}[.;])\s+\S+(?:\s+\S+){0,3}\s*$', words, re.S)
+        rest = re.match(r'[^.;\n]*(?:\n(?!\s*\n)[^.;\n]*){0,3}[.;](?=\s|$)', text[found.end():])
+        words = cut[1] if cut else words + rest[0] if rest and len(rest[0]) <= LONGEST_REST else words
+    return re.sub(r'\s+', ' ', re.sub(r'(?<=[a-z])-\s*\n\s*(?=[a-z])', '', words)).strip()
 
 
 def build(source_id, lines, passages, entities, language='en', valid_from=None):
@@ -209,6 +219,8 @@ def build(source_id, lines, passages, entities, language='en', valid_from=None):
                 if stored:
                     english = ''
                 definition = find_quote(quote, row['text']) if quote else ''
+                if definition and (definition.endswith(',') or len(definition.split()) < 3 and language != 'ja'):
+                    definition = ''
                 if definition is None:
                     problems.append(dict(line=count, error='the quote is not on the page; stored without definition',
                                          text=quote[:200]))
@@ -259,6 +271,13 @@ def build(source_id, lines, passages, entities, language='en', valid_from=None):
                     **(dict(valid_from=valid_from) if valid_from else {})))
         except ValueError as error:
             problems.append(dict(line=count, error=str(error), text=' || '.join(cells)[:200]))
+    # A term without a definition stays only when a fact links it.
+    linked = {term for fact in data['facts'] for term in (fact['triple'][0], fact['triple'][2])}
+    loose = {m['meaning_id'] for m in data['meanings'] if not m['definition'] and m['entity_id'] not in linked}
+    data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in loose]
+    data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in loose]
+    used = linked | {m['entity_id'] for m in data['meanings']}
+    data['entities'] = [e for e in data['entities'] if e['entity_id'] in used]
     return data, sorted(problems, key=lambda p: p['line'])
 
 

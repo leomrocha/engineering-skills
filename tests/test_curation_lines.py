@@ -50,23 +50,33 @@ class Build(unittest.TestCase):
         self.assertEqual((list(waiting), list(rejected)), ([], []))
 
     def test_wrong_quote_keeps_the_meaning_without_definition(self):
-        data, problems = self.build('M || 3 || gear train || || class || A gear train is a kind of belt ||')
+        data, problems = self.build('M || 3 || gear train || || class || A gear train is a kind of belt ||',
+                                    'F || 3 || gear train || part || gear')
         self.assertEqual(data['meanings'][0]['definition'], '')
         self.assertIn('not on the page', problems[0]['error'])
 
     def test_wrong_lines_stay_out_and_good_lines_stay(self):
         data, problems = self.build('X || 3 || a', 'M || 99 || gear || || class || ||', 'F || 3 || gear || likes || gear',
                                     'F || 3 || gear || part || tooth', 'M || 4 || controller || || class || ||',
-                                    'M || 4 || shaft || || class || ||')
+                                    'M || 4 || shaft || || class || ||', 'F || 4 || shaft || related || gear')
         self.assertEqual([p['line'] for p in problems], [1, 2, 3, 4, 5])
         self.assertIn('se:Controller, se:DataController', problems[4]['error'])
         self.assertEqual([m['entity_id'] for m in data['meanings']], ['se:Shaft'])
 
     def test_source_in_another_language(self):
-        data, problems = self.build('M || 3 || engrenage || gear || class || ||', language='fr')
+        data, problems = self.build('M || 3 || engrenage || gear || class || A gear train is ... to another. ||', language='fr')
         self.assertEqual(problems, [])
         self.assertEqual((data['entities'], data['meanings'][0]['entity_id']), ([], 'se:Gear'))
         self.assertEqual([(f['written_form'], f['language']) for f in data['forms']], [('engrenage', 'fr'), ('gear', 'en')])
+
+    def test_quote_ends_at_a_sentence_end(self):
+        for last in ('from one shaft', 'to another. See page'):
+            data, _ = self.build(f'M || 3 || gear train || || class || A gear train is ... {last} ||')
+            self.assertTrue(data['meanings'][0]['definition'].endswith('from one shaft to another.'), last)
+
+    def test_term_without_definition_and_link_stays_out(self):
+        data, problems = self.build('M || 4 || shaft || || class || || axle')
+        self.assertEqual((data['entities'], data['meanings'], data['forms'], problems), ([], [], [], []))
 
     def test_id_selects_one_of_several_senses(self):
         data, problems = self.build('M || 4 || controller || se:DataController || class || ||',
