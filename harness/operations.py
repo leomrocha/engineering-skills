@@ -1559,7 +1559,7 @@ SOFTWARE_SUBJECT = re.compile(
 )
 MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
 STEP_FORMAT = (
-    r"\.(?:stp|step)\b|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
+    r"\.(?:stp|step)\b(?!\.\w)|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
     r"|\b(?:export|import|convert|save)(?:\s+(?:to|as|from))?\s+step\b"
 )
 
