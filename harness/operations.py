@@ -17,7 +17,7 @@ import unicodedata
 from . import components, goal_protection, incidents, local_models, registry
 from .policy import resolve
 from .state import (
-    RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, recall_metadata, recall_namespace,
+    RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, object_terms, recall_metadata, recall_namespace,
     publication_matches, publish_candidate, recall_pointer_key, recall_scope, reference_identity,
     FUNCTION_WORDS, GENERIC_WORDS, RESTRICTED, PassageMatch, functional_context, names_object, prose_key,
     require, stage_publication, store_reference, text, unique_object,
@@ -1970,16 +1970,47 @@ def request_names(prompt):
     return names, originals, subjects if subjects != names else None
 
 
-# "Exclude the roof", "The roof is out of scope": the whole clause is an exclusion.
+# "Exclude the roof", "Skip bay 5": the whole clause is an exclusion.
 EXCLUSION_CLAUSE = re.compile(
-    r"^(?:please\s+)?(?:exclud(?:e|ing)|exclure|exclu(?:s|ez)|en\s+excluant)\b"
-    r"|\b(?:is|are|stays?|remains?|est|sont|reste(?:nt)?)\s+(?:out\s+of\s+scope|excluded|hors\s+p[ée]rim[èe]tre|exclue?s?)\b", re.I
+    r"^(?:please\s+)?(?:exclud(?:e|ing)|exclure|exclu(?:s|ez)|en\s+excluant|skip|ignore[rz]?|except|sauf|hormis"
+    r"|(?:apart|aside)\s+from|leave\s+[^,()]+?\s+alone)\b", re.I
 )
-# "Audit bay 4 excluding the roof", "Audit bay 4 and exclude the roof": the exclusion is a part of the clause.
+# "Audit bay 4, exclude the roof", "Audit bay 4 except the roof": the exclusion is a part of the clause.
 EXCLUSION_PART = re.compile(
-    r"(?:(?<=[\s,])\(\s*|(?<=[\s,(]))(?:excluding|en\s+excluant|(?:and|but|et|mais)\s+(?:please\s+)?(?:exclude|exclure|exclu(?:s|ez)))\b"
+    r"(?:(?:[,:(]|(?<=\s)[-\u2013\u2014]+(?=\s)|(?<=\s)(?:and|but|then|et|mais|puis)(?=\s))\s*(?:(?:and|but|then|et|mais|puis)\s+)?(?:please\s+)?"
+    r"(?:(?:exclude|exclure|exclu(?:s|ez)|skip|ignore[rz]?)\b(?!\s*(?:[,)]|and\b|or\b|et\b|ou\b|$))"
+    r"|(?:leave|leaving)\s+[^,()]+?\s+alone\b|not\s+(?=the\s|(?:[^\W\d]+\s+)?[^\s,()]*\d))"
+    r"|(?:(?<=[\s,])\(\s*|(?<=[\s,(]))(?<!\bthe\s)(?<!\ban\s)(?:excluding|en\s+excluant|except|sauf|hormis|other\s+than|(?:apart|aside)\s+from)\b)"
     r"(?:(?!\s+(?:and|then|but|et|puis)\s+" + ACTION + r")[^,)])*\)?", re.I
 )
+# "The roof is out of scope", "roof out of scope": the words before the verb name the excluded object.
+SCOPE_STATEMENT = re.compile(
+    r"\b(?P<verb>is|are|stays?|remains?|(?<!\bto\s)be|est|sont|reste(?:nt)?)\s+(?:(?:now|currently|also|both|all|aussi)\s+)?"
+    r"(?:out\s+of\s+scope|excluded|hors\s+p[\u00e9e]rim[\u00e8e]tre|exclue?s?)\b"
+    r"|\b(?:out\s+of\s+scope|hors\s+p[\u00e9e]rim[\u00e8e]tre)(?=\s*(?:[,)]|$))", re.I
+)
+PLURAL_VERBS = {"are", "stay", "remain", "sont", "restent"}
+STATEMENT_LEADS = (
+    re.compile(r"(?<=[\s,])(?:while|whereas|although|though|but|since|because|with|alors\s+qu(?:e\s+|['\u2019])|tandis\s+qu(?:e\s+|['\u2019])"
+               r"|mais|sachant\s+qu(?:e\s+|['\u2019])|car|puisqu(?:e\s+|['\u2019])|avec)(?:(?<!\w)|\s+|$)", re.I),
+    re.compile(r"[,:]\s*(?:(?:and|et)\s+)?|(?<=\s)[-\u2013\u2014]+\s+", re.I),
+    re.compile(r"(?<=\s)(?:and|et)\s+", re.I),
+)
+# A clause that starts with one of these words asks for work or for an answer.
+REQUEST_START = re.compile(
+    r"(?:(?:please|now|then|also|so|ok(?:ay)?|(?:can|could|would|will)\s+you|(?:i|we)\s+(?:want|need)(?:\s+you)?\s+to|let['\u2019]?s"
+    r"|(?:peux|pouvez|pourrais|pourriez)[- ](?:tu|vous)|merci\s+de|veuillez)[,\s]+)*(?:" + ACTION +
+    r"|(?:add|analy[sz]e|answer|assess|build|calculate|choose|compute|convert|create|describe|design|determine|document|draft|draw"
+    r"|estimate|evaluate|export|generate|give|identify|implement|import|improve|list|load|look|make|measure|model|optimi[sz]e|redo|refactor"
+    r"|run|search|select|size|start|tell|update|validate|write"
+    r"|audite[rz]?|analyse[rz]?|calcule[rz]?|compare[rz]?|contr\u00f4le[rz]?|cr\u00e9e[rz]?|dessine[rz]?|\u00e9value[rz]?|examine[rz]?|explique[rz]?"
+    r"|inspecte[rz]?|liste[rz]?|mesure[rz]?|propose[rz]?)\b)", re.I
+)
+YES_NO_QUESTION = re.compile(r"(?:is|are|was|were|should|does|do|can|est-ce)\s+\S", re.I)
+QUESTION_WORD = re.compile(
+    r"\b(?:what|which|who|why|when|where|how|if|whether|that|quel(?:le)?s?|pourquoi|comment|qui|que|si)\b", re.I)
+
+
 RESTRICTION_WORD = re.compile(
     r"\b(?:exclud(?:e[sd]?|ing)|out\s+of\s+scope|hors\s+p[ée]rim[èe]tre|exclure)\b", re.I
 )
@@ -1987,6 +2018,53 @@ RESTRICTION_WORD = re.compile(
 
 def masked_text(value):
     return INACTIVE_TEXT.sub(lambda found: " " * len(found[0]), value)
+
+
+def scope_statements(clause):
+    """Return the span of each part of a clause that states that an object is out of scope, and the state of the rest.
+
+    The second value is True when the words before the first part ask for work.
+    """
+    spans, whole = [], False
+    for found in SCOPE_STATEMENT.finditer(clause):
+        if spans and found.start() < spans[-1][1]:
+            continue
+        floor = spans[-1][1] if spans else 0
+        head = clause[floor:found.start()]
+        opening = head.rfind("(")
+        stop = RESTRICTION_END.search(clause, found.end())
+        stop = stop.start() if stop else len(clause)
+        if opening > head.rfind(")"):
+            closing = clause.find(")", found.end())
+            begin, stop = floor + opening, closing + 1 if closing >= 0 else len(clause)
+        else:
+            begin = None
+            work = REQUEST_START.match(head)
+            numbered = found_number.start() if (found_number := re.search(r"\d", head)) else len(head)
+            plural = (found["verb"] or "").casefold() in PLURAL_VERBS
+            for level, pattern in enumerate(STATEMENT_LEADS):
+                leads = [lead for lead in pattern.finditer(head) if floor or lead.start()]
+                asked = max((lead.end() for lead in leads if REQUEST_START.match(head, lead.end())), default=0)
+                starts = [lead for lead in leads if lead.start() >= asked and not head[lead.end():lead.end() + 1].isdigit()
+                          and (work or asked or level < 2 and numbered < lead.start() and not plural)]
+                if starts:
+                    # "the roof, the doors and the walls are excluded" names a list; "the roof is excluded" names one object.
+                    begin = floor + starts[0 if level and plural else -1].start()
+                    break
+        subject = clause[floor if begin is None else begin:found.start()].strip(" ,:(-\u2013\u2014")
+        if YES_NO_QUESTION.match(subject) or QUESTION_WORD.match(subject) and QUESTION_WORD.sub("", subject, count=1).strip():
+            continue
+        if begin is None:
+            if not found["verb"] and REQUEST_START.match(head):
+                continue
+            if REQUEST_START.match(head):
+                if QUESTION_WORD.search(head):
+                    continue
+                # "Audit bay 4 the roof is excluded": no word separates the work from the exclusion. Both keep the clause.
+                whole = True
+            begin = floor
+        spans.append((begin, stop))
+    return spans, whole
 
 
 def request_parts(prompt):
@@ -2006,6 +2084,11 @@ def request_parts(prompt):
         if EXCLUSION_CLAUSE.search(clause):
             restriction(raw)
             continue
+        stated, whole = scope_statements(clause)
+        if whole:
+            limits.append(raw)
+            goals.append(raw)
+            continue
         if goals and NUMBER_LIST.fullmatch(clause):
             # "Pumps 1, 2; 3" continues the list of the clause before.
             goals[-1] = f"{goals[-1]}, {raw}"
@@ -2013,19 +2096,22 @@ def request_parts(prompt):
         aligned = all(left == right or left in "\ufff0 " for left, right in zip(clause, raw))
         clause = clause.ljust(len(raw)) if aligned else clause
         source, kept, end = raw if aligned else clause, [], 0
-        for start, stop in sorted(found.span() for pattern in (RESTRICTION, EXCLUSION_PART) for found in pattern.finditer(clause)):
+        for start, stop in sorted([*stated, *(found.span() for pattern in (RESTRICTION, EXCLUSION_PART) for found in pattern.finditer(clause))]):
             if start < end:
                 continue
-            kept.append(source[end:start])
+            kept.append(re.sub(r"(?:^|[\s,]+)(?:and|but|then|et|mais|puis)[\s,]*$", "", source[end:start], flags=re.I))
             limits.append(source[start:stop])
             end = stop
-        goals.append(" ".join(part.strip(" ,;") for part in (*kept, source[end:])) if kept else source)
+        goals.append(" ".join(filter(None, (part.strip(" ,;") for part in (*kept, source[end:])))) if kept else source)
 
-    def ordered(values):
-        cleaned = [re.sub(r"^(?:and|but|et|mais)\s+", "", value.strip(" ,;.()"), flags=re.I) for value in values]
+    def ordered(values, lead, edge=" ,;.()"):
+        cleaned = [re.sub(lead, "", value.strip(edge), flags=re.I) for value in values]
         return sorted(filter(None, cleaned), key=lambda value: prompt.find(value) % (len(prompt) + 1))
 
-    return ordered(goals), ordered(limits)
+    return (ordered(goals, r"^(?:and|but|et|mais)\s+"),
+            ordered(limits, r"^(?:(?:and|but|then|while|whereas|although|though|since|because|with|et|mais|puis|car|avec"
+                            r"|(?:alors|tandis|sachant)\s+que|puisque)\s+|(?:alors|tandis|sachant)\s+qu['\u2019]|puisqu['\u2019])+",
+                    " ,;:.()-\u2013\u2014"))
 
 
 def restriction_line(line):
@@ -2485,14 +2571,15 @@ def fit_recall(payload, related, render):
             for row in (*first, *repeated)]
     rules, conflicts = (sum(row["reference"]["kind"] == kind for row in rows) for kind in MANDATORY_KINDS)
     limits = list(dict.fromkeys(row["text"] for row in related["exclusions"]))
+    withheld = related["withheld_exclusions"]
 
     def reply(shown, command, given=()):
         fields = dict(recall=rows[:shown], recall_total=len(rows), more_references=shown < len(rows))
         if given:
             fields["exclusions"] = list(given)
-        if len(given) < len(limits):
-            fields["recall_exclusions_omitted"] = len(limits) - len(given)
-        if shown < len(rows) or len(given) < len(limits):
+        if omitted := len(limits) - len(given) + withheld:
+            fields["recall_exclusions_omitted"] = omitted
+        if shown < len(rows) or omitted:
             fields["recall_next"] = command
             if command == related["commands"][-1]:
                 fields["recall_input"] = RECALL_INPUT
@@ -7993,8 +8080,8 @@ def open_issue(ident, job):
 
 
 NO_CAUSE = "The receipt does not identify a complete recovery input."
-# A cause with an absolute path or a secret stays in the receipt.
-PRIVATE_CAUSE = re.compile(r"(?i)\b(?:token|password|secret|credential|bearer|private key)\b"
+# A recorded text with an absolute path or a protected word stays in the receipt.
+PRIVATE_TEXT = re.compile(r"(?i)(?<![A-Za-z0-9])(?:tokens?|passwords?|secrets?|credentials?|bearer|(?:private|api)[ _-]?keys?)(?![A-Za-z0-9])"
                            r"|(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:\\")
 
 
@@ -8009,7 +8096,7 @@ def failure_cause(ident, job):
         cause = cause or record.get("failure_code")
     if not isinstance(cause, str) or not cause.strip():
         return None, f"the record of task {ident} holds no cause"
-    if PRIVATE_CAUSE.search(cause):
+    if PRIVATE_TEXT.search(cause):
         return None, f"the cause of task {ident} holds a path or a protected word; read it with eng_sk status {ident}"
     return cause.strip(), None
 
@@ -8018,16 +8105,18 @@ EXCLUSION_KEYS = {"exclusion", "exclusions", "exclude", "excluded", "constraint"
 
 
 def recorded_exclusions(conditions):
-    """Return the exclusion texts of recorded conditions and the names of the exclusion fields that hold no text."""
-    found, unread = [], []
+    """Return the exclusion texts, the fields that hold a value without text, and the fields of each withheld text."""
+    found, unread, withheld = [], [], []
     for key, value in conditions.items() if isinstance(conditions, dict) else ():
         if key.casefold() not in EXCLUSION_KEYS or value is None or value == []:
             continue
         values = value if isinstance(value, list) else [value]
-        found += [item for item in values if isinstance(item, str) and item.strip()]
+        for item in values:
+            if isinstance(item, str) and item.strip():
+                withheld.append(key) if PRIVATE_TEXT.search(item) else found.append(item)
         if not all(isinstance(item, str) for item in values):
             unread.append(key)
-    return found, unread
+    return found, unread, withheld
 
 
 RULE_SCOPE = ("domain", "operation", "field", "purpose", "conditions", "exclusions")
@@ -8443,15 +8532,27 @@ def related_recall(store, state, text, *, operation=None, task=None):
     related = dict(references=rows, diagnostics=projection["diagnostics"], objects=objects, commands=commands)
     parts = request_parts(text)
     asked = asked_objects(objects, *parts)
-    exclusions, unread = [], []
+    exclusions, unread, omitted = [], [], 0
     for ident, row in task_rows(state, related, asked).items():
-        found, fields = recorded_exclusions(state["jobs"][ident].get("request", {}).get("conditions"))
+        found, fields, withheld = recorded_exclusions(state["jobs"][ident].get("request", {}).get("conditions"))
         exclusions += [dict(text=value, origin="task", memory=row["memory"], reference=row["reference"], task=ident,
-                            object=row["scope"].get("object")) for value in found]
-        unread += [dict(field="exclusions", reason=f"the field {key} of task {ident} holds a value that is no text",
-                        search=shlex.join(["eng_sk", *(["--session", store.session] if store.session else []), "status", ident]))
-                   for key in fields]
-    return dict(related, parts=parts, asked=asked, exclusions=exclusions, unread_exclusions=unread)
+                            object=row["scope"].get("object"), scope=item_scope(row)) for value in found]
+        omitted += len(withheld)
+        reasons = [f"the field {key} of task {ident} holds a value that is no text" for key in fields]
+        reasons += [f"{withheld.count(key)} of the texts in the field {key} of task {ident} hold a path or a protected word"
+                    for key in dict.fromkeys(withheld)]
+        unread += [dict(field="exclusions", reason=reason, search=task_status_command(store, ident)) for reason in reasons]
+    return dict(related, parts=parts, asked=asked, exclusions=exclusions, unread_exclusions=unread,
+                withheld_exclusions=omitted)
+
+
+def task_status_command(store, ident):
+    return shlex.join(["eng_sk", *(["--session", store.session] if store.session else []), "status", ident])
+
+
+def item_scope(row):
+    """Return the recorded identity of a task without its object: two items can share one object name."""
+    return {key: value for key, value in row["scope"].items() if key != "object" and value is not None}
 
 
 def asked_objects(objects, goals, limits):
@@ -8522,14 +8623,24 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
     The function reads the journal snapshot and the rows of the searched sources. It fills no gap.
     """
     (goals, limits), asked, jobs = related["parts"], related["asked"], state["jobs"]
-    recorded = []
+    recorded, occurrences = [], {}
     for job in jobs.values():
         try:
-            recorded += [job_recall_scope(job)["object"]] if own_job(store, job) else []
+            scope = job_recall_scope(job) if own_job(store, job) else None
         except (AttributeError, TypeError):
             continue
+        if scope:
+            recorded.append(scope["object"])
+            if type(scope["object"]) is str and scope["object"] in asked and scope.get("occurrence") is not None:
+                occurrences.setdefault(scope["object"], {})[str(scope["occurrence"])] = None
     recorded += [name for name in related["objects"] if name not in recorded]
     subject_state, gaps = named_subject(goals, asked, dict.fromkeys(name for name in recorded if type(name) is str))
+    words = {term.text for clause in goals for term in object_terms(clause)}
+    for name, values in occurrences.items():
+        if len(values) > 1 and not any((terms := {term.text for term in object_terms(value)}) and terms <= words for value in values):
+            subject_state = "ambiguous"
+            gaps.append(dict(field="subject", reason=f"the request does not decide between the occurrences of {name}: "
+                                                     + "; ".join(values)))
     selected = classify_prompt(text) or {}
     goal = dict(text=". ".join(goals) or None, operation=selected.get("operation") or operation, mode=selected.get("mode"))
     if goal["text"] is None:
@@ -8562,7 +8673,8 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         if kind not in {"failure", "case-memory"} or ident not in jobs or row["scope"].get("object") not in asked:
             continue
         job = jobs[ident]
-        item = dict(task=ident, object=row["scope"].get("object"), memory=row["memory"], reference=row["reference"])
+        item = dict(task=ident, object=row["scope"].get("object"), scope=item_scope(row), memory=row["memory"],
+                    reference=row["reference"])
         if kind == "failure":
             cause, missing = failure_cause(ident, job)
             item.update(status=row["status"], cause=cause)
@@ -8587,6 +8699,11 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         item["conditions"] = {key: value for key, value in conditions.items()
                               if value is None or type(value) in (str, int, float, bool)
                               or isinstance(value, list) and all(isinstance(part, str) for part in value)}
+        if private := sorted(key for key, value in item["conditions"].items() if PRIVATE_TEXT.search(
+                "\n".join(f"{key}={part}" for part in (value if isinstance(value, list) else [value])))):
+            item["conditions"] = {key: value for key, value in item["conditions"].items() if key not in private}
+            gaps.append(dict(field="conditions", task=ident, search=task_status_command(store, ident),
+                             reason=f"the conditions {', '.join(private)} of task {ident} hold a path or a protected word"))
         if other := sorted(conditions.keys() - item["conditions"].keys()):
             item["other_conditions"] = other
         if row["pins"] == "verified":

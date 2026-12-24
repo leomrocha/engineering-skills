@@ -939,6 +939,91 @@ class ProjectContext(test_phase1_recall.RecallProject):
         self.assertTrue(self.gaps(found, "goal.text"))
         self.assertTrue(self.gaps(found, "goal.operation"))
 
+    def test_an_out_of_scope_statement_keeps_the_goal(self):
+        cases = {
+            "Audit Bay 04, the roof is out of scope": (["Audit Bay 04"], ["the roof is out of scope"]),
+            "Audit Bay 04 (the roof is out of scope) and propose fixes": (
+                ["Audit Bay 04 and propose fixes"], ["the roof is out of scope"]),
+            "Audit Bay 04 while the roof is excluded": (["Audit Bay 04"], ["the roof is excluded"]),
+            "Audite la trav\u00e9e 4, le toit est exclu": (["Audite la trav\u00e9e 4"], ["le toit est exclu"]),
+            "Design a bracket, holes and slots are out of scope": (["Design a bracket"], ["holes and slots are out of scope"]),
+            "Audit Bay 04 with Bay 05 out of scope": (["Audit Bay 04"], ["Bay 05 out of scope"]),
+            "The roof is out of scope, audit Bay 04": (["audit Bay 04"], ["The roof is out of scope"]),
+            "The roof, the floor and the walls are out of scope.": ([], ["The roof, the floor and the walls are out of scope"]),
+            "Pumps 1, 2 and 3 are excluded.": ([], ["Pumps 1, 2 and 3 are excluded"]),
+            "Audit Bay 04 the roof is out of scope": (["Audit Bay 04 the roof is out of scope"],) * 2,
+            "Which parts of Bay 04 are out of scope?": (["Which parts of Bay 04 are out of scope"], []),
+            "Is the roof of Bay 04 out of scope?": (["Is the roof of Bay 04 out of scope"], []),
+            "Explain why the roof is excluded.": (["Explain why the roof is excluded"], []),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(operations.request_parts(text), expected)
+        self.journal_of(("four", "Bay 04", "VERIFIED", {}, {}))
+        found = self.context("Audit Bay 04, the roof is out of scope")
+        self.assertEqual((found["goal"]["text"], found["subject"]["objects"]), ("Audit Bay 04", ["Bay 04"]))
+        self.assertEqual([row["text"] for row in found["exclusions"]["items"]], ["the roof is out of scope"])
+        self.assertEqual(self.gaps(found, "goal.text"), [])
+
+    def test_an_excluded_object_is_no_subject(self):
+        self.journal_of(("four", "Bay 04", "VERIFIED", {}, {}),
+                        ("five", "Bay 05", "FAILED", {"exclusions": "EX05"}, {"gap": "g5"}))
+        for part in (", exclude Bay 05", " - exclude Bay 05", ": exclude Bay 05", "; skip Bay 05", " except Bay 05", ", not Bay 05",
+                     ", sauf Bay 05", " and leave Bay 05 alone", " other than Bay 05", ", ignore Bay 05"):
+            with self.subTest(part=part):
+                goals, limits = operations.request_parts("Audit Bay 04" + part)
+                self.assertEqual((goals, limits), (["Audit Bay 04"], [part.strip(" ,:;-").removeprefix("and ")]))
+        for text in ("Audit Bay 04, exclude Bay 05", "Audit Bay 04 - exclude Bay 05"):
+            found = self.context(text)
+            self.assertEqual((found["subject"]["objects"], found["failures"]["total"]), (["Bay 04"], 0))
+            self.assertEqual([row["text"] for row in found["exclusions"]["items"]], ["exclude Bay 05"])
+            self.assertNotIn("EX05", json.dumps(self.hook(text)))
+        for text in ("Fix the except clause of the parser", "Explain the options include, exclude and skip",
+                     "Audit pump 4, not working since May"):
+            self.assertEqual(operations.request_parts(text), ([text], []))
+
+    def test_a_goal_ends_without_the_conjunction_of_a_removed_restriction(self):
+        for text, goal in {
+            "Audit Bay 04 and keep the model unchanged": "Audit Bay 04",
+            "Audit Bay 04 and keep the model unchanged and propose fixes": "Audit Bay 04 and propose fixes",
+            "Audite Bay 04 et exclus le toit": "Audite Bay 04",
+        }.items():
+            self.assertEqual(operations.request_parts(text)[0], [goal])
+
+    def test_a_private_text_stays_in_the_receipt(self):
+        private = ("read /Users/example/x", "token=abc123", "access_token abc123", "api_key=abc123")
+        self.journal_of(
+            ("one", "Bay 04", "VERIFIED", {"exclusions": [*private, "roof"], "note": "password=hunter2", "password": "hunter2",
+                                           "level": "3 m"}, {}))
+        found = self.context("Audit Bay 04")
+        reply = self.hook("Audit Bay 04")
+        for value in (json.dumps(found), json.dumps(reply)):
+            for part in ("abc123", "hunter2", "/Users/example"):
+                self.assertNotIn(part, value)
+        self.assertEqual([row["text"] for row in found["exclusions"]["items"]], ["roof"])
+        [gap] = [row for row in found["gaps"] if row["field"] == "exclusions"]
+        self.assertIn("4 of the texts", gap["reason"])
+        self.assertIn("abc123", json.dumps(self.cli(*shlex.split(gap["search"])[1:])))
+        [work] = found["earlier_work"]["items"]
+        self.assertEqual(work["conditions"], {"level": "3 m"})
+        self.assertIn("note", self.gaps(found, "conditions")[0])
+        self.assertEqual((reply["exclusions"], reply["recall_exclusions_omitted"]), (["roof"], 4))
+        self.assertIn("eng_sk recall", reply["recall_next"])
+
+    def test_two_occurrences_of_one_object_stay_distinct(self):
+        self.journal_of(("north", "Pump", "VERIFIED", {"occurrence": "north"}, {}),
+                        ("south", "Pump", "FAILED", {"occurrence": "south", "exclusions": "motor"}, {"gap": "leak"}))
+        found = self.context("Audit the north pump")
+        self.assertEqual((found["subject"]["state"], self.gaps(found, "subject")), ("named", []))
+        self.assertEqual(found["earlier_work"]["items"][0]["scope"]["occurrence"], "north")
+        self.assertEqual(found["failures"]["items"][0]["scope"]["occurrence"], "south")
+        self.assertEqual(found["exclusions"]["items"][0]["scope"]["occurrence"], "south")
+        found = self.context("Audit the pump")
+        self.assertEqual(found["subject"]["state"], "ambiguous")
+        self.assertIn("north; south", self.gaps(found, "subject")[0])
+        self.journal_of(("north", "Pump", "VERIFIED", {"occurrence": "north"}, {}), ("plain", "Pump", "FAILED", {}, {"gap": "leak"}))
+        self.assertEqual(self.context("Audit the pump")["subject"]["state"], "named")
+
     def test_an_exclusion_gives_its_origin(self):
         self.journal_of(
             ("text", "Bay 04", "FAILED", {"Exclusions": "underground parts"}, {}),
