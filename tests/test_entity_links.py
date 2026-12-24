@@ -138,6 +138,16 @@ class Load(EntityCase):
         self.assertEqual(self.error_lines(), [])
         self.assertEqual(self.stored(), [('oil pump', 'ex:PumpUnit', None), ('PU', 'ex:PumpUnit', None), ('gear wheel', 'ex:GearWheel', None)])
 
+    def test_line_separators_inside_the_text(self):
+        import abbreviations
+        text = 'a pump unit\u2028 (PU)\u2028 and\x85 the PU'
+        self.pages('S1', loops.page('S1', 1, text))
+        with contextlib.redirect_stdout(io.StringIO()):
+            abbreviations.main(['--db', str(self.db_path), '--out', str(self.work), '--pages', str(self.work / 'pages'), 'S1'])
+        self.extract('S1', text)
+        self.run_loop()
+        self.assertEqual(self.stored(), [('pump unit', 'ex:PumpUnit', None), ('PU', 'ex:PumpUnit', None)])
+
     def test_unknown_entity_leaves_the_other_rows(self):
         path = self.extract('S1', 'a power unit and a gear wheel')
         path.write_text(path.read_text().replace('ex:PowerUnit', 'ex:Absent'))

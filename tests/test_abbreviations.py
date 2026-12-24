@@ -38,6 +38,10 @@ class Pairs(unittest.TestCase):
                 'two formats • International Atomic Time (IAT)': ('IAT', 'International Atomic Time'),
                 'by the input/output (I/O)': ('I/O', 'input/output'),
                 'le test de l’unité hydraulique (UH)': ('UH', 'unité hydraulique'),
+                'un Équipement de protection individuelle (EPI)': ('EPI', 'Équipement de protection individuelle'),
+                'le service de l’État régional (ER)': ('ER', 'État régional'),
+                'une assistance à maîtrise d’ouvrage (AMOA)': ('AMOA', 'assistance à maîtrise d’ouvrage'),
+                'der Öldruck Übersicht (ÖÜ)': ('ÖÜ', 'Öldruck Übersicht'),
                 'the Gear Test Method® (GTM®)': ('GTM', 'Gear Test Method')}.items():
             with self.subTest(text):
                 self.assertEqual(self.one(text), [pair])
@@ -90,6 +94,18 @@ class Load(loops.LoopCase):
                                    "WHERE form_type='abbreviation'"), [('ex:PowerControlUnit', 'PCU')])
         self.extract('S0')
         self.assertEqual(json.loads(path.read_text()), dict(forms=[]))
+
+    def test_two_long_forms_of_one_entity_give_one_form(self):
+        text = 'the pump station (PS) and the pumping station (PS)'
+        self.pages('S1', loops.page('S1', 1, text))
+        give(self, 'S1', ('ex:Station', 'the pump station', [('pump station', 'canonical', 'en'), ('pumping station', 'synonym', 'en')]))
+        self.run_loop()
+        self.extract('S1')
+        path = self.work / 'records' / 'S1.abbreviations.records.json'
+        self.assertEqual([form['written_form'] for form in json.loads(path.read_text())['forms']], ['PS'])
+        self.run_loop()
+        self.assertEqual(self.error_lines(), [])
+        self.assertEqual(self.stored()[-2:], [('PS', 'ex:Station', None)] * 2)
 
     def test_new_entity_completes_the_link_and_the_acronym(self):
         self.run_loop()

@@ -202,7 +202,7 @@ def main(argv=None):
         def build(source_id, pages):
             languages = dict(db.execute('SELECT page_number,language FROM discovery_record WHERE source_id=? AND page_number IS NOT NULL', (source_id,)))
             found = args.out / 'links' / f'{source_id}.abbreviation_links.jsonl'
-            expansions = expansions_of(map(json.loads, found.read_text(encoding='utf-8').splitlines())) if found.is_file() else {}
+            expansions = expansions_of(map(json.loads, filter(str.strip, found.read_text(encoding='utf-8').split('\n')))) if found.is_file() else {}
             rows, skipped = mentions(pages, forms, matcher, 'doc:' + source_id, expansions, languages)
             first = links.header(source_id, pages, METHOD, VERSION, forms_sha256=forms.sha256, spacy_version=spacy.__version__,
                                  skipped_forms=dict(sorted(skipped.items())))

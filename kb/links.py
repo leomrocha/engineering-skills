@@ -14,6 +14,9 @@ Files: the first line is a header {"header": true, source_id, method, method_ver
 It names the pages that the script read. Each other line is one row with the columns of src_document_item or
 src_passage_link (kb/ontology.sql) as fields. Offsets count characters of the page text.
 
+Mentions: a word for a figure, a table or a section in any case, and a number (`Figure 3`, `la figure 3`, `Tabellen 3 und 4`).
+A range or a list gives its first number.
+
 Items: a caption line (Figure or Table, number, separator) and a heading line (number, title). Lines of a contents or an
 index page, lines with a leader and a page number, and the entries of a numbered list give no item.
 
@@ -37,6 +40,7 @@ import argparse
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from contextlib import closing
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -48,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pdf_pages import LEADER_LINE, classify_text, text_sha256, write_atomic  # noqa: E402
 from relational import identity  # noqa: E402
 
-METHOD, VERSION = 'text_pattern', '1'
+METHOD, VERSION = 'text_pattern', '2'
 GAP = re.compile(r'(?<=[a-zà-ÿ])([-\u00ad\u2010])[ \t]*\n[ \t]*(?=[a-zà-ÿ])|\s{2,}|[^\S ]')
 WIDE = re.compile(r'(?<=\S)[ \t]{3,}(?=\S)')
 LINE_END = re.compile(r'\n')
@@ -71,6 +75,11 @@ CAPTION = {kind: re.compile(rf'(?m)^[ \t]*(?:(?:Appendix|Supplementary|Extended 
 SIDE_CAPTION = {kind: re.compile(rf'(?m)(?<=\S)[ \t]{{3,}}(?P<word>{word})\s*(?P<number>{NUMBER})(?=[:–—]|\s[–—]\s|\.\s+[A-Z])')
                 for kind, word in WORDS.items()}
 MENTION = {kind: re.compile(rf'\b(?P<word>{word})\s*(?P<number>{NUMBER})') for kind, word in WORDS.items()}
+# A word in lower case, or a plural of another language: a space and a number that starts with a digit or with `A.` follow.
+PLAIN_WORDS = {'figure': r'figures?|figs?\.|figuras?|Figuras|Abbildungen', 'table': r'tables?|[Tt]ableaux|tableau|[Tt]ablas|tabla|Tabellen'}
+PLAIN_MENTION = {kind: re.compile(rf'\b(?P<word>{word})(?:[ \t]+|[ \t]*\n[ \t]*)(?P<number>(?:[A-Z][.\-])?(?=\d){NUMBER})')
+                 for kind, word in PLAIN_WORDS.items()}
+PLURAL = re.compile(r'(?:[sS]\.?|x|en)$')
 SECTION = re.compile(r'(?:(?<!critical )(?<!Critical )\b(?:[Ss]ections?|SECTION|[Cc]lauses?|[Ss]ubclauses?|[Ss]ubsections?|Abschnitte?n?)\s*§?\s*|'
                      r'§\s?)(?P<number>\d+(?:\.\d+)*)(?![\w])')
 HEADING = re.compile(r'(?m)^[ \t]*(?P<number>\d{1,2}(?:\.\d{1,3})*)\.?[ \t]+(?P<title>[A-ZÀ-Þ][^\n]{2,}|(?<=\.\d[ \t])[a-z][^\n]{2,60}|(?<=\.\d\d[ \t])[a-z][^\n]{2,60})$')
@@ -157,7 +166,7 @@ def body_text(line, total):
 
 def clean_number(number, word=''):
     """The number with plain hyphens. `Tables 1–4` gives the first number of the range."""
-    if word[-1:] in 'sS' and re.fullmatch(r'\d+–\d+', number):
+    if PLURAL.search(word) and re.fullmatch(r'\d+–\d+', number):
         return number.partition('–')[0]
     return re.sub('[‑–]', '-', number)
 
@@ -356,7 +365,7 @@ def references(pages):
         own |= {match.start('word') for pattern in CAPTION.values() for match in pattern.finditer(text)
                 if CONTINUED.match(title_of(text, match.end('number')))}
         own |= {match.start('number') for pattern in (NAMED_HEADING, ALONE) for match in pattern.finditer(text)}
-        for kind, pattern in (*MENTION.items(), ('section', SECTION)):
+        for kind, pattern in (*MENTION.items(), *PLAIN_MENTION.items(), ('section', SECTION)):
             for match in pattern.finditer(text):
                 if match.start() in own or match.start('number') in own:
                     continue
@@ -627,25 +636,26 @@ def titles_of_lists(source_lists):
 
 
 def sources_of(args, db):
-    """Yield (source ID, page lines), in the order of the source IDs."""
+    """The pairs (source ID, function that reads its page lines), in the order of the source IDs. A source ID of the
+    command without pages raises ValueError in its function."""
+    def absent(source_id):
+        raise ValueError('no pages of this source')
     if args.pages:
-        for path in sorted(args.pages.glob('*.jsonl'), key=lambda path: path.stem):
-            if not args.ids or path.stem in args.ids:
-                yield path.stem, read_pages(path)
+        found = {path.stem: partial(read_pages, path) for path in args.pages.glob('*.jsonl')}
     else:
-        for source_id, in db.execute('SELECT DISTINCT source_id FROM discovery_record WHERE page_number IS NOT NULL ORDER BY 1').fetchall():
-            if not args.ids or source_id in args.ids:
-                yield source_id, stored_lines(db, source_id)
+        found = {source_id: partial(stored_lines, db, source_id) for source_id, in db.execute(
+            'SELECT DISTINCT source_id FROM discovery_record WHERE page_number IS NOT NULL')}
+    return [(name, found.get(name) or partial(absent, name)) for name in sorted(set(args.ids) or found)]
 
 
 def run_sources(args, db, build):
     """Call build(source ID, page lines) for each source. A source that fails gives one error line, and the next one runs."""
     counts, errors = Counter(), []
-    for source_id, pages in sources_of(args, db):
+    for source_id, read in sources_of(args, db):
         try:
-            counts.update(build(source_id, pages))
+            counts.update(build(source_id, read()))
             counts['sources'] += 1
-        except (ValueError, KeyError, TypeError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
             errors.append(dict(source_id=source_id, error=f'{type(error).__name__}: {error}'))
     for error in errors:
         print(json.dumps(error, ensure_ascii=False), file=sys.stderr)

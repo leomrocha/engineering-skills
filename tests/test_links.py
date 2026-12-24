@@ -86,6 +86,18 @@ class Mentions(unittest.TestCase):
         self.assertEqual([c['page'] for c in json.loads(rows[1]['candidates_json'])], [2, 3])
         self.assertEqual(rows[2]['target_key'], 'table:5')
 
+    def test_words_in_lower_case_and_plurals_of_other_languages(self):
+        own = 'Figure 3: Pump\n\nTable A.1: Loads\n\nTable 4: Tests\n\n'
+        for text, key in {'as shown in figure 3 below': 'figure:3', 'see figs. 3 and 4': 'figure:3', 'la figure 3 montre': 'figure:3',
+                          'in table A.1 of the appendix': 'table:A.1', 'les Tableaux 4 et 5': 'table:4', 'siehe Tabellen 4 und 5': 'table:4',
+                          'Figs. 3–5 show it': 'figure:3', 'the figure\n3 shows': 'figure:3'}.items():
+            with self.subTest(text):
+                row, = extracted(own + text)[1]
+                self.assertEqual((row['target_key'], row['status']), (key, 'resolved'))
+        for text in ('the trillion-row table T4', 'the file table1', 'a table\n\n4 Words', 'a timetable 4', 'the figures show 3 pumps'):
+            with self.subTest(text):
+                self.assertEqual(extracted(own + text)[1], [])
+
     def test_heading_that_no_other_heading_confirms(self):
         self.assertEqual(short(extracted('4 Pumps of the plant\nWords. See Section 4.')[1]), [('Section 4', 'ambiguous', 'heading_not_confirmed')])
         for more in ('4.1 Oil pumps\nWords', '5 Valves\nWords'):
@@ -229,6 +241,34 @@ class LoadLinks(loops.LoopCase):
         self.assertEqual(self.links()[2:], [('Section 1', 'open', 'no_item'), ('ISO/IEC 25010', 'open', 'no_document')])
         self.assertEqual(sorted(self.rows('SELECT table_name FROM hist_record_withdrawal')), [('src_document_item',)] * 2 + [('src_passage_link',)])
 
+    def test_more_rows_than_one_batch_and_a_run_without_its_state(self):
+        self.write(texts=(' '.join(f'word Table 9 {n},' for n in range(2300)), 'words'))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT status,count(*) FROM src_passage_link GROUP BY 1'), [('open', 2300)])
+        row = links.items_of_pages(pages('Table 9: Loads', source='S0'), 'ed:S0')[0]
+        self.change('items', 'S0', lambda rows: rows + [dict(row, passage_id=pid('S0', 2), text_sha256=hashlib.sha256(b'words').hexdigest())])
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT status,count(*) FROM src_passage_link GROUP BY 1'), [('resolved', 2300)])
+        before = self.rows('SELECT link_id,target_item_id FROM src_passage_link ORDER BY 1')
+        (self.work / 'loaded/S0.json').unlink()        # a stop after the load and before the state file
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT link_id,target_item_id FROM src_passage_link ORDER BY 1'), before)
+        self.assertEqual((self.error_lines(), self.rows('SELECT count(*) FROM hist_record_withdrawal')), ([], [(0,)]))
+
+    def test_damaged_file_and_unknown_source_leave_the_other_sources(self):
+        self.write()
+        self.write('S2')
+        (self.work / 'pages/S1.jsonl').write_text('{broken\n')
+        (self.work / 'links/S2.links.jsonl').unlink()
+        command = [sys.executable, '-B', str(ROOT / 'kb/links.py'), 'extract', '--pages', str(self.work / 'pages'), '--out', str(self.work)]
+        for ids, wrong, sources in (([], 'S1', 2), (['S2', 'NONE'], 'NONE', 1), (['NONE'], 'NONE', 0)):
+            with self.subTest(ids=ids):
+                done = subprocess.run([*command, *ids], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 1)
+                self.assertEqual([json.loads(line)['source_id'] for line in done.stderr.splitlines()], [wrong])
+                self.assertEqual((json.loads(done.stdout).get('sources', 0), json.loads(done.stdout)['errors']), (sources, 1))
+        self.assertTrue((self.work / 'links/S2.links.jsonl').exists())
+
     def test_wrong_rows_leave_the_other_rows(self):
         self.write()
 
@@ -239,8 +279,9 @@ class LoadLinks(loops.LoopCase):
                      dict(good, link_id='e', target_item_id='item-absent', start_offset=5)]
         self.change('links', 'S0', wrong)
         with (self.work / 'links' / 'S0.links.jsonl').open('a') as file:
-            file.write('{broken\n')
+            file.write('{broken' + 'x' * 900 + '\n')
         self.run_loop()
+        self.assertIn('{broken' + 'x' * 900, [x['record'] for x in self.error_lines()])
         self.assertEqual(self.loaded('S0')['links']['refused'], 4)
         self.assertEqual({x['record_id'] for x in self.error_lines()}, {'a', 'b', 'c', 'd', None})
         self.assertEqual(self.rows('SELECT count(*) FROM src_passage_link'), [(6,)])

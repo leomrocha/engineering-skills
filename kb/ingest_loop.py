@@ -856,7 +856,7 @@ class Loop:
                     else:
                         rows.append((number, row))
                 except ValueError as error:
-                    self.log_error(source_id, path, f'line {number}: {error}', table, record=text[:500])
+                    self.log_error(source_id, path, f'line {number}: {error}', table, record=text.rstrip('\n'))
         return head, rows
 
     def load_rows(self, source_id, path, table, change=None):
