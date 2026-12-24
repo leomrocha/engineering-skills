@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -13,12 +14,97 @@ sys.path.insert(0, str(KB))
 import improve
 import loop_sandbox as sandbox
 
+SEATBELT = sys.platform == 'darwin' and sandbox.SEATBELT.is_file()
+# Each probe records "allowed" or the name of the error.
+PROBE = """import ctypes, json, os, socket, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+def listen():
+    with socket.socket() as server:
+        server.bind(('127.0.0.1', 0))
+
+def connect():
+    with socket.socket() as client:
+        client.connect(('127.0.0.1', 9))
+
+def git():
+    subprocess.run(['git', 'init', '-q', 'made'], check=True)
+
+def child(path):
+    code = 'import sys; open(sys.argv[1]).read()'
+    done = subprocess.run([sys.executable, '-c', code, path], capture_output=True, text=True)
+    if done.returncode:
+        raise PermissionError if 'PermissionError' in done.stderr else RuntimeError(done.stderr)
+
+def child_package():
+    subprocess.run([sys.executable, '-c', 'import rdflib'], check=True)
+
+def moved():
+    os.rename('sub', 'moved')
+    Path('moved/secret.pem').read_text()
+
+def call(name, *args):
+    library = ctypes.CDLL(None, use_errno=True)
+    if getattr(library, name)(*args):
+        raise OSError(ctypes.get_errno(), 'denied')
+
+def clone():
+    call('clonefile', b'sub', b'cloned', 0)
+    Path('cloned/secret.pem').read_text()
+
+def swap():
+    os.mkdir('other')
+    call('renamex_np', b'sub', b'other', 2)  # RENAME_SWAP
+    Path('other/secret.pem').read_text()
+
+def by_inode():
+    status = os.stat('.env')
+    os.close(os.open(f'/.vol/{{status.st_dev}}/{{status.st_ino}}', os.O_RDONLY))
+
+def hard_link():
+    os.link('.env', 'alias')
+    Path('alias').read_text()
+
+class Marker(unittest.TestCase):
+    def test_example(self):
+        probes = dict(
+            tree=lambda: Path('written').write_text('x'),
+            scratch=lambda: tempfile.NamedTemporaryFile().close(),
+            child=lambda: child('written'),
+            git=git,
+            child_package=child_package,
+            owner_read=lambda: Path({owner!r}).read_text(),
+            child_owner=lambda: child({owner!r}),
+            outside_read=lambda: Path({outside!r}).read_text(),
+            outside_write=lambda: Path({outside!r}).write_text('changed'),
+            outside_link=lambda: os.link({outside!r}, 'linked'),
+            masked_file=lambda: Path('.env').read_text(),
+            masked_write=lambda: Path('.env').write_text('changed'),
+            masked_nested=lambda: Path('sub/secret.pem').read_text(),
+            masked_case=lambda: Path('SUB/SECRET.PEM').read_text(),
+            masked_parent_move=moved,
+            masked_parent_clone=clone,
+            masked_parent_swap=swap,
+            masked_link=hard_link,
+            masked_inode=by_inode,
+            listen=listen,
+            connect=connect)
+        report = dict()
+        for name, probe in probes.items():
+            try:
+                probe()
+                report[name] = 'allowed'
+            except Exception as error:
+                report[name] = type(error).__name__
+        print(json.dumps(report), flush=True)
+"""
+
 
 class TestSandbox(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.tree = self.root / 'tree'
         (self.tree / 'tests').mkdir(parents=True)
         (self.tree / '.git').mkdir()
@@ -32,8 +118,8 @@ class TestSandbox(unittest.TestCase):
             'class Marker(unittest.TestCase):\n    def test_example(self):\n        pass\n')
 
     def test_missing_executable_never_imports_proposal(self):
-        with mock.patch.object(sandbox, 'BWRAP', self.root/'absent'), mock.patch.dict(
-                os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='1'):
+        with mock.patch.object(sandbox, 'BWRAP', self.root/'absent'), mock.patch.object(
+                sandbox, 'SEATBELT', self.root/'absent'), mock.patch.dict(os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='1'):
             result = improve.run_tests(self.tree, [self.test_id], self.output)
         self.assertEqual((result['sandbox_unavailable'], result['returncode'], result['ran']), (True, 126, 0))
         self.assertFalse(result['passed'])
@@ -57,8 +143,9 @@ class TestSandbox(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def test_fixed_command_has_private_runtime_and_no_inherited_environment(self):
-        base = Path(sys.base_prefix).resolve()
-        with mock.patch.object(sandbox.sysconfig, 'get_path', return_value=str(base/'lib/site-packages')):
+        with mock.patch.object(sys, 'base_prefix', '/usr/fixture'), \
+                mock.patch.object(sys, '_base_executable', '/usr/fixture/bin/python3'), \
+                mock.patch.object(sandbox.sysconfig, 'get_path', return_value='/usr/fixture/lib/site-packages'):
             argv = sandbox.command(['/usr/bin/bwrap'], self.tree, [self.test_id], False)
         self.assertIn('--remount-ro', argv)
         self.assertEqual(argv[argv.index('--bind')+1:argv.index('--bind')+3], [str(self.tree), '/trial'])
@@ -71,6 +158,122 @@ class TestSandbox(unittest.TestCase):
         with mock.patch.object(sandbox, 'BWRAP', Path('/usr/bin/true')):
             self.assertTrue({'--clearenv','--unshare-pid','--unshare-user','--unshare-net',
                              '--disable-userns','--new-session','--cap-drop'} <= set(sandbox.namespace_args()))
+
+    def test_unsupported_host_runs_no_test(self):
+        with mock.patch.object(sys, 'platform', 'freebsd14'), mock.patch.object(sandbox, 'invoke') as invoke:
+            with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'no supported test sandbox on freebsd14'):
+                sandbox.run(self.tree, [self.test_id])
+        invoke.assert_not_called()
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_real_run_reports_a_passing_and_a_failing_test(self):
+        for body, code, summary in (('pass', 0, 'OK'), ('self.fail("synthetic")', 1, 'FAILED (failures=1)')):
+            with self.subTest(body=body):
+                (self.tree / 'tests/test_sample.py').write_text(
+                    'import unittest\nclass Marker(unittest.TestCase):\n'
+                    f'    def test_example(self):\n        {body}\n')
+                result = sandbox.run(self.tree, [self.test_id])
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn('Ran 1 test', result.stderr)
+                self.assertIn(summary, result.stderr)
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_real_run_denies_each_effect_outside_the_policy(self):
+        outside = self.root / 'outside'
+        outside.write_text('protected')
+        (self.tree / 'sub').mkdir()
+        for name in ('.env', 'sub/secret.pem'):
+            (self.tree / name).write_text('private')
+        (self.tree / 'tests/test_sample.py').write_text(PROBE.format(
+            owner=str(sandbox.ROOT / 'AGENTS.md'), outside=str(outside)))
+        result = sandbox.run(self.tree, [self.test_id])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout.splitlines()[-1])
+        allowed = {name: report.pop(name) for name in ('tree', 'scratch', 'child', 'git', 'child_package')}
+        self.assertEqual(set(allowed.values()), {'allowed'}, allowed)
+        self.assertEqual(report.pop('child_owner'), 'PermissionError')
+        self.assertEqual({name: value for name, value in report.items() if value != 'PermissionError'}, {})
+        self.assertEqual(outside.read_text(), 'protected')
+        self.assertEqual((self.tree / 'sub/secret.pem').read_text(), 'private')
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_timeout_stops_the_test_and_its_child(self):
+        (self.tree / 'tests/test_sample.py').write_text(
+            'import subprocess, time, unittest\nclass Marker(unittest.TestCase):\n'
+            '    def test_example(self):\n        subprocess.Popen(["/bin/sleep", "30"])\n        time.sleep(30)\n')
+        started = time.monotonic()
+        with mock.patch.object(sandbox, 'TIMEOUT', 3):
+            with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'timed out'):
+                sandbox.run(self.tree, [self.test_id])
+        self.assertLess(time.monotonic() - started, 15)
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_a_child_with_its_own_session_stops_with_the_run(self):
+        child = ("import time\nfor i in range(40):\n    time.sleep(.1)\n"
+                 "    open('written', 'a').write('.')\n")
+        for wait, limit in ((0.5, 60), (30, 3)):
+            with self.subTest(limit=limit):
+                (self.tree / 'written').write_text('')
+                (self.tree / 'tests/test_sample.py').write_text(
+                    'import subprocess, sys, time, unittest\nclass Marker(unittest.TestCase):\n'
+                    '    def test_example(self):\n'
+                    f'        subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)\n'
+                    f'        time.sleep({wait})\n')
+                with mock.patch.object(sandbox, 'TIMEOUT', limit):
+                    if wait < limit:
+                        self.assertEqual(sandbox.run(self.tree, [self.test_id]).returncode, 0)
+                    else:
+                        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'timed out'):
+                            sandbox.run(self.tree, [self.test_id])
+                written = (self.tree / 'written').read_text()
+                time.sleep(0.5)
+                self.assertEqual((self.tree / 'written').read_text(), written)
+
+    def test_linux_arguments_stay_the_same(self):
+        for name in ('.env', 'tmp/state.json'):
+            path = self.tree / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text('private')
+        done = subprocess.CompletedProcess([], 0, '', '')
+        with mock.patch.object(sys, 'platform', 'linux'), mock.patch.object(sys, 'base_prefix', '/usr/fixture'), \
+                mock.patch.object(sys, '_base_executable', '/usr/fixture/bin/python3'), \
+                mock.patch.object(sandbox.sysconfig, 'get_path', return_value='/usr/fixture/lib/site-packages'), \
+                mock.patch.object(sandbox, 'BWRAP', Path('/usr/bin/true')), \
+                mock.patch.object(Path, 'is_symlink', lambda path: str(path) == '/bin'), \
+                mock.patch.object(sandbox.os, 'readlink', return_value='usr/bin'), \
+                mock.patch.object(Path, 'is_dir', lambda path: os.path.isdir(path) or str(path).startswith(('/usr', '/lib'))), \
+                mock.patch.object(sandbox, 'invoke', return_value=done) as invoke:
+            sandbox.run(self.tree, [self.test_id])
+        start = [
+            '/usr/bin/true', '--unshare-all', '--unshare-user', '--unshare-net', '--unshare-pid', '--disable-userns',
+            '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
+            '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'HOME', '/tmp/home', '--setenv', 'TMPDIR', '/tmp',
+            '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp', '--dir', '/tmp/home',
+            '--ro-bind', '/usr/bin', '/usr/bin', '--ro-bind', '/usr/lib', '/usr/lib',
+            '--ro-bind', '/usr/lib64', '/usr/lib64', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64',
+            '--symlink', 'usr/bin', '/bin']
+        interpreter = ['--', '/runtime/bin/python3', '-I', '-S', '-B', '-c']
+        probe, proof, result = [call.args[0] for call in invoke.call_args_list]
+        self.assertEqual(probe, [*start, '--', '/usr/bin/true'])
+        head = [*start, '--ro-bind', '/usr/fixture/bin', '/runtime/bin', '--ro-bind', '/usr/fixture/lib', '/runtime/lib',
+                '--bind', str(self.tree), '/trial']
+        masks = result[len(head):result.index('--chdir')]
+        self.assertEqual(sorted(tuple(masks[i:i+n]) for i, n in self.mask_slices(masks)),
+                         [('--ro-bind', '/dev/null', '/trial/.env'), ('--tmpfs', '/trial/.git'), ('--tmpfs', '/trial/tmp')])
+        bootstrap = ("import sys, unittest; sys.path.extend(['/runtime/lib/site-packages', '/trial', '/trial/tests', "
+                     "'/trial/installers/multiclient/tests']); "
+                     "unittest.main(module=None, argv=['unittest', *sys.argv[1:]])")
+        tail = ['--chdir', '/trial', '--remount-ro', '/', *interpreter]
+        self.assertEqual(result, [*head, *masks, *tail, bootstrap, self.test_id])
+        self.assertEqual(proof, [*head, *masks, *tail, 'pass'])
+
+    @staticmethod
+    def mask_slices(masks):
+        index = 0
+        while index < len(masks):
+            size = 2 if masks[index] == '--tmpfs' else 3
+            yield index, size
+            index += size
 
     def test_snapshot_excludes_ignored_private_and_sqlite_files(self):
         repo = self.root/'source'

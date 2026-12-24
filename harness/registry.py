@@ -8,8 +8,7 @@ import sys
 import tempfile
 from .policy import resolve
 from .state import digest, encode, require, text
-
-WORKER = Path(__file__).with_name("worker.py").resolve()
+from .worker import WORKER, command
 
 
 def host():
@@ -46,37 +45,7 @@ def invoke(snapshot, data):
             path.write_bytes(base64.b64decode(blob, validate=True))
         request = root / ".request.json"
         request.write_bytes(encode(data))
-        # Fail closed when the platform lacks Landlock or libseccomp.
-        args = ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access", "fs"]
-        for directory in sorted(
-            {
-                root,
-                Path(sys.prefix),
-                Path(sys.base_prefix),
-                Path("/usr/lib"),
-                Path("/usr/lib64"),
-            }
-        ):
-            if directory.is_dir():
-                args.extend(
-                    [
-                        "--landlock-rule",
-                        f"path-beneath:execute,read-file,read-dir:{directory}",
-                    ]
-                )
-        for path in (
-            Path(sys.executable).resolve(),
-            WORKER,
-            Path("/dev/urandom"),
-            Path("/etc/ld.so.cache"),
-        ):
-            if path.exists():
-                perms = (
-                    "execute,read-file"
-                    if path == Path(sys.executable).resolve()
-                    else "read-file"
-                )
-                args.extend(["--landlock-rule", f"path-beneath:{perms}:{path}"])
+        args = command(root)
         args.extend(
             [
                 sys.executable,

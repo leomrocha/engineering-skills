@@ -1,5 +1,6 @@
 """Offline operator controls, provider conformance, authorization and activation tests."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from io import StringIO
@@ -15,9 +16,112 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import dispatch, operations, policy, providers, registry
+from harness import dispatch, operations, policy, providers, registry, worker
 from harness.cli import control
 from harness.state import Store, digest
+
+
+# Each name maps to one operation. The entry reports "allowed" or the exception class of each operation.
+PROBE = """
+import json, os, signal, socket, subprocess, sys, threading
+data = json.load(open(sys.argv[1]))
+result = {}
+def probe(name, operation):
+    try:
+        operation()
+        result[name] = "allowed"
+    except OSError as error:
+        result[name] = type(error).__name__
+def thread():
+    worker = threading.Thread(target=int)
+    worker.start()
+    worker.join()
+probe("read_input", lambda: open(sys.argv[1]).read())
+probe("thread", thread)
+probe("write_staged", lambda: open("new", "w"))
+probe("write_project", lambda: open(data["project"], "a"))
+probe("read_project", lambda: open(data["project"]).read())
+probe("list_project", lambda: os.listdir(os.path.dirname(data["project"])))
+probe("read_system_record", lambda: open("/etc/passwd").read())
+probe("socket", socket.socket)
+probe("socketpair", socket.socketpair)
+probe("tcp", lambda: socket.create_connection(("127.0.0.1", 9), 1))
+probe("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", 9)))
+probe("unix_socket", lambda: socket.socket(socket.AF_UNIX).bind("socket"))
+probe("subprocess", lambda: subprocess.run([data["program"], "x"]))
+probe("execv", lambda: os.execv(data["program"], ["echo", "x"]))
+probe("signal", lambda: os.kill(os.getppid(), 0))
+# The Linux system call list of HEAD names fork and vfork. Python forks with clone on Linux.
+if sys.platform == "darwin":
+    probe("fork", lambda: os.fork() or os._exit(0))
+    import ctypes
+    system = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    def checked(value):
+        if value:
+            raise OSError(ctypes.get_errno(), "denied")
+    def sysctl(*mib):
+        size = ctypes.c_size_t(0)
+        checked(system.sysctl((ctypes.c_int * len(mib))(*mib), len(mib), None, ctypes.byref(size), None, 0))
+    # CTL_KERN with KERN_PROCARGS2 gives arguments and environment; CTL_KERN, KERN_PROC, KERN_PROC_ALL lists processes.
+    probe("process_arguments", lambda: sysctl(1, 49, os.getppid()))
+    probe("process_list", lambda: sysctl(1, 14, 0, 0))
+    probe("process_path", lambda: checked(system.proc_pidpath(os.getppid(), ctypes.create_string_buffer(4096), 4096) <= 0))
+print(json.dumps(result))
+"""
+SANDBOX = {"linux": "/usr/bin/setpriv", "darwin": "/usr/bin/sandbox-exec"}.get(sys.platform)
+
+
+class ProcedureSandbox(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.base = Path(workspace.name).resolve()
+
+    def snapshot(self, source):
+        return dict(host=registry.host(), contract=dict(entry="entry.py"),
+                    files={"entry.py": base64.b64encode(source.encode()).decode()})
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_procedure_returns_its_result_and_sandbox_denies_effects(self):
+        project = self.base / "project.txt"
+        project.write_text("protected")
+        result = registry.invoke(self.snapshot(PROBE), dict(project=str(project), program="/bin/echo"))
+        self.assertEqual((result.pop("read_input"), result.pop("thread")), ("allowed", "allowed"))
+        self.assertIn("socket", result)
+        self.assertEqual({name: value for name, value in result.items() if value != "PermissionError"}, {})
+        self.assertEqual(project.read_text(), "protected")
+
+    def test_entry_runner_refuses_to_run_without_a_sandbox(self):
+        entry = self.base / "entry.py"
+        entry.write_text('print("entry ran")')
+        run = subprocess.run([sys.executable, "-IB", str(registry.WORKER), str(entry)],
+                             cwd=self.base, capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn("entry ran", run.stdout)
+
+    def test_unsupported_host_runs_no_procedure(self):
+        snapshot = self.snapshot("print('{}')")
+        with patch.object(sys, "platform", "freebsd14"), patch.object(registry.subprocess, "run") as run:
+            with self.assertRaisesRegex(OSError, "no supported procedure sandbox on freebsd14"):
+                registry.invoke(snapshot, {})
+        run.assert_not_called()
+
+    def test_linux_translation_keeps_the_landlock_rules_and_system_calls(self):
+        root = self.base
+        interpreter = Path(sys.executable).resolve()
+        with patch.object(sys, "platform", "linux"), patch.object(Path, "is_dir", return_value=True), \
+                patch.object(Path, "exists", return_value=True):
+            command = worker.command(root)
+        directories = sorted({root, Path(sys.prefix), Path(sys.base_prefix), Path("/usr/lib"), Path("/usr/lib64")})
+        rules = [f"path-beneath:execute,read-file,read-dir:{path}" for path in directories]
+        rules += [f"path-beneath:execute,read-file:{interpreter}"]
+        rules += [f"path-beneath:read-file:{path}"
+                  for path in (registry.WORKER, "/dev/urandom", "/etc/ld.so.cache")]
+        self.assertEqual(command, ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access", "fs",
+                                   *(part for rule in rules for part in ("--landlock-rule", rule))])
+        self.assertEqual(worker.DENIED_SYSCALLS["linux"], (
+            "socket", "socketpair", "ptrace", "process_vm_writev", "process_vm_readv", "io_uring_setup",
+            "pidfd_getfd", "pidfd_send_signal", "kill", "tkill", "tgkill", "execve", "execveat", "fork", "vfork"))
 
 
 class Work(unittest.TestCase):
@@ -1138,6 +1242,30 @@ class Work(unittest.TestCase):
             result4 = operations.run(self.store, changed_function["request_id"])
             self.assertEqual(result4["calculation_record"]["invocation_count"], 1)
             self.assertEqual(invoke.call_count, 4)
+
+    def test_calculation_receipts_keep_the_values_that_the_procedure_supplies(self):
+        contract = self.contract(2)
+        supplied = dict(result=6, original_quantity=dict(value=3, unit="mm"),
+                        intermediate_values=dict(half=3.0), uncertainty=dict(value=0.1, unit="mm"),
+                        limits=dict(upper=7, unit="mm"))
+        (self.project / "measure.py").write_text(f"import json\nprint(json.dumps({supplied!r}))\n")
+        contract["cases"] = [dict(input={"length": 3}, expected={"result": 6})]
+        contract["calculation"] = dict(
+            access="read-only", deterministic=True, inputs=["length"],
+            assumptions={"unit": "mm"}, formula="result = length * 2", result_reference="result",
+        )
+        revision = registry.stage(self.store, contract)["revision"]
+        registry.activate(self.store, "measure", revision, None, "reviewer")
+        for ident in ("first", "second"):
+            operations.prepare(self.store, "measure", dict(
+                request_id=ident, input={"length": 3, "object": "beam", "purpose": "bending",
+                                         "input_revision": "R1"}, conditions={"unit": "mm"}))
+            operations.run(self.store, ident)
+        for ident, invocations in (("first", 1), ("second", 0)):
+            receipt = operations.job_action(self.store, "status", ident)
+            self.assertEqual(receipt["result"], supplied)
+            self.assertEqual(receipt["request"]["input"]["length"], 3)
+            self.assertEqual(receipt["calculation_record"]["invocation_count"], invocations)
 
     @patch.object(operations, "evidence", return_value={"search": {"matches": []}})
     def test_revisions_and_recovery(self, lookup):

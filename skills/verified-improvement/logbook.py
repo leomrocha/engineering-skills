@@ -537,6 +537,11 @@ def tokenizer(config):
     raise ValueError('unsupported reader/model tokenizer; select a verified tokenizer explicitly')
 
 
+# Fields that describe the observed failure of a candidate. Each one is optional bounded text.
+CANDIDATE_TEXT=('first_failing_step','expected_behavior','counterexample')
+CANDIDATE_TEXT_LIMIT=2000
+
+
 def validate_event(row,dated=False):
     check(isinstance(row,dict),'expected an event object')
     row.setdefault('scope','PROJECT')
@@ -546,13 +551,16 @@ def validate_event(row,dated=False):
     check(row['kind'] in ('decision','failure','test','finding','interaction','correction','conflict'),'bad kind')
     check(row['scope'] in ('PROJECT','LOCAL','COMMON'),'invalid scope')
     allowed={'event_id','author','text','kind','scope','case','project','component','subject','conditions','units',
-             'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources'}
+             'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources',*CANDIDATE_TEXT}
     if dated:
         allowed.add('date')
     check(not set(row)-allowed,'unrecognized event fields')
     for key in ('event_id','case','project','component','subject','repair','candidate'):
         if key in row:
             check(isinstance(row[key],str) and row[key].strip(),'invalid '+key)
+    for key in CANDIDATE_TEXT:
+        if key in row:
+            check(isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT,'invalid '+key)
     if row['kind']=='interaction':
         check(row.get('signal') in ('correction','repetition','insistence','confusion','unreadability','frustration'),
               'explicit user signal required')
@@ -661,18 +669,25 @@ def source_resolution(row,config):
         check(config is not None,'no pinned knowledge snapshot configured')
         path=Path(config['path'])
         with path.open('rb') as stream:
-            check(hashlib.file_digest(stream,'sha256').hexdigest()==config['sha256'],'snapshot digest changed')
-            uri='file:/proc/self/fd/'+str(stream.fileno())+'?mode=ro&immutable=1'
+            # SQLite resolves the descriptor path at open time. Pin the reader
+            # before verifying the digest, while the named inode still exists.
+            uri='file:/dev/fd/'+str(stream.fileno())+'?mode=ro&immutable=1'
             with contextlib.closing(sqlite3.connect(uri,uri=True)) as db:
+                before = os.fstat(stream.fileno())
+                check(os.path.samestat(before, path.stat()), 'snapshot replaced during open')
+                check(hashlib.file_digest(stream,'sha256').hexdigest()==config['sha256'],'snapshot digest changed')
                 for id_ in row['sources']:
                     hit=db.execute('SELECT s.statement_id,e.edition_id,e.revision,x.locator,e.url '
                         'FROM source_statement s JOIN document_section x USING(section_id) '
                         'JOIN document_edition e USING(edition_id) WHERE s.statement_id=?',(id_,)).fetchone()
                     check(hit and hit[1] in row['versions'],'unknown statement or edition: '+str(id_))
                     result['citations'].append(dict(zip(('statement','edition','revision','locator','url'),hit)))
+                after = os.fstat(stream.fileno())
+                check((before.st_mtime_ns,before.st_size)==(after.st_mtime_ns,after.st_size),
+                      'snapshot changed during lookup')
         result.update(state='verified',kb_sha256=config['sha256'])
     except (ValueError,OSError,sqlite3.Error,TypeError) as error:
-        result['reason']=str(error)
+        result.update(reason=str(error),citations=[])
     return result
 
 
@@ -782,8 +797,10 @@ def dispatch(root,key):
 def relocate(store,dest,approval):
     check(dest.is_absolute() and str(dest)==approval and '..' not in dest.parts,'exact absolute approved destination required')
     check(not any(j['state']=='processing' for j in store.state['jobs'].values()),'active compaction')
-    source=Path('/proc/self/fd/'+str(store.fd)).resolve()
-    check(not dest.is_relative_to(source),'destination inside source store')
+    # Compare file identity, so no host needs the path of the open store folder.
+    source=os.fstat(store.fd)
+    check(not any(p.exists() and os.path.samestat(source,p.stat()) for p in (dest,*dest.parents)),
+          'destination inside source store')
     store.inspect()
     with directory(dest,create=True) as fd:
         target=Store(fd)
@@ -806,6 +823,43 @@ def relocate(store,dest,approval):
         return dict(store=target.state['id'],destination=str(dest),files=len(sizes),original='retained')
 
 
+def candidate(store,ref):
+    """Read one committed entry and its recorded results. Write nothing and recover nothing."""
+    n,j=map(int,ref.split(':'))
+    check(n>=1 and j>=1,'invalid reference')
+    state=store.state
+    name=seg(n)
+    c=state['cursors'].get(name)
+    if not c or j>c['count']:
+        intent=state.get('intent') or {}
+        pending=intent.get('kind')=='append' and (intent['number'],intent['ordinal'])==(n,j)
+        return dict(ref=ref,state='pending' if pending else 'missing',absent=['entry' if c else 'segment'])
+    if name in os.listdir(store.fd):
+        # Bytes after the cursor are not committed.
+        lines=store.read(name)[:c['bytes']].splitlines(keepends=True)
+        chain=EMPTY
+        for line in lines:
+            chain=extend(chain,line)
+        check(len(lines)==c['count'] and chain==c['chain'],'original chain mismatch; retained')
+    else:
+        lines=store.segment(n).splitlines()
+    entry=store.blob(json.loads(lines[j-1]))
+    batch=next((dict(id=k,state=job['state']) for k,job in state['jobs'].items() if n in job['segments']),None)
+    # A later batch can record a disposition for an earlier entry, so read each batch.
+    results=[dict(batch=k,disposition=r['dispositions'][ref],
+                  **{f:r[f] for f in ('status','owner','outcome','test_ref')})
+             for k,job in sorted(state['jobs'].items(),key=lambda item:int(item[0]))
+             for r in job.get('history',[]) if ref in r.get('dispositions',{})]
+    absent=[k for k in ('candidate','conditions','refs','sources','versions','replay_tests','repair',*CANDIDATE_TEXT)
+            if not entry.get(k)]
+    if not results:
+        absent.append('result')
+    found=dict(ref=ref,state='recorded',entry=entry,batch=batch,results=results,absent=absent)
+    if entry.get('candidate')=='knowledge':
+        found['resolution']=source_resolution(dict(entry,ref=ref),state.get('kb'))
+    return found
+
+
 def action(store,args):
     op=args.action
     state=store.state
@@ -820,6 +874,8 @@ def action(store,args):
         store.save()
         return dict(budget=state['budget'],reserve=state['reserve'])
     store.inspect()
+    if op=='candidate':
+        return candidate(store,args.ref)
     store.recover()
     if state.get('pending_archive'):
         check(op=='compress' and seg(args.segment)==state['pending_archive']['name'],'a compression is pending')
@@ -933,6 +989,7 @@ def main():
     for op in ('close','status','append','index','preview','apply','extract','common-zip'):
         subs.add_parser(op)
     subs.add_parser('original').add_argument('ref')
+    subs.add_parser('candidate',help='read one entry and its results; write nothing').add_argument('ref')
     for op in ('worker','improvement-start','result'):
         subs.add_parser(op).add_argument('batch')
     for op in ('compress','register-copy','hold','release'):

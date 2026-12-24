@@ -1,8 +1,17 @@
-"""Run loop-selected unittest identifiers in a disposable Linux mount namespace."""
-from contextlib import contextmanager
+"""Run loop-selected unittest identifiers in a sandbox: one policy and its translation for each host.
+
+The policy: a test process reads the disposable tree, the Python runtime, the project packages and the system programs and
+libraries. It writes the disposable tree and its own temporary folder. It has no network. It reads no private file of the
+disposable tree. A child process stays in the same sandbox. Linux translates the policy to Bubblewrap mounts and
+namespaces. macOS translates it to a Seatbelt profile of sandbox-exec. Each other host raises SandboxUnavailable.
+"""
+from contextlib import contextmanager, suppress
+import ctypes
+import importlib.util
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -13,10 +22,12 @@ from loop_custody import local_path, validate_test_id
 
 
 BWRAP = Path('/usr/bin/bwrap')
+SEATBELT = Path('/usr/bin/sandbox-exec')
+# macOS: the system programs of a child process. The developer tools hold git; /usr/bin/git only forwards to them.
+DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/usr/share')
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 600
-
 
 class SandboxUnavailable(RuntimeError):
     """No supported test sandbox can run with the requested custody."""
@@ -39,55 +50,191 @@ def namespace_args():
     return args
 
 
+def worker_policy():
+    """The macOS system libraries, system files and kernel values of the procedure sandbox (harness/worker.py)."""
+    spec = importlib.util.spec_from_file_location('loop_sandbox_worker', ROOT / 'harness/worker.py')
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    return worker
+
+
+def seatbelt_args(directories=(), writable=(), masks=(), tree=None):
+    """Translate the policy for sandbox-exec. Each path is a profile parameter, so a path needs no quoting.
+
+    Seatbelt matches resolved paths, and a later rule replaces an earlier one. A process has no network, Mach service or
+    signal to a process outside the sandbox under (deny default). Path metadata stays readable."""
+    if not SEATBELT.is_file() or not os.access(SEATBELT, os.X_OK):
+        raise SandboxUnavailable(f'missing executable {SEATBELT}')
+    worker = worker_policy()
+    parameters = []
+
+    def rules(kind, paths):
+        found = []
+        for path in paths:
+            name = f'P{len(parameters) // 2}'
+            parameters.extend(['-D', f'{name}={Path(path).resolve()}'])
+            found.append(f'({kind} (param "{name}"))')
+        return ' '.join(found)
+
+    programs = [*DARWIN_PROGRAMS, *worker.SYSTEM_LIBRARIES['darwin'], *directories, *writable]
+    readable = f"{rules('subpath', programs)} {rules('literal', [*worker.SYSTEM_FILES['darwin'], os.devnull])}"
+    profile = ['(version 1)', '(deny default)', '(allow process-fork)',
+               f'(allow process-exec* {readable})',
+               '(allow signal (target same-sandbox))',
+               '(allow file-read-metadata)',
+               f'(allow file-read* file-map-executable {readable})',
+               f"(allow file-write* {rules('subpath', writable)} {rules('literal', [os.devnull])})",
+               f"(allow sysctl-read {' '.join(worker.SYSCTL_NAMES)})",
+               '(deny process-info*)',
+               '(allow process-info* (target same-sandbox))',
+               # A clone of a folder would copy a private file to a path that no rule names.
+               '(deny file-clone)']
+    if masks:
+        profile.append(f"(deny file-read* file-write* {rules('subpath', masks)})")
+        # A rename of a parent folder would give a private file a path that no rule names.
+        parents = sorted({parent for mask in masks for parent in mask.parents if parent.is_relative_to(tree)})
+        profile.append(f"(deny file-write-unlink {rules('literal', parents)})")
+    return [str(SEATBELT), *parameters, '-p', '\n'.join(profile)]
+
+
 def invoke(argv):
     try:
+        if argv[0] == str(SEATBELT):
+            return invoke_group(argv)
         return subprocess.run(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, errors='replace', timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise SandboxUnavailable(f'sandbox invocation failed: {error}') from error
 
 
+def sandboxed_processes(scratch):
+    """The processes that run under the profile of this run: each one is sandboxed, can write scratch, the folder that
+    only this run names, and cannot write the parent folder. A child keeps the profile when it starts its own session."""
+    system, processes = ctypes.CDLL('/usr/lib/libSystem.B.dylib'), ctypes.CDLL('/usr/lib/libproc.dylib')
+    check = system.sandbox_check
+    check.argtypes, check.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int], ctypes.c_int
+    # Filter type 1 is a path. The flag stops the violation report.
+    path_filter = 1 | ctypes.c_int.in_dll(system, 'SANDBOX_CHECK_NO_REPORT').value
+    inside, outside = (ctypes.c_char_p(os.fsencode(p)) for p in (scratch, scratch.parent))
+    pids = (ctypes.c_int * 100000)()
+    count = processes.proc_listallpids(pids, ctypes.sizeof(pids))
+    if count <= 0:
+        raise OSError('cannot list the processes of the test sandbox')
+    return {pid for pid in pids[:count] if pid > 0 and pid != os.getpid() and check(pid, None, 0) == 1
+            and check(pid, b'file-write-data', path_filter, inside) == 0
+            and check(pid, b'file-write-data', path_filter, outside) == 1}
+
+
+def stop_sandboxed(scratch):
+    """Suspend each process of the run until no new one appears, so none can start another. Then kill them."""
+    found = set()
+    for _ in range(100):
+        new = sandboxed_processes(scratch) - found
+        if not new:
+            break
+        found |= new
+        for pid in new:
+            with suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGSTOP)
+    else:
+        raise OSError('processes of the test sandbox stay alive')
+    for pid in found:
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def invoke_group(argv):
+    """Run argv in its own session. At the end, stop the process group and each process that left it and keeps the
+    profile: macOS has no --die-with-parent. The output goes to files, so a child process cannot hold the caller."""
+    scratch = next((Path(a[len('TMPDIR='):]) for a in argv if a.startswith('TMPDIR=')), None)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
+                                   stdout=out, stderr=err, start_new_session=True)
+        try:
+            process.wait(timeout=TIMEOUT)
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass  # No process of the group remains.
+            process.wait()
+            if scratch is not None:  # The probe of available() runs no proposed code.
+                stop_sandboxed(scratch)
+        texts = []
+        for stream in (out, err):
+            stream.seek(0)
+            texts.append(stream.read().decode(errors='replace'))
+    return subprocess.CompletedProcess(argv, process.returncode, *texts)
+
+
 def available():
     # This probe runs only a fixed system executable. Never use the proposed test as the probe.
-    args = namespace_args()
+    if sys.platform == 'darwin':
+        args = seatbelt_args()
+    elif sys.platform.startswith('linux'):
+        args = namespace_args()
+    else:
+        raise SandboxUnavailable(f'no supported test sandbox on {sys.platform}')
     result = invoke([*args, '--', '/usr/bin/true'])
     if result.returncode:
-        raise SandboxUnavailable(f'bwrap namespace unavailable: {result.stderr.strip()[:500]}')
+        raise SandboxUnavailable(f'{Path(args[0]).name} unavailable: {result.stderr.strip()[:500]}')
     return args
 
 
-def command(args, tree, ids, verbose):
+def command(args, tree, ids, verbose, *, scratch=None, masks=()):
+    """Return the test command under the sandbox of args, the result of available(). On macOS, scratch is the temporary
+    folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts."""
+    seatbelt = args[0] == str(SEATBELT)
     tree = Path(tree)
     if tree != tree.resolve() or not tree.is_dir() or tree == ROOT or ROOT.is_relative_to(tree):
         raise SandboxUnavailable('expected a disposable test tree')
     for name in ids:
         validate_test_id(tree, name)
     base = Path(sys.base_prefix).resolve()
-    if not any(base.is_relative_to(p) for p in (Path('/usr'), Path('/opt'))):
+    # Linux mounts the runtime, so it limits the source. The macOS profile names the two runtime folders where they are.
+    if not seatbelt and not any(base.is_relative_to(p) for p in (Path('/usr'), Path('/opt'))):
         raise SandboxUnavailable('Python base runtime lies outside supported system directories')
     exe = Path(sys._base_executable).resolve()
     if not exe.is_relative_to(base):
         raise SandboxUnavailable('Python executable lies outside its base runtime')
-    interpreter = str(Path('/runtime') / exe.relative_to(base))
-    # Mount two runtime subtrees. A broad system prefix can include unrelated files.
-    runtime = ['--ro-bind', str(base/'bin'), '/runtime/bin',
-               '--ro-bind', str(base/'lib'), '/runtime/lib']
     packages = Path(sysconfig.get_path('purelib')).resolve()
-    if packages.is_relative_to(base):
-        site = str(Path('/runtime') / packages.relative_to(base))
-    elif packages.is_relative_to(ROOT / '.venv'):
-        # Mount only the project's installed Python packages. Exclude the owning worktree.
-        runtime += ['--ro-bind', str(packages), '/packages']
-        site = '/packages'
-    else:
+    if not packages.is_relative_to(base) and not packages.is_relative_to(ROOT / '.venv'):
         raise SandboxUnavailable('project dependencies would require mounting an unrelated workspace')
+    if seatbelt:
+        if scratch is None:
+            raise SandboxUnavailable('the macOS sandbox needs a temporary folder')
+        interpreter, trial, site = str(exe), str(tree), str(packages)
+    else:
+        interpreter = str(Path('/runtime') / exe.relative_to(base))
+        # Mount two runtime subtrees. A broad system prefix can include unrelated files.
+        runtime = ['--ro-bind', str(base/'bin'), '/runtime/bin',
+                   '--ro-bind', str(base/'lib'), '/runtime/lib']
+        trial = '/trial'
+        if packages.is_relative_to(base):
+            site = str(Path('/runtime') / packages.relative_to(base))
+        else:
+            # Mount only the project's installed Python packages. Exclude the owning worktree.
+            runtime += ['--ro-bind', str(packages), '/packages']
+            site = '/packages'
     # Load the unittest runner and add only the project test locations and installed
     # packages. -I -S prevents user site, .pth startup, and environment customization.
+    paths = f"{site!r}, {trial!r}, {trial + '/tests'!r}, {trial + '/installers/multiclient/tests'!r}"
+    # macOS has no --chdir option: the bootstrap enters the tree.
+    enter = f'import os; os.chdir({trial!r}); ' if seatbelt else ''
     bootstrap = ("import sys, unittest; "
-                 f"sys.path.extend([{site!r}, '/trial', '/trial/tests', '/trial/installers/multiclient/tests']); "
+                 f"{enter}sys.path.extend([{paths}]); "
                  "unittest.main(module=None, argv=['unittest', *sys.argv[1:]])")
-    return [*args, *runtime, '--bind', str(tree), '/trial', '--chdir', '/trial', '--remount-ro', '/', '--',
-            interpreter, '-I', '-S', '-B', '-c', bootstrap, *(['-v'] if verbose else []), *ids]
+    python = [interpreter, '-I', '-S', '-B', '-c', bootstrap, *(['-v'] if verbose else []), *ids]
+    if seatbelt:
+        scratch = Path(scratch).resolve()
+        # As on Linux, HOME lies below TMPDIR: kb/paths.py writes a path below HOME with "~".
+        home = scratch / 'home'
+        home.mkdir(exist_ok=True)
+        profile = seatbelt_args([base/'bin', base/'lib', packages], [tree, scratch], masks, tree)
+        path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin'
+        return [*profile, '--', '/usr/bin/env', '-i', f'PATH={path}', 'LANG=C.UTF-8',
+                f'HOME={home}', f'TMPDIR={scratch}', f'PYTHONPATH={site}', *python]  # -I ignores it; a child reads it.
+    return [*args, *runtime, '--bind', str(tree), '/trial', '--chdir', '/trial', '--remount-ro', '/', '--', *python]
 
 
 def has_private_name(path):
@@ -108,7 +255,7 @@ def current_tree(root):
     extra = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z', '-o', '--exclude-standard',
                                      '--', 'tests', 'tools/improvement-loop', 'kb'])
     with tempfile.TemporaryDirectory(prefix='loop-selected-tests-') as temp:
-        tree = Path(temp)
+        tree = Path(temp).resolve()
         for files, new in ((tracked, False), (extra, True)):
             for raw in filter(None, files.split(b'\0')):
                 name = Path(os.fsdecode(raw))
@@ -129,33 +276,46 @@ def isolated_test(argv):
     # A host can permit namespaces but deny a particular mount. Check the full
     # mount layout and interpreter before loading any test code.
     split = argv.index('--')
-    probe = invoke([*argv[:split+2], '-I', '-S', '-B', '-c', 'pass'])
+    probe = invoke([*argv[:argv.index('-c', split)+1], 'pass'])
     if probe.returncode:
         raise SandboxUnavailable(f'test runtime unavailable: {probe.stderr.strip()[:500]}')
     result = invoke(argv)
-    if result.returncode and result.stderr.startswith('bwrap:'):
+    if result.returncode and result.stderr.startswith(Path(argv[0]).name + ':'):
         raise SandboxUnavailable(f'test runtime unavailable: {result.stderr.strip()[:500]}')
     return result
 
 
-def run(tree, ids, *, verbose=False, snapshot=False):
-    args = available()
-    if snapshot:
-        with current_tree(tree) as copy:
-            return isolated_test(command(args, copy, ids, verbose))
-    # improve.trial builds an independent Git repository using checkout-index.
-    tree = Path(tree)
-    if (tree.name != 'tree' or tree != tree.resolve() or not (tree / '.git').is_dir()
-            or tree == ROOT or ROOT.is_relative_to(tree)):
-        raise SandboxUnavailable('proposal test requires its disposable trial checkout')
-    argv = command(args, tree, ids, verbose)
-    masks = []
+def private_paths(tree):
+    """Return each private file or folder of a disposable tree. Refuse a linked file."""
+    found = []
     for child in tree.rglob('*'):
         if child.is_symlink() or child.is_file() and child.stat().st_nlink != 1:
             raise SandboxUnavailable('linked file in disposable trial checkout')
         relative = child.relative_to(tree)
         if has_private_name(relative) and not any(has_private_name(parent) for parent in relative.parents):
-            dest = str(Path('/trial') / relative)
-            masks.extend(['--tmpfs', dest] if child.is_dir() else ['--ro-bind', '/dev/null', dest])
-    index = argv.index('--chdir')
-    return isolated_test(argv[:index] + masks + argv[index:])
+            found.append(child)
+    return found
+
+
+def run(tree, ids, *, verbose=False, snapshot=False):
+    args = available()
+    # Linux mounts an empty temporary folder. macOS gives the test process a new folder of the host.
+    with tempfile.TemporaryDirectory(prefix='loop-test-scratch-') as scratch:
+        if snapshot:
+            with current_tree(tree) as copy:
+                return isolated_test(command(args, copy, ids, verbose, scratch=scratch))
+        # improve.trial builds an independent Git repository using checkout-index.
+        tree = Path(tree)
+        if (tree.name != 'tree' or tree != tree.resolve() or not (tree / '.git').is_dir()
+                or tree == ROOT or ROOT.is_relative_to(tree)):
+            raise SandboxUnavailable('proposal test requires its disposable trial checkout')
+        private = private_paths(tree)
+        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private)
+        if args[0] != str(SEATBELT):
+            masks = []
+            for child in private:
+                dest = str(Path('/trial') / child.relative_to(tree))
+                masks.extend(['--tmpfs', dest] if child.is_dir() else ['--ro-bind', '/dev/null', dest])
+            index = argv.index('--chdir')
+            argv = argv[:index] + masks + argv[index:]
+        return isolated_test(argv)

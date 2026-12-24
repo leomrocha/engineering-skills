@@ -1,4 +1,4 @@
-"""Linux project-local CLI tests; each store and every removal target is a disposable fixture."""
+"""Project-local CLI tests; each store and every removal target is a disposable fixture."""
 import base64
 import contextlib
 import gzip
@@ -27,6 +27,157 @@ log=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)
 CONFIG=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-jsonl',
             context=2048,instructions=100,inputs=100,output=100)
+
+
+class LogbookHostTests(unittest.TestCase):
+    """Cases that need no knowledge base file: each database holds invented rows."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base=Path(self.tmp.name).resolve()
+
+    def database(self,name,locator):
+        path=self.base/name
+        with contextlib.closing(sqlite3.connect(path)) as db,db:
+            db.executescript('CREATE TABLE document_edition(edition_id TEXT,revision TEXT,url TEXT);'
+                             'CREATE TABLE document_section(section_id TEXT,edition_id TEXT,locator TEXT);'
+                             'CREATE TABLE source_statement(statement_id TEXT,section_id TEXT);')
+            db.execute("INSERT INTO document_edition VALUES('E1','1','u')")
+            db.execute("INSERT INTO document_section VALUES('S1','E1',?)",(locator,))
+            db.execute("INSERT INTO source_statement VALUES('ST1','S1')")
+        return path
+
+    def test_source_resolution_reads_the_file_that_passed_the_digest_check(self):
+        path=self.database('kb.sqlite3','checked')
+        other=self.database('other.sqlite3','replaced')
+        config=dict(path=str(path),sha256=log.digest(path.read_bytes()))
+        digest_of=hashlib.file_digest
+        def replace_after_digest(stream,name):
+            value=digest_of(stream,name)
+            os.replace(other,path)
+            return value
+        with patch.object(log.hashlib,'file_digest',replace_after_digest):
+            result=log.source_resolution({'ref':'r','sources':['ST1'],'versions':['E1']},config)
+        self.assertEqual((result['state'],result['citations'][0]['locator']),('verified','checked'),result)
+
+    def test_resolution_keeps_no_partial_citation_after_failure(self):
+        for i in range(3):
+            path=self.database(f'source-{i}.sqlite3',f'page-{i}')
+            config=dict(path=str(path),sha256=log.digest(path.read_bytes()))
+            row=dict(ref='r',sources=['ST1'],versions=['E1'])
+            result=log.source_resolution(row,config)
+            self.assertEqual(result['citations'][0]['locator'],f'page-{i}')
+            for request,pin in [(dict(row,sources=['ST1','absent']),config),
+                                (dict(row,versions=[]),config),(row,dict(config,sha256='x')),(row,None)]:
+                bad=log.source_resolution(request,pin)
+                self.assertEqual((bad['state'],bad['citations']),('unresolved',[]))
+
+    def test_relocate_rejects_a_destination_inside_the_store(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        store=self.base/'log'
+        def cli(*args):
+            return subprocess.run([sys.executable,'-B',SCRIPT,store,*map(str,args)],
+                                  capture_output=True,text=True,timeout=20)
+        self.assertEqual(cli('init','--reader',reader,'--reserve',0).returncode,0)
+        inside=store/'inside'
+        refused=cli('relocate',inside,'--approve-destination',inside)
+        self.assertIn('destination inside source store',refused.stderr)
+        self.assertFalse(inside.exists())
+        self.assertEqual(cli('status').returncode,0)
+        outside=self.base/'moved'
+        moved=cli('relocate',outside,'--approve-destination',outside)
+        self.assertEqual(moved.returncode,0,moved.stderr)
+
+    def test_candidate_reads_one_reference_and_changes_no_byte(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        root=self.base/'log'
+        def cli(*args,data=None):
+            proc=subprocess.run([sys.executable,'-B',SCRIPT,root,*map(str,args)],
+                                input=json.dumps(data),capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            return json.loads(proc.stdout)
+        def files():
+            return {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in root.iterdir()}
+        def lookup(ref):
+            before=files()
+            found=cli('candidate',ref)
+            self.assertEqual(files(),before)
+            return found
+        def event(**fields):
+            return dict(dict(kind='failure',author='A',text='synthetic step failed'),**fields)
+        cli('init','--reader',reader,'--reserve',0)
+        cli('append',data=event(candidate='skill',replay_tests=['test_scope'],refs={'request':'R'}))
+        cli('append',data=event())
+
+        found=lookup('1:1')
+        self.assertEqual((found['state'],found['batch'],found['results']),('recorded',None,[]))
+        self.assertEqual((found['entry']['replay_tests'],found['entry']['refs']),(['test_scope'],{'request':'R'}))
+        self.assertEqual(found['absent'],['conditions','sources','versions','repair',
+            'first_failing_step','expected_behavior','counterexample','result'])
+        self.assertIn('candidate',lookup('1:2')['absent'])
+        self.assertEqual(lookup('1:3'),dict(ref='1:3',state='missing',absent=['entry']))
+        self.assertEqual(lookup('9:1'),dict(ref='9:1',state='missing',absent=['segment']))
+
+        # An interrupted append stays pending: the lookup does not recover it.
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            with patch.object(store,'finish_append',side_effect=OSError('stop')):
+                with self.assertRaises(OSError):
+                    store.append(event(),log.tokenizer(CONFIG))
+        self.assertEqual(lookup('1:3'),dict(ref='1:3',state='pending',absent=['entry']))
+        self.assertEqual(lookup('1:1')['state'],'recorded')
+        self.assertIn('intent',json.loads((root/'state.json').read_text()))
+
+        # Archived entry with a recorded result and a rejected earlier trial.
+        cli('close')
+        cli('compress',1)
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            trial=dict(owner='O',test_ref='case:1',outcome='replay failed',status='failure',
+                       dispositions={'1:1':'rejected'})
+            later=dict(trial,test_ref='case:2',outcome='replayed',status='closed',dispositions={'1:1':'accepted'})
+            store.state['jobs']['1']=dict(segments=[1],state='success',attempts=1,improvement=later,
+                                          history=[trial,later])
+            store.save()
+        (root/log.seg(1)).unlink()
+        found=lookup('1:1')
+        self.assertEqual(found['batch'],dict(id='1',state='success'))
+        self.assertEqual([(r['test_ref'],r['disposition']) for r in found['results']],
+                         [('case:1','rejected'),('case:2','accepted')])
+        self.assertNotIn('result',found['absent'])
+
+        absent=self.base/'absent'
+        proc=subprocess.run([sys.executable,'-B',SCRIPT,absent,'candidate','1:1'],
+                            capture_output=True,text=True,timeout=20)
+        self.assertEqual((proc.returncode,absent.exists()),(2,False))
+
+    def test_candidate_fields_are_bounded_text_and_return_with_the_entry(self):
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        root=self.base/'log'
+        def cli(*args,data=None,code=0):
+            proc=subprocess.run([sys.executable,'-B',SCRIPT,root,*map(str,args)],
+                                input=json.dumps(data),capture_output=True,text=True,timeout=20)
+            self.assertEqual(proc.returncode,code,proc.stderr)
+            return json.loads(proc.stdout if code==0 else proc.stderr)
+        cli('init','--reader',reader,'--reserve',0)
+        fields=dict(first_failing_step='step 2 reads the unit',expected_behavior='the unit stays mm',
+                    counterexample='x'*log.CANDIDATE_TEXT_LIMIT)
+        event=dict(kind='failure',author='A',text='synthetic step failed',candidate='skill',replay_tests=['test_scope'])
+        for name in fields:
+            for value in ('',' ',7,['a'],'x'*(log.CANDIDATE_TEXT_LIMIT+1)):
+                with self.subTest(name=name,value=value):
+                    refused=cli('append',data=dict(event,**{name:value}),code=2)
+                    self.assertIn('invalid '+name,json.dumps(refused))
+        ref=cli('append',data=dict(event,**fields))['ref']
+        found=cli('candidate',ref)
+        self.assertEqual({name:found['entry'][name] for name in fields},fields)
+        self.assertFalse(set(fields)&set(found['absent']))
+        partial=cli('append',data=dict(event,expected_behavior='the unit stays mm'))['ref']
+        absent=cli('candidate',partial)['absent']
+        self.assertEqual([name for name in fields if name in absent],['first_failing_step','counterexample'])
 
 
 @needs_old_schema
@@ -201,7 +352,6 @@ class LogbookTests(unittest.TestCase):
             self.assertLessEqual(len(receipt['errors']),14)
             self.assertIn('expanded beyond',str(receipt))
 
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'source_resolution needs /proc/self/fd (Linux)')
     def test_summary_signals_knowledge_pin_prior_and_resolution_gate(self):
         groups=[
             [self.event(kind='decision',subject='units',units='mm',conditions='nominal',versions=['v1'])],
