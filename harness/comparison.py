@@ -137,6 +137,70 @@ _CHECK_PINS = ("criterion", "target", "occurrence", "conditions", "limits", "uni
                "permitted_operations", "procedure_revision", "evidence_requirement", "evidence_digest")
 
 
+def _scope_inputs(task, baseline, revision):
+    """Combine independent project duties with explicit requests before investigation."""
+    checks = task.get("expected_checks", [])
+    require(isinstance(checks, list), "expected checks must be a list")
+    if baseline is None:
+        return checks
+    require(isinstance(baseline, dict) and baseline.get("work_revision") == revision
+            and baseline.get("request_id") == task["request_id"], "scope belongs to another request or revision")
+    text(baseline["source_revision"])
+    duties = baseline.get("expected_checks")
+    require(isinstance(duties, list) and duties, "missing independent duties")
+    merged = {}
+    for group in (duties, checks):
+        seen = set()
+        for item in group:
+            require(isinstance(item, dict), "invalid check")
+            key = text(item.get("id"))
+            require(key not in seen, "duplicate expected check identity")
+            seen.add(key)
+            require(key not in merged or encode(merged[key]) == encode(item),
+                    "different duties share a check identity")
+            merged[key] = deepcopy(item)
+    task["expected_checks"] = list(merged.values())
+    return task["expected_checks"]
+
+
+def _reader_gaps(coverage, expected, delivery=None):
+    """One entry per occurrence. Preserve all reasons in the machine record."""
+    findings = _by_id(delivery)
+    criteria = {item["id"]: item for item in expected}
+    groups = {}
+    for gap in coverage:
+        key = (encode(gap.get("id")), gap["criterion"])
+        groups.setdefault(key, []).append(gap)
+    lines = []
+    for (_, title), gaps in groups.items():
+        ident = gaps[0].get("id")
+        duty = criteria.get(ident, {}) if isinstance(ident, str) else {}
+        labels = [v for v in (duty.get("target"), duty.get("occurrence"))
+                  if isinstance(v, str) and v and v != title]
+        reasons = list(dict.fromkeys(g["missing"] for g in gaps))
+        if "no conclusive engineering result" in reasons and "missing or incomplete supporting evidence" in reasons:
+            reasons.remove("no conclusive engineering result")
+            reasons.remove("missing or incomplete supporting evidence")
+            reasons.insert(0, "the available evidence cannot establish the result")
+        detail = ". ".join(reasons)
+        proof = duty.get("evidence_requirement")
+        if isinstance(proof, str) and proof:
+            detail += ". Required evidence — " + proof
+        matches = findings.get(duty.get("finding_id", ident), []) if duty else []
+        if len(matches) == 1 and matches[0].get("verdict") == "UNKNOWN":
+            row = matches[0]
+            facts = row.get("missing_facts")
+            if isinstance(facts, list):
+                for fact in facts:
+                    if isinstance(fact, dict) and isinstance(fact.get("fact"), str) and fact["fact"].strip():
+                        detail += ". Missing evidence — " + fact["fact"].rstrip(".")
+            for key, label in (("action", "Proposed investigation"), ("check", "Verification")):
+                if isinstance(row.get(key), str) and row[key].strip():
+                    detail += ". " + label + " — " + row[key].rstrip(".")
+        lines.append("- " + " — ".join([*labels, title, detail]).rstrip(".") + ".")
+    return "\n".join(lines)
+
+
 def _check_scope(expected, findings, revision):
     """Keep the caller's independent work list even when both writers omit an item."""
     observed = _by_id(findings.get("check_results"))
@@ -163,7 +227,9 @@ def _check_scope(expected, findings, revision):
                 reasons.append("the operation did not run successfully")
             if verdict not in ("PASS", "FAIL"):
                 reasons.append("no conclusive engineering result")
-            if not row.get("evidence") or row.get("evidence_status", "complete") != "complete":
+            proof = row.get("evidence")
+            if (not proof or (isinstance(proof, str) and not proof.strip())
+                    or row.get("evidence_status", "complete") != "complete"):
                 reasons.append("missing or incomplete supporting evidence")
             if "evidence_digest" in criterion and digest(row.get("evidence")) != criterion["evidence_digest"]:
                 reasons.append("evidence content changed")
@@ -316,7 +382,8 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
                 "findings changed during drafting")
         body, marker, sources = result["markdown"].partition("\n## Sources\n")
         if coverage:
-            body += "\n\n" + "\n".join(f"- {gap['criterion']} — {gap['missing']}." for gap in coverage)
+            body += "\n\n## Checks that need more evidence or review\n\n" + _reader_gaps(
+                coverage, record.get("expected_checks", []), record.get("delivery"))
         body += f"\n\nWork revision {revision}\n"
         body += marker + sources
         delivery = result.get("delivery") or {}
@@ -374,14 +441,15 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
 
 
 def investigate_and_compare(request, current_path, investigate, write_current, *, revision,
-                            decisions=(), lookup=None, procedure=None, **options):
+                            decisions=(), lookup=None, procedure=None, scope_baseline=None, **options):
     """Keep preparation, engineering work, ordinary publication and rendering distinct."""
     start = perf_counter()
     task = deepcopy(request)
     withheld = task.get("withhold_fields", [])
     require(isinstance(withheld, list) and all(isinstance(k, str) and k for k in withheld),
             "supply a list of restricted field names")
-    expected = deepcopy(task.get("expected_checks", []))
+    scope_baseline = deepcopy(scope_baseline)
+    expected = deepcopy(_scope_inputs(task, scope_baseline, revision))
     require(isinstance(expected, list) and all(isinstance(item, dict) for item in expected),
             "expected checks must be a list of criteria")
     require(len({text(c["id"]) for c in expected}) == len(expected), "duplicate expected check identity")
@@ -468,6 +536,8 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
         metrics = {}
     questions, question_groups = _questions(findings)
     receipt.update(request_id=task["request_id"], question_groups=question_groups, check_outcomes=outcomes,
+                   scope_baseline_sha256=digest(scope_baseline) if scope_baseline else None,
+                   scope_source_revision=scope_baseline["source_revision"] if scope_baseline else None,
                    expected_checks_sha256=digest(expected) if expected else None,
                    coverage_complete=(not checks and not any(r["unverified"] for r in outcomes) if expected else None),
                    intervention_coverage=metrics.get("intervention_coverage"),

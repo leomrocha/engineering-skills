@@ -613,3 +613,64 @@ class IndependentObligations(unittest.TestCase):
             saved.symlink_to(path)
             self.assertFalse(comparison.verify_document(dict(receipt, sha256=digest(b"corrected")),
                                                         directory=archive))
+
+
+class IndependentScope(unittest.TestCase):
+    def test_project_duties_and_reader_gaps(self):
+        for case, proof in (("upgrade", "rollback log"), ("shaft", "contact trace"), ("alarm", "trip record")):
+            duty = dict(id=case, target=case, criterion="Verify function", evidence_requirement=proof,
+                        source_revision="spec7")
+            request = dict(request_id=case, original_request="Review " + case)
+            baseline = dict(request_id=case, work_revision="R7", source_revision="procedure7",
+                            expected_checks=[duty])
+            for variant in ("complete", "absent", "blank", "inconclusive"):
+                with self.subTest(case=case, variant=variant), TemporaryDirectory() as root:
+                    def investigate(task):
+                        self.assertEqual(task.pop("expected_checks"), [duty])
+                        row = dict(duty, revision="R7", execution="ran", evidence_status="complete",
+                                   verdict="PASS", evidence=[proof])
+                        if variant == "blank":
+                            row.update(evidence=" ")
+                        if variant == "inconclusive":
+                            row.update(evidence=[], verdict="UNKNOWN")
+                        return dict(task, work_revision="R7", check_results=[] if variant == "absent" else [row],
+                                    sections=[dict(kind="answer", data=dict(question="Which record?",
+                                                                           answers=[case], locator="sheet 4"))])
+
+                    def write(path, rev, data):
+                        self.assertEqual(data["expected_checks"], [duty])
+                        path.write_text(case)
+                        return rev
+
+                    receipt = comparison.investigate_and_compare(
+                        request, Path(root)/"report.md", investigate, write, revision="R7", scope_baseline=baseline)
+                    self.assertEqual(receipt["coverage_complete"], variant == "complete")
+                    self.assertEqual(receipt["scope_source_revision"], "procedure7")
+                    body = Path(receipt["pipeline"]["path"]).read_text()
+                    self.assertEqual(body.count("Verify function"), int(variant != "complete"))
+                    if variant == "inconclusive":
+                        self.assertIn(proof, body)
+                        self.assertEqual(len(receipt["incomplete_checks"]), 2)
+
+    def test_scope_identity(self):
+        duty = dict(id="one", target="pump", criterion="Check flow")
+        request = dict(request_id="job", expected_checks=[duty])
+        baseline = dict(request_id="job", work_revision="A", source_revision="s", expected_checks=[duty])
+        for change in (dict(request_id="other"), dict(work_revision="B"), dict(expected_checks=[]),
+                       dict(expected_checks=[duty, duty]), dict(expected_checks=[dict(duty, target="fan")])):
+            with self.assertRaises(ValueError):
+                comparison._scope_inputs(request, dict(baseline, **change), "A")
+        self.assertEqual(comparison._scope_inputs(request, baseline, "A"), [duty])
+        gaps = [dict(id=i, criterion="Check flow", missing="no record") for i in ("one", "two")]
+        self.assertEqual(comparison._reader_gaps(gaps, []).count("Check flow"), 2)
+
+    def test_only_unique_linked_findings_supply_missing_proof(self):
+        for fact in ("load", "voltage", "installed version"):
+            gaps = [dict(id="a", criterion="Verify duty", missing="no record")]
+            expected = [dict(id="a", finding_id="b")]
+            row = dict(id="b", verdict="UNKNOWN", missing_facts=[dict(fact=fact)],
+                       action="Measure again", check="Compare with requirement")
+            for rows in ([row], [row, row], [dict(row, id="c")], [dict(row, verdict="PASS")]):
+                body = comparison._reader_gaps(gaps, expected, rows)
+                for value in (fact, row["action"], row["check"]):
+                    self.assertEqual(value in body, rows == [row])

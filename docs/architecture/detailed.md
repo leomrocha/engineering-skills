@@ -199,7 +199,9 @@ flowchart LR
         inputs["Observations and conditions"] --> run["Inference run and snapshot digest"]
         run --> evaluated["Evaluated premises"]
         evaluated --> result["Conclusion, rule version and applicability"]
-        result --> report["Report with evidence and missing inputs"]
+        duties["Optional project duties and explicit checks"] --> coverage["Compare checks with results"]
+        result --> coverage
+        coverage --> report["Report with evidence and missing inputs"]
     end
     rule -->|criteria| evaluated
 ```

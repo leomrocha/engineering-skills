@@ -88,7 +88,7 @@ Keep user documentation understandable without a source checkout. Keep implement
 
 ## Derive decisions before parallel report delivery
 
-The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Each branch receives the same revision. The ordinary writer remains independent.
+The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Before investigation, pass independently sourced project duties through `scope_baseline` when available. Check the source revision and compare the resulting scope with the request. Each branch receives the same revision. The ordinary writer remains independent.
 
 ```mermaid
 flowchart TD
