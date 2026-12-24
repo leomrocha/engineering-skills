@@ -74,7 +74,7 @@ def fixture(db, source=':memory:'):
         CREATE VIEW legacy_lookup AS SELECT title FROM passage_citation WHERE title='resource';
     """)
     db.execute("CREATE VIEW fact_explanation AS SELECT 'legacy' AS root_id,'legacy' AS passage_id,"
-               "'legacy' AS rule_passage_id")
+               "'legacy' AS rule_passage_id,'legacy' AS rule_id,'derived' AS origin")
     same_sql, = db.execute("SELECT sql FROM incoming.sqlite_schema WHERE name='fact_source_passage'").fetchone()
     db.execute(same_sql)
     rebuild_resource_index(db)

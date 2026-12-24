@@ -234,6 +234,58 @@ class CurrentDerivationTests(unittest.TestCase):
         self.assertEqual((control['passage_id'], control['inferred_support']), ('p:control', []))
         self.assertNotIn('derivation', control)
 
+    def view(self, sql, *params, as_of=AS_OF):
+        with closing(ontology.open_db(self.path, 'read')) as db:
+            ontology.use_as_of(db, as_of)
+            return db.execute(sql, params).fetchall()
+
+    def test_the_current_views_show_the_derivation_of_an_expired_assertion_until_its_premise_ends(self):
+        self.load_chain()
+        with closing(ontology.open_db(self.path, 'load')) as db, db:
+            db.execute("UPDATE kb_fact SET annotations='{\"confidence\":1}' WHERE passage_id IN ('p:old','p:control')")
+        target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
+        columns = 'origin,passage_id,run_id,valid_from,valid_until,annotations'
+        current = f'SELECT {columns} FROM current_fact WHERE fact_id=?'
+        run_id, = self.view('SELECT run_id FROM kb_reasoning_run')[0]
+        self.assertEqual(self.view(current, target), [('derived', None, run_id, None, None, None)])
+        # The assertion is current at a date inside its validity dates, so the view shows the assertion.
+        self.assertEqual(self.view(current, target, as_of='2019-01-01'),
+                         [('asserted', 'p:old', None, None, '2020-01-01', '{"confidence":1}')])
+        self.assertEqual(self.view('SELECT count(*) FROM fact_unknown_term WHERE fact_id=?', target), [(2,)])
+        support = 'SELECT passage_id FROM fact_source_passage WHERE fact_id=? ORDER BY 1'
+        self.assertEqual(self.view(support, target), [('p:ab',), ('p:bc',), ('psg:W3C-OWL2-RL-T9',)])
+        history = 'SELECT passage_id FROM fact_explanation WHERE root_id=? AND fact_id=root_id'
+        self.assertEqual(self.view(history, target), [('p:old',)])
+        stored = 'SELECT origin,passage_id,valid_until FROM kb_fact WHERE fact_id=?'
+        self.assertEqual(self.view(stored, target), [('asserted', 'p:old', '2020-01-01')])
+        control = reasoning.fact_id('rc:Q', SUBCLASS, 'rc:C')
+        shown = [('asserted', 'p:control', None, None, None, '{"confidence":1}')]
+        self.assertEqual((self.view(current, control), self.view(support, control)), (shown, [('p:control',)]))
+        self.reason(facts=[self.fact('rc:B', SUBCLASS, 'rc:C', 'p:bc', valid_until='2026-01-01')])
+        self.assertEqual(self.view(current, target), [])
+        self.assertEqual(self.view(support, target), [('p:old',)])
+        self.assertEqual(self.view(stored, target), [('asserted', 'p:old', '2020-01-01')])
+        self.assertEqual(self.view(current, control), shown)
+
+    def test_a_trace_of_an_earlier_run_does_not_show_an_expired_assertion(self):
+        self.load_chain()
+        target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
+        with closing(ontology.open_db(self.path, 'load')) as db, db:
+            db.execute("INSERT INTO kb_reasoning_run(run_id,as_of,rule_digest) VALUES('later',?,'fixture')", (AS_OF,))
+        self.assertEqual(self.view('SELECT 1 FROM current_fact WHERE fact_id=?', target), [])
+
+    def test_a_load_without_records_stores_changed_views_and_keeps_the_rows(self):
+        self.load_chain()
+        with closing(ontology.open_db(self.path, 'load')) as db:
+            stored = dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE type='view'"))
+            before = ontology.table_digests(db)
+            db.execute('DROP VIEW current_fact')
+            db.execute('CREATE VIEW current_fact AS SELECT * FROM kb_fact WHERE valid_until IS NULL')
+        load(self.path, {})
+        with closing(ontology.open_db(self.path, 'read')) as db:
+            self.assertEqual(dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE type='view'")), stored)
+            self.assertEqual(ontology.table_digests(db), before)
+
     def test_a_compact_reference_shows_the_current_proof_of_an_expired_assertion(self):
         self.load_chain()
         target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
