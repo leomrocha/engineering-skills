@@ -97,13 +97,15 @@ CATALOG_TOOLS = {
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
-              'object form contains term, with public annotations and attestations. Call it to read facts by a literal substring. '
+              'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
               'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
               'kb term limit offset', 'kb'),
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
                  'citations. Supply as_of (YYYY-MM-DD) to filter by validity. Call it to define a term. Call facts for '
                  'the facts about the entity of a meaning.', 'kb term language as_of limit offset', 'kb term'),
-    'fact_record': ('Read one fact by exact ID and optional catalog source revision.',
+    'fact_record': ('Read one fact by exact ID and optional catalog source revision. derivation gives the rule, run '
+                    'date, premises and limits of the one stored proof. origin and the validity dates describe the '
+                    'stored assertion. conflicts lists the violations that use a fact of the proof.',
                     'kb id source_revision', 'kb id'),
     'private_record_exact': ('Read one project-authorized private record by exact ID and revision.',
                              'kb id revision source_revision', 'kb id revision'),

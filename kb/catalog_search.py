@@ -11,6 +11,7 @@ import secrets
 
 from catalog_ranking import candidates as partial_candidates, rank
 from external_sources import PROVIDERS, query_edition
+from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -44,7 +45,8 @@ def targets(db, key, record):
         for field in ('direct_attestations','inferred_support'):
             for cite in record.get(field, ()):
                 yield field,(alias,'passage',cite['passage_id'],None)
-        if record['origin']=='derived' and db.execute(
+        # An asserted fact outside its dates can hold a trace: its premises come from the trace, not from its origin.
+        if db.execute(
                 "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_fact_premise'").fetchone():
             for position, premise in db.execute(
                     'SELECT position,premise_fact_id FROM kb_fact_premise WHERE fact_id=? ORDER BY position',(identifier,)):
@@ -213,6 +215,13 @@ def reference_row(hit, versions=None):
     for name in ('edition_id', 'locator', 'status', 'document_id', 'statement_id', 'publication_date'):
         if citation.get(name) is not None:
             metadata[name] = citation[name]
+    if kind == 'fact':
+        proof = record.get('derivation')
+        if proof:
+            metadata['derivation'] = {name: proof[name] for name in (
+                'rule_id', 'version', 'as_of', 'freshness', 'assertion_active', 'incomplete_count') if name in proof}
+        if record.get('conflict_count'):
+            metadata['conflict_count'] = record['conflict_count']
     if metadata:
         reference['metadata'] = metadata
     if versions is not None:
@@ -1149,20 +1158,6 @@ def _incoming(db, tables, key, selected, predicates):
             'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position',
             (ident,)))
 
-DERIVED_MARKS = """
-WITH RECURSIVE step(fact_id) AS (
-  SELECT fact_id FROM kb_fact_trace WHERE fact_id=?
-  UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
-SELECT DISTINCT f.fact_id,m.entity_id,m.meaning_id,m.definition_mark,g.case_id
-FROM step JOIN kb_fact f USING(fact_id)
-JOIN kb_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
-LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id
-JOIN kb_entity e ON e.entity_id=m.entity_id
-WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
-  AND (m.valid_from IS NULL OR m.valid_from<=?2) AND (m.valid_until IS NULL OR m.valid_until>?2)
-  AND (e.valid_from IS NULL OR e.valid_from<=?2) AND (e.valid_until IS NULL OR e.valid_until>?2)
-ORDER BY 1,2,3,5"""
-
 
 def _confirmed(relation, record, key):
     """Check that a computed attestation link of record names the passage of key."""
@@ -1180,6 +1175,7 @@ class _Reader:
         columns = {r[1] for r in db.execute('PRAGMA table_info(kb_fact)')} if 'kb_fact' in tables else set()
         self.status = 'annotations' if 'annotations' in columns else 'NULL'
         self.derived = {'kb_fact_trace', 'kb_fact_premise'} <= tables
+        self.proof = ProofReader(db) if 'kb_fact' in tables else None
 
     def record(self, key):
         if key not in self.full:
@@ -1203,7 +1199,10 @@ class _Reader:
 
     def confirmed(self, relation, source, target, fields):
         if relation == 'inferred_support':
-            return fields['origin'] == 'derived'
+            if fields['origin'] != 'derived' and not (self.proof.available and self.db.execute(
+                    'SELECT 1 FROM kb_fact_trace WHERE fact_id=?', (source[2],)).fetchone()):
+                return False
+            return not self.proof.available or target[2] in self.proof.support(source[2])
         # Rejecting an attestation must not retain an unbounded set of candidates.
         record = resolve(source, self.databases, self.dispatch, self.records)
         return _confirmed(relation, record, target)

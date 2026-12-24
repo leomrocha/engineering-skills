@@ -377,8 +377,127 @@ def check_stable(db, rules, run_id):
                              'predicate a later round produced')
 
 
+PROOF_TREE = """WITH RECURSIVE step(fact_id) AS (SELECT ?1
+    UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+"""
+# The passages of the stored proof. An asserted fact with a trace is active through its rule only, so its own
+# passage supports the assertion of its validity dates and not the derivation.
+SUPPORT_PASSAGES = PROOF_TREE + """SELECT f.passage_id FROM step JOIN kb_fact f USING(fact_id)
+    LEFT JOIN kb_fact_trace t USING(fact_id)
+    WHERE f.passage_id IS NOT NULL AND (t.fact_id IS NULL OR f.origin='derived')
+  UNION SELECT r.passage_id FROM step JOIN kb_fact_trace t USING(fact_id)
+    JOIN kb_inference_rule r USING(rule_id,version) ORDER BY 1"""
+RULE_CHANGES = PROOF_TREE + """SELECT * FROM (SELECT DISTINCT t.rule_id,t.version,
+    (SELECT max(v.version) FROM kb_inference_rule v WHERE v.rule_id=t.rule_id AND v.status='active'
+      AND (v.valid_from IS NULL OR v.valid_from<=?2) AND (v.valid_until IS NULL OR v.valid_until>?2)) AS selected
+    FROM step JOIN kb_fact_trace t USING(fact_id)) WHERE selected IS NOT version ORDER BY 1,2"""
+INACTIVE_PREMISES = PROOF_TREE + """SELECT f.fact_id,f.valid_from,f.valid_until FROM step JOIN kb_fact f USING(fact_id)
+    WHERE f.origin='asserted' AND f.fact_id NOT IN (SELECT fact_id FROM kb_fact_trace)
+      AND (f.valid_from>?2 OR f.valid_until<=?2) ORDER BY 1"""
+DERIVED_MARKS = """
+WITH RECURSIVE step(fact_id) AS (
+  SELECT fact_id FROM kb_fact_trace WHERE fact_id=?
+  UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+SELECT DISTINCT f.fact_id,m.entity_id,m.meaning_id,m.definition_mark,g.case_id
+FROM step JOIN kb_fact f USING(fact_id)
+JOIN kb_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
+LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id
+JOIN kb_entity e ON e.entity_id=m.entity_id
+WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
+  AND (m.valid_from IS NULL OR m.valid_from<=?2) AND (m.valid_until IS NULL OR m.valid_until>?2)
+  AND (e.valid_from IS NULL OR e.valid_from<=?2) AND (e.valid_until IS NULL OR e.valid_until>?2)
+ORDER BY 1,2,3,5"""
+# kb_fact_trace holds one row per fact: a reader takes no count of independent proofs from it.
+PROOF_SCOPE = 'one stored path; other derivations can exist'
+LIMIT_ROWS = 20
+
+
+class ProofReader:
+    """Read the stored proof of a fact and the conditions that limit it. It writes no row and runs no rule."""
+
+    def __init__(self, db):
+        self.db = db
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        self.available = {'kb_fact', 'kb_fact_trace', 'kb_fact_premise', 'kb_inference_rule', 'kb_reasoning_run'} <= tables
+        self.exceptions = 'kb_rule_exception' in tables
+        self.marks = {'kb_meaning', 'kb_entity', 'kb_vocabulary_gap'} <= tables and any(
+            row[1] == 'definition_mark' for row in db.execute('PRAGMA table_info(kb_meaning)'))
+        self._violations = None
+
+    def support(self, fact_id):
+        """The passages of the stored proof: the premises without a trace and the rules."""
+        return [row[0] for row in self.db.execute(SUPPORT_PASSAGES, (fact_id,))]
+
+    def derivation(self, fact_id):
+        """The trace of one fact with its run, ordered premises and limits, or None without a trace.
+
+        freshness is 'stale' when a rule version or a premise date of the proof differs from the run. Else it is
+        'unknown': this read does not detect a fact or a rule that a later load added.
+        """
+        row = self.available and self.db.execute(
+            """SELECT t.rule_id,t.version,t.round,t.run_id,u.as_of,r.passage_id,f.origin FROM kb_fact_trace t
+               JOIN kb_fact f USING(fact_id) LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id
+               LEFT JOIN kb_inference_rule r ON r.rule_id=t.rule_id AND r.version=t.version WHERE t.fact_id=?""",
+            (fact_id,)).fetchone()
+        if not row:
+            return None
+        rule_id, version, round_, run_id, as_of, passage, origin = row
+        result = dict(rule_id=rule_id, version=version, rule_passage_id=passage, run_id=run_id, as_of=as_of, round=round_,
+                      premise_fact_ids=[p[0] for p in self.db.execute(
+                          'SELECT premise_fact_id FROM kb_fact_premise WHERE fact_id=? ORDER BY position', (fact_id,))],
+                      proof_scope=PROOF_SCOPE, freshness='unknown')
+        if origin == 'asserted':
+            result['assertion_active'] = False
+        negated = self.exceptions and self.db.execute(
+            'SELECT negated_predicate,description,passage_id FROM kb_rule_exception WHERE rule_id=? AND version=? '
+            'ORDER BY position', (rule_id, version)).fetchall()
+        if negated:
+            result['exceptions'] = [dict(negated_predicate=r[0], description=r[1], passage_id=r[2]) for r in negated]
+        if as_of is not None:
+            changes = [dict(reason='rule version differs', rule_id=r[0], version=r[1], selected_version=r[2])
+                       for r in self.db.execute(RULE_CHANGES, (fact_id, as_of))]
+            changes += [dict(reason='premise outside its validity dates', premise_fact_id=r[0], valid_from=r[1],
+                             valid_until=r[2]) for r in self.db.execute(INACTIVE_PREMISES, (fact_id, as_of))]
+            if changes:
+                result.update(freshness='stale', mismatches=changes[:LIMIT_ROWS], mismatch_count=len(changes))
+        if not self.marks:
+            marks = [dict(missing='completeness check', reason='meaning mark columns unavailable')]
+        else:
+            marks = [dict(missing='definition', premise_fact_id=r[0], entity_id=r[1], meaning_id=r[2], mark=r[3], case_id=r[4])
+                     for r in self.db.execute(DERIVED_MARKS, (fact_id, as_of or ''))] if as_of else []
+        if marks:
+            result.update(incomplete=marks[:LIMIT_ROWS], incomplete_count=len(marks))
+        return result
+
+    def conflicts(self, fact_id):
+        """The stored violations whose premises include the fact or a fact of its proof, with every premise of each."""
+        if not self.available:
+            return []
+        if self._violations is None:
+            self._violations = {}
+            for violation, premise in self.db.execute(
+                    'SELECT f.fact_id,p.premise_fact_id FROM kb_fact f JOIN kb_fact_premise p USING(fact_id) '
+                    'WHERE f.predicate=? ORDER BY f.fact_id,p.position', (VIOLATION,)):
+                self._violations.setdefault(violation, []).append(premise)
+        if not self._violations:
+            return []
+        tree = {row[0] for row in self.db.execute(PROOF_TREE + 'SELECT fact_id FROM step', (fact_id,))}
+        found = []
+        for violation, premises in self._violations.items():
+            shared = [premise for premise in premises if premise in tree]
+            if shared and violation != fact_id:
+                subject, rule_id = self.db.execute('SELECT subject,object FROM kb_fact WHERE fact_id=?',
+                                                   (violation,)).fetchone()
+                found.append(dict(violation_fact_id=violation, subject=subject, rule_id=rule_id,
+                                  premise_fact_ids=premises, shared_premise_fact_ids=shared))
+        return found
+
+
 def explain(db, root):
     """Return the derivation tree of one fact: each step with rule, premises and source passages.
+
+    source_passages supports the stored proof. historical_passages holds the passage of each asserted fact that is
+    active through its trace only. derivation and conflicts give the limits (ProofReader).
 
     A breadth-first walk over kb_fact_premise visits each fact once; depth is the length of the shortest path from
     the root. The time grows with the number of distinct facts in the tree, not with the number of paths.
@@ -401,12 +520,22 @@ def explain(db, root):
         frontier = following
     steps = []
     for fid in sorted(order, key=lambda f: (depth[f], f)):
-        s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_ = db.execute(
-            """SELECT f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round
+        s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_, start, end = db.execute(
+            """SELECT f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round,
+                      f.valid_from,f.valid_until
                FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) LEFT JOIN kb_inference_rule r USING(rule_id,version)
                WHERE f.fact_id=?""", (fid,)).fetchone()
         steps.append(dict(fact_id=fid, depth=depth[fid], triple=[s, p, o], object_kind=kind, origin=origin,
                           passage_id=passage, rule=None if rule_id is None else dict(id=rule_id, version=version,
-                          passage_id=rule_passage, round=round_), premises=premises_of[fid]))
-    passages = sorted({x for step in steps for x in (step['passage_id'], step['rule'] and step['rule']['passage_id']) if x})
-    return dict(fact_id=root, steps=steps, source_passages=passages)
+                          passage_id=rule_passage, round=round_), premises=premises_of[fid], valid_from=start,
+                          valid_until=end))
+        if rule_id is not None and origin == 'asserted':
+            steps[-1]['assertion_active'] = False
+    historical = {step['passage_id'] for step in steps if step.get('assertion_active') is False}
+    passages = {step['passage_id'] for step in steps if step.get('assertion_active') is not False}
+    passages |= {step['rule']['passage_id'] for step in steps if step['rule']}
+    reader = ProofReader(db)
+    conflicts = reader.conflicts(root)
+    return dict(fact_id=root, steps=steps, source_passages=sorted(passages - {None}),
+                historical_passages=sorted(historical - {None}), derivation=reader.derivation(root),
+                conflicts=conflicts[:LIMIT_ROWS], conflict_count=len(conflicts))
