@@ -442,6 +442,7 @@ size: M." (prompt_task_values). Step report sets the result of each task without
 agent configuration and an origin other than code.
 """
 import argparse
+from collections import Counter
 import contextlib
 from datetime import datetime, timezone
 import hashlib
@@ -2107,6 +2108,8 @@ def step_findings(context):
     write_json(folder / 'findings.json', dict(iteration=iteration, kb=entry['kb'], measured=measured,
                                               defects=sum(len(f['rows']) for f in found.values()),
                                               findings=len(found), inside_target=len(inside), records=inside,
+                                              outside_target=dict(sorted(Counter(
+                                                  record['check'] for record in outside).items())),
                                               imported=imported_count, reopened_other_target=other))
     return dict(findings=str(folder / 'findings.json'), file=str(path), count=len(found), inside_target=len(inside),
                 opened=opened, reopened=reopened, imported=imported_count, reopened_other_target=len(other))
@@ -2129,8 +2132,8 @@ def input_scope(db, inputs):
 
 
 def step_select(context):
-    """Step select (module text): the open findings of the target that the input reaches, in the order of the count
-    of affected records, at most findings_per_iteration, into DIR/iteration-N/select/selection.json."""
+    """Step select (module text): the open findings of the target that the input reaches, the failing competency
+    questions first, then in the order of the count of affected records, at most findings_per_iteration, into DIR/iteration-N/select/selection.json."""
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
     data = json.loads(Path(context['outputs']['findings']['findings']).read_text(encoding='utf-8'))
     status = {finding_key(line['kb'], line['check'], line['item']): line['status']
@@ -2148,7 +2151,8 @@ def step_select(context):
                       input=reached_by(record, inputs, scope))
         if record['input']:
             reached.append(record)
-    reached.sort(key=sort_key)
+    # A failing competency question states what a user cannot get from the knowledge base, so it comes first.
+    reached.sort(key=lambda record: (not is_question(record), *sort_key(record)))
     count = context['run_config']['findings_per_iteration']
     selected = [{key: record[key] for key in ('check', 'item', 'cause', 'affected', 'status', 'target', 'input')}
                 for record in reached[:count]]

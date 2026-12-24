@@ -1,5 +1,11 @@
 # Improvement loop specification
 
+## List of the gaps
+
+`uv run python -B kb/gaps.py [--kb NAME]` reads the last measure of the loop, the findings and the database of each knowledge base. It lists what is absent in this order: failing competency questions, claims that disagree, a reasoning run that is older than the rules, rules that the reasoner leaves out, failing tests, open findings, source locations without a resolution and vocabulary gaps. Each group names its count, at most 5 identifiers and the type of change that can close it. The command changes nothing and prints no source text. A source of gaps that it cannot read is a group of the kind `unreadable`.
+
+`tools/improvement-loop/iteration_file.py` adds at most 5 failing competency questions of the last measure to the input and to the target of an iteration.
+
 ## Terms
 
 1. **Improvement loop**
@@ -170,7 +176,7 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 4. **`select`**
 
-   Code selects the open findings of the target that the input reaches, in the order of the count of affected records. The run configuration gives the count of findings per iteration (`findings_per_iteration`). Code writes `DIR/iteration-N/select/selection.json`.
+   Code selects the open findings of the target that the input reaches: the failing competency questions first, then the other findings in the order of the count of affected records. The run configuration gives the count of findings per iteration (`findings_per_iteration`). Code writes `DIR/iteration-N/select/selection.json`.
 
 
 5. **`builder-change`**
