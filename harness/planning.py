@@ -670,6 +670,12 @@ def compare(request, alternatives):
         condition = (
             "Another procedure supplies the same outcome with applicable evidence."
         )
+        if not primary:
+            reason = (
+                "No applicable route reaches the intended result. "
+                f"This route supplies a separate outcome: {selected['outcome']}."
+            )
+            condition = "A procedure supplies the intended result with applicable evidence."
     elif (
         len(primary) > 1
         and "lower_cost" in request.get("criteria", [])

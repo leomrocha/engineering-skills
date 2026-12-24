@@ -417,6 +417,36 @@ class Planning(unittest.TestCase):
         self.assertEqual(after["recommendation"]["route_id"], "test")
         self.assertEqual(after["alternatives"][0]["outcome"], "Test proposal")
 
+    def test_requested_level_ends_the_route_and_a_separate_outcome_stays_named(self):
+        def source(key, output, prerequisites=(), kind="procedure", reviewers=()):
+            return dict(id=key, revision=1, applicable=True, scope="interface", procedure=dict(
+                stage(key, "Write " + output, output, prerequisites=prerequisites, reviewers=reviewers),
+                scope="interface", route_kind=kind))
+
+        def planned(outcome):
+            request = case([], outcome=outcome, evidence=[
+                source("concept", "Interface concept", reviewers=["owner"]),
+                source("contract", "Detailed contract", ["concept"]),
+                source("deployment", "Deployment sequence", ["contract"]),
+                source("probe", "Probe proposal", kind="test_proposal"),
+            ])
+            del request["routes"]
+            return plan(request)
+
+        levels, previous = ("concept", "contract", "deployment"), []
+        for count, outcome in enumerate(("Interface concept", "Detailed contract", "Deployment sequence"), 1):
+            result = planned(outcome)
+            self.assertEqual(result["recommendation"]["route_id"], levels[count - 1])
+            stages = result["alternatives"][0]["stages"]
+            self.assertEqual([row["id"] for row in stages], list(levels[:count]))
+            self.assertEqual(stages[:count - 1], previous)
+            self.assertEqual(stages[0]["reviewer_roles"], ["owner"])
+            previous = stages
+        absent = planned("Production procedure")["recommendation"]
+        self.assertEqual(absent["route_id"], "probe")
+        self.assertIn("No applicable route reaches the intended result", absent["reason"])
+        self.assertIn("Probe proposal", absent["reason"])
+
     def test_building_routes_share_general_model_approval(self):
         output = "General model review"
         approval = stage(

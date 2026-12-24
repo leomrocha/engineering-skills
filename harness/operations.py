@@ -1530,17 +1530,6 @@ def discipline(prompt, context=None):
             r"\b" + label + r" (?:design|engineering|discipline)\b", prompt, re.I
         ):
             return role
-    # A software prompt selects the software engineer here only when no later
-    # rule has a cue in the prompt: model revision, continuation, STEP format,
-    # CAD, simulation or knowledge base.
-    if (
-        re.search(r"\b(?:" + SOFTWARE + r")\b", prompt, re.I)
-        and not re.search(MODEL_REVISION, prompt, re.I | re.S)
-        and not (isinstance(context, dict) and CONTINUATION.search(prompt))
-        and not re.search(STEP_FORMAT, prompt, re.I)
-        and not re.search(r"\b(?:" + SPECIALIST + r")\b", prompt, re.I)
-    ):
-        return "software-engineer"
     if re.search(
         r"\b(?:tractor|product|machine)\b.*\bdesign\b|\bdesign(?:ing)?\b.*\b(?:tractor|product|machine)\b",
         prompt,
