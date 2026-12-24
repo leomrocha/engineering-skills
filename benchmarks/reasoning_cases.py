@@ -252,9 +252,9 @@ def value_from_a_subproperty_counts():
 
 @case('contradiction')
 def stated_difference_is_a_certain_conflict():
-    """Without a statement on the identity the status is unresolved. With owl:differentFrom it is different."""
+    """Without a statement on the identity the status is unresolved. With owl:differentFrom it is conflict."""
     with Base(MATERIAL_DECLARED) as a, Base(MATERIAL_DECLARED + [('x:steel', 'owl:differentFrom', 'x:bronze')]) as b:
-        return [kb.summary['value_conflicts'][0]['status'] for kb in (a, b)] == ['unresolved', 'different']
+        return [kb.summary['value_conflicts'][0]['status'] for kb in (a, b)] == ['unresolved', 'conflict']
 
 
 @case('contradiction')

@@ -519,7 +519,7 @@ def find_value_conflicts(db, versions):
     """The groups of values that disagree for one subject and one property that allows one value.
 
     versions maps the ID of each rule of the run to its version. Result rows: rule_id, version, subject, property,
-    status ('different' or 'unresolved'), premises (the declaration and the claims) and values (the claims).
+    status ('conflict': at least two values cannot both hold; 'unresolved': no fact states that the values differ), premises (the declaration and the claims) and values (the claims).
     """
     found = {}
     for rule_id, sql in ONE_VALUE.items():
@@ -547,7 +547,7 @@ def find_value_conflicts(db, versions):
             if values:
                 found[subject, predicate] = dict(
                     rule_id=rule_id, version=versions[rule_id], subject=subject, property=predicate,
-                    status='different' if 'different' in states else 'unresolved',
+                    status='conflict' if 'different' in states else 'unresolved',
                     premises=list(dict.fromkeys(declared + sorted(values))), values=list(values.values()))
     return list(found.values())
 
@@ -629,6 +629,46 @@ def compare_choices(db, violation_fact_id):
                 status=conflict['status'], as_of=as_of, choices=choices, holds_in_every_choice=len(common), decision='owner')
 
 
+def ground(triple, bound):
+    return [bound.get(term, term) for term in triple[:3]] + list(triple[3:])
+
+
+def unify(pattern, values, bound):
+    """The variable values that make the pattern equal to the triple values, or None."""
+    result = dict(bound)
+    for term, value in zip(pattern[:3], values):
+        if result.setdefault(term, value) != value if _is_var(term) else term != value:
+            return None
+    return result
+
+
+def smallest_gap(db, body, bound, premises=(), limit=None):
+    """The smallest set of patterns of body that no active fact meets: (missing, premises, variable values).
+
+    bound holds the values that are known. With limit (a list of patterns), the result is None unless it is smaller."""
+    def search(todo, bound, missing, premises, best):
+        if best and len(missing) >= len(best[0]):
+            return best
+        if not todo:
+            return missing, premises, bound
+        # The pattern with the most bound terms comes first.
+        todo = sorted(todo, key=lambda triple: sum(_is_var(term) for term in ground(triple, bound)[:3]))
+        triple, rest = ground(todo[0], bound), todo[1:]
+        known = [(column, term) for column, term in zip(('subject', 'predicate', 'object'), triple) if not _is_var(term)]
+        if len(known) > 1:
+            where = ' AND '.join(f'{column}=?' for column, _ in known)
+            for row in db.execute(f'SELECT fact_id,subject,predicate,object FROM active_fact WHERE {where} LIMIT 200',
+                                  [term for _, term in known]).fetchall():
+                extended = unify(triple, row[1:], bound)
+                if extended is not None:
+                    best = search(rest, extended, missing, premises + [row[0]], best)
+        return search(rest, bound, missing + [todo[0]], premises, best)
+
+    start = None if limit is None else (limit, None, None)
+    found = search(list(body), dict(bound), [], list(premises), start)
+    return None if found is start else found
+
+
 def missing_premises(db, goal, as_of, kinds=('kb',), limit=LIMIT_ROWS):
     """The rules that can conclude the goal triple, each with the smallest set of body patterns that no active fact meets.
 
@@ -641,30 +681,6 @@ def missing_premises(db, goal, as_of, kinds=('kb',), limit=LIMIT_ROWS):
     patterns = {(row[0], row[1]): row[2] for row in db.execute(
         'SELECT rule_id,version,body_pattern FROM kb_inference_rule WHERE body_pattern IS NOT NULL')}
 
-    def ground(triple, bound):
-        return [bound.get(term, term) for term in triple[:3]] + list(triple[3:])
-
-    def search(todo, bound, missing, premises, best):
-        if best and len(missing) >= len(best[0]):
-            return best
-        if not todo:
-            return missing, premises, bound
-        # The pattern with the most bound terms comes first.
-        todo = sorted(todo, key=lambda triple: sum(_is_var(term) for term in ground(triple, bound)[:3]))
-        triple, rest = ground(todo[0], bound), todo[1:]
-        known = [(column, term) for column, term in zip(('subject', 'predicate', 'object'), triple) if not _is_var(term)]
-        if known and len(known) + (len(rest) == len(todo) - 1) > 1:
-            where = ' AND '.join(f'{column}=?' for column, _ in known)
-            for row in db.execute(f'SELECT fact_id,subject,predicate,object FROM active_fact WHERE {where} LIMIT 200',
-                                  [term for _, term in known]).fetchall():
-                extended, agrees = dict(bound), True
-                for term, value in zip(triple, row[1:]):
-                    if _is_var(term):
-                        agrees = agrees and extended.setdefault(term, value) == value
-                if agrees:
-                    best = search(rest, extended, missing, premises + [row[0]], best)
-        return search(rest, bound, missing + [todo[0]], premises, best)
-
     result = []
     try:
         for rule_id, version, *_ in active_rules(db, as_of, kinds):
@@ -676,7 +692,7 @@ def missing_premises(db, goal, as_of, kinds=('kb',), limit=LIMIT_ROWS):
                 unified = unified and (bound.setdefault(term, value) == value if _is_var(term) else term == value)
             if not unified:
                 continue
-            missing, premises, final = search(pattern['body'], bound, [], [], None)
+            missing, premises, final = smallest_gap(db, pattern['body'], bound)
             result.append(dict(rule_id=rule_id, version=version, missing=[ground(triple, final) for triple in missing],
                                premises=premises, unless=[[ground(t, final) for t in group] for group in pattern['negated']]))
     finally:
