@@ -676,12 +676,13 @@ class Correction(LoopCase):
         self.assertEqual(self.rows(forms), [('cog', 'synonym'), ('gear', 'canonical')])
         self.assertEqual([table for table, _ in self.statuses('note')], ['kb_meaning_form'])
 
-    def test_a_fact_with_a_corrected_value_and_passage_ends_the_earlier_fact(self):
+    def test_a_new_fact_of_another_passage_leaves_the_earlier_fact_with_a_note(self):
         self.two_pages()
         for value, number in (('60', 1), ('6', 2)):
             self.give('S0', dict(self.data(value=value, number=number), meanings=[], forms=[]), pages=False)
             self.run_loop()
-        self.assertEqual(self.facts(), [('6', 1), ('60', 0)])
+        self.assertEqual(self.facts(), [('6', 1), ('60', 1)])
+        self.assertEqual(len(self.statuses('note')), 1)
 
     def test_two_lost_values_and_one_new_value_of_another_passage_stay_with_a_note(self):
         self.two_pages()

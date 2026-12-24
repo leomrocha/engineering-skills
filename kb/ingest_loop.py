@@ -40,9 +40,8 @@ checked/ID.earlier.json and checked/ID.loading.json. After the load of a correct
   rule      another text for the rule: the corrected rule gets the next free version, and each earlier version of this source
             that the file lacks gets the status withdrawn and valid_until.
   fact      a new fact with the subject, the predicate and the passage of a fact that the file lacks: the earlier fact gets
-            valid_until, and its row goes to hist_record_withdrawal. With another passage, the new fact is the corrected one
-            when the file lacks one fact and has one new fact for the subject and the predicate. A fact that the file of
-            another source of this work folder holds stays and takes the passage of that source. The database names no
+            valid_until, and its row goes to hist_record_withdrawal. A new fact from another passage can be a statement of
+            its own: both facts stay, and the log names the earlier one (note). A fact that the file of another source of this work folder holds stays and takes the passage of that source. The database names no
             second source of a fact, so a source that another command loaded does not count. A later file that holds an
             ended fact makes it current again.
   meaning   another definition or passage for the same meaning and entity: the earlier row goes to hist_record_withdrawal,
@@ -1015,31 +1014,20 @@ class Loop:
 
     def fact_steps(self, source_id, accepted, known, listed):
         before = {fact_terms(f): f for f in known.get('facts', ())}
-        now_listed, new, unpaired = listed.get('facts', {}), {}, {}
+        now_listed, new = listed.get('facts', {}), {}
         for f in accepted.get('facts', ()):
             old, place = before.get(fact_terms(f)), (*f['triple'][:2], f['passage_id'])
             stored = self.stored_fact(f) if old is None else None
             if stored and stored[2] is None:    # another source can hold the corrected fact with its own passage
                 new[place] = f
-                unpaired.setdefault(place[:2], {})[fact_terms(f)] = f
             elif old and old['passage_id'] != f['passage_id'] and self.is_stored('facts', old):
                 yield 'kb_fact', check_records.record_id('facts', f), (
                     lambda f=f: self.move_fact(f, f['passage_id'], 'the corrected passage takes the place of the earlier one', 'replaced'))
-        ended, left = [], {}
+        ended = []
         for terms, f in before.items():
             place = *f['triple'][:2], f['passage_id']
-            if terms in now_listed or place[:2] not in unpaired or not self.is_stored('facts', f):
-                continue
-            if place in new:
+            if place in new and terms not in now_listed and self.is_stored('facts', f):
                 ended.append((f, new[place]))
-            else:
-                left.setdefault(place[:2], []).append(f)
-        paired = {(*f['triple'][:2], f['passage_id']) for _, f in ended}
-        for name, facts in left.items():
-            # A corrected passage with a corrected value: one fact went away and one fact came.
-            came = [f for f in unpaired[name].values() if (*name, f['passage_id']) not in paired]
-            if len(facts) == len(came) == 1:
-                ended.append((facts[0], came[0]))
         others = self.other_holders(source_id, [f for f, _ in ended]) if ended else {}
         for f, corrected in ended:
             yield 'kb_fact', check_records.record_id('facts', f), (
