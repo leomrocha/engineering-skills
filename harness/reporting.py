@@ -1642,7 +1642,10 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
             if row["id"] == memberships.get(row["id"], [row["id"]])[0]]
     prose, receipt = draft_sections(rows, writer=writer, cache=cache, terminology=terminology)
     proposals = {row["occurrences"][0] for row in delivery["proposals"]}
+    targets = {r["id"] for r in delivery["occurrences"] if r["scope_role"] == "target"}
     blocks = ["## Findings"]
+    if len(rows) > 1:
+        blocks.append("\n".join(f"- **{r['subject']} ({r['verdict']})** — {r['action']}" for r in rows))
     for row in rows:
         key = row["id"]
         ids = memberships.get(key, [key])
@@ -1656,6 +1659,8 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
         lines = [f"**Action** — {row['action']}", f"Function — {row['function']}"]
         for field in ("scope", "scope_role", "conditions", "identity", "evidence_status",
                       "requirement", "deviation", "uncertainty"):
+            if field == "requirement" and row.get(field) == row["function"]:
+                continue
             if row.get(field):
                 lines.append(f"{field.replace('_', ' ').capitalize()} — {row[field]}")
         if key in prose and key not in receipt["fallback"]:
@@ -1668,7 +1673,12 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
         for option in ([options] if isinstance(options, str) else options):
             if isinstance(option, dict):
                 status = {True: "Feasible", False: "Infeasible"}.get(option.get("feasible"), "Unresolved")
-                lines.append(f"{status} — {option.get('name', '')} {option.get('reason', '')}".rstrip())
+                reason = option.get("reason") or ""
+                chosen = row.get("recommendation")
+                if (isinstance(chosen, dict) and chosen.get("alternative") == option.get("name")
+                        and chosen.get("basis") == reason):
+                    reason = ""
+                lines.append(f"{status} — {option.get('name', '')}" + (f" — {reason}" if reason else ""))
             elif isinstance(option, str):
                 lines.append(f"Alternative — {option}")
         suggestion = row.get("recommendation")
@@ -1679,7 +1689,7 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
         if row.get("method"):
             title = "Corrective proposal" if key in proposals else "Method under review"
             lines.append(f"{title} — {row['method']}")
-        elif row["verdict"] == "FAIL":
+        elif row["verdict"] == "FAIL" and key in targets:
             lines.append("Correction method unavailable.")
         for field in ("interfaces", "retain", "check", "recovery", "continuation", "notes",
                       "calculations", "administration"):
@@ -1688,10 +1698,13 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
                 lines.append(f"{field.capitalize()} — " + (", ".join(map(str, value)) if isinstance(value, list) else str(value)))
         for gap in delivery["gaps"]:
             if gap["occurrence"] in (key, label):
-                lines.append(f"Missing {gap['fact']} for {gap['decision']}. {gap['impact']}")
+                fact = gap["fact"].rstrip(". ")
+                decision = gap["decision"].rstrip(". ")
+                lines.append(f"Missing evidence — {fact}. Decision — {decision}. {gap['impact']}")
         for item in row["evidence"]:
             revision = f", revision {item['revision']}" if item.get("revision") is not None else ""
-            lines.append(f"{item['claim']} ({item['source']}{revision}, {item['locator']})")
+            claim = "Source for deviation" if item["claim"] == row.get("deviation") else item["claim"]
+            lines.append(f"{claim} ({item['source']}{revision}, {item['locator']})")
         blocks.append("\n".join("- " + line for line in lines))
     return "\n\n".join(blocks), receipt
 
@@ -1829,6 +1842,21 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     writing = None
     if delivery is not None:
         rendered, writing = delivery_markdown(delivery, writer=writer, cache=cache, terminology=terminology)
+        survey = request.get("survey")
+        if isinstance(survey, dict):
+            context = [f"- {key.replace('_', ' ').capitalize()} — {survey[key]}"
+                       for key in ("units", "frame_definition", "assumptions", "exclude",
+                                   "hits_definition", "assembly_sequence")
+                       if isinstance(survey.get(key), str) and survey[key]]
+            images = survey.get("images", {})
+            if isinstance(images, dict):
+                import re
+                for name, fingerprint in images.items():
+                    if (isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-]+[.](png|jpg|jpeg)", name)
+                            and isinstance(fingerprint, str) and re.fullmatch("[0-9a-f]{64}", fingerprint)):
+                        context.append(f"- [{name}]({name}) · SHA-256 `{fingerprint}`")
+            if context:
+                rendered += "\n\n## Inspection conditions and figures\n\n" + "\n".join(context)
         markdown = "\n\n".join(filter(None, (rendered, markdown)))
     if investigation_result is not None:
         try:

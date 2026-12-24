@@ -85,3 +85,22 @@ Apply this procedure to every development change, including fixes, removals and 
 | Distribution or generated content | Check the [package inventory](../../engineering-package.json) and canonical sources. Keep packaged references usable at the installed location. Follow the applicable package procedure for generated outputs. |
 
 Keep user documentation understandable without a source checkout. Keep implementation details and internal command contracts in the agent guide or the owning reference. Check repository and site links in their respective contexts.
+
+## Derive decisions before parallel report delivery
+
+The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Each branch receives the same revision. The ordinary writer remains independent.
+
+```mermaid
+flowchart TD
+    A[Current duty and interface] --> B[Questions and applicable evidence]
+    B --> C[Independent assessments and evidence gaps]
+    C --> D[Ordinary writer]
+    C --> E[Saved findings]
+    E --> F[Pipeline renderer]
+    D --> G[Comparison receipt]
+    F --> G
+```
+
+For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Inspect the returned follow_up questions separately from retrieval. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
+
+For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment names a travel claim, method claim, name, direction (reduce or increase), required application values in requires, and explicit one_to_one and compatible flags. Verify these flags against engineering evidence. Compare independent observations and limits in their own investigations before combining transfers. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.

@@ -54,3 +54,73 @@ class CharacteristicDecisionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScopedLimits(unittest.TestCase):
+    def setUp(self):
+        basis = dict(scope="joint", conditions="cold")
+        self.parts = []
+        for key, value in (("face", 0.8), ("max", 0.6), ("travel", 0.3), ("method", "Move the stop.")):
+            method = key == "method"
+            claim = dict(id=key, value=value, applicability=basis, quantity="clearance", unit="mm",
+                         source=dict(locator=key, digest="a"*64, revision=2))
+            self.parts.append(dict(claims=[claim], disposition=dict(conflicts=[]), transfer=dict(
+                numeric=dict(status="NONE" if method else "AVAILABLE", claim_ids=[] if method else [key]),
+                method=dict(status="AVAILABLE" if method else "NONE", claim_ids=[key] if method else []))))
+        self.adjust = dict(name="stop", travel="travel", method="method", requires=dict(material="steel"),
+                           direction="reduce", one_to_one=True, compatible=True)
+        self.row = dict(id="fit", identity="A", subject="clearance", function="retain", scope_role="target",
+                        consequence="Loss of capture.", check="Measure again.", interfaces="Keep the shoulder.",
+                        limit_check=dict(observed="face", limit="max", bound="maximum", unit="mm",
+                                         application=dict(material="steel"), adjustments=[self.adjust]), **basis)
+
+    def evaluate(self):
+        from harness.decisions import combine_investigations
+        return produce_characteristic_delivery(combine_investigations(self.parts),
+                                               dict(characteristics=[self.row]))[0]
+
+    def test_decisions(self):
+        record = self.evaluate()
+        self.assertIn("0.2 mm", record["method"])
+        self.assertEqual(record["evidence"][0]["digest"], "a"*64)
+        self.row["owner_reserved"] = True
+        self.assertNotIn("method", self.evaluate())
+        self.row.pop("owner_reserved")
+        self.adjust["requires"]["material"] = "wood"
+        self.assertNotIn("recommendation", self.evaluate())
+        self.row["limit_check"]["adjustments"] = []
+        self.assertEqual(self.evaluate()["verdict"], "FAIL")
+        self.parts[0]["claims"][0]["value"] = 0.4
+        self.assertEqual(self.evaluate()["verdict"], "PASS")
+        self.parts[0]["transfer"]["numeric"]["status"] = "WITHHELD"
+        self.assertEqual(self.evaluate()["verdict"], "UNKNOWN")
+
+    def test_job(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from harness import operations, comparison
+        context, _ = operations.prepare_functional_context(
+            dict(conditions=dict(interface="joint", function="retain", mating_faces="faces A/B")),
+            dict(investigation=dict(decision_type="design")), {}, {})
+        self.assertIn("retain", context["questions"][0]["question"])
+        self.assertEqual(len(context["follow_up"]), 1)
+
+        def investigate(req):
+            return dict(req, work_revision="R", investigations=self.parts, functional_context=context,
+                        assessments=dict(characteristics=[self.row]), survey=dict(units="mm", images={"a.png":"a"*64}))
+
+        def write(path, rev, findings):
+            path.write_text(findings["delivery"][0]["action"])
+            return rev
+
+        with TemporaryDirectory() as d:
+            path = Path(d)/"README.md"
+            result = comparison.investigate_and_compare(
+                dict(request_id="fit", original_request="Check clearance."), path, investigate, write, revision="R")
+            self.assertNotIn("error", result["pipeline"])
+            self.assertEqual(result["proposals"], 1)
+            self.assertEqual(result["questions"], 1)
+            self.assertEqual(result["pipeline"]["literal_omissions"], [])
+            self.assertIn("a.png", path.with_suffix(".pipeline.md").read_text())
+            self.assertEqual(json.loads((path.parent/"result.json").read_text())["delivery"][0]["verdict"], "FAIL")

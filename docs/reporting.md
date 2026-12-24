@@ -247,3 +247,13 @@ When delivery records already describe the individual decisions, hide
 `investigation_details` to omit the repeated investigation trace. Different
 measurement scopes still carry a comparison warning. Conflicts, missing
 groups and other interpretation gaps keep the full trace.
+
+### Run one investigation and compare both reports
+
+Use a fresh output directory for each revision. For example, an audit of a measured clearance can supply a pinned observation, maximum and available adjustment travel. For a measured 0.8 mm against a maximum of 0.6 mm the required reduction is 0.2 mm. The example uses synthetic values. A correction requires a compatible, supported method. With unknown travel, keep the failure and report the missing adjustment evidence.
+
+Call `harness.comparison.investigate_and_compare(request, path, investigate, write_current, revision=revision)` in a report-producing application. The investigation callback returns the same request ID, work revision and findings. Supply delivery records or assessments with an investigation or independent investigations. The ordinary callback takes the path, revision and its own findings snapshot. It writes the report and returns the revision. The pipeline saves result.json and renders the sibling .pipeline.md. The read-only report command remains unchanged.
+
+Review each branch separately. Preserve edits and retry in a new directory after a failure. The receipt measures elapsed seconds including investigation and worker overlap. Literal omissions can include paraphrases. Check them manually. Reported reuse and intervention counts come from supplied measurements. Missing counters remain unknown.
+
+Survey records can supply units, frame_definition, assumptions, exclude, hits_definition, assembly_sequence and images keyed by local PNG or JPEG filenames with SHA-256 values. The renderer lists supplied references. Verify the files independently before relying on them.

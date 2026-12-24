@@ -422,6 +422,9 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         return dict(receipt, reason="required evidence specification unavailable")
     require(type(spec) is dict and spec.get("kind") in PROVISION_TOOLS, "expected a supported exact evidence kind")
     kb = text(spec["kb"])
+    if kb not in aliases:
+        return dict(receipt, reason=f"source unavailable or unpinned: {kb}", lookup_status="alias_unavailable",
+                    next_lookup=dict(tool="list_kbs", arguments=dict(detail="references")))
     allowed = aliases.get(kb, {})
     if allowed.get("availability") != "available" or not allowed.get("revision"):
         return dict(receipt, reason=f"source unavailable or unpinned: {kb}",
@@ -4353,6 +4356,16 @@ def prepare_functional_context(request, active, stage_ref, route_record):
             pin_ids = sorted(set(pin_ids) | set(pin.get("source_refs", [])))
     functional = functional_context(request, sources, required)
     functional["questions"] = select_functional_questions(request, active, functional)
+    conditions = functional["conditions"]
+    if (active.get("investigation") or {}).get("decision_type") in {"failure", "design"}:
+        checks = []
+        for field, question in (
+            ("mating_faces", "Which faces must engage, including pairs with no detected intersection?"),
+            ("assembly_direction", "What free insertion travel remains after adjacent parts are fixed?"),
+            ("exposure", "How does exposure affect the required function during service?")):
+            if conditions.get(field):
+                checks.append(dict(id=f"verify-{field}", question=f"{question} Check {conditions[field]}."))
+        functional["follow_up"] = checks
     return functional, route_current
 
 
@@ -4373,6 +4386,21 @@ def select_functional_questions(request, active, functional):
     }
     by_id = {row.get("id"): row for row in questions if isinstance(row, dict)
              and isinstance(row.get("id"), str)}
+    if not questions and (active.get("investigation") or {}).get("decision_type") != "factual":
+        derived = []
+        for group in mappings:
+            if (not isinstance(group, dict) or group.get("affects") != duty
+                    or group.get("scope") != interface or not group.get("id")):
+                continue
+            key = group["id"]
+            derived.append(dict(id=group.get("question_id") or f"check-{key}",
+                                evidence_requirement=key,
+                                question=f"What does {key} establish about the ability of {interface} to {duty}? "
+                                         "Compare the observation with the requirement and explain the effect of failure."))
+        if not derived and (active.get("investigation") or {}).get("decision_type") in {"failure", "design"}:
+            derived.append(dict(id="duty", question=f"Under what conditions must {interface} {duty}? "
+                                "Which observation would establish failure and its consequence?"))
+        return derived
     return [by_id[ident] for ident, key in selected_ids.items()
             if ident in by_id and by_id[ident].get("evidence_requirement") == key]
 

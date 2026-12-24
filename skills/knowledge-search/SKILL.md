@@ -246,3 +246,9 @@ behind the discovery locator. Keep method review separate from numeric
 transfer. Supply only applicable cited claims to the domain assessment.
 Record the missing original, failed read or remaining coverage on the affected
 decision. Continue independent decisions under the current authority.
+
+For design and failure investigations, derive questions before accepting a supplied list as complete. Read the current requirement, operating conditions, source revision and owner decisions for each interface. Identify the duty, the mechanism that could prevent it, the observable consequence and the check that distinguishes failure from normal operation. Record missing duties explicitly. For physical assembly inspect expected mating pairs even when a collision scan finds nothing. Check free insertion direction and remaining travel after adjacent components are fixed. Apply environmental checks only when exposure matters.
+
+Resolve the project alias from the permitted catalogue before a batch. Distinguish an unavailable alias, a literal miss, an inaccessible original and exhausted applicable coverage. Reuse inspected originals. Compare method assumptions, material, geometry and operating conditions with the target. Record each mismatch and adaptation. An example can suggest a mechanism without establishing a dimension.
+
+For each failure derive possible changes from the violated requirement, available adjustment, compatible existing parts and applicable source methods. Check effectiveness, assembly, adjacent interfaces, feasibility and verification. Recommend the best supported change within authority and give the selection reason. If none qualifies, preserve the failure, supported direction and exact missing fact. Record each decision with evidence as work proceeds. Preserve valid characteristics separately. Reconcile all duties with checks before delivery. Record repeated lookups, evidence reuse and manual intervention when observed.

@@ -96,4 +96,52 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
                     on_ready(name, deepcopy(receipts[name]))
                 except Exception as error:
                     receipts[name]["notification_error"] = str(error)
-    return dict(revision=revision, elapsed_s=perf_counter()-started, **receipts)
+    overlap = max(0.0, min(r["finish_s"] for r in receipts.values())
+                  - max(r["start_s"] for r in receipts.values()))
+    return dict(revision=revision, elapsed_s=perf_counter()-started, overlap_s=overlap, **receipts)
+
+
+def investigate_and_compare(request, current_path, investigate, write_current, *, revision, **options):
+    """Run one investigation and pass independent snapshots to both writers."""
+    start = perf_counter()
+    findings = deepcopy(investigate(deepcopy(request)))
+    require(findings.get("request_id") == request["request_id"], "investigation request differs")
+    require(findings.get("work_revision") == revision, "investigation revision differs")
+    if "delivery" not in findings and "assessments" in findings:
+        from .decisions import combine_investigations, produce_characteristic_delivery
+        basis = (combine_investigations(findings["investigations"]) if "investigations" in findings
+                 else findings["investigation"])
+        findings["delivery"] = produce_characteristic_delivery(basis, findings["assessments"])
+    rows = findings["delivery"]
+    delivery = reporting.grouped_delivery(rows)
+    elapsed = perf_counter() - start
+
+    def ordinary(path, rev):
+        require(not path.exists() and not path.is_symlink(), "preserve existing ordinary report")
+        return write_current(path, rev, deepcopy(findings))
+
+    receipt = compare_reports(findings, current_path, ordinary, revision=revision, **options)
+    checks = []
+    for row in rows:
+        for field in ("requirement", "evidence", "check", "consequence"):
+            if field == "consequence" and row["verdict"] != "FAIL":
+                continue
+            if not row.get(field):
+                checks.append(dict(id=row["id"], missing=field))
+    for name in ("current", "pipeline"):
+        if "error" not in receipt[name]:
+            body = Path(receipt[name]["path"]).read_text(encoding="utf-8")
+            receipt[name]["literal_omissions"] = [
+                dict(id=r["id"], field=k) for r in rows
+                for k in ("subject", "action", "consequence", "check")
+                if isinstance(r.get(k), str) and r[k] not in body]
+    metrics = findings.get("measurements", {})
+    receipt["reported_measurements"] = {key: metrics[key] for key in
+        ("reused_evidence", "repeated_lookups", "manual_interventions") if key in metrics}
+    receipt.update(incomplete_checks=checks, total_s=perf_counter()-start, investigation_s=elapsed,
+                   questions=len(findings.get("functional_context", {}).get("questions", [])),
+                   proposals=len(delivery["proposals"]), gaps=len(delivery["gaps"]),
+                   conflicts=len(delivery["conflicts"]),
+                   unresolved=[r["id"] for r in rows if r.get("missing_facts") or
+                               r.get("conflict") or r["verdict"] == "UNKNOWN"])
+    return receipt
