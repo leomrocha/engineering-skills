@@ -1170,6 +1170,30 @@ class Work(unittest.TestCase):
             self.assertEqual(result4["calculation_record"]["invocation_count"], 1)
             self.assertEqual(invoke.call_count, 4)
 
+    def test_calculation_receipts_keep_the_values_that_the_procedure_supplies(self):
+        contract = self.contract(2)
+        supplied = dict(result=6, original_quantity=dict(value=3, unit="mm"),
+                        intermediate_values=dict(half=3.0), uncertainty=dict(value=0.1, unit="mm"),
+                        limits=dict(upper=7, unit="mm"))
+        (self.project / "measure.py").write_text(f"import json\nprint(json.dumps({supplied!r}))\n")
+        contract["cases"] = [dict(input={"length": 3}, expected={"result": 6})]
+        contract["calculation"] = dict(
+            access="read-only", deterministic=True, inputs=["length"],
+            assumptions={"unit": "mm"}, formula="result = length * 2", result_reference="result",
+        )
+        revision = registry.stage(self.store, contract)["revision"]
+        registry.activate(self.store, "measure", revision, None, "reviewer")
+        for ident in ("first", "second"):
+            operations.prepare(self.store, "measure", dict(
+                request_id=ident, input={"length": 3, "object": "beam", "purpose": "bending",
+                                         "input_revision": "R1"}, conditions={"unit": "mm"}))
+            operations.run(self.store, ident)
+        for ident, invocations in (("first", 1), ("second", 0)):
+            receipt = operations.job_action(self.store, "status", ident)
+            self.assertEqual(receipt["result"], supplied)
+            self.assertEqual(receipt["request"]["input"]["length"], 3)
+            self.assertEqual(receipt["calculation_record"]["invocation_count"], invocations)
+
     @patch.object(operations, "evidence", return_value={"search": {"matches": []}})
     def test_revisions_and_recovery(self, lookup):
         first = registry.stage(self.store, self.contract(1))["revision"]
