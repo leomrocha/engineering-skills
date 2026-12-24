@@ -394,6 +394,26 @@ def plan_request(store, value):
     return plan(case_request(store.project, value), store=store, state=state)
 
 
+def render_report(store, payload):
+    from .reporting import read_settings, report
+
+    if "report_request" in payload:
+        readback = payload.get("readback")
+        report_request = payload.get("report_request")
+        require(type(readback) is dict and readback.get("status") == "completed",
+                "report delivery requires a completed readback")
+        operation_id = text(readback.get("operation_id"))
+        require("operation_id" not in payload or payload["operation_id"] == operation_id,
+                "report delivery readback operation ID differs")
+        require(type(report_request) is dict and report_request.get("request_id") == operation_id,
+                "report request operation ID differs")
+        require(type(payload.get("remaining")) is list and not payload["remaining"],
+                "report delivery has remaining targets")
+        require(not payload.get("blocker"), "report delivery has a blocker")
+        payload = report_request
+    return report(payload, settings=read_settings(store), store=store)
+
+
 def hook_reply(result):
     return dict(decision="block", reason=json.dumps(result, ensure_ascii=False))
 
@@ -504,24 +524,7 @@ def invoke(store, args):
             pin.update(edition=edition, locator=locator)
         return operations.evaluate_resource(store, pin, read())
     if action == "report":
-        from .reporting import read_settings, report
-
-        payload = read()
-        if "report_request" in payload:
-            readback = payload.get("readback")
-            report_request = payload.get("report_request")
-            require(type(readback) is dict and readback.get("status") == "completed",
-                    "report delivery requires a completed readback")
-            operation_id = text(readback.get("operation_id"))
-            require("operation_id" not in payload or payload["operation_id"] == operation_id,
-                    "report delivery readback operation ID differs")
-            require(type(report_request) is dict and report_request.get("request_id") == operation_id,
-                    "report request operation ID differs")
-            require(type(payload.get("remaining")) is list and not payload["remaining"],
-                    "report delivery has remaining targets")
-            require(not payload.get("blocker"), "report delivery has a blocker")
-            payload = report_request
-        return report(payload, settings=read_settings(store), store=store)
+        return render_report(store, read())
     if action == "route":
         return operations.route(args.role, args.mode, store=store, detail=getattr(args, "detail", "full"))
     if action == "confirm-vpn":
@@ -615,6 +618,12 @@ def invoke(store, args):
                         pin = dict(kb=data["kb"], id=data["id"], rev=data["revision"],
                                    snapshot=data["snapshot"], scope=data["scope"])
                         return operations.evaluate_resource(store, pin, {"facts": data["facts"]})
+                if (capability_id, entry_point) == ("planning", "eng_sk plan"):
+                    return plan_request(store, data)
+                if (capability_id, entry_point) == ("report-rendering", "eng_sk report"):
+                    return render_report(store, data)
+                if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
+                    return operations.prepare(store, data["operation"], data["request"])
         return job
     if action == "resume":
         return operations.continue_goal(store, args.request_id, resume=True)

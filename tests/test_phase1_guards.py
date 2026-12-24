@@ -73,12 +73,12 @@ class GuardTests(unittest.TestCase):
             fields["input"] = inputs
         return self.governed(ident, ref, path, **fields)
 
-    def mcp(self, tool, request_id):
+    def mcp(self, tool, request_id, **arguments):
         messages = [
             dict(jsonrpc="2.0", id=1, method="initialize"),
             dict(jsonrpc="2.0", method="notifications/initialized"),
             dict(jsonrpc="2.0", id=2, method="tools/call",
-                 params=dict(name=tool, arguments=dict(request_id=request_id))),
+                 params=dict(name=tool, arguments=dict(arguments, request_id=request_id))),
         ]
         lines = "".join(json.dumps(message) + "\n" for message in messages)
         output = io.StringIO()
@@ -783,6 +783,48 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn("goal-missing", state["jobs"])
         self.assertEqual(state["jobs"]["goal-independent"]["status"], "VERIFIED")
         self.assertEqual(state["jobs"]["goal-interrupted"]["status"], "INTERRUPTED")
+
+    def test_mcp_names_the_recovery_of_an_unqueued_and_a_blocked_request(self):
+        preview = operations.prepare(self.store, "status", dict(request_id="preview", input={}))
+        self.assertEqual(preview["status"], "AVAILABLE")
+        blocked = operations.prepare(self.store, "plan", dict(request_id="incomplete", input={}))
+        before = self.store.snapshot()
+        for tool, mode in (("eng_sk_execute", "full"), ("eng_sk_execute", "compact"), ("eng_sk_resume", "full")):
+            with self.subTest(tool=tool, mode=mode):
+                reply = self.mcp(tool, "preview", response_mode=mode)["result"]
+                self.assertTrue(reply["isError"])
+                value = reply["structuredContent"]
+                self.assertEqual((value["status"], value["gap"]), ("BLOCKED", "prepared job unavailable"))
+                self.assertIn("eng_sk execute OPERATION", value["next"])
+                reply = self.mcp(tool, "incomplete", response_mode=mode)["result"]
+                self.assertTrue(reply["isError"])
+                value = reply["structuredContent"]
+                self.assertEqual(value["status"], "BLOCKED")
+                self.assertIn(blocked["next"], (value.get("next"), value.get("next_action")))
+                self.assertIn("missing inputs: planning-case", json.dumps(value))
+        self.assertEqual(self.mcp("eng_sk_status", "preview")["error"]["message"], "prepared job unavailable")
+        self.assertEqual(self.store.snapshot(), before)
+
+    def test_goal_names_a_registered_command_and_completes_the_independent_request(self):
+        refs = []
+        for operation, request in (
+                ("status", dict(request_id="goal-status", input={})),
+                ("fixture-conversion", dict(request_id="goal-value", input={"value": 2}, conditions=self.conditions))):
+            filename = request["request_id"] + ".json"
+            self.fixture.write(filename, dict(request, operation=operation))
+            refs.append(dict(request_id=request["request_id"], path=filename, operation=operation,
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        self.conversion("goal-value")
+        operations.record_goal(self.store, dict(
+            goal_id="command-goal", project=self.store.key, route_revision=1, artifact_revision="R1",
+            targets=[dict(id="value", request_id="goal-value")], completion_criterion="complete the conversion",
+            completion_checks=[dict(id="value-check", request_id="goal-value", check_id="result")],
+            permitted_operations=["status", "fixture-conversion"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:command-goal", preference="to_goal"))
+        summary = operations.continue_goal(self.store, "goal-value")["goal_summary"]
+        self.assertEqual([row["status"] for row in summary["completion_checks"]], ["PASS"])
+        self.assertEqual([row["request_id"] for row in summary["blockers"]], ["goal-status"])
+        self.assertIn("eng_sk execute status", summary["blockers"][0]["reason"])
 
     def test_goal_choices_use_pinned_project_and_knowledge_evidence(self):
         project_record = {"layout": {"method": "reuse"}}

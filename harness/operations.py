@@ -4307,6 +4307,37 @@ def prepare_functional_context(request, active, stage_ref, route_record):
     return functional_context(request, sources, required), route_current
 
 
+def registered_command_input(store, state, op, data):
+    """Return the capability input types and evidence pins that a command input supplies."""
+    if op == "plan":
+        from .planning import VERSION, case_request
+
+        planning = case_request(store.project, data)
+        if (type(planning) is dict and type(planning.get("version")) is int
+                and planning["version"] == VERSION):
+            return ("planning-case",), {"planning-input": dict(id="planning-case", sha256=digest(planning))}
+    elif op == "report":
+        report = data.get("report_request", data)
+        ident = report.get("request_id") if type(report) is dict else None
+        if type(ident) is str and ident.strip():
+            if (any(report.get(key) for key in ("sections", "questions", "investigation", "delivery"))
+                    or ident in state["jobs"]):
+                return (("report-request", "evidence-records"),
+                        {"report-records": dict(id=ident, sha256=digest(data))})
+            return ("report-request",), {}
+    elif (data.keys() == {"operation", "request"} and type(data["operation"]) is str
+          and type(data["request"]) is dict):
+        revision = state["active"].get(data["operation"])
+        return ("operation-request",), (
+            {"procedure-pin": dict(id=data["operation"], revision=revision)} if revision else {})
+    return (), {}
+
+
+def execute_next(op):
+    return (f"Run eng_sk execute {op} with this request in the trusted local terminal. "
+            "This reply queues no job for the request ID.")
+
+
 def prepare(store, op, request):
     require(
         not request.keys()
@@ -4498,6 +4529,31 @@ def prepare(store, op, request):
             job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
             job["functional_context"] = functional
             return prepare_recall_reply(job, recall)
+        if revision is None and runner == "local" and op in {"plan", "report", "prepare"}:
+            from .capabilities import resolve as resolve_capability
+
+            if request.get("conditions") or request.keys() - {"request_id", "input", "conditions"}:
+                job["gap"] = f"{op} is a registered command and accepts only a request ID and input"
+            else:
+                input_types, pins = registered_command_input(store, state, op, data)
+                capability_resolution = resolve_capability(
+                    store, op, input_data=data, conditions={}, evidence=pins,
+                    input_types=input_types, state=state,
+                )
+                selected = capability_resolution.get("selected")
+                if (capability_resolution.get("status") == "PASS" and selected
+                        and selected.get("kind") == "existing-function"):
+                    return dict(status="AVAILABLE", operation=op, capability=selected,
+                                capability_resolution=capability_resolution, next=execute_next(op))
+                # The compact reply withholds a reason with a semicolon or a comma.
+                job["gap"] = f"{op}: " + ". ".join(
+                    row["reason"].replace("; ", ". ").replace(", ", " and ")
+                    for row in capability_resolution.get("withheld", ())
+                    if row["id"] not in state["jobs"])
+            job["next"] = f"Correct the input or permission that the gap names. Then run eng_sk execute {op}."
+            job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
+            job["functional_context"] = functional
+            return prepare_recall_reply(job, recall)
         if (revision is None and runner == "local" and not request.get("conditions")
                 and not any(key in request for key in ("output_path", "stage_ref", "recheck", "questions"))):
             pinned_request = None
@@ -4536,7 +4592,7 @@ def prepare(store, op, request):
                         and selected.get("kind") == "existing-function"
                         and selected.get("access") == "read-only"):
                     return dict(status="AVAILABLE", operation=op, capability=selected,
-                                capability_resolution=capability_resolution)
+                                capability_resolution=capability_resolution, next=execute_next(op))
         if revision is None:
             contract = dict(
                 operation=op, role=discipline(op) or "independent-technical-reviewer",
@@ -5575,6 +5631,9 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
             snapshot = check(store, state, job)
             revalidate(job, snapshot["contract"], project=store.project, store=store)
             return reconcile_local_publication(store, state, job, snapshot)
+        if job["status"] == "BLOCKED":
+            # The recorded gap and next action name the recovery. The caller gets no effect.
+            return job
         require(
             job["status"] == "PENDING"
             or (resume and job["status"] in ("INTERRUPTED", "FAILED")),
@@ -5758,11 +5817,13 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
     goals = [goal for goal in state.get("decision_goals", {}).values()
              if goal.get("status") == "ACTIVE" and goal.get("session") == store.session
              and any(ref.get("request_id") == request_id for ref in goal.get("request_refs", []))]
-    if via_mcp and len(goals) != 1:
-        return run(store, request_id, resume=resume, via_mcp=True)
     initial = state["jobs"].get(request_id)
     if not initial:
-        return dict(status="BLOCKED", request_id=request_id, gap="prepared job unavailable")
+        return dict(status="BLOCKED", request_id=request_id, gap="prepared job unavailable",
+                    next="Run eng_sk prepare OPERATION in the trusted local terminal. When its reply is AVAILABLE, "
+                         "it queues no job: run eng_sk execute OPERATION with the same request.")
+    if via_mcp and len(goals) != 1:
+        return run(store, request_id, resume=resume, via_mcp=True)
     require(initial.get("session") == store.session, "different session")
     require(initial.get("project", store.key) == store.key and initial.get("actor", store.actor) == store.actor,
             "different project or state owner")
@@ -5975,6 +6036,10 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
                 job = prepare(store, ref["operation"], request)
             except (KeyError, OSError, TypeError, ValueError) as error:
                 blockers.append(dict(request_id=key, reason=str(error)))
+                continue
+            if job.get("status") == "AVAILABLE":
+                blockers.append(dict(request_id=key, reason="registered command produces no goal receipt. "
+                                                            + execute_next(ref["operation"])))
                 continue
         if job.get("operation") != ref["operation"] or job.get("input_digest") != ref["input_digest"]:
             blockers.append(dict(request_id=key, reason="prepared request differs from the goal reference"))
@@ -6982,6 +7047,7 @@ def recall_task(store, state, job, *, since=None, reference=None):
 def job_action(store, action, ident, *, detail=None, since=None, reference=None, via_mcp=False):
     if action == "status":
         state = store.snapshot()
+        require(ident in state["jobs"], "prepared job unavailable")
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")
         require(job.get("project", store.key) == store.key and job.get("actor", store.actor) == store.actor,
@@ -7013,6 +7079,7 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
             task["decision_history_reference"] = dict(request_id=ident, tool="eng_sk_status", detail="task")
         return task
     with store.transaction() as state:
+        require(ident in state["jobs"], "prepared job unavailable")
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")
         if action == "cancel":

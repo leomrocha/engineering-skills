@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness import capabilities, cli, operations, registry
@@ -504,7 +505,6 @@ class Phase1Capabilities(unittest.TestCase):
         self.assertNotIn("typed-impact", self.store.snapshot()["jobs"])
 
     def test_execute_dispatches_fully_pinned_read_only_catalog_operations(self):
-        from types import SimpleNamespace
         from contextlib import contextmanager
 
         payload = {"kb": "fixture", "kind": "resource", "id": "R-TEST", "revision": 1}
@@ -574,6 +574,64 @@ class Phase1Capabilities(unittest.TestCase):
                                                            "rev": 1, "snapshot": "snapshot-R1",
                                                            "scope": "fit", "facts": {"diameter": 100},
                                                            "source_revision": "catalog-R1"}))
+
+    def execute(self, action, operation, request_id, data, **fields):
+        request = dict(request_id=request_id, input=data, **fields)
+        with patch.object(sys, "stdin", StringIO(json.dumps(request))):
+            return cli.invoke(self.store, SimpleNamespace(action=action, operation=operation))
+
+    def test_execute_runs_registered_plan_and_report_commands_without_an_effect(self):
+        report = dict(request_id="answer-1", original_request="Report the length", sections=[dict(
+            kind="answer", data=dict(question="Length", locator="fixture", answers=["2 mm"]))])
+        self.write("case.json", pump())
+        cases = (("plan", pump()), ("plan", {"case": "case.json"}), ("report", report))
+        with patch.object(operations, "evidence", side_effect=AssertionError("helper search ran")):
+            for index, (operation, data) in enumerate(cases):
+                with self.subTest(operation=operation, index=index):
+                    before = self.store.snapshot()
+                    preview = self.execute("prepare", operation, f"{operation}-{index}", data)
+                    self.assertEqual(preview["status"], "AVAILABLE")
+                    self.assertIn(f"eng_sk execute {operation}", preview["next"])
+                    result = self.execute("execute", operation, f"{operation}-{index}", data)
+                    self.assertEqual(self.store.snapshot(), before)
+                    direct = (cli.plan_request(self.store, data) if operation == "plan"
+                              else cli.render_report(self.store, data))
+                    self.assertEqual(digest(result), digest(direct))
+            self.assertIn("2 mm", result["markdown"])
+            for operation, data, fields, gap in (
+                ("plan", {}, {}, "missing inputs: planning-case"),
+                ("plan", pump(), {"conditions": {"unit": "mm"}}, "accepts only a request ID and input"),
+                ("report", dict(report, sections=[]), {}, "missing inputs: evidence-records"),
+                ("prepare", dict(operation="absent", request={}), {}, "missing evidence: procedure-pin"),
+            ):
+                with self.subTest(gap=gap):
+                    blocked = self.execute("execute", operation, "blocked-" + digest(gap)[:8], data, **fields)
+                    self.assertEqual(blocked["status"], "BLOCKED")
+                    self.assertIn(gap, blocked["gap"])
+                    self.assertIn("eng_sk execute " + operation, blocked["next"])
+            control(self.store, "/eng_sk_skills disable engineering-discussion")
+            denied = self.execute("execute", "plan", "denied-plan", pump())
+        self.assertEqual(denied["status"], "BLOCKED")
+        self.assertIn("engineering-discussion", denied["gap"])
+
+    def test_execute_prepare_queues_the_nested_request_and_repeats_without_a_new_invocation(self):
+        self.activate("measure-length")
+        nested = dict(request_id="length-1", input={"length": 3}, conditions={"unit": "mm"})
+        data = dict(operation="measure-length", request=nested)
+        with patch.object(operations, "evidence", return_value={}), \
+             patch.object(registry, "invoke", wraps=registry.invoke) as invoke:
+            preview = self.execute("prepare", "prepare", "outer", data)
+            self.assertEqual(preview["status"], "AVAILABLE")
+            self.assertEqual(self.store.snapshot()["jobs"], {})
+            queued = self.execute("execute", "prepare", "outer", data)
+            self.assertEqual((queued["request_id"], queued["status"]), ("length-1", "PENDING"))
+            self.assertEqual(set(self.store.snapshot()["jobs"]), {"length-1"})
+            self.assertEqual(invoke.call_count, 0)
+            for _ in range(2):
+                done = self.execute("execute", "measure-length", "length-1", nested["input"],
+                                    conditions=nested["conditions"])
+                self.assertEqual((done["status"], done["result"]), ("VERIFIED", {"length": 3}))
+            self.assertEqual(invoke.call_count, 1)
 
     def test_fallback_precedence_generic_stage_and_modeling_order(self):
         self.activate()

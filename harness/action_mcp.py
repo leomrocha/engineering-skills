@@ -92,7 +92,7 @@ def serve(store):
                             store, "status" if action == "summary" else action, key,
                             via_mcp=action in {"summary", "status"}
                         )
-                    if mode == "compact" or action == "summary":
+                    if (mode == "compact" or action == "summary") and "operation" in value:
                         value = operations.compact_job(value)
                 value = operations.expose_conflict_notice(value)
                 notices = ([value["conflict_notice"]] if value.get("conflict_notice") else [])
