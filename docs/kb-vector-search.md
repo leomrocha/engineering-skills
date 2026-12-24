@@ -1,0 +1,60 @@
+# Search by meaning with local vectors
+
+Vector search is OFF until the operator turns it on. It finds records that have no word of the query, for example an English page for a French question. The word search stays active and gives its rows to the joined result.
+
+## Turn it on and off
+
+```sh
+eng_sk /eng_sk_vectors on
+python -B kb/vector_index.py build --db PATH_TO_KNOWLEDGE_BASE.sqlite3
+eng_sk /eng_sk_vectors status
+eng_sk /eng_sk_vectors off
+```
+
+`on` downloads the selected model once, from a fixed commit, and compares each file with the SHA-256 of `kb/vector-models.json`. The search itself uses no network. The settings belong to the user of the computer: `~/.config/engineering-skills/local-models.json`.
+
+The build adds only absent vectors. A stopped build continues at the next call. `--seconds N` stops a build after N seconds. The build writes a cache file in `~/.cache/engineering-skills/kb-vectors/` and reads the knowledge base only.
+
+## Models and sizes
+
+`kb/vector-models.json` names the models. `eng_sk /eng_sk_vectors model NAME` selects one. The table `embedding` of the cache file has a column `size`, so one text can have vectors of several sizes and of several models.
+
+A search has two steps. The first step compares the query with the small size of all records. The second step compares the first 200 records again with the larger size. `eng_sk /eng_sk_vectors size N` sets the first size, `eng_sk /eng_sk_vectors full size N` sets the second one, and `full size 0` removes the second step. A new size needs a new build: `--size 256 --size 384`.
+
+## Search modes
+
+`search_kbs` with `page_size` uses the joined search (`hybrid`) for a query of three words or more that names no mode, when the option is ON. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
+
+The joined search adds `1/(60+rank)` for the vector rank and `0.3/(60+rank)` for the word rank. Equal scores sort by kind, ID and revision.
+
+`similarity` orders records. It is no probability, and a low value does not prove that the knowledge base has no answer.
+
+## Measurement
+
+The numbers are recall@1 and recall@10: the share of the questions with the correct page in the first place and in the first ten places. The corpus has 8,198 pages of the software engineering knowledge base. 99 of its pages have one English and one French question; an independent writer wrote each question from the page. The development part selected the settings. The held-out part has 98 questions.
+
+Held-out part, questions in English and in French, recall@1 and recall@10:
+
+- Words only, BM25 of any subject word: English 0.66 and 0.85, French 0.26 and 0.49.
+- `multilingual-small`, size 256: English 0.61 and 0.91, French 0.47 and 0.76.
+- `multilingual-small`, size 256 and then 384: English 0.60 and 0.95, French 0.48 and 0.86. The full search with 384 gives the same numbers.
+- The joined search, vectors and 0.3 of the word rank: English 0.67 and 0.96, French 0.49 and 0.89.
+
+Six languages, a question against 98 passages in the same language, recall@1 for English, French, Spanish, Japanese, Ukrainian and Chinese:
+
+- `multilingual-large`, size 256: 0.94, 0.92, 0.92, 0.90, 0.83, 0.95.
+- `multilingual-small`, size 256: 0.90, 0.83, 0.86, 0.82, 0.76, 0.92.
+- `text-image`, size 256: 0.79, 0.74, 0.83, 0.79, 0.59, 0.78.
+- `multilingual-static`, size 256: 0.72, 0.68, 0.69, 0.70, 0.64, 0.77.
+- `english-small`, size 256: 0.91, 0.77, 0.68, 0.29, 0.29, 0.38. This model knows English only.
+- Word vectors of the spaCy packages `*_md`, mean of 300 values: 0.48, 0.41, 0.42, 0.47, 0.21, 0.45. Each spaCy package has its own vector space, so a question in one language finds no page in another one. The Japanese, Chinese and Ukrainian texts used a simple word split, because the word splitters of these packages are not installed.
+
+Figures, 100 questions among 700 figures, recall@10: the title with `multilingual-small` 0.82 in English and 0.77 in French, the picture with `text-image` 0.57 and 0.58. The title and the picture together reach 0.83 and 0.82, and lose in the first place.
+
+Encoding speed on a laptop with 32 GB beside other work: `multilingual-static` 2,200 parts each second, `multilingual-small` 50 to 64, `multilingual-large` 16.
+
+The translations of the questions and passages come from a language model, and no second reader checked them.
+
+## Pictures
+
+`text-image` puts texts and pictures in one vector space. A build with `--images FOLDER` gives each media record one more vector, from the picture file that `metadata_json.image_file` names below the folder.

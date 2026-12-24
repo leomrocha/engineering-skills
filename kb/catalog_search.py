@@ -6,6 +6,7 @@ import json
 import hashlib
 from pathlib import Path
 import sqlite3
+import sys
 import time
 import re
 import secrets
@@ -154,7 +155,11 @@ def _page_receipt(result, databases, catalog, args, before):
         state.update(revision=revision, cache_identity=identity if indexed else None)
         if revision is None or (indexed and identity is None):
             stable = False
-        versions.append((alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause')))
+        version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'))
+        semantic = state.get('semantic')
+        # A page of the joined search continues only with the same vectors.
+        versions.append(version if semantic is None else (*version, [semantic.get(key) for key in (
+            'index', 'model', 'size', 'full_size', 'source')]))
     snapshot = _token([query, versions]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
         raise ValueError('search snapshot mismatch or unavailable, restart at offset 0 without snapshot')
@@ -255,6 +260,8 @@ def reference_state(state):
     row = {name: state[name] for name in SOURCE_STATE_FIELDS if name in state}
     if state.get('reason') and not state.get('outcome', '').startswith('complete'):
         row['reason'] = state.get('availability', 'source-read-incomplete')
+    if state.get('semantic'):
+        row['semantic'] = state['semantic']['index']
     return row
 
 
@@ -450,6 +457,11 @@ INDEX_ACTIONS = {
     'deadline-exceeded': 'Repeat the query with one alias in sources, or follow page.next_offset.',
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
+    'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
+    'semantic-loading': 'Repeat the same query. The local model process keeps the model after the first load.',
+    'semantic-missing': ('Build the vectors offline after authorization: kb/vector_index.py build --db "$KB_PATH". '
+                         'Until then, repeat the query with mode auto.'),
+    'semantic-filter-unsupported': 'Repeat the query with no language, subject and annotation filter, or with mode auto.',
     'private-semantic-unsupported': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'unsupported-mode': 'Repeat the discovery query with mode auto, exact, phrase, substring or prefix.',
     'annotation-filter-unsupported': 'Repeat the query with kinds ["fact"] for annotation_filters.',
@@ -477,6 +489,107 @@ def index_action(state):
     return 'Read reason, correct the cause that reason names, and repeat the query.'
 
 
+# Weight of a rank of the word search beside the weight 1 of a vector rank. docs/kb-vector-search.md gives the measurement.
+WORD_WEIGHT = 0.3
+# The time that one source waits for the vectors. A search during the load of a model gives the rows of the word search.
+VECTOR_SECONDS = 1.0
+
+
+def option_settings():
+    """The module harness/local_models.py. A caller can run this file with only the folder kb/ on its path."""
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.append(root)
+    from harness import local_models
+    return local_models
+
+
+def vectors_wanted(term):
+    """True for a query without a mode when vector search is ON and the query has three words or more."""
+    local_models = option_settings()
+
+    return len(re.findall(r'[^\W_]+', term)) >= 3 and local_models.settings()['vectors']
+
+
+def vector_search(db, text, kinds, limit):
+    """Return record keys by similarity and the state of the vector index. The resident process holds the vectors."""
+    local_models = option_settings()
+    from search_index import _source_token
+
+    settings = local_models.settings()
+    if not settings['vectors']:
+        return [], dict(index='semantic-off', outcome='incomplete', reason='vector search is OFF')
+    filename = db.execute('PRAGMA database_list').fetchone()[2]
+    if not filename:
+        return [], dict(index='semantic-missing', outcome='incomplete', reason='the source has no file')
+    model, size, full_size, path = local_models.vector_choice(settings, filename)
+    state = dict(model=model, size=size, full_size=full_size)
+    if not path.is_file():
+        return [], dict(state, index='semantic-missing', outcome='incomplete', reason='the source has no vector index')
+    try:
+        answer = local_models.request('search', VECTOR_SECONDS, wait=True, index=str(path), model=model, size=size,
+                                      full_size=full_size, text=text, kinds=kinds, limit=limit)
+    except ValueError as error:
+        return [], dict(state, index='semantic-unavailable', outcome='incomplete', reason=str(error))
+    if answer is None:
+        return [], dict(state, index='semantic-loading', outcome='incomplete',
+                        reason='the local model process loads the model or the vectors')
+    state.update(index='ready', outcome='complete', count=len(answer['records']), source=answer['source'])
+    if answer['source'] != _source_token(db):
+        state['behind'] = 'the source changed after the vector build; records without a vector come from the word search'
+    return answer['records'], state
+
+
+def vector_candidates(db, args, term, kinds, limit, word_rows, stop):
+    """Join the records by similarity with the records of the word search. Word rows may be empty."""
+    if any(args.get(key) for key in ('language', 'subject', 'annotation_filters')):
+        return word_rows, dict(index='semantic-filter-unsupported', outcome='incomplete',
+                               reason='language, subject and annotation filters apply to the word search')
+    found, state = vector_search(db, term, kinds, limit)
+    if state['outcome'] != 'complete':
+        return word_rows, state
+    rows, points = {}, {}
+    # The two word indexes give scores of different scales, so each one has its own ranks.
+    for pages_only in (False, True):
+        order = sorted((row for row in word_rows if (row['kind'] == 'discovery') is pages_only),
+                       key=lambda row: (row['score'], row['kind'], str(row['id']), row.get('revision') or 0))
+        for rank, row in enumerate(order, 1):
+            key = row['kind'], row['id'], row.get('revision')
+            rows[key], points[key] = row, WORD_WEIGHT / (60 + rank)
+    pages = {}
+    for rank, (kind, ident, revision, similarity) in enumerate(found, 1):
+        key = kind, ident, revision
+        points[key] = points.get(key, 0) + 1 / (60 + rank)
+        if key in rows:
+            rows[key]['_similarity'] = similarity
+        elif kind == 'discovery':
+            pages[ident] = similarity
+        else:
+            rows[key] = dict(kind=kind, id=ident, revision=revision, matches=[], _index='vector', _similarity=similarity,
+                             fields={'title': '', 'body': '', 'alias': '', 'subject': ''})
+    if pages:
+        from discovery import CATALOG_LIMIT, search_discoveries
+
+        filters = {key: args[key] for key in ('source_id', 'edition_id', 'source_kind', 'discovery_status',
+                                              'text_status') if key in args}
+        hits, _ = search_discoveries(db, {**filters, 'query': term, 'ranked_ids': pages, 'mode': 'phrase',
+                                          'page_size': min(CATALOG_LIMIT, len(pages))}, stop, catalog_order=True)
+        for hit in hits:
+            hit.pop('score')
+            hit['matches'] = []
+            rows['discovery', hit['discovery_id'], None] = dict(
+                kind='discovery', id=hit['discovery_id'], revision=None, matches=[], _index='vector',
+                _similarity=pages[hit['discovery_id']], _discovery_record=hit,
+                fields={'title': hit.get('title', ''), 'body': hit.get('excerpt', ''), 'alias': '', 'subject': ''})
+    for key, row in rows.items():
+        # A contents page or an index page keeps a quarter of its points, as in the word search.
+        share = 0.25 if row.get('_discovery_record', {}).get('page_role') else 1
+        if '_similarity' not in row:
+            row['_bm25'] = row['score']
+        row['score'] = -points[key] * share
+    return sorted(rows.values(), key=lambda row: (row['score'], row['kind'], str(row['id']), row.get('revision') or 0)), state
+
+
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Search with a bounded page, then hydrate and expand only that page."""
     from search_index import MAX_PAGE, bounded_fallback, search as indexed_search, validate_annotation_filters
@@ -489,7 +602,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     term=args.get('term','')
     if not isinstance(term,str) or len(term)>512:
         raise ValueError('term must be a string of at most 512 characters')
-    mode=args.get('mode','auto')
+    mode=args.get('mode') or ('hybrid' if vectors_wanted(term) else 'auto')
     if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
         raise ValueError('unsupported search mode')
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
@@ -517,8 +630,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     source_deadline=[deadline]
     def source_stopped():
         return stopped() or time.monotonic()>=source_deadline[0]
-    def indexed_with_fallback(db,alias,local_args):
-        rows,index_state=indexed_search(db,alias,local_args,source_deadline[0])
+    def indexed_with_fallback(db,alias,local_args,question=False):
+        # A question has words that no record holds together. The joined search takes any subject word at once; the mode
+        # auto takes any subject word when no record holds all words.
+        rows,index_state=([],None) if question else indexed_search(db,alias,local_args,source_deadline[0])
+        if question or (not rows and index_state.get('index')=='ready' and local_args.get('mode','auto')=='auto'
+                        and not local_args.get('annotation_filters') and '"' not in term):
+            found,question_state=indexed_search(db,alias,{**local_args,'mode':'question'},source_deadline[0])
+            if question or found:
+                rows,index_state=found,dict(question_state,words='any subject word')
         if index_state.get('index') == 'ready':
             used_sidecar.add(alias)
         if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
@@ -614,10 +734,6 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                         else discovery_state.get('index','unavailable'))
                     more_flags.append(discovery_state.get('has_more',False))
                     index_outcomes.append(discovery_state.get('outcome','incomplete'))
-            elif discovery_requested:
-                discovery_state=dict(index='semantic-unavailable',outcome='incomplete',count=0,has_more=False,
-                                     reason='discovery search uses lexical modes')
-                index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
             private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
             if private_requested and local_args.get('annotation_filters'):
                 index_states.append('private-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
@@ -640,25 +756,29 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if args.get('annotation_filters') and media_requested:
                 index_states.append('media-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             if mode in {'semantic','hybrid'}:
-                semantic_state=dict(kb=alias,index='semantic-unavailable',count=0,has_more=False,
-                                    reason='pretrained semantic encoder unavailable')
                 lexical_rows=[];lexical_state=dict(kb=alias,index='skipped',count=0,has_more=False)
                 if mode=='hybrid' and local_args['kinds']:
-                    lexical_args={**local_args,'mode':'auto'}
-                    lexical_rows,lexical_state=indexed_with_fallback(db,alias,lexical_args)
+                    lexical_rows,lexical_state=indexed_with_fallback(db,alias,{**local_args,'mode':'auto'},question=len(term.split())>=3)
                     if lexical_state.get('index_cause'):
                         index_causes.append(lexical_state['index_cause'])
                         if lexical_state.get('fallback_reason'):
                             fallback_reasons.append(lexical_state['fallback_reason'])
-                if mode=='semantic':
-                    rows=[]
-                    index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
+                    index_states.append(lexical_state.get('index','unavailable'))
+                    more_flags.append(lexical_state.get('has_more',False))
+                    index_outcomes.append(lexical_state.get('outcome','complete'))
+                vector_kinds=local_args['kinds']+(['discovery'] if discovery_requested else [])
+                word_rows=lexical_rows+discovery_candidates
+                rows,semantic_state=vector_candidates(db,args,term,vector_kinds,per_source,word_rows,source_deadline[0])
+                rows=rows+private_rows;discovery_candidates=[]
+                semantic_state['kb']=alias
+                if semantic_state['outcome']=='complete':
+                    index_states.append('ready');index_outcomes.append('complete')
+                    more_flags.append(semantic_state['count']>=per_source)
                 else:
-                    rows=lexical_rows+private_rows
                     for row in lexical_rows:row['_index']='hybrid-lexical-fallback'
-                    index_states.extend((lexical_state.get('index','unavailable'),'semantic-unavailable'))
-                    more_flags.extend((lexical_state.get('has_more',False),False))
-                    index_outcomes.extend((lexical_state.get('outcome','complete'),'incomplete'))
+                    # A query that names no mode gets the word search. The state semantic keeps the reason.
+                    if args.get('mode'):
+                        index_states.append(semantic_state['index']);index_outcomes.append('incomplete')
             elif local_args['kinds']:
                 indexed_rows,index_state=indexed_with_fallback(db,alias,local_args) if local_args['kinds'] else ([],dict(index='ready',outcome='complete',has_more=False))
                 if index_state.get('index_cause'):
@@ -700,8 +820,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 state['reason']='structured annotation filters apply to fact records'
             if 'private-semantic-unsupported' in index_states:
                 state['reason']='private record content does not support semantic retrieval'
-            if 'semantic-unavailable' in index_states:
-                state['reason']='pretrained semantic encoder unavailable'
+            if mode in {'semantic','hybrid'} and semantic_state['index'] in index_states and semantic_state['index']!='ready':
+                state['reason']=semantic_state['reason']
             if 'cancelled' in index_states:
                 state['reason']='search cancelled'
             if 'deadline-exceeded' in index_states:
@@ -741,16 +861,20 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             for connection in connections:
                 connection.set_progress_handler(None,0)
             item=shaped(key,record)
-            if key[1] != 'discovery':
-                item['bm25']=candidate['score']
+            if key[1] != 'discovery' and candidate.get('_index') != 'vector':
+                item['bm25']=candidate.get('_bm25', candidate['score'])
+            if '_similarity' in candidate:
+                item['similarity']=candidate['_similarity']
             item['rank_score']=candidate['_rrf']
             matched_fields=candidate.get('matches',[])
             if isinstance(matched_fields,dict):
                 matched_fields=matched_fields.get('fields',[])
-            item['match_explanation']={'mode':args.get('mode','auto'),'matched_fields':matched_fields,
+            item['match_explanation']={'mode':mode,'matched_fields':matched_fields,
                                        'method':('bounded authorized private scan' if candidate.get('_index')=='bounded-private-scan' else
+                                                 'vector similarity' if candidate.get('_index')=='vector' else
+                                                 'vector similarity and word search' if '_similarity' in candidate else
                                                  'same-file discovery FTS5' if candidate.get('_index')=='discovery-fts5' else
-                                                 'lexical fallback; semantic unavailable' if args.get('mode')=='hybrid' and candidate.get('_index')=='hybrid-lexical-fallback' else
+                                                 'lexical fallback; semantic unavailable' if candidate.get('_index')=='hybrid-lexical-fallback' else
                                                  'exact identifier or alias' if args.get('mode')=='exact' else
                                                  'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
                                                  'bounded read-only fallback'),

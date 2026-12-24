@@ -51,6 +51,8 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | `/eng_sk_harness status` | Turn the harness on or off, or show status. |
 | `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. |
 | `/eng_sk_vpn status` | Set or show the VPN confirmation requirement. |
+| `/eng_sk_classifier status` | Turn the local request classifier on or off, or show status. |
+| `/eng_sk_vectors status` | Turn vector search on or off, select model or size, or show status. |
 | `/eng_sk_providers` | List, add, enable, or disable model providers. |
 | `/eng_sk_services` | List, add, enable, or disable model services. |
 | `/eng_sk_models` | List, add, enable, or disable model deployments. |

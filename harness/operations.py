@@ -9,7 +9,7 @@ import stat
 import sys
 import time
 
-from . import components, incidents, registry
+from . import components, incidents, local_models, registry
 from .policy import resolve
 from .state import (
     RECALL_CONTEXT_KEYS, RECALL_KEYS, Store, digest, encode, recall_metadata, recall_namespace,
@@ -2168,8 +2168,21 @@ def suggestion_route(store, prompt):
     from .requests import suggest
 
     clauses, _, _ = active_clauses(prompt)
-    suggestion = suggest(". ".join(clauses)) if clauses else None
-    if suggestion is None:
+    request = ". ".join(clauses)
+    suggestion = suggest(request) if clauses else None
+    # The words decide first. The optional local classifier fills only a part that the words leave empty.
+    model = {}
+    if clauses and not (suggestion and suggestion["question_type"] and suggestion["disciplines"]):
+        model = local_models.classify(request) or {}
+    suggestion = suggestion or dict(question_type=None, disciplines=[])
+    added = []
+    if not suggestion["question_type"] and model.get("question_type"):
+        suggestion["question_type"] = model["question_type"]
+        added.append(f'question type (probability {model["question_probability"]:.2f})')
+    if not suggestion["disciplines"] and model.get("discipline"):
+        suggestion["disciplines"] = [dict(id=model["discipline"], terms=[])]
+        added.append(f'discipline (probability {model["discipline_probability"]:.2f})')
+    if not suggestion["question_type"] and not suggestion["disciplines"]:
         return {}
     state = store.snapshot()
     if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
@@ -2182,6 +2195,8 @@ def suggestion_route(store, prompt):
     if kind:
         parts.append(f"Question type: {kind}. For two or more possible answers, use the section 'Weigh options, values and causes' "
                      "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")
+    if added:
+        parts.append("The local classifier gave: " + ", ".join(added) + ".")
     return hook_context(" ".join(parts))
 
 

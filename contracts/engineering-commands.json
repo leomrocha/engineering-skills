@@ -62,6 +62,105 @@
       ]
     },
     {
+      "id": "classifier",
+      "slash": "/eng_sk_classifier",
+      "handler": "local_model",
+      "description": "Turn the local request classifier (spaCy) on or off for this computer user.",
+      "menu_choices": "Turn the local request classifier on or off, or show status.",
+      "scopes": ["project"],
+      "result_fields": ["option", "settings", "settings_file", "spacy_installed", "process", "on"],
+      "recovery": "/eng_sk_classifier status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
+      "routes": [
+        {
+          "action": "on",
+          "suffix": "on",
+          "aliases": ["ENGINEERING CLASSIFIER ON"],
+          "effect": "write",
+          "summary": "Install spaCy when it is absent, turn the classifier on and load it in the resident local process."
+        },
+        {
+          "action": "off",
+          "suffix": "off",
+          "aliases": ["ENGINEERING CLASSIFIER OFF"],
+          "effect": "write",
+          "summary": "Turn the classifier off. The word rules stay active."
+        },
+        {
+          "action": "status",
+          "suffix": "status",
+          "aliases": ["ENGINEERING CLASSIFIER STATUS"],
+          "summary": "Show the setting, the installed library and the resident local process."
+        }
+      ]
+    },
+    {
+      "id": "vectors",
+      "slash": "/eng_sk_vectors",
+      "handler": "local_model",
+      "description": "Turn local search by meaning on or off for this computer user, and select its model and vector sizes.",
+      "menu_choices": "Turn vector search on or off, select model or size, or show status.",
+      "scopes": ["project"],
+      "result_fields": ["option", "settings", "settings_file", "spacy_installed", "process", "on", "models"],
+      "recovery": "/eng_sk_vectors status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
+      "routes": [
+        {
+          "action": "on",
+          "suffix": "on",
+          "aliases": ["ENGINEERING VECTORS ON"],
+          "effect": "write",
+          "summary": "Download the selected local model when it is absent, verify its digest and turn vector search on."
+        },
+        {
+          "action": "off",
+          "suffix": "off",
+          "aliases": ["ENGINEERING VECTORS OFF"],
+          "effect": "write",
+          "summary": "Turn vector search off. The word search stays active."
+        },
+        {
+          "action": "status",
+          "suffix": "status",
+          "aliases": ["ENGINEERING VECTORS STATUS"],
+          "summary": "Show the settings, the known models and the resident local process."
+        },
+        {
+          "action": "model",
+          "suffix": "model",
+          "aliases": ["ENGINEERING VECTORS MODEL"],
+          "effect": "write",
+          "argument": "id",
+          "example": "multilingual-small",
+          "summary": "Select a model of kb/vector-models.json and set its default sizes."
+        },
+        {
+          "action": "size",
+          "suffix": "size",
+          "aliases": ["ENGINEERING VECTORS SIZE"],
+          "effect": "write",
+          "argument": "id",
+          "example": "256",
+          "summary": "Select the vector size of the first search step."
+        },
+        {
+          "action": "full_size",
+          "suffix": "full size",
+          "aliases": ["ENGINEERING VECTORS FULL SIZE"],
+          "effect": "write",
+          "argument": "id",
+          "example": "384",
+          "summary": "Select the larger vector size of the second search step; 0 removes that step."
+        }
+      ]
+    },
+    {
       "id": "providers",
       "slash": "/eng_sk_providers",
       "handler": "registry",

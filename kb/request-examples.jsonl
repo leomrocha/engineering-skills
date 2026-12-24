@@ -1,0 +1,600 @@
+{"text": "our nightly job started timing out after we added a second index, any idea why", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le service redémarre en boucle depuis la mise à jour de la librairie de logs, pourquoi?", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "should i use a message queue or just poll the table every few seconds", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "ajoute une pagination par curseur sur l'endpoint qui liste les factures", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "rewrite this retry loop with exponential backoff and jitter, cap it at five attempts", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "fuite mémoire sur le worker, la conso monte de 50 Mo par heure et ne redescend jamais", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "the dashboard says 1204 orders but the raw table gives 1187, which one is right", "language": "en", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "monolithe ou microservices pour une équipe de quatre devs et un seul produit", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "write a migration that splits the adress column into street and city", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "plan how we move auth from sessions to tokens without logging everyone out", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "les tests passent en local mais échouent une fois sur trois dans la CI", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "why does my websocket drop exactly after 60 seconds behind the proxy", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le profiler annonce 80 ms et les logs disent 340 ms pour la meme requête, qui croire", "language": "fr", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "renomme la fonction calc_total partout et mets à jour les tests", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "the gearbox whines only between 1400 and 1600 rpm, what could be doing that", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "nos vis M8 se desserrent sur le support moteur après quelques heures de vibration", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "aluminium or glass filled nylon for a bracket that sits near a hot exhaust", "language": "en", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "le fournisseur donne 250 MPa de limite élastique mais notre essai de traction sort 212", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "size a compression spring for 40 N at 12 mm travel inside a 10 mm bore", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "shaft seal started leaking two weeks after we changed the grease", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "roulement à billes ou à rouleaux coniques pour une broche avec effort axial", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "relis mon calcul de clavette, j'ai un doute sur la pression de matage", "language": "fr", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "add an rc snubber to the buck converter schematic and pick starting values for a 100mA to 2A load step", "language": "en", "roles": ["electronics-engineer"], "question_type": null, "engineering": true}
+{"text": "le microcontrôleur reset tout seul quand le relais commute, une idée", "language": "fr", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "LDO or switching regulator for a sensor node running off a coin cell", "language": "en", "roles": ["electronics-engineer"], "question_type": "design", "engineering": true}
+{"text": "the main breaker trips every morning when the workshop compressors start", "language": "en", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "dimensionne la section du câble pour un départ triphasé de 32 A sur 80 mètres", "language": "fr", "roles": ["electrical-engineer"], "question_type": null, "engineering": true}
+{"text": "la pince ampèremétrique indique 14 A et le compteur divisionnaire 11 A, pourquoi cet écart", "language": "fr", "roles": ["electrical-engineer"], "question_type": "value", "engineering": true}
+{"text": "water keeps pooling at the low end of the parking lot even after we regraded it", "language": "en", "roles": ["civil-engineer"], "question_type": "cause", "engineering": true}
+{"text": "bassin de rétention enterré ou noues paysagères pour gérer les eaux pluviales du lotissement", "language": "fr", "roles": ["civil-engineer"], "question_type": "design", "engineering": true}
+{"text": "two soil reports give a bearing capacity of 150 and 220 kPa for the same plot", "language": "en", "roles": ["civil-engineer"], "question_type": "value", "engineering": true}
+{"text": "une fissure à 45 degrés est apparue au coin de la fenêtre après les travaux voisins", "language": "fr", "roles": ["structural-engineer"], "question_type": "cause", "engineering": true}
+{"text": "check if a 200x100 timber joist spanning 4.2 m can take a bathtub", "language": "en", "roles": ["structural-engineer"], "question_type": null, "engineering": true}
+{"text": "steel beam or glulam to open up a 5 m load bearing wall", "language": "en", "roles": ["structural-engineer"], "question_type": "design", "engineering": true}
+{"text": "propose une organisation pour un T3 de 62 m2 avec la cuisine ouverte au sud", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "draw two options for the stair in a narrow townhouse with a rooflight above", "language": "en", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "regarde mon plan de salle de bain, l'accès PMR me parait trop juste", "language": "fr", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "condensation on the inside of the new roof membrane every cold morning", "language": "en", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "enduit à la chaux ou placo sur un mur en pierre ancien un peu humide", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "design", "engineering": true}
+{"text": "what order should we do screed, plastering and window fitting on site", "language": "en", "roles": ["building-construction-engineer"], "question_type": null, "engineering": true}
+{"text": "ma reconstruction échoue dès que je change l'épaisseur, les congés disparaissent", "language": "fr", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "make the flange drawing with a section view and hole callouts", "language": "en", "roles": ["cad-expert"], "question_type": null, "engineering": true}
+{"text": "should i model the sheet metal part as surfaces or use the sheet metal features", "language": "en", "roles": ["cad-expert"], "question_type": "design", "engineering": true}
+{"text": "restart the CFD case with a longer outlet and lower relaxation factors and log the residuals", "language": "en", "roles": ["simulation-expert"], "question_type": null, "engineering": true}
+{"text": "le modèle éléments finis donne 3 mm de flèche et la mesure sur banc 5 mm", "language": "fr", "roles": ["simulation-expert"], "question_type": "value", "engineering": true}
+{"text": "maillage tétraédrique ou hexaédrique pour un assemblage boulonné avec contact", "language": "fr", "roles": ["simulation-expert"], "question_type": "design", "engineering": true}
+{"text": "find the commissioning report for the pump station from 2009", "language": "en", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "retrouve moi les plans d'origine du hangar dans les archives, avant la surélévation", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "where is the old calibration certificate for torque wrench number 14", "language": "en", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "ajoute cette norme interne à la base de connaissances avec sa version et sa source", "language": "fr", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "two entries in the knowledge base give different max temperatures for the same resin", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "value", "engineering": true}
+{"text": "merge the duplicate records about weld inspection and keep both sources", "language": "en", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "prépare une grille de relecture indépendante pour la justification, point par point, avant signature", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "we need someone who did not write the hazard analysis to challenge it", "language": "en", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "vérifie si le rapport d'essai soutient vraiment la charge annoncée de 2 tonnes", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": "value", "engineering": true}
+{"text": "why would reaction times get slower after a short nap than before it", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "pourquoi ma culture cellulaire meurt au bout de trois jours alors que le milieu est frais", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "within subject or between subject design for a study on memory and caffeine", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "deux dosages du même échantillon donnent 4,1 et 5,3 mmol/L, lequel retenir", "language": "fr", "roles": [], "question_type": "value", "engineering": true}
+{"text": "explain what a p value actualy tells me and what it doesnt", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "c'est quoi la différence entre corrélation et causalité avec un exemple médical", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "the buffer turns cloudy whenever i add the calcium chloride", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "quel contrôle négatif choisir pour cette expérience de PCR", "language": "fr", "roles": [], "question_type": "design", "engineering": true}
+{"text": "how does long term potentiation relate to forming new habits", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "notre système plante de temps en temps et personne ne sait quelle partie est en cause", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "the two thermometers in the lab disagree by 0.8 degrees, how do i decide", "language": "en", "roles": [], "question_type": "value", "engineering": true}
+{"text": "comment formuler une hypothèse réfutable pour mon mémoire", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "what should i cook tonight, i have two eggs, some leftover rice, half a courgette that looks a bit tired and no patience at all for anything that needs more than one pan", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "merci beaucoup, c'était exactement ce qu'il me fallait", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "recommend a weekend itinerary for a small coastal town in spring", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "écris un petit poème pour le départ en retraite d'un collègue", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "who invented the printing press and roughly when", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quelle est la recette d'une pâte à crêpes sans grumeaux", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "help me build a bridge with my estranged brother, what do i say first", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la tension monte entre les enfants à table, comment la calmer", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my cake has a structural problem, the middle sinks every time", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "le courant passe mal avec mon nouveau voisin, des conseils", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "can you debug my morning routine, i am always late", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "je veux poser les fondations d'une bonne amitié avec ma belle-fille", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what is a good architecture for the plot of a mystery novel", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "il me faut un levier pour convaincre mon père d'arrêter de fumer", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "i need more bandwidth this week, help me say no politely", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la pression est énorme avant mes examens, comment tenir", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "the chemistry between the two actors was amazing, what else have they done", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quel moteur de motivation pour se remettre à courir en hiver", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "is there a shortcut to learning italian before summer", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "rédige un mail pour annuler poliment mon rendez vous de jeudi", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "tell me a joke about cats", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "bonjour, tu vas bien aujourd'hui?", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my sleep cycle is completely out of sync since the trip", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "notre soirée a court circuité à cause d'une dispute, comment m'excuser", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "which wine goes with mushroom risotto", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "raconte moi l'histoire de la route de la soie en quelques lignes", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my garden design needs a focal point, any ideas", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "je cherche un cadre pour la photo de mariage de mes parents", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how do i reset expectations with my flatmate about chores", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "donne moi trois idées de cadeaux pour quelqu'un qui aime la randonnée", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "thanks a lot see you next week", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment plier une chemise sans la froisser dans la valise", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "draft a toast that will really load the room with good vibes", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "depuis hier les emails partent en double, je ne vois rien dans le code", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "users see stale prices for hours even though the cache ttl is five minutes", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "pour stocker des fichiers de 200 Mo, base de données ou stockage objet", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "ran the cleanup script last night and it removed far more than expected, the filter looked right to me and the folder names have no spaces, so what else could make a glob match that much", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "relis ce schéma de base, les relations entre commandes et livraisons me semblent bancales", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "build takes 14 minutes now, it was 4 in september, where do i even look", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "les dates s'affichent avec un jour de decalage quand le fuseau est negatif, d'ou ca peut venir", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "optimistic locking vs a plain transaction lock for inventory updates", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "coverage tool reports 81% locally and 64% in the pipeline, same commit", "language": "en", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "prépare un plan de montée de version du framework, module par module", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "segfault only on the release build, debug build is totaly fine", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "REST ou gRPC entre nos deux services internes, avec du streaming", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "for rate limiting per api key, fixed window or sliding window, knowing we run four instances behind a balancer and can tolerate a little overshoot", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "nos verrous distribués expirent alors que le traitement tourne encore, et du coup deux serveurs font le meme travail", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "the welded frame warps after painting in the oven, how come", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "la pompe cavite dès qu'on dépasse 60% de vitesse", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "work out the interference needed to hold 60 Nm on a 25 mm pulley hub", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "le tableau de l'atelier donne 85 Nm pour une M12 classe 8.8 mais la notice du fabricant dit 60, je serre à combien", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "datasheet says 0.15 friction coefficient, our rig measures 0.27, what gives", "language": "en", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "vérin pneumatique ou actionneur électrique pour un positionnement à 0,1 mm", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "redo the tolerance stack on the piston assembly with worst case and rss, something doesnt close", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "pin fins or straight fins for cooling two 20 W components with no fan", "language": "en", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "bruit de 50 Hz sur la mesure du capteur dès qu'on branche l'oscilloscope", "language": "fr", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "my reverse polarity mosfet gets really hot even though the load is only 3A, wired it as the app note shows i think", "language": "en", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "écris la trame et le plan d'adressage pour relier six cartes en RS485 sur trois mètres", "language": "fr", "roles": ["electronics-engineer"], "question_type": null, "engineering": true}
+{"text": "modifie le schéma de l'atelier pour mettre le poste à souder sur un départ séparé de l'éclairage", "language": "fr", "roles": ["electrical-engineer"], "question_type": null, "engineering": true}
+{"text": "one big UPS or several small ones for the server cabinet and the badge readers", "language": "en", "roles": ["electrical-engineer"], "question_type": "design", "engineering": true}
+{"text": "redraw the single line diagram with the sub panel earthing corrected", "language": "en", "roles": ["electrical-engineer"], "question_type": null, "engineering": true}
+{"text": "la chaussée s'affaisse le long de la tranchée refermée il y a un an", "language": "fr", "roles": ["civil-engineer"], "question_type": "cause", "engineering": true}
+{"text": "my pipe sizing gives 250 mm and the consultant drawing shows 400 mm for the same paved area, where could the gap come from", "language": "en", "roles": ["civil-engineer"], "question_type": "value", "engineering": true}
+{"text": "le géomètre trouve 2,3% de pente et le plan d'exécution indique 3%", "language": "fr", "roles": ["civil-engineer"], "question_type": "value", "engineering": true}
+{"text": "the balcony slab is visibly sagging and tiles are cracking near the wall", "language": "en", "roles": ["structural-engineer"], "question_type": "cause", "engineering": true}
+{"text": "pré-dimensionne les poteaux métalliques d'une mezzanine de stockage à 500 kg/m2 sur une trame de 3 par 4", "language": "fr", "roles": ["structural-engineer"], "question_type": null, "engineering": true}
+{"text": "deux notes de calcul donnent des moments différents pour la même poutre, laquelle est juste", "language": "fr", "roles": ["structural-engineer"], "question_type": "value", "engineering": true}
+{"text": "separate sterilisation room or an open sterilisation corner in a small dental practice with two chairs", "language": "en", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "toit plat végétalisé ou toiture deux pans pour une extension en limite de propriété", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "what do building rules usually ask for escape distance in a mezzanine office", "language": "en", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "les carreaux de la terrasse se décollent après chaque hiver", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "detail the window reveal for external wall insulation on a 1960s block so there is no cold bridge", "language": "en", "roles": ["building-construction-engineer"], "question_type": null, "engineering": true}
+{"text": "go through the site photos and tell me if the flashing was fitted properly", "language": "en", "roles": ["building-construction-engineer"], "question_type": null, "engineering": true}
+{"text": "assembly mates go red every time i replace the supplier step file", "language": "en", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "la table de famille des entretoises genere des longueurs fausses à partir de la sixième ligne", "language": "fr", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "vérifie la cotation de ma mise en plan avant envoi à l'usineur", "language": "fr", "roles": ["cad-expert"], "question_type": null, "engineering": true}
+{"text": "la contrainte explose dans un coin rentrant quand je raffine le maillage", "language": "fr", "roles": ["simulation-expert"], "question_type": "cause", "engineering": true}
+{"text": "the modal analysis returns six modes near zero hertz although i thought the bolts were fixed", "language": "en", "roles": ["simulation-expert"], "question_type": "cause", "engineering": true}
+{"text": "thermal model predicts 71 C on the casing but the probe reads 88 C", "language": "en", "roles": ["simulation-expert"], "question_type": "value", "engineering": true}
+{"text": "the minutes say the material change was agreed in march but the drawing revision is dated january, which date should i trust", "language": "en", "roles": ["research-clerk"], "question_type": "value", "engineering": true}
+{"text": "cherche dans les archives le PV de réception du bâtiment B", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "il me faut la version signée du cahier des charges de 2015", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "should each record in the knowledge base carry one domain tag or several, we have twelve that straddle two", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "design", "engineering": true}
+{"text": "ajoute un champ source obligatoire aux fiches de la base et remplis ceux qu'on connait", "language": "fr", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "how should we structure the glossary so synonyms in two languages link together", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "design", "engineering": true}
+{"text": "give a second opinion on the verification report, assume nothing from the author", "language": "en", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "contrôle que chaque exigence a bien une preuve, sans t'appuyer sur le résumé de l'équipe", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "l'auteur annonce un coefficient de sécurité de 3, je voudrais un avis extérieur", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": "value", "engineering": true}
+{"text": "participants remember the last words of a list better than the middle ones, why", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "mes résultats de chromatographie montrent un pic fantôme à 2 minutes", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "should we preregister one primary outcome or two for this pilot trial", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "what is working memory capacity and how is it usually measured", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "deux méta analyses concluent à l'inverse sur la mélatonine, comment trancher", "language": "fr", "roles": [], "question_type": "value", "engineering": true}
+{"text": "pourquoi la réaction devient violette au lieu de rester incolore", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "run a permutation test on these two small skewed groups, i will paste the numbers", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "the whole setup behaves strangely after moving it to the other room", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "peux tu m'expliquer le biais de confirmation chez les chercheurs", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "my scale and the reference weight differ by 30 mg after warm up", "language": "en", "roles": [], "question_type": "value", "engineering": true}
+{"text": "double aveugle possible pour une étude sur la stimulation magnétique", "language": "fr", "roles": [], "question_type": "design", "engineering": true}
+{"text": "make me a one page diagram description of how a neuron fires, for first year students", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "que visiter à pied dans une vieille ville en une après midi", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "fix my cover letter, it sounds too stiff", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "ma sauce a tourné, je peux la rattraper?", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "good morning, hope your having a nice day", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quel livre offrir à un ado qui n'aime pas lire", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how can i reinforce the positive behaviour of my puppy", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "je dois couler une chape de chocolat sur mon gâteau, à quelle température", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "there is friction in my running club since the new treasurer arrived", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment amortir le choc d'une mauvaise nouvelle à annoncer à ma mère", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my career needs a redesign, where do i start", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la mécanique du couple est grippée depuis les vacances, un conseil", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what are the load limits for hand luggage on most short flights", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "traduis cette carte postale en anglais, ça parle de la plage", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "i want to filter out the noise in my head before bed", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "écris une introduction pour mon discours de témoin de mariage", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "la tomate, fruit ou légume, on se dispute à table", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "il y a une fuite dans la presse sur le nouveau film, tu en sais quelque chose", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "give me a circuit training session for twenty minutes", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "super merci, on en reste là", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how did the romans keep their baths warm, just curious", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment équilibrer mon budget vacances entre hôtel et restaurants", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my sourdough starter lost its spring, how do i revive it", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "propose un nom pour notre équipe de quiz du vendredi", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "which structure works best for a ten minute talk about gardening", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "j'ai besoin d'une soupape pour évacuer le stress, des idées de loisirs", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "plan a surprise dinner for six without spending much", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "c'est quoi la différence entre un expresso et un ristretto", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "the conversation stalled at the party, how do i jump start it next time", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "recommande une série calme pour le soir", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "write a short apology note to my neighbour about the dog", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment entretenir un canapé en cuir", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "qui a peint le plafond de la chapelle sixtine", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon emploi du temps déborde, aide moi à prioriser", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "deadlock shows up in the logs only during the monthly billing run", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "l'application mobile consomme toute la batterie depuis la dernière version", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "feature flags in config files or in a small service, we ship twice a week", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "le parseur csv decale les colonnes des qu'un champ contient un retour à la ligne entre guillemets", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "remove the abandoned dependencies and replace them with maintained ones", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "faut il versionner l'api dans l'url ou dans un entete", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "the load test says 900 req/s, production metrics show we fall over at 300", "language": "en", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "refactorise ce module de 2000 lignes en parties testables", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "unicode names come back as question marks after the export", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "lay out the steps to split the billing code into its own repo", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "la requête était rapide et depuis que la table dépasse 10 millions de lignes elle rame", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "block secrets with a pre commit hook or only scan in the pipeline", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "la doc dit que la limite est 100 éléments mais l'api en renvoie 500", "language": "fr", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "belt keeps walking off the idler after half an hour of running", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "échauffement anormal du palier côté accouplement depuis le remontage", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "hydraulic or screw jack to lift a 3 tonne platform by 400 mm", "language": "en", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "guidage à billes ou patins polymère pour 800 mm de course avec 30 kg dans un environnement poussiéreux", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "two material certificates for the same batch show different hardness", "language": "en", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "soudure ou boulonnage pour un châssis qu'on devra transporter en pièces", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "cracks at the root of the fillet on the lever after 20000 cycles", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le catalogue annonce 12000 heures de durée de vie et on casse à 3000, relis les hypothèses", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "adc readings jump by 40 counts whenever the radio transmits", "language": "en", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "carte deux couches ou quatre couches pour ce module radio", "language": "fr", "roles": ["electronics-engineer"], "question_type": "design", "engineering": true}
+{"text": "multimeter shows 3.28 V on the rail but the chip reports 3.05 V internally", "language": "en", "roles": ["electronics-engineer"], "question_type": "value", "engineering": true}
+{"text": "le disjoncteur différentiel saute dès qu'il pleut", "language": "fr", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "the overload relay on our 7.5 kW conveyor trips after ten minutes although the motor nameplate current matches the setting, ambient in the cabinet is pretty high in summer", "language": "en", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "démarreur progressif ou variateur de fréquence pour le ventilateur", "language": "fr", "roles": ["electrical-engineer"], "question_type": "design", "engineering": true}
+{"text": "write the monitoring sheet for the leaning retaining wall, survey points, frequency and alert thresholds", "language": "en", "roles": ["civil-engineer"], "question_type": null, "engineering": true}
+{"text": "établis le phasage des terrassements pour la nouvelle voie d'accès", "language": "fr", "roles": ["civil-engineer"], "question_type": null, "engineering": true}
+{"text": "concrete paving or asphalt for a bus stop with heavy braking", "language": "en", "roles": ["civil-engineer"], "question_type": "design", "engineering": true}
+{"text": "two calculators give snow loads of 0.6 and 1.1 kN per m2 for the same canopy site", "language": "en", "roles": ["structural-engineer"], "question_type": "value", "engineering": true}
+{"text": "le plancher vibre beaucoup quand on marche depuis qu'on a retiré une cloison", "language": "fr", "roles": ["structural-engineer"], "question_type": "cause", "engineering": true}
+{"text": "drawings show 16 mm rebar, the scan suggests 12 mm, what now", "language": "en", "roles": ["structural-engineer"], "question_type": "value", "engineering": true}
+{"text": "entrée côté rue ou côté jardin pour cette maison sur terrain en pente", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "comment on the floor plan, the bedrooms all face the noisy side", "language": "en", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "pour le bureau sous les combles, fenetre de toit ou lucarne, sachant que le versant est plein sud", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "new screed is dusting and crumbling on the surface after ten days", "language": "en", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "moisissures derrière le doublage neuf dans la chambre nord", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "la membrane sous carrelage cloque par endroits deux jours après la pose, le support paraissait sec", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "top down or bottom up modelling for a product with many shared interfaces", "language": "en", "roles": ["cad-expert"], "question_type": "design", "engineering": true}
+{"text": "répare le modèle pour que tous les volumes sortent dans l'export step", "language": "fr", "roles": ["cad-expert"], "question_type": null, "engineering": true}
+{"text": "adding draft to the housing faces fails with a geometry error on one side only", "language": "en", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "implicit or explicit solver for a drop test of a plastic enclosure", "language": "en", "roles": ["simulation-expert"], "question_type": "design", "engineering": true}
+{"text": "la simulation thermique ne converge pas dès que j'ajoute le rayonnement", "language": "fr", "roles": ["simulation-expert"], "question_type": "cause", "engineering": true}
+{"text": "refais les conditions aux limites avec des appuis souples au lieu d'encastrements parfaits", "language": "fr", "roles": ["simulation-expert"], "question_type": null, "engineering": true}
+{"text": "the archived 2014 report lists a crack of 0.2 mm on bridge section 3 and the 2019 one says 0.1 mm, cracks dont heal so what happened", "language": "en", "roles": ["research-clerk"], "question_type": "value", "engineering": true}
+{"text": "peux tu retrouver la fiche technique du groupe froid installé en 2011", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "is there an old memo explaining why the tank was derated", "language": "en", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "the old glossary and the new standard define functional tolerance differently, which wording goes in the base", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "value", "engineering": true}
+{"text": "une fiche par norme ou une fiche par exigence dans la base", "language": "fr", "roles": ["knowledge-base-curator"], "question_type": "design", "engineering": true}
+{"text": "list knowledge base entries that point to a superseded edition", "language": "en", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "je veux un regard neuf sur cette analyse de risques avant le jalon", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "the team claims the test margin is 20 percent, check that independently", "language": "en", "roles": ["independent-technical-reviewer"], "question_type": "value", "engineering": true}
+{"text": "revue contradictoire du dossier de qualification, cherche les trous", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "write a step by step sterile plating procedure for our new students", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "les sujets répondent plus vite au deuxième bloc même sans entraînement, comment l'expliquer", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "crossover or parallel groups for comparing two sleep interventions", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "deux études donnent une demi-vie de 4 h et de 9 h pour la même molécule", "language": "fr", "roles": [], "question_type": "value", "engineering": true}
+{"text": "rewrite my hypothesis so that an experiment could actually prove it wrong", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "construis un questionnaire court qui mesure l'attention soutenue au travail", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "the titration endpoint keeps fading back after a few seconds", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "calcule la taille d'échantillon pour détecter un effet moyen avec une puissance de 80%", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "the manual gives one value and my own measurement another, how to report that", "language": "en", "roles": [], "question_type": "value", "engineering": true}
+{"text": "tout fonctionne le matin et dérive l'après midi, par où commencer", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "help me plan a replication of a priming experiment", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "les antibiotiques agissent ils sur les virus, pourquoi", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "why would a patient's blood pressure read higher in the clinic than at home", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "organise une chasse au trésor pour un anniversaire de sept ans", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what's the difference between a stew and a casserole", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment jeter des ponts entre les deux familles au mariage", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how do i level up at chess without spending hours", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "salut, petite question pour plus tard", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "name three poems about winter", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon roman a une charpente trop lourde au début, comment alléger", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "we hit a bottleneck at the buffet, how to arrange it next time", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quelle plante supporte une salle de bain sombre", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my relationship needs some maintenance, date ideas?", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "le circuit touristique passe par le marché ou par le château en premier", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "can you shorten this birthday message", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "je cherche à calibrer mes attentes avant le premier cours de poterie", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "which foundation suits oily skin", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "combien de temps cuire un oeuf mollet", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "the meeting ran hot, how do i cool things down with my boss", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "parle moi des grandes explorations polaires", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "i need a solid framework for journaling every evening", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "aide moi à répondre à une invitation que je veux refuser", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "any tips for keeping a long haul flight bearable", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quel est le pas de cette danse bretonne", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "generate some energy for monday, a playlist maybe", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "merci pour hier, c'était très clair", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what is a sensible portion of pasta per person", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon moral est en panne ces temps ci", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "is it rude to leave a wedding early", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "invente une histoire du soir avec un renard", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how to remove a red wine stain from a tablecloth", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la résistance de mes enfants au coucher devient épuisante", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "choisis moi un film pour un dimanche pluvieux, pas trop long, rien de triste, on sera trois générations sur le canapé et mon père s'endort devant tout ce qui est lent", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment accorder une guitare à l'oreille", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "we want to stress test our friendship with a road trip, advice", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "corrige les fautes dans ce petit mot pour la maîtresse", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "le cron s'exécute deux fois la nuit du changement d'heure", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "docker image grew from 180mb to 1.4gb and i only added one package", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "où mettre la validation, dans le front, l'api ou la base", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "since we moved from callbacks to async await some errors just vanish silently", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "audit la gestion des permissions, un utilisateur voit des dossiers qui ne sont pas à lui", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "sql or a document store for survey answers with changing questions", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "erreur 502 intermittente seulement sur les gros uploads", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "git blame says the line is from march but the changelog says it shipped in january", "language": "en", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "la spécification openapi dit que le champ est obligatoire mais la moitié des réponses ne le contiennent pas", "language": "fr", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "we need a rollback plan for the schema change on friday", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "documente la file de tâches du projet dans des commentaires au dessus de chaque worker", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "search results come in a different order on each refresh", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "mets en place des logs structurés avec un identifiant de corrélation", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "modify the valve seat drawing so it can be lapped in place and note the finish we need", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "engrenages droits ou hélicoïdaux pour réduire le bruit du convoyeur", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "hand calculation says the flywheel needs 3 kg m2 but the old press runs fine with about half that, wich assumption is off", "language": "en", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "le filetage de la buse se grippe à chaque démontage, inox sur inox", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "flow meter reads 42 L/min while the pump curve promises 55", "language": "en", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "impression 3D ou usinage pour une petite série de 30 supports", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "can you check my fatigue estimate for the crank pin", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "la led de puissance clignote quand la batterie passe sous 30%", "language": "fr", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "i2c bus works with two devices but once all five are connected i get nacks at random", "language": "en", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "relis le routage de mon alimentation, la boucle de masse m'inquiète", "language": "fr", "roles": ["electronics-engineer"], "question_type": null, "engineering": true}
+{"text": "neutral conductor runs hot in the office panel with all the computers", "language": "en", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "planifie le remplacement du TGBT sans couper la chambre froide", "language": "fr", "roles": ["electrical-engineer"], "question_type": null, "engineering": true}
+{"text": "the energy meter and the inverter log disagree on solar output by 8%", "language": "en", "roles": ["electrical-engineer"], "question_type": "value", "engineering": true}
+{"text": "micropieux ou radier pour le local technique sur remblai", "language": "fr", "roles": ["civil-engineer"], "question_type": "design", "engineering": true}
+{"text": "manhole covers rattle and the surface around them breaks up every year", "language": "en", "roles": ["civil-engineer"], "question_type": "cause", "engineering": true}
+{"text": "redimensionne le réseau d'eaux usées pour 55 logements au lieu de 40 et mets la note à jour", "language": "fr", "roles": ["civil-engineer"], "question_type": null, "engineering": true}
+{"text": "diagonal cracks in the masonry gable after the loft conversion", "language": "en", "roles": ["structural-engineer"], "question_type": "cause", "engineering": true}
+{"text": "ma descente de charges sur le mur de refend donne 95 kN/ml et celle du bureau d'études 62", "language": "fr", "roles": ["structural-engineer"], "question_type": "value", "engineering": true}
+{"text": "assess whether the old roof trusses can carry solar panels", "language": "en", "roles": ["structural-engineer"], "question_type": null, "engineering": true}
+{"text": "puits de lumière ou grande baie pour éclairer le couloir central", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "brief for a community library, what spaces and how big", "language": "en", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "dessine la coupe des combles avec les hauteurs sous plafond cotées", "language": "fr", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "render is blistering on the south facade only", "language": "en", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "fenêtres bois ou alu pour une façade exposée aux embruns", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "design", "engineering": true}
+{"text": "installer says 24 hours curing, the product sheet says seven days", "language": "en", "roles": ["building-construction-engineer"], "question_type": "value", "engineering": true}
+{"text": "l'esquisse devient surcontrainte dès que j'ajoute une symétrie", "language": "fr", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "for the scanned knob, rebuild it from scratch with clean features or convert the mesh straight into a solid", "language": "en", "roles": ["cad-expert"], "question_type": "design", "engineering": true}
+{"text": "two solvers give natural frequencies of 48 and 61 Hz for the same model", "language": "en", "roles": ["simulation-expert"], "question_type": "value", "engineering": true}
+{"text": "modèle 2D axisymétrique ou 3D complet pour la cuve sous pression", "language": "fr", "roles": ["simulation-expert"], "question_type": "design", "engineering": true}
+{"text": "run a parametric sweep on wall thickness and plot peak stress", "language": "en", "roles": ["simulation-expert"], "question_type": null, "engineering": true}
+{"text": "sors moi l'historique des plans de la toiture depuis la construction", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "who has the original load test sheet, search the scanned boxes", "language": "en", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "retrouve la correspondance avec le bureau de contrôle sur le permis", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "ingest the approved publisher material and attach provenance to each claim", "language": "en", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "la base contient deux valeurs de densité pour le même alliage, garde les deux avec leurs sources", "language": "fr", "roles": ["knowledge-base-curator"], "question_type": "value", "engineering": true}
+{"text": "should deprecated records be hidden from search or just flagged", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "design", "engineering": true}
+{"text": "peux tu relire en tant que tiers le plan de validation", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "challenge our conclusion that the failure was operator error", "language": "en", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "les chiffres du dossier ne collent pas avec l'annexe, contrôle indépendant demandé", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": "value", "engineering": true}
+{"text": "why do i get negative absorbance readings on the spectrophotometer", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "les rats évitent un coin du labyrinthe sans raison apparente", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "likert scale with five or seven points for a fatigue questionnaire", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "le manuel de pharmacologie et la notice ne donnent pas la même dose maximale", "language": "fr", "roles": [], "question_type": "value", "engineering": true}
+{"text": "what is the difference between accuracy and precision", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "pourquoi mon précipité ne se forme pas cette fois alors que le protocole est identique", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "is my literature review missing an obvious confound", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "entretiens ou questionnaire pour étudier la charge mentale des infirmières", "language": "fr", "roles": [], "question_type": "design", "engineering": true}
+{"text": "measurements drift upward over the day and i cant tell what part causes it", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "comment les vaccins entraînent ils la mémoire immunitaire", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "replicate one gave 0.42 and replicate two 0.67, do i average them", "language": "en", "roles": [], "question_type": "value", "engineering": true}
+{"text": "à quoi sert un groupe témoin exactement", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "outline a protocol to test if spaced repetition helps medical students", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "l'eeg montre un artefact régulier toutes les secondes, origine probable", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "can you explain predictive coding in simple terms", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "my team spirit test failed at the pub quiz, how do we improve", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quelle est la capitale la plus haute du monde", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "write a limerick about a sleepy engineer's garden gnome", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "le plan de table du repas me donne mal à la tête", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "combien de temps se gardent des oeufs durs", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "il faut que je renforce mes abdos, un programme doux", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "sorry ignore that last message", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon couple traverse une zone de turbulences, comment en parler", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what should the pipeline of courses look like for a three day food festival", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "donne moi un synonyme élégant de content", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my knees feel like worn bearings after hiking, what helps", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment réparer une amitié après une parole maladroite", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "summarise the plot of a classic fairy tale about a frog", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "où partir en février pour trouver du soleil pas trop loin", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how do i tune my expectations for a first marathon", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "petit conseil pour débuter l'aquarelle", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "the signal from my date was mixed, what do you think", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "fais moi un menu végétarien pour huit personnes", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "which came first, the olympics or the pyramids", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "ok parfait, on fait comme ça", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "help me compose a message to my landlord about the noisy stairwell party", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "le volume de ma valise est limité, que laisser", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my study plan has too much slack, tighten it up", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quelle est l'origine de l'expression poser un lapin", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "suggest a torque of the screen free evening, something calming", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "je veux isoler une heure par jour pour lire, comment faire", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "best way to fold a fitted sheet", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "tu peux me raconter une anecdote sur les phares", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "we need to shore up attendance at the choir", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment mesurer les bons ingrédients sans balance", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "draft a thank you card for the school volunteers", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon chat provoque des courts circuits dans mon sommeil, que faire", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "is it better to visit museums in the morning", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "oauth callback fails only for users with a plus sign in their email", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le conteneur s'arrête avec le code 137 pendant l'import", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "monorepo or one repo per library when three teams share code", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "en mode sombre certains boutons de l'administration deviennent invisibles mais seulement après un rafraichissement de la page", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "review the threading in the upload manager, i suspect a race", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "cache côté serveur ou côté navigateur pour ces listes qui changent peu", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "profiler and stopwatch disagree about startup time, 2s vs 6s", "language": "en", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "archiver les vieux logs par un script planifié ou par la rotation du systeme", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "floating point totals are off by a cent on some invoices", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "fais un plan pour supprimer l'ancienne api sans casser les clients", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "the form submits twice when people hit enter quickly", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "tests de bout en bout ou tests de contrat entre les équipes", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "the health check says ok while every real request returns a 500, how is that even possible", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le réducteur fuit par l'évent quand il chauffe", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "o ring or flat gasket for a lid opened every day under 2 bar", "language": "en", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "arbre plein ou arbre creux pour transmettre 15 kW à 950 tr/min si la masse compte", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "the linear rail binds at one end of the travel", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le pied à coulisse donne 19,92 et la machine à mesurer 20,03", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "our hinge survived 50000 openings on one rig and failed at 31000 on the other, same batch", "language": "en", "roles": ["mechanical-engineer"], "question_type": "value", "engineering": true}
+{"text": "établis le bilan thermique du carter avec 80 W de pertes et un air ambiant à 40 degrés", "language": "fr", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "board works on the bench but hangs inside the metal enclosure", "language": "en", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "quartz externe ou oscillateur interne pour une liaison série fiable", "language": "fr", "roles": ["electronics-engineer"], "question_type": "design", "engineering": true}
+{"text": "the scope says 12 ns rise time, the spec promises 3 ns", "language": "en", "roles": ["electronics-engineer"], "question_type": "value", "engineering": true}
+{"text": "le moteur grogne et ne démarre pas après une coupure de courant", "language": "fr", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "aluminium or copper busbars for the new distribution board", "language": "en", "roles": ["electrical-engineer"], "question_type": "design", "engineering": true}
+{"text": "depuis l'ajout de la batterie de condensateurs les fusibles sautent, les variateurs sont sur le meme jeu de barres", "language": "fr", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "the gravel access road develops washboard ripples within weeks", "language": "en", "roles": ["civil-engineer"], "question_type": "cause", "engineering": true}
+{"text": "deux levés topo donnent 40 cm d'écart sur le même point", "language": "fr", "roles": ["civil-engineer"], "question_type": "value", "engineering": true}
+{"text": "nuclear gauge gives 92% compaction and the sand cone test gives 97% at the same spot", "language": "en", "roles": ["civil-engineer"], "question_type": "value", "engineering": true}
+{"text": "chevêtre métal ou bois pour une trémie d'escalier dans un plancher ancien", "language": "fr", "roles": ["structural-engineer"], "question_type": "design", "engineering": true}
+{"text": "the pergola posts twist and the whole frame racks in strong wind", "language": "en", "roles": ["structural-engineer"], "question_type": "cause", "engineering": true}
+{"text": "vérifie la flèche admissible de la panne que j'ai choisie", "language": "fr", "roles": ["structural-engineer"], "question_type": null, "engineering": true}
+{"text": "two small bathrooms or one large family bathroom upstairs", "language": "en", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "enduit clair ou bardage bois pour que la façade neuve s'accorde avec les maisons voisines", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "rework the school extension plan so the corridor loop passes the staff room", "language": "en", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "la porte d'entrée frotte depuis que la dalle a été coulée à côté", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "sequence the roof replacement so the house stays dry over winter", "language": "en", "roles": ["building-construction-engineer"], "question_type": null, "engineering": true}
+{"text": "chape liquide ou chape traditionnelle avec plancher chauffant", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "design", "engineering": true}
+{"text": "the pattern feature fails when i go above eight instances", "language": "en", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "la nomenclature compte deux fois certaines vis quand je passe en vue éclatée", "language": "fr", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "check that the drawing datums match how the part is actually held", "language": "en", "roles": ["cad-expert"], "question_type": null, "engineering": true}
+{"text": "le contact glisse à travers la pièce dans mon calcul non linéaire", "language": "fr", "roles": ["simulation-expert"], "question_type": "cause", "engineering": true}
+{"text": "should i model the welds explicitly or tie the plates together", "language": "en", "roles": ["simulation-expert"], "question_type": "design", "engineering": true}
+{"text": "the simulated pressure drop is half what we measured, look at my setup", "language": "en", "roles": ["simulation-expert"], "question_type": "value", "engineering": true}
+{"text": "revue externe de la spécification avant diffusion, sois sévère", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "confirm independently that the quoted fire rating matches the certificate", "language": "en", "roles": ["independent-technical-reviewer"], "question_type": "value", "engineering": true}
+{"text": "je suis l'auteur, il faut quelqu'un d'autre pour contester mes hypothèses", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "one claim per record or one record per article section, what holds up better when sources disagree", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "design", "engineering": true}
+{"text": "harmonise les noms des entrées de la base selon le glossaire", "language": "fr", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "update the taxonomy so fasteners sit under joining methods", "language": "en", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "pourquoi les participants surestiment la durée d'une tâche ennuyeuse", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "my gel bands look smeared in every lane today", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "analyse bayésienne ou fréquentiste pour un petit essai clinique", "language": "fr", "roles": [], "question_type": "design", "engineering": true}
+{"text": "animal model or organoids to study this gut inflammation question", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "la littérature donne une prévalence de 3% ou de 12% selon les articles", "language": "fr", "roles": [], "question_type": "value", "engineering": true}
+{"text": "two observers coded the same videos and agree only 60 percent of the time", "language": "en", "roles": [], "question_type": "value", "engineering": true}
+{"text": "qu'est ce que la neuroplasticité chez l'adulte", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "how does anaesthesia actually switch off awareness", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "la solution jaunit après une nuit au frigo, c'est grave?", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "design the steps for checking a surprising result before telling anyone", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "comment savoir si un effet est réel ou dû au hasard", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "intermittent behaviour we cannot reproduce on demand, how do scientists approach that", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "mesure subjective ou physiologique pour évaluer le stress en laboratoire", "language": "fr", "roles": [], "question_type": "design", "engineering": true}
+{"text": "look at my methods section and tell me if the randomisation is sound", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "my novel's protagonist is an engineer, give her a believable hobby", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "que répondre quand on me demande ce que je fais le 31", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "whats a good dessert to bring to a potluck", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "j'aimerais brancher la conversation sur autre chose au dîner", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "teach me three phrases to order coffee in spanish", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la soupape a lâché, j'ai crié sur tout le monde, comment me rattraper", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how to keep basil alive on a windowsill", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "écris une annonce pour vendre mon vieux vélo", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my thoughts are stuck in a loop, any breathing exercise", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "combien de temps mariner un poulet", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "who were the main figures of the impressionist movement", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "il me faut une clé pour comprendre ce tableau abstrait", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "happy holidays to you too", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "organise mes révisions comme un chantier, semaine par semaine", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "is there a gear list for a first camping trip", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon équipe de foot manque de cohésion, des jeux pour souder le groupe", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "convert cups of flour to grams please", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "que penses tu de la fin du roman policier classique", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my patience has a short fuse lately", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quel fromage pour une raclette", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "give feedback on my short story opening, it drags", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment demander une augmentation sans tension", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "which city has the best street food according to travellers", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la charge mentale à la maison, on la répartit comment", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "make me a packing checklist for skiing", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quelle heure est il quand il est midi de l'autre côté du globe", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "the yoga pose puts a lot of strain on my wrists", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "bonne nuit, à demain", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "any ideas to mesh two hobbies, baking and photography", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "rédige des voeux de nouvel an pour les voisins", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "pourquoi les oignons font pleurer", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "je veux monter un dossier pour adopter un chien, que mettre dedans", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "help me name my sailing dinghy", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "un test de résistance au froid: bain glacé, bonne idée?", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "retrouve le dossier des ouvrages exécutés de la station, je pense qu'il est rangé avec les archives de 2007", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "assemblage par contraintes ou par squelette pour un convoyeur dont la longueur change souvent", "language": "fr", "roles": ["cad-expert"], "question_type": "design", "engineering": true}
+{"text": "la synchro hors ligne écrase les modifications des autres utilisateurs", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "cpu pegged at 100% on one core since we turned on compression", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "langage typé ou pas pour réécrire notre outil en ligne de commande", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "bumped the runtime by one major version and now half the date formatting tests fail, nothing else changed in the diff", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "passe en revue ce pull request sur le paiement, surtout les cas d'échec", "language": "fr", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "server side rendering or a single page app for an internal admin tool", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "le monitoring affiche 99,9% de dispo mais les clients signalent des coupures tous les jours", "language": "fr", "roles": ["software-engineer"], "question_type": "value", "engineering": true}
+{"text": "composite index or two single column indexes for queries filtering on customer and date", "language": "en", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "l'export pdf coupe la dernière colonne uniquement en production", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "tighten the regex in the validator so it rejects trailing spaces and add a test", "language": "en", "roles": ["software-engineer"], "question_type": null, "engineering": true}
+{"text": "plan pour découper le déploiement en canary puis général", "language": "fr", "roles": ["software-engineer"], "question_type": "design", "engineering": true}
+{"text": "after the timezone fix, birthdays show one day early for some users", "language": "en", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "l'authentification unique renvoie les utilisateurs en boucle vers la page de connexion, mais uniquement sur un des navigateurs", "language": "fr", "roles": ["software-engineer"], "question_type": "cause", "engineering": true}
+{"text": "vibration doubled after we replaced the fan impeller", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "courroie crantée ou vis à billes pour un axe rapide de deux mètres", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "the hatch gas strut holds fine in summer but the 12 kg lid drops on cold mornings", "language": "en", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le joint tournant s'use en trois semaines au lieu de six mois", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "update the cad material properties and add the missing fasteners so the mass matches reality", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "traitement de surface : anodisation ou peinture poudre pour ce boîtier extérieur", "language": "fr", "roles": ["mechanical-engineer"], "question_type": "design", "engineering": true}
+{"text": "review the pressure relief sizing on the test rig", "language": "en", "roles": ["mechanical-engineer"], "question_type": null, "engineering": true}
+{"text": "le mosfet chauffe énormément en PWM à 20 kHz", "language": "fr", "roles": ["electronics-engineer"], "question_type": "cause", "engineering": true}
+{"text": "linear or switching charger for a single li ion cell powered from usb", "language": "en", "roles": ["electronics-engineer"], "question_type": "design", "engineering": true}
+{"text": "la datasheet indique 2 uA en veille et je mesure 180 uA", "language": "fr", "roles": ["electronics-engineer"], "question_type": "value", "engineering": true}
+{"text": "emergency lighting stays on after power returns in one corridor", "language": "en", "roles": ["electrical-engineer"], "question_type": "cause", "engineering": true}
+{"text": "schéma IT ou TN pour l'atelier avec des machines sensibles", "language": "fr", "roles": ["electrical-engineer"], "question_type": "design", "engineering": true}
+{"text": "recompute the trip settings so the downstream breaker opens first", "language": "en", "roles": ["electrical-engineer"], "question_type": null, "engineering": true}
+{"text": "le talus glisse par endroits après les fortes pluies", "language": "fr", "roles": ["civil-engineer"], "question_type": "cause", "engineering": true}
+{"text": "gravity sewer or pumping station for the lower houses", "language": "en", "roles": ["civil-engineer"], "question_type": "design", "engineering": true}
+{"text": "le volume de déblais calculé est de 900 m3 et les bons des camions totalisent 1300", "language": "fr", "roles": ["civil-engineer"], "question_type": "value", "engineering": true}
+{"text": "steel stair treads ring and bounce more than expected", "language": "en", "roles": ["structural-engineer"], "question_type": "cause", "engineering": true}
+{"text": "le carottage donne un béton C20 alors que le dossier indique C30", "language": "fr", "roles": ["structural-engineer"], "question_type": "value", "engineering": true}
+{"text": "concrete or steel lintel over a new 1.8 m opening in solid brick", "language": "en", "roles": ["structural-engineer"], "question_type": "design", "engineering": true}
+{"text": "séjour traversant ou chambre supplémentaire pour ce plan de 75 m2", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "plan the conversion of a barn into two holiday flats", "language": "en", "roles": ["architect"], "question_type": null, "engineering": true}
+{"text": "porte coulissante ou battante pour une entrée utilisable en fauteuil roulant", "language": "fr", "roles": ["architect"], "question_type": "design", "engineering": true}
+{"text": "the chimney breast has a damp stain that grows after rain", "language": "en", "roles": ["building-construction-engineer"], "question_type": "cause", "engineering": true}
+{"text": "isolant biosourcé ou laine minérale sous la toiture", "language": "fr", "roles": ["building-construction-engineer"], "question_type": "design", "engineering": true}
+{"text": "draw up the snag list for the kitchen fit out as a numbered sheet we can send", "language": "en", "roles": ["building-construction-engineer"], "question_type": null, "engineering": true}
+{"text": "la mise en plan ne se met plus à jour après avoir renommé les pièces", "language": "fr", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "whenever i change the width the screw bosses jump outside the enclosure", "language": "en", "roles": ["cad-expert"], "question_type": "cause", "engineering": true}
+{"text": "configurations dans un seul fichier ou un fichier par variante", "language": "fr", "roles": ["cad-expert"], "question_type": "design", "engineering": true}
+{"text": "results change wildly when i refine the time step", "language": "en", "roles": ["simulation-expert"], "question_type": "cause", "engineering": true}
+{"text": "le modèle multicorps prévoit 4 kN dans la biellette et la jauge en mesure 6,5", "language": "fr", "roles": ["simulation-expert"], "question_type": "value", "engineering": true}
+{"text": "mesh the thin walled duct with shell elements and report the first three modes", "language": "en", "roles": ["simulation-expert"], "question_type": null, "engineering": true}
+{"text": "trouve dans les archives le rapport géotechnique de la première phase", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "fetch the 1998 design basis document for the cooling loop, and if there are several revisions i want to know which one was in force when the pumps were replaced", "language": "en", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "où sont les anciens procès verbaux de chantier du lot charpente", "language": "fr", "roles": ["research-clerk"], "question_type": null, "engineering": true}
+{"text": "mark the old procedure as superseded and point to the new record", "language": "en", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "vérifie que chaque passage importé garde son numéro de page et son édition", "language": "fr", "roles": ["knowledge-base-curator"], "question_type": null, "engineering": true}
+{"text": "searching the old spelling returns nothing even though i added it as a synonym in the ontology", "language": "en", "roles": ["knowledge-base-curator"], "question_type": "cause", "engineering": true}
+{"text": "il faudrait un examen indépendant du plan de mise en service", "language": "fr", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "audit the evidence behind the release decision without talking to the authors", "language": "en", "roles": ["independent-technical-reviewer"], "question_type": null, "engineering": true}
+{"text": "pourquoi la concentration mesurée baisse quand l'échantillon attend sur la paillasse", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "half the survey respondents skip question nine, what might explain it", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "plan factoriel ou une variable à la fois pour optimiser ce milieu de culture", "language": "fr", "roles": [], "question_type": "design", "engineering": true}
+{"text": "which anaesthetic protocol is less likely to disturb the recordings", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "la balance du labo et celle de l'hôpital ne donnent pas le même poids", "language": "fr", "roles": [], "question_type": "value", "engineering": true}
+{"text": "the reported melting point of my product is 8 degrees under the reference", "language": "en", "roles": [], "question_type": "value", "engineering": true}
+{"text": "comment fonctionne la consolidation de la mémoire pendant le sommeil", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "open the raw data at submission or only after publication, what would you choose for a small lab", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "d'où vient ce signal parasite, on a changé plusieurs choses en même temps", "language": "fr", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "structure an investigation when several variables changed at once", "language": "en", "roles": [], "question_type": null, "engineering": true}
+{"text": "qu'est ce qu'un effet placebo et peut on le mesurer", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "why does the yeast stop fermenting below a certain ph in my assay", "language": "en", "roles": [], "question_type": "cause", "engineering": true}
+{"text": "mon protocole a t il un biais de sélection évident", "language": "fr", "roles": [], "question_type": null, "engineering": true}
+{"text": "blind scoring by one rater or unblinded by two, which is worse", "language": "en", "roles": [], "question_type": "design", "engineering": true}
+{"text": "my weekend project is a blanket fort, make it structurally sound for a toddler's tea party", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quelle chanson pour ouvrir le bal", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how do you say bless you in different languages", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "le système de la maison pour les corvées ne marche plus, on change quoi", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "i keep overloading my saturdays, help", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "peux tu me faire un résumé de la révolution industrielle pour mon neveu", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what goes into a classic minestrone", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "la transmission des recettes dans ma famille se perd, comment les noter", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "choose between a train trip and a cycling holiday for me", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "écris une réponse drôle à une invitation karaoké", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my roof terrace party needs a theme", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "mon ado fait barrage à toute discussion", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "thx thats all for today", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "comment détartrer une bouilloire", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "explain the offside rule like i have never watched a match", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "je manque de jus en fin de journée, des idées de goûter", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "write wedding vows that are not too cheesy", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "quels sont les horaires habituels des marchés de noël", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "is a short circuit of the old town walls doable in one hour", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "aide moi à construire un argumentaire pour adopter un chat", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how can i calibrate my inner critic, its way too harsh", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "donne la définition du mot sérendipité", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "suggest a board game for two players", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "ma grand mère veut apprendre à envoyer des photos, explique simplement", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "the flow of my evening keeps getting interrupted by my phone", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "une idée de sortie quand il pleut avec des enfants", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "how much should i tip a tour guide", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "compose un haïku sur la neige", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "my new year resolutions need a maintenance schedule", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "faut il rincer le riz avant la cuisson", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "recommend an audiobook for a long drive", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "le plancher de ma motivation est atteint, remonte moi le moral", "language": "fr", "roles": [], "question_type": null, "engineering": false}
+{"text": "what did people eat at medieval feasts", "language": "en", "roles": [], "question_type": null, "engineering": false}
+{"text": "joyeux réveillon à toi", "language": "fr", "roles": [], "question_type": null, "engineering": false}

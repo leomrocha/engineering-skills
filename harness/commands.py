@@ -15,7 +15,7 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 FAMILY_ID = re.compile(r"[a-z][a-z0-9_]*")
 HANDLERS = {
     "policy", "registry", "refresh", "routing", "usage", "plan", "help",
-    "system_status", "component",
+    "system_status", "component", "local_model",
 }
 ARGUMENTS = {None, "id", "registry_key", "family", "planning"}
 

@@ -1,0 +1,15 @@
+---
+name: eng_sk_classifier
+description: "Terminal: 0 model requests. Turn the local request classifier on or off, or show status."
+---
+
+# eng_sk_classifier
+
+Answer with command guidance only. Show the relevant exact example, its effect and the terminal route. The operator runs the command in the project terminal. Apply host previews in `eng_sk menu`. The local control handler makes zero model requests. A skill attachment or free-text planning request can start a chat turn. Chat model use is UNKNOWN without measurement.
+
+- `/eng_sk_classifier on` — Install spaCy when it is absent, turn the classifier on and load it in the resident local process. Terminal: `eng_sk /eng_sk_classifier on`.
+- `ENGINEERING CLASSIFIER ON` — Install spaCy when it is absent, turn the classifier on and load it in the resident local process. Terminal: `eng_sk control 'ENGINEERING CLASSIFIER ON'`.
+- `/eng_sk_classifier off` — Turn the classifier off. The word rules stay active. Terminal: `eng_sk /eng_sk_classifier off`.
+- `ENGINEERING CLASSIFIER OFF` — Turn the classifier off. The word rules stay active. Terminal: `eng_sk control 'ENGINEERING CLASSIFIER OFF'`.
+- `/eng_sk_classifier status` — Show the setting, the installed library and the resident local process. Terminal: `eng_sk /eng_sk_classifier status`.
+- `ENGINEERING CLASSIFIER STATUS` — Show the setting, the installed library and the resident local process. Terminal: `eng_sk control 'ENGINEERING CLASSIFIER STATUS'`.

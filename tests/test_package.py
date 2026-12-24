@@ -245,7 +245,7 @@ def request(mode):
     return dispatch({'fixture': db}, 'search_kbs',
                     {'sources': ['fixture'], 'term': 'bearing', 'mode': mode, 'page_size': 5})
 inactive = request('semantic')
-assert inactive['sources'][0]['semantic']['index'] == 'semantic-unavailable', inactive
+assert inactive['sources'][0]['semantic']['index'] == 'semantic-off', inactive
 assert inactive['matches'] == [], inactive
 assert 'semantic_index' not in sys.modules
 assert not (package / 'kb/semantic_index.py').exists()

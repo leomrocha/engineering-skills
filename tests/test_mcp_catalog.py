@@ -436,7 +436,7 @@ class Catalog(unittest.TestCase):
             shutil.copy(script, runtime)
         for relative in (
             'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
-            'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
+            'harness/local_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
         ):
             target = runtime.parent / relative
             target.parent.mkdir(exist_ok=True)

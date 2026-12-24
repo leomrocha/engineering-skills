@@ -34,7 +34,8 @@ Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `
 
 The `mode` field accepts:
 
-- `auto`: all query tokens must match; a query surrounded by quotes uses phrase matching.
+- `auto`: all query tokens must match; a query surrounded by quotes uses phrase matching. When no record holds all tokens, records with any subject word of the query match, and the source state has `words="any subject word"`. Words that name no subject, for example `how` or `comment`, do not count.
+- `hybrid` and `semantic`: see `docs/kb-vector-search.md`. A query of three words or more without a mode uses `hybrid` when the operator turned vector search on.
 - `exact`: match an exact record identifier or authored term alias.
 - `phrase`: match the ordered phrase.
 - `prefix`: match query-token prefixes.

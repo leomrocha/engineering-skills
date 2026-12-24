@@ -158,7 +158,7 @@ ARGUMENTS.update({
     'dbpedia_resource': 'Public DBpedia resource name; requires access live and dbpedia in sources. '
                         'Example: "Ball_bearing".',
     'page_size': 'Count of matches per page, from 1 to 100; selects indexed bounded search. Example: 10.',
-    'mode': 'Lexical mode: auto, exact, phrase, prefix, substring, wildcard or typo. Example: "auto".',
+    'mode': 'Search mode: auto, exact, phrase, prefix, substring, wildcard, typo, hybrid or semantic. Leave it out for a question. Example: "auto".',
     'kinds': 'Record kinds: statement, passage, fact, resource, private, media or discovery. Example: ["passage"].',
     'language': 'BCP 47 language tag. Example: "en".',
     'media_types': 'Media types: image, audio, video, document, drawing, transcript or other. Example: ["drawing"].',
@@ -1075,6 +1075,9 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return entries, readers, active_access
         catalog, connections, access = None, None, None
         inventory_snapshots = {}
+        from harness import local_models
+        # The process of the optional local models loads its parts now, so that the first search finds them loaded.
+        local_models.warm(lambda: catalog_metadata(*launch_paths(config, data_root), project=project, compact=True)[1].values())
 
         def compact_dispatch(name, args, observe):
             from catalog_search import compact_search_sources, compact_search_scope_gap

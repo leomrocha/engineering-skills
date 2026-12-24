@@ -1715,7 +1715,9 @@ ADDED_FORMS = 40
 UPPERCASE_FORM_ROWS = 5000
 # Result tiers. A tier number divided by 4 is the lower bound of the score of its rows.
 # A contents or index page has a quarter of that score, so it follows each other row.
-EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER = 4, 3, 2, 1
+EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
+# A search with fewer rows than QUESTION_ROWS adds up to QUESTION_LIMIT_ROWS rows with any subject word of the question.
+QUESTION_ROWS, QUESTION_LIMIT_ROWS = 10, 500
 EXCERPT_WINDOW = 400
 
 LEADER = re.compile(r'(?:[.\u2024\uff0e\u30fb\u00b7_][ \u00a0]?){5,}|\u2026{2,}')
@@ -2009,9 +2011,11 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     """Search indexed acquisition evidence on the caller's existing SQLite connection.
 
     Order of the rows: exact discovery ID or source ID, rows with the typed words, rows with an added form of the same
-    entity, rows with the typed text inside a longer word, contents and index pages. Rows of several sources with one
+    entity, rows with the typed text inside a longer word, rows with any subject word of a question, contents and index
+    pages. Rows of several sources with one
     source_sha256 and one locator give one row, and other_source_ids names the other sources.
-    mode: 'auto' (default) adds the other forms; each other mode searches the typed text only.
+    mode: 'auto' (default) adds the other forms and the subject words; each other mode searches the typed text only.
+    ranked_ids gives the rows of another search, from discovery ID to score; the filters apply and no match runs.
     """
     query = str(args.get('query', args.get('term', ''))).strip()
     page_size = args.get('page_size', args.get('limit', 10))
@@ -2067,16 +2071,27 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 if rowid not in found or score > found[rowid][0]:
                     found[rowid] = (score, *identity)
 
+        ranked_ids = args.get('ranked_ids')
+        if ranked_ids is not None:
+            for row in db.execute(f"""SELECT {fields} FROM discovery_record r
+                    WHERE r.discovery_id IN (SELECT value FROM json_each(?)) AND {where}""",
+                                  (json.dumps(list(ranked_ids)), *params)):
+                found[row[0]] = (ranked_ids[row[4]], *row[1:])
+            match_text = False
+        else:
+            match_text = True
         for row in db.execute(f"""SELECT {fields} FROM discovery_record r
                 WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}""",
                               (query, query, *params)):
-            found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
-        keep(matching(words), TYPED_TIER)
+            if match_text:
+                found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
+        if match_text:
+            keep(matching(words), TYPED_TIER)
         unspaced = bool(UNSPACED_SCRIPT.search(query))
-        if substring and unspaced:
+        if match_text and substring and unspaced:
             keep(matching(substring), TYPED_TIER)
         groups = expand_query(db, query, tables) if args.get('mode', 'auto') == 'auto' and not query.endswith('*') else []
-        plain, uppercase, skipped = _form_matches(groups)
+        plain, uppercase, skipped = _form_matches(groups) if match_text else ('', [], [])
         if plain:
             keep(matching(plain), FORM_TIER)
         for form in uppercase:
@@ -2088,10 +2103,16 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 continue
             keep(matching(match, condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)),
                  FORM_TIER)
-        if substring and not unspaced:
+        if match_text and substring and not unspaced:
             # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
             ranked = len(found) < SEARCH_LIMIT and ' ' not in query
             keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER)
+        question = []
+        if match_text and args.get('mode', 'auto') == 'auto' and len(found) < QUESTION_ROWS and not query.endswith('*'):
+            match, question, _ = question_match(db, query, set())
+            if match:
+                keep(matching(f'{WORD_COLUMNS} : ({match})', condition=f' ORDER BY {BM25},r.rowid LIMIT ?',
+                              values=(QUESTION_LIMIT_ROWS,)), QUESTION_TIER)
 
         # found: row number -> score, source ID, file digest, locator, discovery ID
         order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
@@ -2127,6 +2148,9 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
 
         typed = query.rstrip('*').strip()
         typed_patterns = [_word_pattern(typed, prefix=query.endswith('*'), substring=unspaced)]
+        if not match_text:
+            question = question_match(db, query, set())[1]
+        question_patterns = [_word_pattern(word) for word in sorted(question, key=lambda word: (-len(word), word))]
         output = []
         for rowid, role in chosen:
             row = db_rows[rowid]
@@ -2148,7 +2172,8 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
             form_patterns = [_word_pattern(item['form'], substring=bool(UNSPACED_SCRIPT.search(item['form'])))
                              for item in added]
             row['excerpt'] = _excerpt(content or row['title'] or metadata_text,
-                                      [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True)])
+                                      [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True),
+                                       *question_patterns])
             if role:
                 row['page_role'] = role
             if row['source_sha256'] in shared:
@@ -2171,6 +2196,8 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                         'outcome': 'incomplete', 'reason': 'search cancelled'}
         state = {'index': 'ready', 'count': count, 'has_more': offset + len(output) < count,
                  'offset': offset, 'outcome': 'complete'}
+        if question and match_text:
+            state['subject_words'] = question
         if groups:
             state['added_forms'] = groups
         if skipped:

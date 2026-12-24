@@ -30,7 +30,7 @@ class CommandCatalogue(unittest.TestCase):
         wrapper.parent.mkdir(parents=True)
         wrapper.write_bytes(body)
         wrapper.chmod(mode)
-        self.assertEqual(len(commands.FAMILIES), 15)
+        self.assertEqual(len(commands.FAMILIES), 17)
         for family in commands.FAMILIES:
             for example in commands.examples(family):
                 with self.subTest(example=example["line"]):
@@ -73,7 +73,7 @@ class CommandCatalogue(unittest.TestCase):
             commands.load(path)
 
     def test_help_and_status_preserve_absent_and_legacy_journals(self):
-        self.assertEqual(len(control(self.store, "/eng_sk_help")["families"]), 15)
+        self.assertEqual(len(control(self.store, "/eng_sk_help")["families"]), 17)
         control(self.store, "/eng_sk_status")
         self.assertFalse(self.store.base.exists())
         self.store.base.mkdir(mode=0o700)
@@ -173,7 +173,8 @@ class CommandCatalogue(unittest.TestCase):
                 else:
                     line = {
                         "harness": f"{slash} status", "llm": f"{slash} status",
-                        "vpn": f"{slash} status", "plan": f"{slash} CASE.json",
+                        "vpn": f"{slash} status", "classifier": f"{slash} status",
+                        "vectors": f"{slash} status", "plan": f"{slash} CASE.json",
                         "skills": f"{slash} list", "mcp": f"{slash} list", "hook": f"{slash} status",
                     }.get(name, slash)
                     self.assertEqual(set(control(self.store, line)), set(family["result_fields"]))
@@ -198,7 +199,7 @@ class CommandCatalogue(unittest.TestCase):
                 output.assert_any_call("paste a command without shell syntax")
         with patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as prompt, patch("builtins.print") as output:
             self.assertEqual(menu(self.store), 0)
-            self.assertEqual(output.call_count, 15)
+            self.assertEqual(output.call_count, 17)
             prompt.assert_not_called()
         self.assertFalse(self.store.base.exists())
 
