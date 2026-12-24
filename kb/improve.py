@@ -279,8 +279,9 @@ writes the briefs, records the missing files in the key stopped_at of DIR/state.
 (AgentsPending); a later call resumes at the step. With each change file present, the command takes each change: it
 copies the tracked files of the working tree into DIR/iteration-N/builder-change/trials/K/tree (a Git repository of its
 own), checks the patch there with git apply --check, applies it, runs the tests of the change (the identifiers of the
-key tests and the test module of each changed file, change_tests) and removes the copy; the test output stays in
-trials/K/tests.txt. A patch that fails the check fails the change (to-review.md). The command applies the change to the
+key tests and the test module of each changed file, change_tests) and the test of the finding (test_items), and removes
+the copy; the test output stays in trials/K/tests.txt. The tests pass when at least one test passed and the test of the
+finding passed: a skip, or a test that did not run, does not pass (run_tests). A patch that fails the check fails the change (to-review.md). The command applies the change to the
 working tree and commits it (apply_to_repo) only when apply_changes is true, each file of the patch lies inside a target
 of kind files, the scope of the patch passes scope_errors with DIR/findings.jsonl, the patch removes or renames no table
 and no column (schema_reasons), the tests pass and the files of the patch hold no uncommitted change. Else the command
@@ -457,8 +458,10 @@ import sys
 import threading
 import time
 
+import benchmark
 import build
 import loop_custody
+import loop_sandbox
 import ontology
 import passages
 import paths
@@ -1154,7 +1157,7 @@ NOT_DEFECT_LISTS = ('no_level', 'skipped_definitions')
 OPEN_STATUSES = ('open', 'reopened')
 FAILED_TEST = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)]*)\)', re.M)
 RAN_TESTS = re.compile(r'^Ran (\d+) tests? in ', re.M)
-FAILED_COUNTS = re.compile(r'^FAILED \(([^)]*)\)', re.M)
+TEST_COUNTS = re.compile(r'^(?:OK|FAILED) \(([^)]*)\)$', re.M)
 # The page of a passage locator: the document item reference plus ' p.N' (kb/passages.py, function of the docling
 # headings).
 LOCATOR_PAGE = re.compile(r'\sp\.(\d+)$')
@@ -1406,9 +1409,15 @@ START_TESTS = 'start-tests.txt'
 DATABASE_TESTS = ('test_competency_queries.py', 'test_oops_pitfalls.py')
 TESTS_SKIP_SUFFIXES = ('.sqlite3',)
 # The runner of the tests of the loop: unittest discovery of START with the top folder TOP, without the test files of
-# the names of the third argument (a comma-separated list), with the output of unittest.TextTestRunner.
-TEST_RUNNER = """
-import os, sys, unittest
+# the names of the third argument (a comma-separated list), with the output of unittest.TextTestRunner and the outcome line
+# of loop_sandbox.OUTCOME_RUNNER. The variable of the environment OUTCOME_TOKEN names its token; the runner removes the
+# variable, so no process that a test starts takes the same token.
+OUTCOME_TOKEN = 'LOOP_OUTCOME_TOKEN'
+TOKEN_RUNNER = f'''
+import os
+token = os.environ.pop({OUTCOME_TOKEN!r}, 'outcomes')
+{loop_sandbox.OUTCOME_RUNNER}'''
+TEST_RUNNER = TOKEN_RUNNER + """
 start, top, skip = sys.argv[1], sys.argv[2], set(sys.argv[3].split(','))
 sys.path[:0] = [os.getcwd(), top]
 def keep(suite):
@@ -1422,7 +1431,7 @@ def keep(suite):
             kept.addTest(test)
     return kept
 suite = keep(unittest.defaultTestLoader.discover(start, top_level_dir=top))
-sys.exit(0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 1)
+sys.exit(0 if Runner().run(suite).wasSuccessful() else 1)
 """
 
 
@@ -1438,28 +1447,49 @@ def tests_fingerprint(root):
     return tree_fingerprint(root, TESTS_SKIP_SUFFIXES)
 
 
+def run_with_outcomes(command, cwd, output, env=None):
+    """Run the test command command, which prints the outcome line of TOKEN_RUNNER, and write its output without this
+    line to the file output. Result: the completed process with the key outcomes (loop_sandbox.read_outcomes)."""
+    token = loop_sandbox.outcome_token()
+    result = subprocess.run(command, cwd=cwd, env=dict(os.environ if env is None else env, **{OUTCOME_TOKEN: token}),
+                            capture_output=True, text=True)
+    result.stderr, result.outcomes = loop_sandbox.read_outcomes(result.stderr, token)
+    Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
+    return result
+
+
+# The counts of a test measure that state a defect, and the counts that a report shows. A measure of an earlier version
+# holds no unexpected_successes.
+FAILURE_COUNTS = ('failures', 'errors', 'unexpected_successes')
+REPORTED_COUNTS = ('ran', *FAILURE_COUNTS, 'skipped')
+
+
+def summary_counts(text):
+    """The counts of the last line OK (...) or FAILED (...) of the unittest output text, by name."""
+    found = TEST_COUNTS.findall(text)
+    return {key: int(value) for key, value in re.findall(r'([a-z][a-z ]*)=(\d+)', found[-1])} if found else {}
+
+
 def test_measures(root, output, command):
     """Run the test command command in the repository root and write its output to the file output. Result: ran,
-    failures, errors, failed (a list of [kind, test identifier], kind failure or error). ValueError when the output
-    holds no line Ran N tests."""
+    failures, errors, skipped, expected_failures, unexpected_successes, failed (a list of [kind, test identifier], kind
+    failure, error or unexpected_success) and outcomes (test identifier to outcome, or null when the process gave no
+    outcome line). ValueError when the output holds no line Ran N tests."""
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
-    output.write_text(result.stdout + result.stderr, encoding='utf-8')
+    result = run_with_outcomes(command, root, output)
     ran = RAN_TESTS.search(result.stderr)
     if ran is None:
-        raise ValueError(f'the test suite gave no line "Ran N tests" (exit code {result.returncode})')
-    counts = {}
-    summary = FAILED_COUNTS.search(result.stderr)
-    for part in (summary.group(1).split(',') if summary else ()):
-        key, _, value = part.strip().partition('=')
-        if value.isdigit():
-            counts[key] = int(value)
+        raise ValueError(f'the test suite gave no line "Ran N tests" (exit code {result.returncode}, output {output})')
+    counts = summary_counts(result.stderr)
     failed = [['failure' if kind == 'FAIL' else 'error', test_id(name, inner)]
               for kind, name, inner in FAILED_TEST.findall(result.stderr)]
+    failed += [['unexpected_success', name] for name, outcome in sorted((result.outcomes or {}).items())
+               if outcome == 'unexpected_success']
     return dict(ran=int(ran.group(1)), failures=counts.get('failures', 0), errors=counts.get('errors', 0),
-                skipped=counts.get('skipped', 0), failed=failed, returncode=result.returncode,
-                output=str(output))
+                skipped=counts.get('skipped', 0), expected_failures=counts.get('expected failures', 0),
+                unexpected_successes=counts.get('unexpected successes', 0), failed=failed, outcomes=result.outcomes,
+                returncode=result.returncode, output=str(output))
 
 
 def store_key(*parts):
@@ -1505,7 +1535,7 @@ def tests_result(root, output, store, scope, name):
     """The measure of the tests (module text, "Reuse of measures"). Result: (value, path of the stored file that the
     value reuses, or None)."""
     if scope == 'kb' and not (Path(root) / 'tests' / name).is_dir():
-        return dict(ran=0, failures=0, errors=0, skipped=0, failed=[], returncode=None, output=None, scope=scope,
+        return dict(ran=0, failures=0, errors=0, skipped=0, failed=[], outcomes={}, returncode=None, output=None, scope=scope,
                     note=f'no folder tests/{name}: the command ran no test'), None
     fingerprint = tests_fingerprint(root)
     path = None if fingerprint is None else Path(store) / f'tests-{tests_key(fingerprint, scope, name)}.json'
@@ -2966,9 +2996,13 @@ def copy_tracked(root, tree, revision='HEAD'):
         raise ValueError(f'git init {tree}: {made.stderr.strip()}')
 
 
-def run_tests(tree, ids, output):
-    """Run the tests ids in the folder tree (python -B -m unittest; tree/tests is on the module path, so the
-    identifiers of unittest discover -s tests resolve). Result: ids, returncode, ran, passed, output."""
+def run_tests(tree, ids, output, required=()):
+    """Run the tests ids in the folder tree (tree/tests is on the module path, so the identifiers of unittest discover
+    -s tests resolve). required: the tests of the finding; each one also runs. passed needs the exit code 0, at least
+    one test with the outcome passed, and the outcome passed for each test of required (benchmark.test_outcome). Result:
+    ids, returncode, ran, passed_count, skipped, outcomes, finding_test (identifier to outcome), passed, output, and
+    reason when passed is false."""
+    ids = list(dict.fromkeys([*ids, *(benchmark.test_scope(item) or item for item in required)]))
     if not ids:
         return dict(ids=[], returncode=None, ran=0, passed=False, output=None, reason='the change names no test')
     try:
@@ -2979,27 +3013,50 @@ def run_tests(tree, ids, output):
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join(str(p) for p in loop_custody.test_search_roots(tree))
     if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
-        import loop_sandbox
         try:
             result = loop_sandbox.run(tree, ids)
         except loop_sandbox.SandboxUnavailable as error:
             Path(output).write_text(f'Test sandbox unavailable: {error}\n', encoding='utf-8')
             return dict(ids=ids, returncode=126, ran=0, passed=False, output=str(output),
                         sandbox_unavailable=True, reason=str(error))
+        Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
     else:
-        result = subprocess.run([sys.executable, '-B', '-m', 'unittest', *ids], cwd=tree, env=env,
-                                capture_output=True, text=True)
-    Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
+        result = run_with_outcomes([sys.executable, '-B', '-c', TOKEN_RUNNER + loop_sandbox.NAMED_TESTS, *ids], tree,
+                                   output, env)
     ran = RAN_TESTS.search(result.stderr)
-    count = int(ran.group(1)) if ran else 0
-    return dict(ids=ids, returncode=result.returncode, ran=count, passed=result.returncode == 0 and count > 0,
-                output=str(output))
+    outcomes = result.outcomes
+    counts = Counter((outcomes or {}).values())
+    record = dict(ids=ids, returncode=result.returncode, ran=int(ran.group(1)) if ran else 0,
+                  passed_count=counts['passed'], skipped=counts['skipped'], outcomes=outcomes,
+                  finding_test={item: benchmark.test_outcome(outcomes, item) for item in required}, passed=False,
+                  output=str(output))
+    open_items = [f'the test of the finding {item} has the outcome {outcome}'
+                  for item, outcome in record['finding_test'].items() if outcome != 'passed']
+    if outcomes is None:
+        record['reason'] = (f'the test process gave no outcome of its tests (exit code {result.returncode}, output '
+                            f'{output})')
+    elif result.returncode != 0:
+        record['reason'] = '; '.join([f'the tests of the change failed (exit code {result.returncode}, output '
+                                      f'{output})', *open_items])
+    elif open_items:
+        record['reason'] = f'{"; ".join(open_items)} (output {output})'
+    elif not counts['passed']:
+        record['reason'] = f'no test of the change passed: {dict(counts)} (output {output})'
+    else:
+        record['passed'] = True
+    return record
 
 
-def trial(root, patch, files, tests, folder):
+def test_items(keys):
+    """The items of the finding keys whose check is a test (check name tests.KIND)."""
+    return [key['item'] for key in keys if str(key.get('check')).startswith(f'{MEASURE_PREFIX["tests"]}.')
+            and isinstance(key.get('item'), str)]
+
+
+def trial(root, patch, files, tests, folder, required=()):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
-    (copy_tracked), then run the tests of the change (change_tests) there. The copy leaves the working tree of root unchanged; the command removes the copy
-    after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
+    (copy_tracked), then run the tests of the change (change_tests) and the tests required of its finding (run_tests)
+    there. The copy leaves the working tree of root unchanged; the command removes the copy after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3019,7 +3076,7 @@ def trial(root, patch, files, tests, folder):
         if made.returncode != 0:
             return dict(check=False, check_output=made.stderr.strip(), test_result=None)
         return dict(check=True, check_output='',
-                    test_result=run_tests(tree, change_tests(tree, files, tests), folder / 'tests.txt'))
+                    test_result=run_tests(tree, change_tests(tree, files, tests), folder / 'tests.txt', required))
     finally:
         if tree.exists():
             shutil.rmtree(tree)
@@ -3353,14 +3410,12 @@ def process_change(context, number, finding, target_files):
         dirty = dirty_error(root, files)
         if dirty:
             keep.append(dirty)
-    tried = trial(root, patch, files, change['tests'], folder / 'trials' / str(number))
+    tried = trial(root, patch, files, change['tests'], folder / 'trials' / str(number), test_items(keys))
     if not tried['check']:
         return failed(f'git apply --check of {patch} failed on a copy of the tracked files: {tried["check_output"]}')
     result['test_result'] = tried['test_result']
     if not tried['test_result']['passed']:
-        cause = tried['test_result'].get('reason') or (
-            f'the tests of the change failed (exit code {tried["test_result"]["returncode"]}, output '
-            f'{tried["test_result"]["output"]})')
+        cause = tried['test_result']['reason']
         keep.append(cause)
         append_review(review_file(context), f'Step builder-change: tests of change {number}',
                       f'Iteration {iteration}, finding `{finding["check"]}`: {cause}. The change stays a proposal. '
@@ -3536,14 +3591,12 @@ def apply_proposal(root, path, findings=()):
     elif dirty:
         result.update(status='refused', cause=dirty)
     else:
-        tried = trial(root, patch, files, proposal['tests'], folder)
+        tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))
         result['test_result'] = tried['test_result']
         if not tried['check']:
             result.update(status='refused', cause=f'git apply --check on a copy: {tried["check_output"]}')
         elif not tried['test_result']['passed']:
-            result.update(status='refused', cause=tried['test_result'].get('reason') or (
-                f'a test failed (exit code {tried["test_result"]["returncode"]}, output '
-                f'{tried["test_result"]["output"]})'))
+            result.update(status='refused', cause=tried['test_result']['reason'])
         else:
             try:
                 result.update(status='applied', commit=apply_to_repo(
@@ -4002,7 +4055,7 @@ def step_close(context):
     path = Path(context['out']) / 'findings.jsonl'
     lines = read_findings(path)
     result = dict(iteration=iteration, kb=entry['kb'], measured=measured, closed=[], reopened=[], opened=[],
-                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[],
+                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[], test_not_passed=[],
                   reopened_other_target=[], against=against_of(context))
     start = read_json_file((context['outputs'].get('start') or {}).get('records'))
     start = start.get('digests') if isinstance(start, dict) else None
@@ -4033,6 +4086,12 @@ def step_close(context):
                 continue
             if not measured_by(line['check'], measured):
                 result['unmeasured'].append(finding_brief(line))
+                continue
+            items = test_items([line])
+            outcome = benchmark.test_outcome(measures['tests'].get('outcomes'), items[0]) if items else 'passed'
+            if outcome != 'passed':
+                result['test_not_passed'].append(dict(finding_brief(line),
+                                                      outcome=outcome or 'identifiers not recorded'))
                 continue
             extracted = []
             if line['cause'] == 'content':
@@ -4080,6 +4139,7 @@ def step_close(context):
     return dict(close=str(folder / CLOSE_FILE), file=str(path),
                 **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'open_without_passage',
                                                      'no_record', 'no_iteration_record', 'unmeasured',
+                                                     'test_not_passed',
                                                      'reopened_other_target')})
 
 
@@ -4130,8 +4190,8 @@ def measure_summary(outputs):
     open_work = measures.get('build_open_work')
     return dict(file=str(path), gate=checks, competency_queries=measures.get('competency_queries', UNAVAILABLE),
                 held_out=measures.get('held_out'),
-                tests=tests if not isinstance(tests, dict) else {key: tests[key] for key in ('ran', 'failures',
-                                                                                             'errors')},
+                tests=tests if not isinstance(tests, dict) else {key: tests[key] for key in REPORTED_COUNTS
+                                                                 if key in tests},
                 build_open_work=open_work.get('count') if isinstance(open_work, dict) else open_work,
                 errors=measures.get('errors', {}))
 
@@ -4152,13 +4212,17 @@ def failed_checks(summary, step, close):
         if isinstance(held_out, dict) and held_out.get('not_passed'):
             failed.append(dict(step=step, check='held_out', not_passed=held_out['not_passed']))
         tests = summary['tests']
-        if isinstance(tests, dict) and (tests['failures'] or tests['errors']):
-            failed.append(dict(step=step, check='tests', failures=tests['failures'], errors=tests['errors']))
+        if isinstance(tests, dict) and any(tests.get(key) for key in FAILURE_COUNTS):
+            failed.append(dict(step=step, check='tests', **{key: tests[key] for key in FAILURE_COUNTS if key in tests}))
     for item in (close or {}).get('open_without_passage', []):
         failed.append(dict(step='close', check='closure.cited_extracted_passage', finding=item['check'],
                            item=item['item'], cited=item['cited'], records=item.get('records', [])))
     for item in (close or {}).get('no_record', []):
         failed.append(dict(step='close', check='closure.record_of_item', finding=item['check'], item=item['item']))
+    for item in (close or {}).get('test_not_passed', []):
+        failed.append(dict(step='close', check='tests.outcome', finding=item['check'], item=item['item'],
+                           outcome=item['outcome'],
+                           cause=f'the finding stays open: its test has the outcome {item["outcome"]}, not passed'))
     for item in (close or {}).get('no_iteration_record', []):
         failed.append(dict(step='close', check='closure.record_of_iteration', finding=item['check'],
                            item=item['item'], cause=item['cause']))
@@ -4261,6 +4325,7 @@ def step_report(context):
                       no_record=(close or {}).get('no_record', []),
                       no_iteration_record=(close or {}).get('no_iteration_record', []),
                       unmeasured=(close or {}).get('unmeasured', []),
+                      test_not_passed=(close or {}).get('test_not_passed', []),
                       imported_open=sum(1 for record in all_lines if record.get('cause') == IMPORTED_CAUSE
                                         and record['status'] in OPEN_STATUSES),
                       reopened_other_target=dict(

@@ -1429,7 +1429,7 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.run_change(demo_patch('self.assertEqual(number, -1)'))
         code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
         self.assertEqual(code, 1)
-        self.assertIn('nothing applied: a test failed', err)
+        self.assertIn('nothing applied: the tests of the change failed', err)
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.apply/tree').exists())
@@ -1705,7 +1705,7 @@ class CloseAndReportTest(MeasureRepoTestCase):
         self.assertEqual(self.keys(second_report['findings']['reopened']), [FAILURE])
         self.assertEqual(second_report['findings']['opened'], [])
         checks = second_report['failed_checks']['checks']
-        self.assertIn(dict(step='measure-after', check='tests', failures=2, errors=0), checks)
+        self.assertIn(dict(step='measure-after', check='tests', failures=2, errors=0, unexpected_successes=0), checks)
         self.assertEqual([check for check in checks if check['step'] == 'close'], [])
         log = self.git('log', '--format=%s', f'{self.repo.head}..HEAD').splitlines()
         self.assertEqual(log, ['chore(kb): iteration 2, database of the knowledge base',

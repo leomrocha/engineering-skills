@@ -9,8 +9,10 @@ from contextlib import contextmanager, suppress
 import ctypes
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import stat
@@ -29,6 +31,68 @@ DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 600
+# The unittest runner of each test process of the loop. The text needs the variable token. After the normal output, the
+# runner writes one line: the token, a space and the JSON object from test identifier to outcome. A test with several
+# results (subtests, a second load) keeps the last one of ORDER. An error of setUpClass (M.C) has the key M.C.setUpClass.
+OUTCOME_RUNNER = """
+import json, re, sys, unittest
+ORDER = ('passed', 'skipped', 'expected_failure', 'unexpected_success', 'failure', 'error')
+class Outcomes(unittest.TextTestResult):
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self.outcomes = {}
+    def note(self, test, outcome):
+        name = re.sub(r'^(\\w+) \\((.+)\\)$', r'\\2.\\1', getattr(test, 'test_case', test).id())
+        self.outcomes[name] = max(outcome, self.outcomes.get(name, outcome), key=ORDER.index)
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.note(test, 'passed')
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self.note(test, 'skipped')
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, err)
+        self.note(test, 'expected_failure')
+    def addUnexpectedSuccess(self, test):
+        super().addUnexpectedSuccess(test)
+        self.note(test, 'unexpected_success')
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.note(test, 'failure')
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.note(test, 'error')
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self.note(test, 'failure' if issubclass(err[0], test.failureException) else 'error')
+class Runner(unittest.TextTestRunner):
+    resultclass = Outcomes
+    def run(self, suite):
+        result = super().run(suite)
+        self.stream.write('\\n' + token + ' ' + json.dumps(result.outcomes) + '\\n')
+        self.stream.flush()
+        return result
+"""
+NAMED_TESTS = "unittest.main(module=None, argv=['unittest', *sys.argv[1:]], testRunner=Runner)"
+
+
+def outcome_token():
+    """A new token of the outcome line: no text that a test prints equals it by accident."""
+    return 'outcomes-' + secrets.token_hex(16)
+
+
+def read_outcomes(text, token):
+    """The text without the outcome line of the token, and its JSON object. The object is None without the line."""
+    head, mark, tail = text.rpartition(f'\n{token} ')
+    if not mark:
+        return text, None
+    line, _, rest = tail.partition('\n')
+    try:
+        return head + rest, json.loads(line)
+    except ValueError:
+        return text, None
+
 
 class SandboxUnavailable(RuntimeError):
     """No supported test sandbox can run with the requested custody."""
@@ -192,9 +256,10 @@ def available():
     return args
 
 
-def command(args, tree, ids, verbose, *, scratch=None, masks=()):
+def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes'):
     """Return the test command under the sandbox of args, the result of available(). On macOS, scratch is the temporary
-    folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts."""
+    folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts. token
+    starts the outcome line (OUTCOME_RUNNER)."""
     seatbelt = args[0] == str(SEATBELT)
     tree = Path(tree)
     if tree != tree.resolve() or not tree.is_dir() or tree == ROOT or ROOT.is_relative_to(tree):
@@ -233,9 +298,8 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=()):
     paths = f"{site!r}, {trial!r}, {trial + '/tests'!r}, {trial + '/installers/multiclient/tests'!r}"
     # macOS has no --chdir option: the bootstrap enters the tree.
     enter = f'import os; os.chdir({trial!r}); ' if seatbelt else ''
-    bootstrap = ("import sys, unittest; "
-                 f"{enter}sys.path.extend([{paths}]); "
-                 "unittest.main(module=None, argv=['unittest', *sys.argv[1:]])")
+    bootstrap = (f"import sys; {enter}sys.path.extend([{paths}]); token = {token!r}\n"
+                 f"{OUTCOME_RUNNER}{NAMED_TESTS}")
     python = [interpreter, '-I', '-S', '-B', '-c', bootstrap, *(['-v'] if verbose else []), *ids]
     if seatbelt:
         scratch = Path(scratch).resolve()
@@ -310,19 +374,29 @@ def private_paths(tree):
 
 
 def run(tree, ids, *, verbose=False, snapshot=False):
+    """Run the tests ids. Result: the completed process with two more keys: outcomes (read_outcomes, the text then holds
+    no outcome line) and isolation (the name of the sandbox program)."""
     args = available()
+    token = outcome_token()
+
+    def finish(argv):
+        result = isolated_test(argv)
+        result.stderr, result.outcomes = read_outcomes(result.stderr, token)
+        result.isolation = Path(args[0]).name
+        return result
+
     # Linux mounts an empty temporary folder. macOS gives the test process a new folder of the host.
     with tempfile.TemporaryDirectory(prefix='loop-test-scratch-') as scratch:
         if snapshot:
             with current_tree(tree) as copy:
-                return isolated_test(command(args, copy, ids, verbose, scratch=scratch))
+                return finish(command(args, copy, ids, verbose, scratch=scratch, token=token))
         # improve.trial builds an independent Git repository using checkout-index.
         tree = Path(tree)
         if (tree.name != 'tree' or tree != tree.resolve() or not (tree / '.git').is_dir()
                 or tree == ROOT or ROOT.is_relative_to(tree)):
             raise SandboxUnavailable('proposal test requires its disposable trial checkout')
         private = private_paths(tree)
-        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private)
+        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private, token=token)
         if args[0] != str(SEATBELT):
             masks = []
             for child in private:
@@ -330,4 +404,4 @@ def run(tree, ids, *, verbose=False, snapshot=False):
                 masks.extend(['--tmpfs', dest] if child.is_dir() else ['--ro-bind', '/dev/null', dest])
             index = argv.index('--chdir')
             argv = argv[:index] + masks + argv[index:]
-        return isolated_test(argv)
+        return finish(argv)

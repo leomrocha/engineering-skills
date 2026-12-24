@@ -153,6 +153,11 @@ class ScopeTest(test_improve.MeasureRepoTestCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.proposal.write_text(json.dumps(proposal), encoding='utf-8')
         code, _, err = self.call('apply', '--proposal', str(self.proposal))
+        self.assertEqual(code, 1, err)
+        self.assertIn(f'the test of the finding {FAILURE[1]} has the outcome failure', err)
+        content = [dict(kb='kb/demo', check='source.closure.x', item='i1', cause='content')]
+        self.proposal.write_text(json.dumps(dict(proposal, finding_keys=content)), encoding='utf-8')
+        code, _, err = self.call('apply', '--proposal', str(self.proposal))
         self.assertEqual(code, 0, err)
         self.assertNotEqual(self.git('rev-parse', 'HEAD'), self.head)
         self.assertIn('"label": "Demo"', (self.repo.root / KB_FILE).read_text(encoding='utf-8'))

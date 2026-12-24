@@ -201,6 +201,9 @@ class TestSandbox(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn('Ran 1 test', result.stderr)
                 self.assertIn(summary, result.stderr)
+                self.assertEqual(result.outcomes, {self.test_id: 'failure' if code else 'passed'})
+                self.assertNotIn('outcomes-', result.stderr)
+                self.assertEqual(result.isolation, 'sandbox-exec')
 
     @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
     def test_real_run_denies_each_effect_outside_the_policy(self):
@@ -299,6 +302,7 @@ class TestSandbox(unittest.TestCase):
                 mock.patch.object(Path, 'is_symlink', lambda path: str(path) == '/bin'), \
                 mock.patch.object(sandbox.os, 'readlink', return_value='usr/bin'), \
                 mock.patch.object(Path, 'is_dir', lambda path: os.path.isdir(path) or str(path).startswith(('/usr', '/lib'))), \
+                mock.patch.object(sandbox, 'outcome_token', return_value='fixed'), \
                 mock.patch.object(sandbox, 'invoke', return_value=done) as invoke:
             sandbox.run(self.tree, [self.test_id])
         start = [
@@ -317,9 +321,9 @@ class TestSandbox(unittest.TestCase):
         masks = result[len(head):result.index('--chdir')]
         self.assertEqual(sorted(tuple(masks[i:i+n]) for i, n in self.mask_slices(masks)),
                          [('--ro-bind', '/dev/null', '/trial/.env'), ('--tmpfs', '/trial/.git'), ('--tmpfs', '/trial/tmp')])
-        bootstrap = ("import sys, unittest; sys.path.extend(['/runtime/lib/site-packages', '/trial', '/trial/tests', "
-                     "'/trial/installers/multiclient/tests']); "
-                     "unittest.main(module=None, argv=['unittest', *sys.argv[1:]])")
+        bootstrap = ("import sys; sys.path.extend(['/runtime/lib/site-packages', '/trial', '/trial/tests', "
+                     "'/trial/installers/multiclient/tests']); token = 'fixed'\n"
+                     f"{sandbox.OUTCOME_RUNNER}{sandbox.NAMED_TESTS}")
         tail = ['--chdir', '/trial', '--remount-ro', '/', *interpreter]
         self.assertEqual(result, [*head, *masks, *tail, bootstrap, self.test_id])
         self.assertEqual(proof, [*head, *masks, *tail, 'pass'])

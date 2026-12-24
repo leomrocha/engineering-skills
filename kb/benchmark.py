@@ -1283,6 +1283,40 @@ def tolerance_value(text):
     return value
 
 
+LOADER_TEST = re.compile(r'^unittest\.loader\.(?:_FailedTest|ModuleSkipped)\.')
+FIXTURE_NAMES = ('setUpModule', 'tearDownModule', 'setUpClass', 'tearDownClass')
+
+
+def test_scope(item):
+    """The module or the class of an item that is no test of its own: the import error of a module
+    (unittest.loader._FailedTest.M) and an error of a fixture (M.setUpModule, M.C.setUpClass). None for a test."""
+    if LOADER_TEST.match(item):
+        return LOADER_TEST.sub('', item)
+    head, _, last = item.rpartition('.')
+    return head if head and last in FIXTURE_NAMES else None
+
+
+def test_outcome(outcomes, item):
+    """The outcome of the test item in the object outcomes (kb/loop_sandbox.py OUTCOME_RUNNER). An item with a
+    test_scope passed when a test below the scope passed and no entry below it is an error. A test without an entry
+    takes the outcome of an error or a skip of its module or class, else 'did not run'. None without outcomes."""
+    if outcomes is None:
+        return None
+    names = {name: LOADER_TEST.sub('', name) for name in outcomes}
+    scope = test_scope(item)
+    if scope is not None:
+        below = [outcomes[name] for name, plain in names.items() if (plain + '.').startswith(scope + '.')]
+        for outcome in ('error', 'passed', 'failure', 'unexpected_success', 'expected_failure', 'skipped'):
+            if outcome in below:
+                return outcome
+        item = scope
+    if item in outcomes:
+        return outcomes[item]
+    above = [outcomes[name] for name in outcomes if (scope := test_scope(name)) and item.startswith(scope + '.')
+             and outcomes[name] in ('error', 'skipped')]
+    return above[0] if above else 'did not run'
+
+
 def _test_counts(folder):
     path = Path(folder) / TESTS_FILE
     return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
