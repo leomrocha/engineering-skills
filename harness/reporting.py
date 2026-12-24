@@ -462,9 +462,15 @@ def compare_investigation_claims(claims):
                                source=source, impact=impact))
 
     conflicts, gaps = [], []
+    # Compare exact metric prefixes only. Keep the source values and units intact.
+    scales = {"mm": ("m", -3), "cm": ("m", -2), "ms": ("s", -3),
+              "kPa": ("Pa", 3), "MPa": ("Pa", 6), "kN": ("N", 3)}
     bases = {}
+    converted = {}
     for row in normalized:
-        basis = (row["quantity"], row["unit"], row["applicability"]["scope"],
+        unit, power = scales.get(row["unit"], (row["unit"], 0))
+        converted[row["id"]] = Decimal(str(row["value"])).scaleb(power)
+        basis = (row["quantity"], unit, row["applicability"]["scope"],
                  row["applicability"]["conditions"])
         bases.setdefault(basis, []).append(row)
     if len(bases) > 1:
@@ -474,10 +480,13 @@ def compare_investigation_claims(claims):
     for basis, rows in bases.items():
         for index, first in enumerate(rows):
             for other in rows[index + 1:]:
-                if other["value"] != first["value"]:
+                if converted[other["id"]] != converted[first["id"]]:
+                    same_unit = first["unit"] == other["unit"]
+                    values = ([first["value"], other["value"]] if same_unit else
+                              [str(converted[item["id"]]) for item in (first, other)])
                     conflicts.append(dict(claim_ids=[first["id"], other["id"]],
-                                          values=[first["value"], other["value"]],
-                                          unit=basis[1], quantity=basis[0],
+                                          values=values, unit=first["unit"] if same_unit else basis[1],
+                                          quantity=basis[0],
                                           applicability=dict(scope=basis[2], conditions=basis[3]),
                                           sources=[first["source"], other["source"]],
                                           impact="; ".join(dict.fromkeys((first["impact"], other["impact"])))))
@@ -489,8 +498,8 @@ def compare_investigation_claims(claims):
         underlying = source.get("provision_pin")
         identity = underlying if type(underlying) is dict else source
         independent.add((identity.get("kb", source.get("kb")), identity.get("kind"), identity.get("id"),
-                         identity.get("revision"), identity.get("source_revision"),
-                         identity.get("locator") if underlying else source.get("digest")))
+                         identity.get("revision") if identity.get("revision") is not None
+                         else identity.get("digest"), identity.get("source_revision"), identity.get("locator")))
     disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
                        conflicts=conflicts, gaps=gaps,
                        independent_source_count=len(independent),

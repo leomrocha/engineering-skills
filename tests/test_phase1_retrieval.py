@@ -758,6 +758,32 @@ class Phase1Retrieval(unittest.TestCase):
         specification.update(fields)
         return specification
 
+    def test_scoped_duties_link_generated_follow_ups_to_registered_evidence(self):
+        for name, interface, initial, extra, condition, source in (
+            ("meter", "tap", "measure", "isolate", "exposure", "corrosion record"),
+            ("joint", "rail", "support", "restrain", "mating_faces", "section drawing"),
+            ("cabinet", "module", "operate", "remove", "assembly_direction", "service path")):
+            with self.subTest(case=name):
+                req = dict(input=dict(functional_duties=[dict(function=extra, interface=interface)]),
+                           conditions={"function": initial, "interface": interface, condition: name},
+                           questions=[dict(id="base", evidence_requirement="base", question="Initial duty?")])
+                groups = [dict(id="base", question_id="base", scope=interface, affects=initial),
+                          dict(id=source, question_id="verify-" + condition, scope=interface, affects=extra),
+                          dict(id="other", question_id="outside", scope="different", affects=initial)]
+                active = dict(investigation=dict(required_groups=groups, decision_type="design"))
+                context, _ = operations.prepare_functional_context(req, active, {}, {})
+                self.assertEqual([q["evidence_requirement"] for q in context["questions"]], ["base", source])
+                self.assertEqual(context["follow_up"][0]["evidence_requirement"], source)
+                self.assertEqual(len(context["question_coverage"]), 2)
+                rows = [dict(id=k, status="PASS", provisions=[dict(pin={"id": k, "locator": name})])
+                        for k in ("base", source)]
+                operations.record_functional_question_coverage(context, dict(required_evidence=rows[:1]))
+                self.assertEqual([g["evidence_requirement"] for g in context["scoped_gaps"]], [source])
+                operations.record_functional_question_coverage(context, dict(required_evidence=rows))
+                self.assertFalse(context["scoped_gaps"])
+                self.assertNotIn("gap", context["question_coverage"][-1])
+                self.assertEqual(context["question_coverage"][-1]["evidence_pins"], [rows[-1]["provisions"][0]["pin"]])
+
     def test_explicit_alias_mapping_uses_only_the_listed_target(self):
         calls = []
         provision = dict(pin=dict(kb="fixture-local", kind="statement", id="S1", revision=1,
@@ -821,6 +847,76 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertEqual([attempt["method"] for attempt in result["attempts"]], ["exact-id", "related-term"])
         self.assertEqual(calls[1][1]["term"], "bearing method")
+
+    def test_inventory_mappings_and_later_sources_through_the_local_catalog(self):
+        for alias, topic, original, later, location in (
+            ("manual", "revision", "Edition 7", "Correction sheet 4", "Title page"),
+            ("plant", "pressure", "Set point 5 bar", "Maximum 6 bar", "Valve data"),
+            ("drawings", "joint", "Drill the pilot", "Inspect the exit", "Detail 3")):
+            with self.subTest(topic=topic):
+                path = self.database(alias, 0, locator=location)
+                with closing(sqlite3.connect(path)) as db:
+                    db.executemany(STATEMENT, [(key, "section", content, "applicable")
+                                               for key, content in (("primary", original), ("later", later))])
+                    db.execute("INSERT INTO term_alias(label,language,statement_id,source_section_id) "
+                               "VALUES(?,'en','primary','section')", (topic,))
+                    db.commit()
+                self.assertEqual(build_index(path)["status"], "ready")
+                self.catalog({alias: path})
+                spec = self.item(kb="local", alias_map={"local": alias}, term="absent",
+                                 related_terms=[topic], bibliography=["later"], require_bibliography=True)
+                first, calls = self.measured_evidence("search", {"source-scope": spec}, aliases=(alias,))
+                row, = first["required_evidence"]
+                self.assertEqual(row["status"], "PASS", row)
+                self.assertEqual(row["alias_mapping"]["selected"], alias)
+                self.assertEqual([x["content"] for x in row["provisions"]], [original, later])
+                self.assertEqual([x["pin"]["locator"] for x in row["provisions"]], [location, location])
+                self.assertEqual(sum(name == "list_kbs" for name, *_ in calls), 1)
+                provision = row["provisions"][0]
+                prior = dict(obligation="source-scope", pin=provision["pin"], content_sha256=provision["content_sha256"])
+                result, calls = self.measured_evidence("search", {"source-scope": spec}, aliases=(alias,),
+                                                       extras={"prior_evidence": [prior]})
+                self.assertEqual([p["pin"]["id"] for p in result["required_evidence"][0]["provisions"]],
+                                 ["primary", "later"])
+                self.assertEqual(sum(name == "statement_source" for name, *_ in calls), 2)
+                rejected = dict(spec, bibliography=["absent-record"])
+                partial, _ = self.measured_evidence("search", {"source-scope": rejected}, aliases=(alias,))
+                missing, = partial["required_evidence"]
+                self.assertEqual(missing["status"], "UNKNOWN")
+                self.assertEqual(missing["provisions"][0]["pin"]["id"], "primary")
+                self.assertEqual(missing["next_lookup"]["arguments"]["term"], "absent-record")
+
+    def test_alias_failures_leave_the_independent_source_readable(self):
+        self.evidence_fixture()
+        for bad in (self.item(kb="manual", alias_map={"manual": "unavailable"}, term="absent"),
+                    self.item(kb="restricted", alias_map={"restricted": "private"}, record_id="exact"),
+                    self.item(kb="obsolete", alias_map={"obsolete": "fixture"}, record_id="wrong-fit"),
+                    self.item(kb="recursive", alias_map={"recursive": "b", "b": "recursive"}, term="loop"),
+                    self.item(kb="malformed", alias_map={"malformed": ["fixture"]}, term="alias"),
+                    self.item(record_id="miss", related_terms=[""])):
+            with self.subTest(spec=bad):
+                result, calls = self.measured_evidence(
+                    "search", {"source-scope": bad, "keep": self.item(record_id="exact")},
+                    aliases=("fixture", "unavailable"))
+                failed, kept = result["required_evidence"]
+                self.assertNotEqual(failed["status"], "PASS")
+                self.assertEqual(kept["status"], "PASS")
+                self.assertEqual(kept["provisions"][0]["pin"]["id"], "exact")
+                self.assertFalse(any(args.get("sources") != ["fixture"] for name, args, _ in calls
+                                     if name == "search_kbs"))
+
+    def test_related_terms_limit_and_duplicate_searches(self):
+        for count in (0, 7, 8, 9):
+            terms = [f"condition {n}" for n in range(count)]
+            if count > 8:
+                with self.assertRaisesRegex(ValueError, "eight"):
+                    list(operations.requirement_phases(dict(related_terms=terms)))
+            else:
+                self.assertEqual([row[1] for row in operations.requirement_phases(dict(related_terms=terms))], terms)
+        phases = list(operations.requirement_phases(dict(term="cold", exact_aliases=["warm"],
+                                                         related_terms=["cold", "warm", "hot", "hot"])))
+        self.assertEqual(phases, [("authored-alias", "warm", None), ("authored-alias", "cold", None),
+                                  ("related-term", "hot", None), ("fts", "cold", None)])
 
     def test_real_evidence_consumer_exact_authored_synonym_and_fts(self):
         self.evidence_fixture()

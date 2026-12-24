@@ -734,6 +734,38 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(result["disposition"]["independent_source_count"], 3)
         self.assertEqual(result["typed_values"][0]["source"]["locator"], "Detail drawing-A")
 
+    def test_numeric_source_comparison_keeps_originals_and_distinguishes_conditions(self):
+        for quantity, base, small, magnitude, unit, value in (
+                ("length", "flange", "mm", 250, "m", 0.25),
+                ("latency", "gateway", "ms", 5, "s", 0.005),
+                ("pressure", "inlet", "Pa", 100000, "kPa", 100)):
+            with self.subTest(quantity=quantity):
+                first = dict(id="observed", quantity=quantity, value=magnitude, unit=small,
+                             applicability=dict(scope=base, conditions="rated"),
+                             source=dict(kind="trace", id=base, revision="7", locator="page 1"))
+                other = dict(first, id="converted", unit=unit, value=value,
+                             source=dict(kind="trace", id="reference", revision="R4", locator="calibration"))
+                def compare(second):
+                    return reporting.compare_investigation_claims([first, second])
+                equal = compare(other)
+                self.assertEqual(equal["disposition"]["status"], "PASS")
+                self.assertEqual([(r["unit"], r["value"]) for r in equal["typed_values"]],
+                                 [(small, magnitude), (unit, value)])
+                for delta in (-0.001, 0.001):
+                    mismatch = compare(dict(other, value=value+delta))
+                    self.assertEqual(mismatch["disposition"]["status"], "CONFLICT")
+                    conflict, = mismatch["disposition"]["conflicts"]
+                    self.assertEqual(conflict["sources"], [first["source"], other["source"]])
+                    self.assertEqual(conflict["unit"], {"pressure": "Pa", "latency": "s", "length": "m"}[quantity])
+                for different in (dict(other, unit="unknown"),
+                                  dict(other, applicability=dict(scope=base, conditions="idle")),
+                                  dict(other, quantity="second characteristic")):
+                    result = compare(different)["disposition"]
+                    self.assertFalse(result["conflicts"])
+                    self.assertEqual(result["status"], "UNKNOWN")
+                reproduction = dict(other, source=dict(other["source"], provision_pin=first["source"]))
+                self.assertEqual(compare(reproduction)["disposition"]["independent_source_count"], 1)
+
     def test_investigation_reuses_one_source_and_reports_missing_impact(self):
         same = dict(id="claim-1", value=8.0, unit="mm", quantity="pin diameter",
                     applicability=dict(scope="fastener 1", conditions="load case A"),

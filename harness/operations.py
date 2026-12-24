@@ -273,7 +273,8 @@ def requirement_phases(spec):
     require(isinstance(related, list) and len(related) <= 8,
             "expected up to eight explicitly supplied related terms")
     for related_term in dict.fromkeys(text(item) for item in related):
-        yield "related-term", related_term, None
+        if related_term != term and related_term not in aliases and related_term != record_id:
+            yield "related-term", related_term, None
     if synonym := spec.get("synonym"):
         pin = synonym["pin"]
         require(type(pin) is dict and pin.get("id") and (pin.get("revision") is not None or pin.get("sha256"))
@@ -453,7 +454,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     eligible_keys = set()
     for item in prior:
         pin = item["pin"]
-        if item["obligation"] != identity or pin["source_revision"] != allowed["revision"]:
+        if (item["obligation"] != identity or pin["source_revision"] != allowed["revision"]
+                or pin.get("kb") != kb or pin.get("kind") != spec["kind"]):
             continue
         if spec.get("record_id") and pin["id"] != spec["record_id"]:
             continue
@@ -472,6 +474,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         if key not in eligible_keys:
             eligible.append(provision)
             eligible_keys.add(key)
+            seen.add((pin["kb"], pin["kind"], pin["id"], pin.get("revision")))
     # A same-request receipt can contain valid exact provisions from a page
     # that did not finish coverage, or from a completed phase whose result was
     # CONFLICT. Revalidate those pins above, then finish the recorded lookup
@@ -637,8 +640,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                 else:
                     attempt["read_provisions"] += 1
                     eligible.append(provision)
-                    if method == "bibliography" and provision["pin"]["id"] == exact:
-                        found_bibliography.add(exact)
+                    if provision["pin"]["id"] in bibliography:
+                        found_bibliography.add(provision["pin"]["id"])
         except CATALOGUE_ERRORS as error:
             attempt.update(outcome="failed", failure=dict(
                 operation="search_kbs", failed_step="search-page-read",
@@ -1352,7 +1355,8 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
             dict(source="project", **doc) for doc in docs if doc["passages"]
         )
     if isinstance(functional_context, dict):
-        priorities = [row.get("evidence_requirement") for row in functional_context.get("questions", ())
+        priorities = [row.get("evidence_requirement") for row in functional_context.get("question_coverage")
+                      or functional_context.get("questions", ())
                       if isinstance(row, dict) and isinstance(row.get("evidence_requirement"), str)]
         specifications = contract.get("evidence_requirements")
         if (isinstance(specifications, dict) and priorities
@@ -4500,10 +4504,13 @@ def prepare_functional_context(request, active, stage_ref, route_record):
             if conditions.get(field):
                 checks.append(dict(id=f"verify-{field}", question=f"{question} Check {conditions[field]}."))
         functional["follow_up"] = checks
-        functional["question_coverage"].extend(
-            {"question_id": item["id"], "evidence_requirement": item["id"], "origin": "follow_up"}
-            for item in checks
-        )
+        for item in checks:
+            matches = [row for row in functional["question_coverage"] if row["question_id"] == item["id"]]
+            if len(matches) == 1:
+                item["evidence_requirement"] = matches[0]["evidence_requirement"]
+            elif not matches:
+                functional["question_coverage"].append(
+                    dict(question_id=item["id"], evidence_requirement=item["id"], origin="follow_up"))
     return functional, route_current
 
 
@@ -4517,14 +4524,23 @@ def select_functional_questions(request, active, functional):
         return list(questions)
     conditions = functional.get("conditions", {})
     duty, interface = conditions.get("function"), conditions.get("interface")
-    if not isinstance(duty, str) or not isinstance(interface, str):
+    duties = set()
+    if isinstance(duty, str) and isinstance(interface, str):
+        duties.add((duty, interface))
+    extra = request.get("input", {}).get("functional_duties", [])
+    if investigation and extra:
+        require(type(extra) is list, "functional_duties requires explicit duty and interface pairs")
+        for pair in extra:
+            require(type(pair) is dict, "invalid functional duty")
+            duties.add((text(pair.get("function")), text(pair.get("interface"))))
+    if not duties:
         return []
     mappings = investigation.get("required_groups", [])
     scoped = [group for group in mappings if isinstance(group, dict)
-              and group.get("affects") == duty and group.get("scope") == interface
+              and (group.get("affects"), group.get("scope")) in duties
               and isinstance(group.get("id"), str)]
     if not scoped:
-        if investigation.get("decision_type") not in {"failure", "design"}:
+        if investigation.get("decision_type") not in {"failure", "design"} or not duty or not interface:
             return []
         return [dict(id="duty", question=f"Under what conditions must {interface} {duty}? "
                      "Which observation would establish failure and its consequence?", origin="derived")]
@@ -4535,6 +4551,7 @@ def select_functional_questions(request, active, functional):
         if isinstance(row, dict) and isinstance(row.get("id"), str)
     }
     for group in scoped:
+        duty, interface = group["affects"], group["scope"]
         evidence_id = group["id"]
         question_id = group.get("question_id") or f"check-{evidence_id}"
         supplied = supplied_by_pair.get((question_id, evidence_id))
@@ -4557,6 +4574,8 @@ def record_functional_question_coverage(functional, evidence_result):
     for expected in functional.get("question_coverage", ()):
         if not isinstance(expected, dict):
             continue
+        expected = {key: expected[key] for key in ("question_id", "evidence_requirement", "origin")
+                    if key in expected}
         evidence_id = expected["evidence_requirement"]
         observed = by_id.get(evidence_id)
         if observed is None:
@@ -4896,7 +4915,8 @@ def prepare(store, op, request):
             job["evidence"] = evidence(
                 dict(contract, prior_evidence=pins, prior_lookups=prior_lookups),
                 data, project=store.project, store=store, procedure_revision=revision,
-                **({"functional_context": functional} if functional.get("questions") else {}),
+                **({"functional_context": functional}
+                   if functional.get("questions") or functional.get("question_coverage") else {}),
             )
             if functional.get("question_coverage"):
                 record_functional_question_coverage(functional, job["evidence"])

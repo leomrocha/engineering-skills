@@ -381,6 +381,12 @@ at a sensing port can prioritize a range question. Isolation at a shutoff port
 can prioritize leakage. The request keeps every explicit question. Required
 evidence still applies to managed operations.
 
+When an operation has more than one duty, its input can include `functional_duties` as a list of `function` and `interface` pairs. The selector checks each pair against the procedure groups. A group can connect an observation to a generated question by using `verify-mating_faces`, `verify-exposure` or `verify-assembly_direction` as its `question_id`. The caller reads the group's own evidence requirement. Inspect `scoped_gaps` for any check without a pinned answer.
+
+For a known project alias, supply an explicit `alias_map` on the evidence requirement. The target must belong to the permitted inventory. For example, map `manual` to `plant` only if the catalog lists `plant` for this request. A missing target leaves that requirement without support. Keep the independent checks. Use `related_terms` for up to eight local search phrases. A prior provision still needs the applicable edition, scope and revision. A required bibliography entry stays mandatory after an early hit.
+
+Compare equivalent lengths in mm, cm and m, times in ms and s, pressures in Pa, kPa and MPa, and forces in N and kN only when quantity, scope and conditions agree. The comparison keeps the original units. Inspect the source basis for other unit combinations.
+
 After an applicable term search misses, the selected investigation can use
 local discovery and check an original passage at the same edition and locator.
 Inspect `required_evidence[].attempts` for the query and source state. Follow
