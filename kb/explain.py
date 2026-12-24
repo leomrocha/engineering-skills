@@ -11,7 +11,15 @@ answer        status holds, contested or does_not_hold.
               unknown_terms  the terms of the goal that no entity record and no active fact holds.
               why_not   for each rule that can conclude the goal, the reasons that it gives no conclusion:
                         missing_fact, condition (a stored value breaks a condition), exception_met (a fact blocks the
-                        rule) and rule_left_out (the rule did not run).
+                        rule) and rule_left_out (the rule did not run). ended of a missing_fact reason lists the
+                        assertions outside their validity dates that match the absent fact, or a fact that a rule needs
+                        to conclude it. Such an assertion is no evidence at the date as_of.
+              ended     the assertions and the rules of the shown derivations whose valid_until is not after today. The
+                        goal then holds at the date as_of, and these rows give no evidence today.
+              inactive_rules  the pattern rules that can conclude the goal and that did not run because of their status,
+                        dates or version. They give no conclusion and no reason.
+              stored    the state of the goal in the last stored run: as_of, holds, and agrees with this answer. The
+                        answer never reads it. None without a run.
 what_if       the conclusions and the conflicts that a change adds and removes.
 what_changes  changes that give the goal another status, each one checked with the rules.
 
@@ -20,6 +28,7 @@ A derivation is shown when its premises hold without the conclusion, so no shown
 A hand-written SELECT (OWL 2 RL rules on lists) gives the proof that it selects, and a pattern rule gives every proof.
 """
 from collections import deque
+from datetime import date
 from itertools import product
 import json
 import re
@@ -122,7 +131,9 @@ class _Texts:
         row = dict(triple=[subject, predicate, obj], kind=kind)
         row.update({key: value for key, value in (('datatype', datatype), ('language', language)) if value})
         if fid not in self.case.run.new and fid not in self.case.own or fid in self.case.active and fid not in self.case.run.new:
-            row['passage_id'] = self.case.db.execute('SELECT passage_id FROM active_fact WHERE fact_id=?', (fid,)).fetchone()[0]
+            row['passage_id'], *dates = self.case.db.execute(
+                'SELECT passage_id,valid_from,valid_until FROM active_fact WHERE fact_id=?', (fid,)).fetchone()
+            row.update({key: value for key, value in zip(('valid_from', 'valid_until'), dates) if value})
         if fid in self.case.own:
             row['observations'] = sorted(item['id'] for item in self.case.own[fid])
         return row
@@ -204,7 +215,38 @@ def _matches(case, pattern, bound):
         f'SELECT premises FROM ({sql}) WHERE subject=? AND predicate=? AND object=?', head))
 
 
-def _missing(case, row, triple):
+def _outside_dates(case):
+    """{predicate: rows} of the assertions outside their validity dates that no rule derives again at the date of the case."""
+    found = {}
+    for row in case.db.execute(
+            """SELECT fact_id,subject,predicate,object,object_kind,datatype,valid_from,valid_until,passage_id FROM main.kb_fact
+               WHERE origin='asserted' AND (valid_from>:d OR valid_until<=:d) ORDER BY fact_id""", dict(d=case.as_of)):
+        if row[0] not in case.run.known:
+            found.setdefault(row[2], []).append(tuple(row))
+    return found
+
+
+def _ended(outside, triple, ways=()):
+    """The key ended of a missing_fact reason: the rows of outside that match the pattern triple or a missing pattern of ways."""
+    patterns, todo, seen, found = [triple], list(ways), set(), {}
+    while todo:
+        way = todo.pop()
+        if id(way) not in seen:
+            seen.add(id(way))
+            patterns += way['missing']
+            todo += [one for rows in way.get('through', {}).values() for one in rows]
+    for pattern in patterns:
+        named = not _is_var(pattern[1])
+        for row in outside.get(pattern[1], ()) if named else (row for rows in outside.values() for row in rows):
+            fid, subject, predicate, obj, kind, datatype, start, end, passage = row
+            if (len(pattern) > 3 and pattern[3] != kind or len(pattern) > 4 and pattern[4] != datatype
+                    or unify(pattern, (subject, predicate, obj), {}) is None):
+                continue
+            found[fid] = dict(fact_id=fid, triple=[subject, predicate, obj], valid_from=start, valid_until=end, passage_id=passage)
+    return dict(ended=[found[fid] for fid in sorted(found)]) if found else {}
+
+
+def _missing(case, row, triple, outside, ways):
     """The reason for one missing pattern: a stored value that breaks a condition, or no fact."""
     limits = [limit for limit in row.get('conditions', ()) if triple[2] in (limit[0], limit[2])]
     if limits and not any(map(_is_var, triple[:2])):
@@ -212,7 +254,7 @@ def _missing(case, row, triple):
             'SELECT fact_id,object FROM active_fact WHERE subject=? AND predicate=? ORDER BY fact_id', triple[:2])]
         if found:
             return dict(kind='condition', triple=triple[:3], found=found, limit=limits)
-    return dict(kind='missing_fact', triple=triple[:3], **(dict(limit=limits) if limits else {}))
+    return dict(kind='missing_fact', triple=triple[:3], **(dict(limit=limits) if limits else {}), **_ended(outside, triple, ways))
 
 
 def _one_fact_away(case, goal):
@@ -245,7 +287,7 @@ def _one_fact_away(case, goal):
 
 def why_not(case, goal):
     """The part of answer for a goal that does not hold. ask holds the facts to establish along the shortest way."""
-    goal, texts, result = _goal(goal), _Texts(case), []
+    goal, texts, result, outside = _goal(goal), _Texts(case), [], _outside_dates(case)
     patterns = reasoning.patterns_of(case.db, case.rules)
     rules = [(rule[0], rule[1], patterns[rule[0], rule[1]]) for rule in case.rules
              if rule[2] == 'kb' and (rule[0], rule[1]) in patterns]
@@ -253,7 +295,8 @@ def why_not(case, goal):
         pattern = patterns[row['rule_id'], row['version']]
         known = unify(pattern['head'], goal, {})
         if row['missing']:
-            reasons = [_missing(case, row, triple) for triple in row['missing']] + _exceptions(case, pattern, row['unless'])
+            reasons = [_missing(case, row, triple, outside, row.get('through', {}).get(position, ()))
+                       for position, triple in enumerate(row['missing'])] + _exceptions(case, pattern, row['unless'])
         else:
             # Each match of the body is blocked by an exception.
             reasons = []
@@ -264,7 +307,7 @@ def why_not(case, goal):
         result.append(dict(texts.rule(row['rule_id'], row['version']), reasons=reasons, premises=sorted(set(row['premises'])),
                            missing=row['missing'], ask=row['ask'], **{key: row[key] for key in ('through', 'conditions') if key in row}))
     for rule_id, version, premises, absent in _one_fact_away(case, goal):
-        result.append(dict(texts.rule(rule_id, version), reasons=[dict(kind='missing_fact', triple=absent[:3])],
+        result.append(dict(texts.rule(rule_id, version), reasons=[dict(kind='missing_fact', triple=absent[:3], **_ended(outside, absent))],
                            premises=sorted(set(premises)), missing=[absent], ask=[absent]))
     versions = {rule[0]: rule for rule in case.every}
     every = reasoning.patterns_of(case.db, case.every)
@@ -281,12 +324,49 @@ def why_not(case, goal):
     return dict(status='does_not_hold', why_not=result, unknown_terms=unknown)
 
 
-def answer(case, goal):
-    """One answer for one goal (module text)."""
-    goal = _goal(goal)
-    part = why(case, goal) if goal_facts(case, goal) else why_not(case, goal)
+def _ended_support(case, facts, today):
+    """The assertions and the rules of the shown derivations that ended at the date today. An observation supports its fact."""
+    rows = [dict(fact_id=fid, triple=fact['triple'], valid_from=fact.get('valid_from'), valid_until=fact['valid_until'],
+                 passage_id=fact['passage_id'])
+            for fid, fact in facts.items() if fact.get('valid_until') and fact['valid_until'] <= today and fid not in case.own]
+    for rule_id, version in sorted({(row['rule_id'], row['version']) for fact in facts.values() for row in fact['derivations']}):
+        start, end, passage = case.db.execute(
+            'SELECT valid_from,valid_until,passage_id FROM kb_inference_rule WHERE rule_id=? AND version=?', (rule_id, version)).fetchone()
+        if end and end <= today:
+            rows.append(dict(rule_id=rule_id, version=version, valid_from=start, valid_until=end, passage_id=passage))
+    return rows
+
+
+def _inactive_rules(case, goal):
+    """The pattern rules of kind kb that can conclude the goal and that are not active at the date of the case."""
+    active = {(rule[0], rule[1]) for rule in case.every}
+    return [dict(rule_id=rule_id, version=version, status=status, valid_from=start, valid_until=end, passage_id=passage)
+            for rule_id, version, status, start, end, passage, pattern in case.db.execute(
+                """SELECT rule_id,version,status,valid_from,valid_until,passage_id,body_pattern FROM kb_inference_rule
+                   WHERE kind='kb' AND body_pattern IS NOT NULL ORDER BY rule_id,version""")
+            if (rule_id, version) not in active and unify(json.loads(pattern)['head'], goal, {}) is not None]
+
+
+def _stored(case, goal, holds):
+    """The state of the goal in the last stored run: an assertion of its date, or a fact with a trace."""
+    day = consult.stored_run(case.db)
+    if day is None:
+        return None
+    before = case.db.execute(
+        """SELECT 1 FROM main.kb_fact f WHERE subject=? AND predicate=? AND object=? AND (origin='derived'
+           OR (valid_from IS NULL OR valid_from<=?) AND (valid_until IS NULL OR valid_until>?)
+           OR EXISTS(SELECT 1 FROM main.kb_fact_trace t WHERE t.fact_id=f.fact_id)) LIMIT 1""", (*goal, day, day)).fetchone() is not None
+    return dict(as_of=day, holds=before, agrees=before == holds)
+
+
+def answer(case, goal, today=None):
+    """One answer for one goal (module text). today is the date for the key ended, by default the current date."""
+    goal, today = _goal(goal), today or date.today().isoformat()
+    holds = bool(goal_facts(case, goal))
+    part = why(case, goal) if holds else why_not(case, goal)
     return dict(dict(goal=goal, as_of=case.as_of, why=[], why_not=[], facts={}, claims=[], source_documents=0,
-                     search_incomplete=False, final_decision='owner'), **part)
+                     search_incomplete=False, final_decision='owner'), **part, ended=_ended_support(case, part.get('facts', {}), today),
+                inactive_rules=_inactive_rules(case, goal), stored=_stored(case, goal, holds))
 
 
 def as_text(result):
@@ -317,6 +397,13 @@ def as_text(result):
         lines.append(f"  {row['rule_id']}: " + '; '.join(
             reason['kind'] + ' ' + (' '.join(reason['triple']) if 'triple' in reason else json.dumps(
                 reason.get('triples', reason.get('problems')), ensure_ascii=False)) for reason in row['reasons']))
+        lines += [f"    outside its dates: {' '.join(old['triple'])} [{old['passage_id']}] {old['valid_from']} to {old['valid_until']}"
+                  for reason in row['reasons'] for old in reason.get('ended', ())]
+    for row in result.get('ended', ()):
+        name = ' '.join(row['triple']) if 'triple' in row else f"{row['rule_id']} version {row['version']}"
+        lines.append(f"  ended on {row['valid_until']}: {name}")
+    for row in result.get('inactive_rules', ()):
+        lines.append(f"  inactive rule: {row['rule_id']} version {row['version']}, {row['status']}, {row['valid_from']} to {row['valid_until']}")
     for row in result['claims']:
         lines.append(f"  {row['status']}: {row['subject']} {row['property']} = " + ' | '.join(v['triple'][2] for v in row['values']))
     return '\n'.join(lines)

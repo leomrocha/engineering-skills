@@ -95,6 +95,23 @@ class ConsultTests(unittest.TestCase):
         result = consult.consult(base(), [seen('o1', 'my:report', 'ex:uses', 'ex:Queue')], AS_OF)
         self.assertEqual(triples(result['withdrawn']), {('ex:Queue', 'ex:state', 'ex:Idle')})
 
+    def test_conclusion_of_another_date_is_withdrawn(self):
+        db = new_db()
+        ontology.load(db, dict(rules=json.loads(json.dumps(RULES[:1] + [rule('again', [['?i', 'ex:burns', 'ex:Oil']], ['?i', 'ex:needs', 'ex:Foam'])])), facts=[
+            dict(triple=['ex:fire', 'rdf:type', 'ex:Incident'], object_kind='entity', passage_id=P, valid_until='2026-09-01'),
+            dict(triple=['ex:fire', 'ex:burns', 'ex:Oil'], object_kind='entity', passage_id=P, valid_until='2026-09-01'),
+            # The run on 2026-06-01 concludes this ended assertion again.
+            dict(triple=['ex:fire', 'ex:needs', 'ex:Foam'], object_kind='entity', passage_id=P, valid_until='2026-01-01')]))
+        self.assertEqual(consult.consult(db, [OUTAGE], AS_OF)['stored_as_of'], None)
+        db.commit()
+        reasoning.reason(db, '2026-06-01')
+        for day, gone in (('2026-06-01', set()), ('2026-08-31', set()),
+                          ('2026-09-01', {('ex:fire', 'ex:needs', 'ex:Mitigation'), ('ex:fire', 'ex:needs', 'ex:Foam')})):
+            with self.subTest(day=day):
+                result = consult.consult(db, [OUTAGE], day)
+                self.assertEqual((result['as_of'], result['stored_as_of']), (day, '2026-06-01'))
+                self.assertEqual({t for t in triples(result['withdrawn']) if t[1] == 'ex:needs'}, gone)
+
     def test_two_values_stay_a_contradiction(self):
         rows = [seen('o1', 'my:shaft', 'ex:part', '7', kind='literal', datatype='xsd:integer'),
                 seen('o2', 'my:shaft', 'ex:part', '9', kind='literal', datatype='xsd:integer', evidence_id='log-2')]

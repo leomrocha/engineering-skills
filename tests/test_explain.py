@@ -122,6 +122,80 @@ class WhyTests(unittest.TestCase):
         self.assertGreater(several, 40)
 
 
+class DateTests(unittest.TestCase):
+    """Statements and rules outside their validity dates, and the stored state of a goal."""
+    GOAL = ['ex:p', 'ex:needs', 'ex:Repair']
+    SHORT = record('ex:p', 'ex:shows', 'ex:Leak', valid_from='2026-02-01', valid_until='2026-09-01')
+
+    def at(self, day, records, rules, goal=GOAL, today=AS_OF, run=None, observations=None):
+        db = kb(records, rules, run=False)
+        if run:
+            reasoning.reason(db, run)
+        with consult.Case(db, day, observations, proofs=True) as case:
+            return explain.answer(case, goal, today)
+
+    def test_the_end_date_is_the_first_day_without_the_statement(self):
+        for day, status in (('2026-01-31', 'does_not_hold'), ('2026-02-01', 'holds'), ('2026-08-31', 'holds'),
+                            ('2026-09-01', 'does_not_hold'), ('2026-09-02', 'does_not_hold')):
+            with self.subTest(day=day):
+                result = self.at(day, [self.SHORT], [LEAK])
+                self.assertEqual(result['status'], status)
+                if status == 'holds':
+                    leaf = result['facts'][fid('ex:p', 'ex:shows', 'ex:Leak')]
+                    self.assertEqual((leaf['valid_from'], leaf['valid_until']), ('2026-02-01', '2026-09-01'))
+                else:
+                    self.assertEqual(result['why_not'][0]['reasons'], [dict(kind='missing_fact', triple=['ex:p', 'ex:shows', 'ex:Leak'], ended=[
+                        dict(fact_id=fid('ex:p', 'ex:shows', 'ex:Leak'), triple=['ex:p', 'ex:shows', 'ex:Leak'], valid_from='2026-02-01',
+                             valid_until='2026-09-01', passage_id=P)])])
+
+    def test_an_answer_of_an_earlier_date_names_what_ended_since(self):
+        old = rule('leak', LEAK['body'], LEAK['head'], valid_until='2026-10-01')
+        for today, names in (('2026-08-31', []), ('2026-09-01', [fid('ex:p', 'ex:shows', 'ex:Leak')]), ('2026-10-01', [fid('ex:p', 'ex:shows', 'ex:Leak'), 'kb:leak'])):
+            with self.subTest(today=today):
+                result = self.at('2026-06-01', [self.SHORT], [old], today=today)
+                self.assertEqual((result['status'], [row.get('fact_id') or row['rule_id'] for row in result['ended']]), ('holds', names))
+        self.assertIn('ended on 2026-09-01: ex:p ex:shows ex:Leak', explain.as_text(result))
+        # An observation of the task shows the fact today.
+        result = self.at('2026-06-01', [self.SHORT], [LEAK], observations=[seen('o1', 'ex:p', 'ex:shows', 'ex:Leak')])
+        self.assertEqual((result['status'], result['ended']), ('holds', []))
+
+    def test_an_ended_statement_below_another_rule_is_named(self):
+        hot = record('ex:a', 'ex:temperature', '90', datatype=DECIMAL, valid_until='2026-09-01')
+        result = self.at(AS_OF, [record('ex:a', 'ex:runs', 'ex:Load'), hot], [HOT, STOP], ['ex:a', 'ex:needs', 'ex:Stop'])
+        reason, = result['why_not'][0]['reasons']
+        self.assertEqual((reason['triple'], [row['triple'] for row in reason['ended']]),
+                         (['ex:a', 'ex:state', 'ex:Hot'], [['ex:a', 'ex:temperature', '90']]))
+        self.assertIn('outside its dates: ex:a ex:temperature 90', explain.as_text(result))
+
+    def test_only_a_matching_ended_statement_is_named(self):
+        others = [record('ex:q', 'ex:shows', 'ex:Leak', valid_until='2026-09-01'), record('ex:p', 'ex:shows', 'ex:Noise', valid_until='2026-09-01')]
+        self.assertNotIn('ended', self.at(AS_OF, others, [LEAK])['why_not'][0]['reasons'][0])
+        # A rule derives the ended statement again, so it is no ended statement at this date.
+        again = rule('again', [['?x', 'ex:drips', 'ex:Oil']], ['?x', 'ex:shows', 'ex:Leak'])
+        result = self.at(AS_OF, [self.SHORT, record('ex:p', 'ex:drips', 'ex:Oil')], [LEAK, again])
+        self.assertEqual((result['status'], result['ended']), ('holds', []))
+        self.assertNotIn('valid_until', result['facts'][fid('ex:p', 'ex:shows', 'ex:Leak')])
+
+    def test_rules_that_did_not_run_are_listed_and_conclude_nothing(self):
+        body = LEAK['body'], LEAK['head']
+        rules = [rule('withdrawn', *body, status='withdrawn'), rule('expired', *body, valid_until=AS_OF), rule('later', *body, valid_from='2027-01-01'),
+                 rule('new', *body, version=1), rule('new', [['?x', 'ex:drips', 'ex:Oil']], LEAK['head'], version=2),
+                 rule('other', LEAK['body'], ['?x', 'ex:needs', 'ex:Paint'], status='withdrawn')]
+        result = self.at(AS_OF, [record('ex:p', 'ex:shows', 'ex:Leak')], rules)
+        self.assertEqual([(row['rule_id'], row['version'], row['status']) for row in result['inactive_rules']],
+                         [('kb:expired', 1, 'active'), ('kb:later', 1, 'active'), ('kb:new', 1, 'active'), ('kb:withdrawn', 1, 'withdrawn')])
+        self.assertEqual((result['status'], [row['rule_id'] for row in result['why_not']]), ('does_not_hold', ['kb:new']))
+
+    def test_the_stored_state_is_compared_and_never_read(self):
+        result = self.at(AS_OF, [self.SHORT], [LEAK], run='2026-06-01')
+        self.assertEqual((result['status'], result['stored']), ('does_not_hold', dict(as_of='2026-06-01', holds=True, agrees=False)))
+        result = self.at(AS_OF, [self.SHORT], [LEAK], run=AS_OF)
+        self.assertEqual(result['stored'], dict(as_of=AS_OF, holds=False, agrees=True))
+        result = self.at(AS_OF, [], [LEAK], run=AS_OF, observations=[seen('o1', 'ex:p', 'ex:shows', 'ex:Leak')])
+        self.assertEqual((result['status'], result['stored']['agrees']), ('holds', False))
+        self.assertIsNone(self.at(AS_OF, [self.SHORT], [LEAK])['stored'])
+
+
 class WhyNotTests(unittest.TestCase):
     LOAD = record('ex:a', 'ex:runs', 'ex:Load')
 

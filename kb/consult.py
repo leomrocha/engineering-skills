@@ -19,7 +19,8 @@ Result (JSON):
                  conditions holds the numeric conditions of the absent value.
   possible_identities  two subjects that share an identifying value. No rule copies a fact from one to the other.
   contradictions claims that disagree on a property with one value, with an observation among them. Both stay.
-  withdrawn      earlier conclusions the current assertions and observations no longer support
+  withdrawn      earlier conclusions the current assertions and observations no longer support. The date of the case can
+                 differ from the date of the stored run, stored_as_of.
   left_out       rules with a faulty negation, which did not run
   unused_fields  fields of an observation that no rule reads, for example unit: a rule compares the number as it is
 A conclusion of a rule is a claim of the source of that rule. It proves nothing about the task beyond that source. The
@@ -63,6 +64,11 @@ def read_observations(rows):
     return facts
 
 
+def stored_run(db):
+    """The date of the last stored reasoning run, or None."""
+    return (db.execute('SELECT as_of FROM kb_reasoning_run ORDER BY rowid DESC LIMIT 1').fetchone() or [None])[0]
+
+
 class Trial:
     """The facts after a change of a case (Case.change): run is the evaluation, and states names the conflict facts."""
 
@@ -103,7 +109,7 @@ class Case:
         if not isinstance(self.observed, dict):
             self.observed = read_observations(self.observed)
         reasoning.register(db)
-        self.as_of = as_of or (db.execute('SELECT as_of FROM kb_reasoning_run ORDER BY rowid DESC LIMIT 1').fetchone() or [None])[0]
+        self.as_of = as_of or stored_run(db)
         if self.as_of is None:
             raise ValueError('the knowledge base has no reasoning run: state the date with --as-of')
         valid_as_of(self.as_of)
@@ -366,13 +372,15 @@ def consult(db, observations, as_of=None):
         named = [term for terms, _ in observations.values() for term in (terms[0], *(terms[2:3] if terms[3] == 'entity' else ()))]
         things = {term for term in named if not db.execute('SELECT 1 FROM main.kb_entity WHERE entity_id=?', (term,)).fetchone()}
         questions = _questions(db, rules, patterns, touched, known, things) if touched else []
-        stored = db.execute('SELECT as_of FROM kb_reasoning_run ORDER BY rowid DESC LIMIT 1').fetchone()
+        stored = stored_run(db)
+        # An assertion outside its dates on the day of the run was a conclusion when it has a trace.
         withdrawn = [dict(fact_id=fid, triple=triple) for fid, *triple in db.execute(
-            "SELECT fact_id,subject,predicate,object FROM main.kb_fact WHERE origin='derived' AND predicate<>? ORDER BY fact_id",
-            (VIOLATES,)) if fid not in run.known] if stored and stored[0] == case.as_of else []
+            """SELECT fact_id,subject,predicate,object FROM main.kb_fact WHERE predicate<>:v AND (origin='derived'
+               OR (valid_from>:d OR valid_until<=:d) AND fact_id IN (SELECT fact_id FROM main.kb_fact_trace)) ORDER BY fact_id""",
+            dict(v=VIOLATES, d=stored)) if fid not in run.known]
         as_of, left_out = case.as_of, case.left_out
     conclusions.sort(key=lambda row: (row['rule_id'].startswith('owl2rl:'), len(row['chain']), row['rule_id'], row['triple']))
-    return dict(as_of=as_of, stored_conclusions_used=False, conclusions=conclusions,
+    return dict(as_of=as_of, stored_as_of=stored, stored_conclusions_used=False, conclusions=conclusions,
                 conclusions_total=len(conclusions), checks=checks, questions=questions,
                 questions_total=len(questions), contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
                 left_out=sorted(left_out), final_decision='owner', unused_fields=[
