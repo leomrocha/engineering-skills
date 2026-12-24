@@ -181,6 +181,20 @@ class Items(unittest.TestCase):
             self.assertIsNone(items.write_source(converted, 'S', pdf, root))
             self.assertEqual(items.page_lines(converted, 'S', pdf, docling_convert.file_sha256(pdf)), {})
 
+    def test_document_without_pages_is_named(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / 'a.md').write_text('# Pumps\n\nThe pump runs.\n')
+            (root / 'b.txt').write_text('The pump runs.\n')
+            # A title can hold a line separator that JSON leaves without an escape.
+            (root / 'list').write_text('\n'.join(json.dumps(dict(id=i, path=f, title='One\u2028Two\x85'), ensure_ascii=False)
+                                                 for i, f in (('A', 'a.md'), ('B', 'b.txt'))), encoding='utf-8')
+            self.assertEqual(docling_convert.main(['--source-list', str(root / 'list'), '--out', str(root / 'converted')]), 0)
+            self.assertEqual(items.main(['--source-list', str(root / 'list'), '--converted', str(root / 'converted'), '--out', name]), 0)
+            log = [json.loads(line) for line in (root / 'logs/document-items.jsonl').read_text().splitlines()]
+            self.assertEqual([(row['source_id'], 'no page numbers' in row['note']) for row in log], [('A', True), ('B', True)])
+            self.assertEqual(list(root.glob('items/*')) + list(root.glob('docling-pages/*')), [])
+
 
 if __name__ == '__main__':
     unittest.main()

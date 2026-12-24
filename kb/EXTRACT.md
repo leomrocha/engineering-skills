@@ -95,6 +95,7 @@ Rules:
 
 The script reads the finished conversions and writes `WORK/docling-pages/ID.jsonl` and `WORK/items/ID.docling.items.jsonl`.
 
+- A document without page numbers (HTML, Markdown, DOCX, text) gives no page line, no item and no file. The count `without_pages` and one line of `WORK/logs/document-items.jsonl` name the source.
 - A page line holds the text in reading order, `docling_sha256`, `word_share`, `missing_words`, `text_state` and `method`. The script compares each page with a second reading: `pdftotext -layout`, or the OCR lines. A line of the second reading that the document lacks goes behind the page text and into `added_lines`. A page with a `word_share` below 0.98 has the state `incomplete` and `second_text`. A page without a second reading has the state `unchecked`.
 - An item row has the columns of `src_document_item`: each heading, table, figure, numbered formula and reference entry with its number, title, page, box and `self_ref`. The PDF outline gives the level of a heading; without an outline, the count of the number parts gives it. A header without both has no level. `method` names the rule.
 

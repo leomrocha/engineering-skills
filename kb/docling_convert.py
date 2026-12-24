@@ -560,7 +560,7 @@ def main(argv=None):
     scans = json.loads(args.scan_pages.read_text(encoding='utf-8')) if args.scan_pages else {}
     jobs, other = {}, 0
     for source_list in args.source_list:
-        for line in source_list.read_text(encoding='utf-8').splitlines():
+        for line in source_list.read_text(encoding='utf-8').split('\n'):
             if not line.strip():
                 continue
             entry = json.loads(line)

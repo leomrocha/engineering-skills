@@ -15,6 +15,9 @@ of its words that the page text holds. A word that one reading divides counts as
 state `incomplete`. A line of the second reading that the document lacks goes behind the page text and into `added_lines`.
 `word_share` counts the document only.
 
+A document without page numbers (HTML, Markdown, DOCX, text) gives no page line and no item, because each row names a page.
+The script then writes no file; the count `without_pages` and one line of OUT/logs/document-items.jsonl name the source.
+
 Heading levels come from the PDF outline or from the count of the number parts. Another header keeps an empty level.
 """
 from __future__ import annotations
@@ -534,7 +537,8 @@ def document_items(record, document, lines, path=None, outline=None, edition_id=
 
 
 def write_source(converted, source_id, path, out, pages=None, edition_id=None):
-    """Write the page file and the item file of one source. Return its counts, or None without a finished conversion."""
+    """Write the page file and the item file of one source. Return its counts, or None without a finished conversion. A
+    document without pages gives no file and the count without_pages."""
     digest = docling_convert.file_sha256(path)
     found = read_converted(converted, source_id, digest)
     if found is None:
@@ -542,6 +546,8 @@ def write_source(converted, source_id, path, out, pages=None, edition_id=None):
     import pdf_pages
     record, document, ocr = found
     lines = lines_of(record, document, ocr, path)
+    if not lines:
+        return dict(without_pages=1), [dict(source_id=source_id, note='the document has no page numbers: no page line and no item')]
     stored = {}
     if pages and (Path(pages) / f'{source_id}.jsonl').exists():
         for text in (Path(pages) / f'{source_id}.jsonl').read_text(encoding='utf-8').split('\n'):
@@ -579,7 +585,7 @@ def main(argv=None):
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open('a', encoding='utf-8') as stream:
         for source_list in args.source_list:
-            for text in source_list.read_text(encoding='utf-8').splitlines():
+            for text in source_list.read_text(encoding='utf-8').split('\n'):
                 entry = json.loads(text) if text.strip() else None
                 if not entry or entry['id'] in seen or args.ids and entry['id'] not in args.ids:
                     continue

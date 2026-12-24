@@ -116,7 +116,7 @@ def main(argv=None):
     converted = args.converted or args.pages.parent / 'converted'
     sources, registered = {}, {}
     for source_list in args.source_list:
-        for line in source_list.read_text(encoding='utf-8').splitlines():
+        for line in source_list.read_text(encoding='utf-8').split('\n'):
             if line.strip():
                 entry = json.loads(line)
                 registered.setdefault(entry['id'], entry.get('sha256'))
