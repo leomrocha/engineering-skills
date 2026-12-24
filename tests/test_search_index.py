@@ -117,10 +117,15 @@ class SearchIndexTests(unittest.TestCase):
         candidate=next(row for row in rows if row['id']=='S-1')
         self.assertIn('body',candidate['matches'])
 
-    def test_typo_mode_checks_bounded_alternative_initial_prefixes(self):
-        rows,state=search(self.db,'fixture',dict(term='tearing',mode='typo',page_size=10))
-        self.assertEqual(state['index'],'ready',state)
-        self.assertIn('S-1',[row['id'] for row in rows])
+    def test_typo_mode_compares_the_whole_vocabulary(self):
+        for term in ('tearing','baering','bexring','earing','bearinng'):
+            with self.subTest(term=term):
+                rows,state=search(self.db,'fixture',dict(term=term,mode='typo',page_size=10))
+                self.assertEqual(state['index'],'ready',state)
+                self.assertIn('S-1',[row['id'] for row in rows])
+        for term in ('xxxring','be','motorcycle'):
+            with self.subTest(term=term):
+                self.assertEqual(search(self.db,'fixture',dict(term=term,mode='typo',page_size=10))[0],[])
 
     def test_object_entity_forms_are_indexed_for_fact_search(self):
         rows,state=search(self.db,'fixture',dict(term='渡りあご工法',mode='exact',language='ja',page_size=10))
@@ -200,7 +205,7 @@ class SearchIndexTests(unittest.TestCase):
         self.assertFalse(any('SELECT fact_id,subject,predicate,object,language' in sql for sql in statements),statements)
         self.assertFalse(any('FROM media_reference m LEFT JOIN media_segment s' in sql for sql in statements),statements)
 
-    def test_typo_result_cap_retains_has_more_sentinel(self):
+    def test_typo_pages_reach_every_match(self):
         with sqlite3.connect(self.db_path) as writer:
             writer.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
                                "VALUES(?,'section','definition','bearing','test','','active','fixture')",
@@ -208,8 +213,11 @@ class SearchIndexTests(unittest.TestCase):
         build_index(self.db_path)
         rows,state=search(self.db,'fixture',dict(term='bearng',mode='typo',page_size=500))
         self.assertEqual(state['index'],'ready',state)
-        self.assertEqual(len(rows),500)
+        self.assertEqual((len(rows),state['total']),(500,515))
         self.assertTrue(state['has_more'])
+        rest,state=search(self.db,'fixture',dict(term='bearng',mode='typo',page_size=500,offset=500))
+        self.assertEqual(len({row['id'] for row in rows+rest}),515)
+        self.assertFalse(state['has_more'])
 
     def test_cancelled_index_query_reports_gap_and_keeps_following_query_available(self):
         from threading import Event
@@ -344,7 +352,7 @@ class SearchIndexTests(unittest.TestCase):
         self.assertEqual(exact['records'][0]['evidence']['review'],'checked against source page')
 
         invalid=search_kbs(databases,catalog,{'term':'literal?wildcard','kind':'discovery',
-            'page_size':10},dispatch,records)
+            'mode':'wildcard','page_size':10},dispatch,records)
         self.assertEqual(invalid['outcome'],'incomplete')
         self.assertEqual(invalid['sources'][0]['discovery']['index'],'unsupported-mode')
         self.assertIn('plain text',invalid['sources'][0]['reason'])
@@ -600,8 +608,9 @@ class SearchIndexTests(unittest.TestCase):
         catalog={'fixture':{'tools':['statements','statement_source']}}
         dispatch=catalog_dispatch(catalog,lambda db,name,args:{'result':[]})
         fallback=search_kbs({'fixture':self.db},catalog,{'term':'copper','page_size':10},dispatch,records)
-        self.assertEqual(fallback['sources'][0]['index'],'bounded-readonly-fallback')
+        self.assertEqual(fallback['sources'][0]['index'],'stale-with-changes')
         self.assertEqual(fallback['sources'][0]['index_cause'],'stale')
+        self.assertEqual(fallback['sources'][0]['outcome'],'complete_with_results')
         self.assertIn('S-3',[row['id'] for row in fallback['matches']])
         result=build_index(self.db_path)
         self.assertGreater(result['changed_documents'],0)

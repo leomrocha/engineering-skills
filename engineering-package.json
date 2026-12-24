@@ -2596,6 +2596,7 @@
     "tests/test_rule_resources.py",
     "tests/test_selection.py",
     "tests/test_search_index.py",
+    "tests/test_search_pages.py",
     "tests/test_discovery.py",
     "tests/test_file_cache.py",
     "tests/test_rule_evaluation.py",

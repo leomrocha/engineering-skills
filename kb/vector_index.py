@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from array import array
+from base64 import b64encode
 from collections import OrderedDict
 from contextlib import closing
 import hashlib
@@ -258,10 +259,13 @@ class Searcher:
                 self.queries.popitem(last=False)
             return value
 
-    def search(self, parts, index, model, size, text, kinds=None, limit=None, full_size=None):
+    def search(self, parts, index, model, size, text, kinds=None, limit=None, full_size=None,
+               numbers=False):
         """Return records with their similarity, the highest first, or None during a load. Equal values sort by key.
 
-        Each size compares every record of the kinds. limit gives the count that the caller asks for; None gives all."""
+        Each size compares every record of the kinds. limit gives the count that the caller asks for; None gives all.
+        numbers=True gives the place of each record in the order kind, ID, revision of the file, as packed integers,
+        with the similarities as packed floats. known is then the count of the records of the file."""
         import numpy as np
 
         spec = embedding.registry()['models'].get(model)
@@ -298,6 +302,12 @@ class Searcher:
             else:
                 final = np.where(scores > -2, np.round(larger.values @ embedding.cut(whole, full_size)[0], 6), -2)
         rows = np.flatnonzero(final > -2)
+        if numbers:
+            rows = rows[np.lexsort((rows, -final[rows]))]
+            first = np.sort(np.unique(matrix.owner[rows], return_index=True)[1])[:limit]
+            return dict(numbers=b64encode(matrix.owner[rows[first]].astype(np.int32).tobytes()).decode(),
+                        similarities=b64encode(final[rows[first]].astype(np.float32).tobytes()).decode(),
+                        known=len(matrix.records), size=size, full_size=full_size, source=matrix.token)
         if limit is not None and len(rows) > limit * 8:
             # A record can have several parts. Take more rows until the page is full or no row is left.
             take = limit * 8

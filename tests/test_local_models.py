@@ -1,5 +1,6 @@
 """Verify the options, the resident process, the vector index and the joined search with an invented small model."""
 
+import base64
 from contextlib import closing
 import json
 import os
@@ -8,12 +9,14 @@ import sqlite3
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 
+import catalog_search
 from harness import commands, local_models, operations
 
 try:
@@ -177,6 +180,35 @@ class Vectors(Folders):
             digests = index.execute('SELECT count(DISTINCT digest) FROM record_part').fetchone()[0]
             self.assertEqual(set(sizes.values()), {digests})
             self.assertEqual(index.execute('SELECT DISTINCT length(value)-2*size FROM embedding').fetchall(), [(0,)])
+
+    def test_numbers_name_the_same_records_as_the_full_answer(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        with closing(sqlite3.connect(vector_index.index_path(self.path))) as index:
+            names = catalog_search._vector_records(index)
+        for text, kinds in (('queue', None), ('steel beam', ['discovery']), ('queue', ['fact'])):
+            with self.subTest(text=text, kinds=kinds):
+                full = self.search(text, kinds=kinds, full_size=8)
+                short = self.search(text, kinds=kinds, full_size=8, numbers=True)
+                numbers = np.frombuffer(base64.b64decode(short['numbers']), np.int32)
+                values = np.frombuffer(base64.b64decode(short['similarities']), np.float32)
+                self.assertEqual([names[number][:2] for number in numbers],
+                                 [(row[0], row[1]) for row in full['records']])
+                np.testing.assert_allclose(values, [row[3] for row in full['records']], atol=1e-5)
+                self.assertEqual(short['known'], len(names))
+
+    def test_vector_search_returns_every_record_and_refuses_numbers_of_another_file(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        answer = self.search('queue', full_size=8, numbers=True)
+        choice = 'small', 4, 8, vector_index.index_path(self.path)
+        options = dict(settings=lambda: dict(vectors=True), vector_choice=lambda *_: choice)
+        for name, reply, index, count in (('all', answer, 'ready', 3), ('replaced', dict(answer, known=9), 'semantic-loading', 0),
+                                          ('no process', None, 'semantic-loading', 0)):
+            with self.subTest(name=name), patch.object(catalog_search, 'option_settings', lambda: SimpleNamespace(
+                    request=lambda *_, **__: reply, **options)):
+                rows, state = catalog_search.vector_search(self.db, 'queue', None)
+                self.assertEqual((state['index'], len(rows)), (index, count))
+                if rows:
+                    self.assertEqual(rows[0][:3], ('discovery', 'p1', None))
 
     def test_stopped_build_keeps_its_vectors_and_is_not_ready(self):
         part = vector_index.build(self.path, 'small', [4], kinds=('discovery',), seconds=0)

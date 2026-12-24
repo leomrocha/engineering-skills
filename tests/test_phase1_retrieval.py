@@ -526,7 +526,7 @@ class Phase1Retrieval(unittest.TestCase):
                     self.assertIn("Distinct late physical passage", record["content"])
         self.assertEqual(self.state(), before)
 
-    def test_exact_row_too_large_and_search_offset_limit(self):
+    def test_exact_row_too_large_and_pages_past_400(self):
         huge = self.database("huge", locator='棚"\\' * 7000)
         boundary = self.database("many", count=432)
         self.catalog({"huge": huge, "many": boundary})
@@ -546,11 +546,13 @@ class Phase1Retrieval(unittest.TestCase):
             last = call("search_kbs", **dict(args, offset=400, snapshot=snapshot))
             preceding = call("search_kbs", **dict(args, offset=399, snapshot=snapshot))
             self.assertTrue(last["page"]["has_more"])
-            self.assertEqual(last["diagnostic"], "offset-limit")
-            self.assertIsNone(last["page"]["next_offset"])
+            self.assertEqual(last["page"]["total"], 432)
             self.assertEqual(identities(preceding["matches"][1:]), identities(last["matches"][:-1]))
-            with self.assertRaisesRegex(ValueError, "400"):
-                call("search_kbs", **dict(args, offset=401, snapshot=snapshot))
+            matches, final = self.search_pages(call, args)
+            self.assertEqual(len(set(identities(matches))), 432)
+            self.assertFalse(final["page"]["has_more"])
+            with self.assertRaisesRegex(ValueError, "offset"):
+                call("search_kbs", **dict(args, offset=-1, snapshot=snapshot))
 
     def test_compact_impact_keeps_paths_order_and_snapshot(self):
         fixture = self.database("fixture", count=26, body="fixture needle " + "棚" * 350)
@@ -700,7 +702,8 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["diagnostic"], "reference-envelope-limit")
         self.assertEqual(result["blocked_reference"]["kb"], "exact-alias")
         self.assertEqual(result["page"]["offset"], 2)
-        self.assertIsNone(result["page"]["next_offset"])
+        # The page continues with the reference after the blocked one.
+        self.assertEqual((result["page"]["next_offset"], result["page"]["snapshot"]), (3, "fixture"))
 
     def evidence_fixture(self):
         path = self.database("fixture", 0)
