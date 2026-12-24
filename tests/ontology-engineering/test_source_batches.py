@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'kb'))
+sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 
 import acquire  # noqa: E402
 import load_sources  # noqa: E402
@@ -28,7 +28,7 @@ class SourceBatchTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.sources = self.root / 'sources'
         self.sources.mkdir()
         self.register = self.root / 'sources.jsonl'
