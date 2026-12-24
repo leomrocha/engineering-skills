@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="258" viewBox="0 0 960 258" role="img" aria-labelledby="title description">
+  <title id="title">Bore diameter</title>
+  <desc id="description">The diamond marks 20.03 mm on a linear scale. The shaded interval starts at 19.95 mm and ends at 20.05 mm. Both limits are inclusive.</desc>
+  <g font-family="DejaVu Sans, Arial, sans-serif">
+<rect x="0" y="0" width="960" height="258" rx="18" fill="#f1f5f7"/>
+<text x="32" y="43" text-anchor="start" font-size="30" fill="#152f42" font-weight="700">Bore diameter</text>
+<text x="33" y="76" text-anchor="start" font-size="18" fill="#395366" font-weight="400">Drawing A  /  inspection example</text>
+<rect x="831" y="22" width="101" height="36" rx="18" fill="#164e48"/>
+<text x="881" y="47" text-anchor="middle" font-size="18" fill="#ffffff" font-weight="700">WITHIN</text>
+<rect x="265" y="145" width="500" height="29" rx="0" fill="#ade0ce"/>
+<path d="M 165 160 L 865 160" fill="none" stroke="#274658" stroke-width="3"/>
+<path d="M 165 155 L 165 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 215 155 L 215 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 265 155 L 265 184" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 315 155 L 315 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 365 155 L 365 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 415 155 L 415 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 465 155 L 465 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 515 155 L 515 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 565 155 L 565 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 615 155 L 615 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 665 155 L 665 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 715 155 L 715 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 765 155 L 765 184" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 815 155 L 815 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 865 155 L 865 170" fill="none" stroke="#274658" stroke-width="2"/>
+<path d="M 265 138 L 265 181" fill="none" stroke="#17584d" stroke-width="4"/>
+<text x="265" y="210" text-anchor="middle" font-size="23" fill="#152f42" font-weight="700">19.95 mm</text>
+<text x="265" y="237" text-anchor="middle" font-size="18" fill="#395366" font-weight="400">Lower limit</text>
+<path d="M 765 138 L 765 181" fill="none" stroke="#17584d" stroke-width="4"/>
+<text x="765" y="210" text-anchor="middle" font-size="23" fill="#152f42" font-weight="700">20.05 mm</text>
+<text x="765" y="237" text-anchor="middle" font-size="18" fill="#395366" font-weight="400">Upper limit</text>
+<text x="665" y="112" text-anchor="middle" font-size="22" fill="#73400d" font-weight="700">Measured 20.03 mm</text>
+<path d="M 665 120 L 665 150" fill="none" stroke="#8a4c10" stroke-width="3"/>
+<path d="M 665 149 l 10 11 -10 11 -10 -11 Z" fill="#9c5009" stroke="#fff" stroke-width="2"/>
+  </g>
+</svg>
