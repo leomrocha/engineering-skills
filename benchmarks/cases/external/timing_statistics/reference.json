@@ -5,8 +5,24 @@
     "pyperf"
   ],
   "verification": {
-    "status": "not_verified",
-    "reason": "pyperf is not installed and its code was not read in this run. The percentile, outlier and t test definitions come from prior knowledge. The reduction and speedup formulas come from the requirements, section 7."
+    "status": "verified_source",
+    "reason": "The code of pyperf was read at the commit below. Percentile, MAD, sample standard deviation, outlier range, pooled t and the critical value for df 8 agree with this file. The reduction formula comes from the requirements, section 7.",
+    "scorer_commit": "1bedd093306efb31ff5b1eb0456dbce77e3fcf7e",
+    "permalinks": {
+      "mean, stdev, median, MAD": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_bench.py#L394-L425",
+      "percentile": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_utils.py#L389-L405",
+      "mad": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_utils.py#L383-L386",
+      "t": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_utils.py#L23-L121",
+      "outlier": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_cli.py#L319-L329",
+      "speedup": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_compare.py#L31-L44"
+    },
+    "differences": [
+      "pyperf refuses unequal sample counts in the t score and then reports the pair as significant without a t score.",
+      "pyperf reports two single values as significant. This file gives no significance for n < 2.",
+      "pyperf accepts only values above 0.",
+      "pyperf reports candidate / baseline and prints the inverse as \"faster\". speedup = baseline / candidate is that inverse.",
+      "The load generator of MLPerf Inference takes the sorted latency at index floor(n * p) and does not interpolate."
+    ]
   },
   "definition": {
     "values": "Seconds or milliseconds of timed values. Warm-up values do not enter the statistics.",
@@ -137,5 +153,6 @@
       },
       "reason": "baseline_not_positive"
     }
-  ]
+  ],
+  "published_check": "pyperf_published.json"
 }

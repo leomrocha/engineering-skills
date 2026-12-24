@@ -3,7 +3,8 @@
   "version": 1,
   "source_ids": [
     "humaneval-pass-at-k",
-    "tau-bench"
+    "tau-bench",
+    "tau-bench-paper"
   ],
   "verification": {
     "pass_at_k": {
@@ -11,8 +12,14 @@
       "reason": "Formula 1 - C(n-c,k)/C(n,k) read in the local copy of arXiv:2107.03374v2, PDF page 3."
     },
     "pass_hat_k": {
-      "status": "not_verified",
-      "reason": "The source of pass^k (tau-bench) was not read in this run."
+      "status": "verified_source",
+      "reason": "The paper (arXiv:2406.12045v1, page 5) and the code state C(c,k)/C(n,k), averaged over tasks.",
+      "scorer_commit": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+      "permalink": "https://github.com/sierra-research/tau-bench/blob/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/run.py#L180-L203",
+      "differences": [
+        "The code uses the number of distinct trials of the whole run as n. A task with fewer recorded trials gets a lower value. This file uses the trials of the task.",
+        "The code scores an exception of a trial as reward 0. tau2-bench leaves out infrastructure errors and lowers the largest k."
+      ]
     }
   },
   "definition": {
@@ -186,5 +193,6 @@
       "success_after_retries": false,
       "attempts_charged": 3
     }
-  ]
+  ],
+  "published_check": "tau_bench_published.json"
 }

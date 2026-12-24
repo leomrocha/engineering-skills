@@ -2,11 +2,28 @@
   "name": "ranked_retrieval",
   "version": 1,
   "source_ids": [
-    "trec-eval"
+    "trec-eval",
+    "score-ties-paper"
   ],
   "verification": {
-    "status": "not_verified",
-    "reason": "The scorer code of trec_eval was not read in this run. The definitions come from prior knowledge of the program."
+    "status": "verified_source",
+    "reason": "The scorer code of trec_eval was read at the commit below (tag 10.0-rc4) and at tag v9.0.8. The order and each formula agree with this file. A separate evaluator with these definitions gives all 162 compared values of the published test outputs of trec_eval.",
+    "scorer_commit": "5a3423cf19024371c2ca8c666ac70d83b4a36b71",
+    "permalinks": {
+      "order": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/form_res_rels.c#L293-L302",
+      "recall_at_k": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_recall.c#L42-L77",
+      "P_at_k": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_P.c#L50-L80",
+      "recip_rank": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_recip_rank.c#L33-L51",
+      "map": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_map.c#L43-L68",
+      "ndcg": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_ndcg.c#L69-L159",
+      "averages": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/trec_eval.c#L389-L478"
+    },
+    "differences": [
+      "trec_eval gives a query with R = 0 the value 0 and counts it in the mean. This file gives null and keeps the query out of the mean.",
+      "trec_eval leaves out a judged query that the run does not hold. Its option -c counts it with 0.",
+      "Version 9.0.8 reads scores as float. Version 10 reads them as double. Two scores that differ only beyond float precision tie in 9.0.8 and not in 10.",
+      "ndcg uses each judged level above 0, also when the option -l raises the relevance level."
+    ]
   },
   "definition": {
     "order": "Sort by score, highest first. For equal scores sort by docno in reverse lexicographic order. The input order and a rank column have no effect.",
@@ -1196,5 +1213,6 @@
       "ndcg": 0.40747474234693465
     },
     "hand_calculation": "MRR=(1+1/3+0)/3=4/9. MAP=(2/3+1/3+0)/3=1/3."
-  }
+  },
+  "published_check": "trec_eval_published.json"
 }

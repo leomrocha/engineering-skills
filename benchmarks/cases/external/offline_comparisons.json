@@ -246,5 +246,31 @@
       ],
       "scorer_check": "The scorer reproduces every value of ../timing_statistics/reference.json before a participant run."
     }
+  ],
+  "class_values": {
+    "matched local run": "same workload, inputs, computer, scorer and rules for each participant",
+    "reproduction of a published protocol": "published raw data and the published rule give the published value",
+    "adapted workload": "local cases with an adapted external rule",
+    "published context only": "another task set, model, hardware or scorer; no rank and no ratio"
+  },
+  "published_reproductions": [
+    {
+      "family": "retrieval",
+      "data": "ranked_retrieval/trec_eval_published.json",
+      "comparison_class": "reproduction of a published protocol",
+      "checks": "scorer against published outputs of trec_eval"
+    },
+    {
+      "family": "tool use",
+      "data": "repeated_success/tau_bench_published.json",
+      "comparison_class": "reproduction of a published protocol",
+      "checks": "pass^k against the published table of tau-bench"
+    },
+    {
+      "family": "systems performance",
+      "data": "timing_statistics/pyperf_published.json",
+      "comparison_class": "reproduction of a published protocol",
+      "checks": "statistics against published outputs of pyperf"
+    }
   ]
 }
