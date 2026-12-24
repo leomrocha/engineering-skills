@@ -172,10 +172,13 @@ class FunctionalQuestionPreparationTests(unittest.TestCase):
                             "mating_faces": "A/B"}},
             self.active(groups=[]), {}, {})
         self.assertEqual(context["follow_up"][0]["id"], "verify-mating_faces")
-        self.assertEqual(context["question_coverage"], [{"question_id": "verify-mating_faces",
-                         "evidence_requirement": "verify-mating_faces", "origin": "follow_up"}])
+        missing, follow_up = context["question_coverage"]
+        self.assertTrue(missing["missing_procedure"])
+        self.assertEqual(follow_up["question_id"], "verify-mating_faces")
+        self.assertEqual(follow_up["evidence_requirement"], "verify-mating_faces")
+        self.assertEqual(follow_up["origin"], "follow_up")
         operations.record_functional_question_coverage(context, {"required_evidence": []})
-        self.assertEqual(context["scoped_gaps"][0]["status"], "NOT_RUN")
+        self.assertEqual([row["status"] for row in context["scoped_gaps"]], ["NOT_RUN", "NOT_RUN"])
 
     def test_failure_pass_without_pinned_evidence_is_not_answered(self):
         functional = {"question_coverage": [
@@ -438,7 +441,9 @@ class ScopedLimits(unittest.TestCase):
                 dict(request_id="fit", original_request="Check clearance."), path, investigate, write, revision="R")
             self.assertNotIn("error", result["pipeline"])
             self.assertEqual(result["proposals"], 1)
-            self.assertEqual(result["questions"], 1)
+            self.assertEqual(result["questions"], 2)
+            self.assertEqual([q["id"] for q in result["question_groups"][0]["questions"]],
+                             [q["id"] for q in context["questions"] + context["follow_up"]])
             self.assertEqual(result["pipeline"]["literal_omissions"], [])
             self.assertIn("a.png", path.with_suffix(".pipeline.md").read_text())
             self.assertEqual(json.loads((path.parent/"result.json").read_text())["delivery"][0]["verdict"], "FAIL")

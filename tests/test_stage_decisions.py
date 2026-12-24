@@ -1217,23 +1217,25 @@ class StageDecisions(unittest.TestCase):
                                  "source_revision": "catalog-new"},
                         "dependents": [{"kb": "fixture", "kind": "resource", "id": f"R-{offset}", "revision": 1}],
                         "unavailable": [],
-                        "total": 3, "total_complete": True,
-                        "reasons": ["more dependents remain"] if offset < 2 else [],
-                        "outcome": "incomplete" if offset < 2 else "complete",
+                        "total": total, "total_complete": True,
+                        "reasons": ["more dependents remain"] if offset < total - 1 else [],
+                        "outcome": "incomplete" if offset < total - 1 else "complete",
                         "page": {"offset": offset, "limit": 1, "snapshot": "snapshot-1",
-                                 "has_more": offset < 2, "next_offset": offset + 1 if offset < 2 else None},
+                                 "has_more": offset < total - 1, "next_offset": offset + 1 if offset < total - 1 else None},
                     }}
                 raise AssertionError(tool)
             yield call, {}
 
-        with patch("mcp_catalog.coordinator", side_effect=coordinator):
-            changes, impacts = operations.stage_kb_impacts(self.store, roots)
-        impact_calls = [parameters for tool, parameters in calls if tool == "impact"]
-        self.assertEqual([row.get("offset", 0) for row in impact_calls], [0, 1, 2])
-        self.assertEqual(impact_calls[1]["snapshot"], "snapshot-1")
-        self.assertEqual(changes[0]["unknown"], False)
-        self.assertEqual(impacts[0]["result"]["outcome"], "complete")
-        self.assertEqual(len(impacts[0]["result"]["dependents"]), 3)
+        for total in (3, 200, 201, 202, 401):
+            calls.clear()
+            with self.subTest(total=total), patch("mcp_catalog.coordinator", side_effect=coordinator):
+                changes, impacts = operations.stage_kb_impacts(self.store, roots)
+            impact_calls = [parameters for tool, parameters in calls if tool == "impact"]
+            self.assertEqual([row.get("offset", 0) for row in impact_calls], list(range(total)))
+            self.assertTrue(all(call["snapshot"] == "snapshot-1" for call in impact_calls[1:]))
+            self.assertEqual(changes[0]["unknown"], False)
+            self.assertEqual(impacts[0]["result"]["outcome"], "complete")
+            self.assertEqual(len(impacts[0]["result"]["dependents"]), total)
 
     def test_changed_snapshot_keeps_root_unknown_and_recovers_independent_alias(self):
         resource = {"id": "R-ROOT", "rev": 1, "kind": "protocol", "goal": "Old provision"}

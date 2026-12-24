@@ -999,13 +999,9 @@ class Phase1Retrieval(unittest.TestCase):
                                      if name == "search_kbs"))
 
     def test_related_terms_limit_and_duplicate_searches(self):
-        for count in (0, 7, 8, 9):
+        for count in (0, 7, 8, 9, 201):
             terms = [f"condition {n}" for n in range(count)]
-            if count > 8:
-                with self.assertRaisesRegex(ValueError, "eight"):
-                    list(operations.requirement_phases(dict(related_terms=terms)))
-            else:
-                self.assertEqual([row[1] for row in operations.requirement_phases(dict(related_terms=terms))], terms)
+            self.assertEqual([row[1] for row in operations.requirement_phases(dict(related_terms=terms))], terms)
         phases = list(operations.requirement_phases(dict(term="cold", exact_aliases=["warm"],
                                                          related_terms=["cold", "warm", "hot", "hot"])))
         self.assertEqual(phases, [("authored-alias", "warm", None), ("authored-alias", "cold", None),
@@ -1686,7 +1682,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(calls[0][1]["term"], "second alias")
 
     def test_required_evidence_invalid_cursor_stays_incomplete_without_followup(self):
-        invalid_offsets = (0, 401, True)
+        invalid_offsets = (0, -1, True, None, 1.5)
         for following in invalid_offsets:
             with self.subTest(next_offset=following):
                 calls = []

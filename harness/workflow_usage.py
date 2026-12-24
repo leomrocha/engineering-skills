@@ -36,9 +36,10 @@ def report(store, state, *, request_id=None, goal_id=None):
             continue
         if goal_id is not None:
             row_goal = row.get("goal_id")
-            linked = (row_goal == goal_id or
-                      (row_goal is None and isinstance(row.get("request_id"), str)
-                       and row.get("request_id") in goal_refs))
+            owners = row.get("goal_revisions", {})
+            linked = (goal_id in owners if owners else
+                      row_goal == goal_id or (row_goal is None and isinstance(row.get("request_id"), str)
+                                              and row.get("request_id") in goal_refs))
             if not linked:
                 continue
         if row.get("event_id") in conflicted_ids:
@@ -52,13 +53,16 @@ def report(store, state, *, request_id=None, goal_id=None):
     for row in operations:
         if isinstance(row.get("request_id"), str):
             operations_by_request[row["request_id"]].append(row)
-        if isinstance(row.get("goal_id"), str) and row.get("goal_revision") is not None:
-            operations_by_goal[(row["goal_id"], row["goal_revision"])].append(row)
+        owners = row.get("goal_revisions", {})
+        if not owners and isinstance(row.get("goal_id"), str) and row.get("goal_revision") is not None:
+            owners = {row["goal_id"]: row["goal_revision"]}
+        for owner, revision in owners.items():
+            if goal_id is None or owner == goal_id:
+                operations_by_goal[(owner, revision)].append(row)
 
     host = [row for row in selected if row.get("kind") in {"submission", "interaction.signal", "route"}]
     linked_requests = {row.get("request_id") for row in operations if isinstance(row.get("request_id"), str)}
-    linked_goal_revs = {(row.get("goal_id"), row.get("goal_revision")) for row in operations
-                        if isinstance(row.get("goal_id"), str) and row.get("goal_revision") is not None}
+    linked_goal_revs = set(operations_by_goal)
     unlinked_host = [row for row in host if row.get("request_id") not in linked_requests
                      and (row.get("goal_id"), row.get("goal_revision")) not in linked_goal_revs]
     times = [_time(row.get("captured_at")) for row in selected]
@@ -160,6 +164,8 @@ def report(store, state, *, request_id=None, goal_id=None):
                        "retries": len(retries), "recoveries": len(recoveries),
                        "elapsed_s": sum(elapsed_values) if intervals and len(elapsed_values) == len(intervals) else "UNKNOWN",
                        "observed_s": sum(elapsed_values) if elapsed_values else "UNKNOWN",
+                       "time_basis": "sum of attempt durations, including any overlap",
+                       "shared_transitions": sum(bool(row.get("goal_revisions")) for row in operations),
                        "invalid_retry_events": invalid_links,
                        "by_caller": dict(Counter(row.get("caller", "UNKNOWN") for row in operations
                                                  if isinstance(row.get("caller", "UNKNOWN"), str))),

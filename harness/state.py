@@ -8,6 +8,7 @@ import os
 import stat
 from pathlib import Path
 import tempfile
+import unicodedata
 
 
 def require(condition, reason):
@@ -254,6 +255,11 @@ class Store:
                     raise
 RECALL_KEYS = ("object", "purpose", "stage", "input_revision")
 RECALL_CONTEXT_KEYS = ("function", "occurrence", "interface")
+
+
+def prose_key(value):
+    """Match human labels for discovery only. Never normalize a pin, permission or quantity."""
+    return unicodedata.normalize("NFC", value.casefold()) if isinstance(value, str) else None
 
 
 def recall_scope(data, *, purpose=None, stage=None, revision=None):

@@ -243,7 +243,7 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(result["delivery"]["groups"][0]["occurrences"], ["O-1", "O-2"])
         self.assertEqual(len(result["delivery"]["proposals"]), 1)
         self.assertIn("O-1, O-2", result["markdown"])
-        self.assertIn("Conflict for O-6", result["markdown"])
+        self.assertIn("Conflict for Roof contact A", result["markdown"])
         self.assertIn("applicable limit", result["markdown"])
         changed = deepcopy(rows)
         changed[1]["action"] = "inspect"

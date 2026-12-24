@@ -92,15 +92,18 @@ The caller selects the [comparison entry point](../reporting.md#run-one-investig
 
 ```mermaid
 flowchart TD
-    A[Duty, reader and scope] --> B[Expected checks and questions]
+    A[Duty, occurrence, reader and permissions] --> B[Record independent checks before inspection]
+    B --> T[Select procedure questions by duty and condition]
+    T --> U[Match observed evidence with source and reference]
+    U --> C
     A --> P{Applicable project choice}
     P -->|Absent, stale or restricted| Q[Check examples against permitted original sources]
     P -->|Yes| C[Assess evidence against the requested checks]
     Q --> C
-    B --> C
     C --> V{Requested effect}
     V -->|Direct| X[Compare worklist with target readback]
-    V -->|Managed| Y[Check stage binding and typed goal conditions]
+    V -->|Managed| M[Recheck choices and preserved evidence for every owning goal]
+    M --> Y[Check stage binding and typed goal conditions]
     V -->|Report only| R[Apply disclosure limits]
     X --> R
     Y --> R
@@ -116,6 +119,6 @@ flowchart TD
     K -->|Exact cleanup authority and verified identity| L[Retire approved intermediates]
 ```
 
-For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Resolve duplicate evidence records and map uncovered duties to the applicable procedure before closing the affected check. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
+For design, reconstruction or failure analysis, supply current conditions. Keep the original list of duties across both branches. Reconcile engineering outcomes with the investigation records before checking the two reports. Verify project permission for advice separately from permission to change an artifact. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Resolve duplicate evidence records and map uncovered duties to the applicable procedure before closing the affected check. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
 
 For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment needs a travel claim, an applicable method-only claim, a name, direction (reduce or increase), required application values in `requires`, explicit `one_to_one` and `compatible` flags and supporting `constraint_claim_ids`. Check the datum and any asymmetric uncertainty against the observation. Keep a point verdict separate when the interval crosses the limit. Use the registered investigation’s `applicability.conditions` and the datum from the verified matching rule. An additional explicit condition must agree. Compare independent observations and limits in their own investigations before combining transfers. Keep every supporting pin, and count a linked passage and its original provision once. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.
