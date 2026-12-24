@@ -60,16 +60,16 @@ The [operator launcher](harness.md) looks up a project operation when a request 
       "counterexamples":[{"input":{"gap":{"value":-1,"unit":"mm"}},"reason":"a gap is not negative"}],
       "interface":{"revision":1,"supports":[1]}}}
    ```
-   `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent. `supports` lists the interface revisions that a caller can use, with the own revision.
+   `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision.
 
-   `stage` refuses an invalid definition, names the field and stores nothing. The reply lists each field that nothing states in `absent`. `stage` also runs each counterexample. Without `expected`, the procedure must refuse the input: the type check stops it, or the entry ends with an error. With `expected`, the result must hold these values. `counterexamples` in the reply gives the outcome and the message of each refusal. Read the message: an error with another cause also counts as a refusal. `effects`, `prerequisites`, `selection`, `method` and `steps` are statements of the owner. The code does not prove them.
+   `stage` refuses an invalid definition, names the field and stores nothing. The reply lists each field that nothing states in `absent`. `stage` also runs each counterexample. Without `expected`, the procedure must refuse the input: the type check stops it, or the entry ends with an exit code other than 0. An entry that ends with exit code 0 and prints no valid result stops the stage. A unit that `kb/units.py` does not hold, for example `kn` for `kN`, also stops the stage when the table holds the declared unit. With `expected`, the result must hold these values. `counterexamples` in the reply gives the outcome and the message of each refusal. Read the message: an error with another cause also counts as a refusal. `effects`, `prerequisites`, `selection`, `method` and `steps` are statements of the owner. The code does not prove them.
 
 
 5. **Run a procedure with units**
 
    A caller gives an input with a declared unit as an object with `value` and `unit`. The launcher converts another unit of the same dimension with the table of `kb/units.py`. With `{"gap":{"value":1,"unit":"inch"}}` the procedure above receives 25.4 mm and gives `{"shim": 12.7}`. The job keeps the request as the caller wrote it.
 
-   A missing input, a missing unit, a wrong type, a unit of another dimension or two readings that differ stop the run before the procedure starts. `gap` of the job names the input, for example `input gap: no conversion from s to mm`. Correct the input and send it with a new request ID. An output of another type or unit gives no result, and the message names the output. Correct the procedure and stage it again. A number without a declared unit accepts no unit, because the definition states no unit to compare.
+   A missing input, a missing unit, a wrong type, a unit of another dimension or two readings that differ stop the run before the procedure starts. `gap` of the job names the input, for example `input gap: no conversion from s to mm`. The message shows the first 60 characters of a longer unit and its length. Correct the input and send it with a new request ID. An output of another type or unit gives no result, and the message names the output. Correct the procedure and stage it again. A number without a declared unit accepts no unit, because the definition states no unit to compare.
 
 
 6. **Read the stored procedures**
@@ -89,6 +89,8 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    When one of the two revisions states an interface, the receipt of `eng_sk activate` and `eng_sk rollback` holds `interface` with `previous`, `current`, `supports` and `dropped`. `dropped` lists the interface revisions that the earlier procedure supported and the new one does not. An unknown value is `null`.
 
-   `activate` refuses a revision that states the active interface revision and breaks it: an output is missing or has another type or unit, an input has another type or a unit without conversion, or an input is new and required. The message names the field, and the active revision stays. Restore the field, or state another interface revision and leave the earlier one out of `supports`. A rollback stays possible.
+   `activate` compares each interface revision that the new revision states in `revision` or `supports`. The other side is the last definition of this interface revision that was active, also when a revision without an interface came between. A revision that a rollback removed does not count. `activate` refuses the new revision when it breaks the interface: an output is missing or has another type or unit, an input has another type or a unit without conversion, or an input is new and required. The message names the field and the interface revision, and the active revision stays. Restore the field, or state another interface revision and leave the broken one out of `supports`.
+
+   When no definition of the interface revision itself was active, `activate` uses the last active definition that supports it. A missing output is then no refusal, because it can belong to a later interface revision: compare the outputs in the review. When no active definition stated or supported the interface revision, there is no comparison. A rollback stays possible.
 
    `uv run --offline --no-sync python -B benchmarks/procedure_catalogue.py` in the source checkout shows these cases with invented procedures.

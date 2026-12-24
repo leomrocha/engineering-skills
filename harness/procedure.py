@@ -723,10 +723,6 @@ def statement(snapshot):
             if values.get(name) is not None:
                 fields[name], origin[name] = values[name], where
                 break
-    for name in ("inputs", "outputs"):
-        if fields[name] is not None:
-            fields[name] = [dict(row, required=row.get("required", True)) if name == "inputs" else row
-                            for row in fields[name]]
     return dict(fields=fields, stated_in=origin, absent=missing_fields(fields), defects=defects)
 
 

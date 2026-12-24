@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from .policy import resolve
 from .state import digest, encode, require, text
 from .worker import WORKER, command
@@ -42,10 +43,15 @@ EXPECTED = {"number": "a finite number", "text": "text", "boolean": "true or fal
 class Mismatch(ValueError):
     """An input or output that differs from the definition. `place` names it without text of the caller."""
 
-    def __init__(self, message, place, *, missing=False):
+    def __init__(self, message, place, *, missing=False, unknown_unit=False):
         super().__init__(message)
         self.place = place
         self.missing = missing
+        self.unknown_unit = unknown_unit
+
+
+class Refusal(ValueError):
+    """The entry ended with an error."""
 
 
 def reported(message, place):
@@ -55,8 +61,23 @@ def reported(message, place):
     return message if operations.safe_failure(ValueError(message))["reason"] == message else place
 
 
+def breaks(character):
+    """True for a control character, a line or paragraph separator and half of a surrogate pair."""
+    return unicodedata.category(character) in ("Cc", "Cs", "Zl", "Zp")
+
+
 def line(value, place):
-    require(isinstance(value, str) and value.strip() and value.isprintable(), f"{place}: expected text on one line")
+    require(isinstance(value, str) and any(unicodedata.category(character)[0] not in "CZ" for character in value),
+            f"{place}: expected text with a visible character")
+    require(not any(map(breaks, value)), f"{place}: expected text on one line without control characters")
+
+
+def quoted(value):
+    """Return a value of the caller for a message: on one line, and the start with the length of a long one."""
+    value = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    start = "".join(character.encode("unicode_escape").decode() if breaks(character) else character
+                    for character in value[:60])
+    return start if len(value) <= 60 else f"{start}... ({len(value)} characters)"
 
 
 def dot_path(value, place):
@@ -96,7 +117,8 @@ def records(value, place, required, optional=(), *, key=None):
     for index, item in enumerate(value):
         record(item, f"{place}[{index}]", required, optional)
         if key:
-            require(item[key] not in seen, f"{place}[{index}].{key}: repeated value")
+            require(item[key] not in seen, reported(f"{place}[{index}].{key}: repeated value {item[key]}",
+                                                    f"{place}[{index}].{key}: repeated value"))
             seen.add(item[key])
 
 
@@ -177,9 +199,10 @@ def valid(value, kind):
 
 
 def reading(row, value):
-    """Return the value for the worker, or the reason of a refusal and its class: True for a missing value or unit."""
+    """Return the value for the worker, or the reason of a refusal and its class: missing, wrong or unknown unit."""
     from . import operations  # noqa: F401
     import resource_model
+    import units
 
     def observed(item):
         try:
@@ -189,29 +212,30 @@ def reading(row, value):
 
     kind, unit = row["type"], row.get("unit")
     if value is None:
-        return None, ("no value", True)
+        return None, ("no value", "missing")
     if kind in CONTAINERS:
-        return value, None if type(value) is CONTAINERS[kind] else (f"expected {EXPECTED[kind]}", False)
+        return value, None if type(value) is CONTAINERS[kind] else (f"expected {EXPECTED[kind]}", "wrong")
     missing = None
     for item in value if isinstance(value, list) else [value]:
         amount, given = (item.get("value"), item.get("unit")) if isinstance(item, dict) else (item, None)
         if amount is None:
             missing = missing or "no value"
         elif not valid(amount, kind):
-            return None, (f"expected {EXPECTED[kind]}", False)
+            return None, (f"expected {EXPECTED[kind]}", "wrong")
         elif unit is None and given is not None:
-            return None, (f"the value has the unit {given} and the definition states no unit", False)
+            return None, (f"the value has the unit {quoted(given)} and the definition states no unit", "wrong")
         elif unit is not None and given is None:
             missing = missing or f"no unit. Give an object with value and unit. The procedure reads {unit}"
         elif unit is None and isinstance(item, dict) and item.keys() - {"value", "unit"}:
-            return None, (f"expected {EXPECTED[kind]} without other fields", False)
+            return None, (f"expected {EXPECTED[kind]} without other fields", "wrong")
         elif observed(item)[0] != "PASS":
-            return None, (f"no conversion from {given} to {unit}", False)
+            unknown = unit in units.UNITS and not (isinstance(given, str) and given in units.UNITS)
+            return None, (f"no conversion from {quoted(given)} to {unit}", "unknown unit" if unknown else "wrong")
     if missing or value == []:
-        return None, (missing or "no value", True)
+        return None, (missing or "no value", "missing")
     state, confirmed, _ = observed(value)
     if state != "PASS":
-        return None, ("two readings differ", False)
+        return None, ("two readings differ", "wrong")
     if unit is None:
         return confirmed, None
     return dict(value if isinstance(value, dict) else {}, value=confirmed, unit=unit), None
@@ -237,7 +261,8 @@ def check_input(contract, data):
     if problems:
         # A wrong value decides the class. A caller corrects it before a missing value matters.
         raise Mismatch(". ".join(row[0] for row in problems), ". ".join(row[1] for row in problems),
-                       missing=all(row[2] for row in problems))
+                       missing=all(row[2] == "missing" for row in problems),
+                       unknown_unit=any(row[2] == "unknown unit" for row in problems))
     return data
 
 
@@ -273,10 +298,8 @@ def invoke(snapshot, data):
             timeout=60,
             start_new_session=True,
         )
-        require(
-            not process.returncode,
-            "procedure failed: " + process.stderr[-1500:].decode(errors="replace"),
-        )
+        if process.returncode:
+            raise Refusal("procedure failed: " + process.stderr[-1500:].decode(errors="replace"))
         output = json.loads(process.stdout)
         require(isinstance(output, dict), "expected an object from the procedure")
         reader = snapshot["contract"].get("cad_reader")
@@ -312,7 +335,7 @@ def check_output(contract, output):
             problem = "no value"
         elif unit is not None and isinstance(value, dict):
             if value.get("unit") != unit:
-                problem = f"the value has the unit {value.get('unit')} and the definition states {unit}"
+                problem = f"the value has the unit {quoted(value.get('unit'))} and the definition states {unit}"
             value = value.get("value")
         if problem is None and not (type(value) is CONTAINERS[kind] if kind in CONTAINERS else valid(value, kind)):
             problem = f"expected {EXPECTED[kind]}"
@@ -347,10 +370,15 @@ def check_counterexample(snapshot, index, row):
     receipt = dict(input_digest=digest(row["input"]), reason=row["reason"])
     try:
         output = invoke(snapshot, row["input"])
-    except ValueError as error:
-        if "expected" not in row:
+    except (Mismatch, Refusal) as error:
+        if getattr(error, "unknown_unit", False):
+            problem = "the input has an unknown unit"
+        elif "expected" not in row:
             return dict(receipt, outcome="refused", message=str(error))
-        problem = "the procedure refuses an input that needs a result"
+        else:
+            problem = "the procedure refuses an input that needs a result"
+    except ValueError:
+        problem = "the procedure ends without an error and without a valid result"
     else:
         if "expected" not in row:
             problem = "the procedure accepts an input that it must refuse"
@@ -363,8 +391,12 @@ def check_counterexample(snapshot, index, row):
     raise ValueError(reported(f"{place}: {problem}: {row['reason']}", f"{place}: {problem}"))
 
 
-def interface_break(previous, current):
-    """Return (message, place) of the first field that breaks a caller of the previous definition, or None."""
+def interface_break(previous, current, *, own=True):
+    """Return (message, place) of the first field that breaks a caller of the previous definition, or None.
+
+    With own=False the previous definition only supports the compared interface revision. An output that is missing in
+    the new revision can then belong to another interface revision, so it breaks nothing that is known.
+    """
     import resource_model  # noqa: F401
     import units
 
@@ -372,12 +404,14 @@ def interface_break(previous, current):
     for index, row in enumerate(previous.get("outputs", [])):
         other = after.get(row["name"])
         if other is None:
+            if not own:
+                continue
             problem = "missing in the new revision"
         elif other["type"] != row["type"] or other.get("unit") != row.get("unit"):
             problem = "another type or unit in the new revision"
         else:
             continue
-        return f"output {row['name']}: {problem}", f"definition.outputs[{index}] of the active revision: {problem}"
+        return f"output {row['name']}: {problem}", f"definition.outputs[{index}] of the earlier revision: {problem}"
     before = {row["name"]: row for row in previous.get("inputs", [])}
     for index, row in enumerate(current.get("inputs", [])):
         other = before.get(row["name"])
@@ -396,8 +430,24 @@ def interface_break(previous, current):
     return None
 
 
-def interface_change(previous, current, *, rollback=False):
-    """Compare the interfaces of two contracts. Return None when neither contract states one."""
+def interface_sources(definitions, revisions):
+    """Yield (interface revision, definition, own) for each revision that one of the definitions states or supports.
+
+    The definitions start with the newest one. A definition of the revision itself comes before one that supports it.
+    """
+    stated = [row for row in definitions if row.get("interface")]
+    for revision in sorted(revisions):
+        own = next((row for row in stated if row["interface"]["revision"] == revision), None)
+        found = own or next((row for row in stated if revision in row["interface"].get("supports", [])), None)
+        if found:
+            yield revision, found, own is not None
+
+
+def interface_change(previous, current, *, earlier=(), rollback=False):
+    """Compare the interfaces of two contracts. Return None when neither contract states one.
+
+    `earlier` holds the contracts that were active before, the newest one first.
+    """
     from . import operations  # noqa: F401
 
     def stored(contract):
@@ -410,11 +460,13 @@ def interface_change(previous, current, *, rollback=False):
     old, new = before.get("interface"), after.get("interface")
     if old is None and new is None:
         return None
-    if old and new and not rollback and old["revision"] in {new["revision"], *new.get("supports", [])}:
-        broken = interface_break(before, after)
-        if broken:
-            advice = f"The new revision states interface revision {old['revision']}. State another interface revision"
-            raise ValueError(reported(f"{broken[0]}. {advice}", f"{broken[1]}. {advice}"))
+    if new and not rollback:
+        definitions = [before, *map(stored, earlier)]
+        for revision, source, own in interface_sources(definitions, {new["revision"], *new.get("supports", [])}):
+            broken = interface_break(source, after, own=own)
+            if broken:
+                advice = f"Restore the field or leave out interface revision {revision}"
+                raise ValueError(reported(f"{broken[0]}. {advice}", f"{broken[1]}. {advice}"))
     supports = (new or {}).get("supports")
     supported = (old or {}).get("supports")
     return dict(
@@ -571,9 +623,14 @@ def activate(
             rollback=rollback,
             host=host(),
         )
+        earlier = [
+            state["stages"][row["revision"]]["contract"] for row in reversed(state["history"])
+            if row["operation"] == op and row["revision"] in state["stages"]
+            and row["revision"] not in state["quarantine"]
+        ]
         change = interface_change(
             state["stages"].get(previous, {}).get("contract", {}),
-            {} if to_inactive else snapshot["contract"], rollback=rollback,
+            {} if to_inactive else snapshot["contract"], earlier=earlier, rollback=rollback,
         )
         if change is not None:
             receipt["interface"] = change

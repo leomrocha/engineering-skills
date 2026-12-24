@@ -134,10 +134,9 @@ class Catalogue(unittest.TestCase):
         self.assertIn("no conversion from s to mm", receipt["counterexamples"][1]["message"])
         self.assertEqual(receipt["counterexamples"][0]["input_digest"], digest(dict(gap=amount(-1, "mm"))))
         shown = self.show("shim")
-        for name in registry.DEFINITION.keys() - {"inputs"}:
+        for name in registry.DEFINITION:
             self.assertEqual(shown[name], stated[name], name)
             self.assertEqual(shown["stated_in"][name], "definition")
-        self.assertEqual(shown["inputs"], [dict(name="gap", type="number", unit="mm", required=True)])
         self.assertEqual((shown["owner"], shown["conditions"], shown["checks"], shown["limits"]),
                          ("author", {"joint": "flange"}, ["shim"], "gaps below 10 mm"))
         self.assertEqual(shown["binding"]["files"], {"shim.py": digest(SHIM.encode())})
@@ -158,7 +157,7 @@ class Catalogue(unittest.TestCase):
             (dict(steps=[dict(id="a", action="x"), dict(id="a", action="y")]), "steps[1].id"),
             (dict(steps=[dict(id="a")]), "steps[0].action"),
             (dict(inputs=[dict(row, type="nonsense")]), "inputs[0].type"),
-            (dict(inputs=[row, row]), "inputs[1].name"), (dict(inputs=[dict(row, name="a..b")]), "inputs[0].name"),
+            (dict(inputs=[row, row]), "inputs[1].name: repeated value gap"), (dict(inputs=[dict(row, name="a..b")]), "inputs[0].name"),
             (dict(inputs=[dict(row, type="text", unit="mm")]), "inputs[0].unit"),
             (dict(inputs=[dict(row, required="yes")]), "inputs[0].required"),
             (dict(outputs=[dict(row, required=True)]), "outputs[0]"), (dict(outputs={}), "outputs"),
@@ -181,6 +180,49 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(self.store.snapshot()["stages"], {})
         reply = self.cli("stage", data=contract("shim", definition=dict(inputs=[dict(row, type="nonsense")])), code=2)
         self.assertIn("definition.inputs[0].type", reply["reason"])
+
+    def test_text_of_each_script_and_no_control_character(self):
+        for text in ("Donner l\u2019\u00e9paisseur\u202f: 10\u00a0mm", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+                     "\u0915\u094d\u200d\u0937", "\u7de0\u4ed8\u3000\u30c8\u30eb\u30af"):
+            with self.subTest(text=text):
+                registry.line(text, "x")
+        for text in ("a\nb", "a\rb", "a\tb", "a\x00b", "a\x85b", "a\u2028b", "a\u2029b", "a\ud800b", "", " ", "\u00a0",
+                     "\u200d"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "^x: expected text"):
+                registry.line(text, "x")
+        goal = "Donner l\u2019\u00e9paisseur\u202f: 10\u00a0mm"
+        self.cli("stage", data=contract("shim", definition=dict(goal=goal)))
+        self.assertEqual(self.show("shim")["goal"], goal)
+
+    def test_a_long_or_broken_unit_stays_short_and_on_one_line(self):
+        self.ready("shim")
+        gap = self.execute("shim", dict(gap=amount(5, "K" * 3000)), code=1)["gap"]
+        self.assertIn("K" * 60 + "... (3000 characters) to mm", gap)
+        self.assertLess(len(gap), 200)
+        self.assertIn("no conversion from two\\nlines to mm",
+                      self.execute("shim", dict(gap=amount(5, "two\nlines")), code=1)["gap"])
+        self.assertEqual(registry.quoted("K" * 60), "K" * 60)
+        self.assertEqual(registry.quoted(["\u00b5m"]), '["\u00b5m"]')
+        with self.assertRaisesRegex(registry.Mismatch, r"unit a\\nb and"):
+            registry.check_output(dict(checks=[], definition=dict(outputs=[dict(name="a", type="number", unit="mm")])),
+                                  dict(a=amount(1, "a\nb")))
+
+    def test_a_counterexample_needs_a_refusal_of_the_procedure(self):
+        stated = contract("shim")["definition"]
+        row = dict(input=dict(gap=amount(-1, "mm")), reason="below zero")
+        good = SHIM.replace('raise SystemExit("a gap is not negative")', "%s")
+        for body in ("print('oops'); sys.exit(0)", "sys.exit(0)", "print([1]); sys.exit(0)"):
+            for expected in ({}, dict(expected=dict(shim=0))):
+                with self.subTest(body=body, expected=expected):
+                    (self.project / "shim.py").write_text(good % body)
+                    with self.assertRaisesRegex(ValueError, "without a valid result: below zero"):
+                        self.stage(contract("shim", definition=dict(stated, counterexamples=[dict(row, **expected)])))
+        (self.project / "shim.py").write_text(SHIM)
+        wrong = dict(row, input=dict(gap=amount(1, "Mm2")))
+        with self.assertRaisesRegex(ValueError, "unknown unit: below zero"):
+            self.stage(contract("shim", definition=dict(stated, counterexamples=[wrong])))
+        self.assertEqual(self.store.snapshot()["stages"], {})
+        self.stage(contract("shim", definition=dict(stated, counterexamples=[row])))
 
     def test_a_counterexample_that_fails_stores_nothing(self):
         stated = contract("shim")["definition"]
@@ -432,6 +474,77 @@ class Catalogue(unittest.TestCase):
         del plain["definition"]
         receipt = self.activate("shim", self.stage(plain)["revision"], first)
         self.assertEqual(receipt["interface"], dict(previous=1, current=None, supports=None, dropped=None))
+
+    def interface(self, revision, supports, unit="mm", **changes):
+        """Stage a shim procedure with this interface and output unit."""
+        base = contract("shim")["definition"]
+        stated = dict(base, outputs=[dict(name="shim", type="number", unit=unit)],
+                      interface=dict(revision=revision, supports=supports))
+        return self.stage(contract("shim", definition=dict(stated, **changes)))["revision"]
+
+    def test_activation_compares_each_supported_interface(self):
+        active = self.interface(2, [1, 2])
+        self.activate("shim", active)
+        wrong = self.interface(3, [1, 3], unit="m")
+        reply = self.cli("activate", "shim", wrong, "--previous", active, "--reviewer", "reviewer", code=2)
+        self.assertIn("output shim", reply["reason"])
+        self.assertIn("interface revision 1", reply["reason"])
+        required = [dict(name="gap", type="number", unit="mm"), dict(name="note", type="text")]
+        with self.assertRaisesRegex(ValueError, "input note"):
+            registry.interface_change(contract("shim", definition=dict(inputs=required[:1], interface=dict(
+                                          revision=2, supports=[1, 2]))),
+                                      contract("shim", definition=dict(inputs=required, interface=dict(
+                                          revision=3, supports=[1, 3]))))
+        self.assertEqual(self.store.snapshot()["active"]["shim"], active)
+        receipt = self.activate("shim", self.interface(3, [3], unit="m"), active)
+        self.assertEqual(receipt["interface"], dict(previous=2, current=3, supports=[3], dropped=[1, 2]))
+
+    def test_an_earlier_definition_decides_what_an_interface_holds(self):
+        def spec(revision, supports, *outputs):
+            return contract("shim", definition=dict(outputs=list(outputs), interface=dict(
+                revision=revision, supports=supports)))
+
+        shim, count = dict(name="shim", type="number", unit="mm"), dict(name="count", type="number")
+        first, second = spec(1, [1], shim), spec(2, [1, 2], shim, count)
+        text = dict(count, type="text")
+        # Interface 1 never held `count`.
+        registry.interface_change(second, spec(3, [1, 3], shim, text), earlier=[second, first])
+        with self.assertRaisesRegex(ValueError, "output shim: missing.*interface revision 1"):
+            registry.interface_change(second, spec(3, [1, 3], count), earlier=[second, first])
+        # Without a definition of interface 1, a missing output is unknown and another type is refused.
+        registry.interface_change(second, spec(3, [1, 3], shim), earlier=[second])
+        with self.assertRaisesRegex(ValueError, "output count: another type"):
+            registry.interface_change(second, spec(3, [1, 3], shim, text), earlier=[second])
+
+    def test_a_revision_without_an_interface_keeps_the_comparison(self):
+        first = self.interface(2, [2])
+        self.activate("shim", first)
+        plain = contract("shim")
+        del plain["definition"]
+        plain = self.stage(plain)["revision"]
+        self.activate("shim", plain, first)
+        wrong = self.interface(2, [2], unit="m")
+        with self.assertRaisesRegex(ValueError, "output shim.*interface revision 2"):
+            self.activate("shim", wrong, plain)
+        same = self.interface(2, [2], goal="Another goal")
+        self.assertEqual(self.activate("shim", same, plain)["interface"],
+                         dict(previous=None, current=2, supports=[2], dropped=None))
+
+    def test_a_rolled_back_interface_does_not_count(self):
+        first = self.ready("shim")
+        second = self.interface(2, [2])
+        self.activate("shim", second, first)
+        self.activate("shim", first, second, rollback=True)
+        third = self.interface(2, [2], unit="m")
+        self.assertEqual(self.activate("shim", third, first)["interface"]["current"], 2)
+
+    def test_a_long_interface_message_passes_the_launcher(self):
+        stated = dict(outputs=[dict(name="a/b", type="number", unit="mm")], interface=dict(revision=100, supports=[100]))
+        with self.assertRaises(ValueError) as caught:
+            registry.interface_change(contract("shim", definition=stated), contract("shim", definition=dict(
+                stated, outputs=[dict(name="a/b", type="text")])))
+        self.assertIn("definition.outputs[0] of the earlier revision", str(caught.exception))
+        self.assertEqual(operations.safe_failure(caught.exception)["reason"], str(caught.exception))
 
     def test_a_compiled_record_states_its_fields(self):
         source = dict(
