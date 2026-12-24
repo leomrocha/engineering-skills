@@ -5,7 +5,7 @@ title: Engineering Skills architecture
 
 # How Engineering Skills handles a request
 
-[Engineering Skills](../../README.md) › [Architecture and implementation](../../DOCUMENTATION.md#architecture-and-implementation)
+[Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Architecture and implementation](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#architecture-and-implementation)
 
 State the requested decision or deliverable, project revision, permitted changes and decisions reserved for the project owner. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
 
@@ -13,7 +13,7 @@ State the requested decision or deliverable, project revision, permitted changes
 
 **Figure 1.** The client supplies the request. The project keeps its engineering evidence and deliverables. The available connections depend on the installation and the permissions for this project.
 
-[Detailed architecture diagrams](detailed.md) · [Agent implementation guide](agent-guide.md)
+[Detailed architecture diagrams](https://leomrocha.github.io/engineering-skills/architecture/detailed.html) · [Agent implementation guide](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/agent-guide.md)
 
 ## Component map
 
@@ -27,7 +27,7 @@ The router selects procedures. Command scripts enter the runtime through the pro
 - **Project runtime.** Use project setup for a versioned runtime, the project launcher and managed guidance. Choose the permitted knowledge collections separately. Existing installations can adopt matching skill folders.
 - **Native plugin.** Use the client marketplace for native plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
 
-The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/README.md#installation-and-use) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
+The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
 
 ## Follow one request
 
@@ -41,7 +41,7 @@ The [installation guide](https://github.com/leomrocha/engineering-skills/blob/ma
 
 ## Compare two reports from one investigation
 
-A caller that supports [report comparison](../reporting.md) can deliver the ordinary report and a separate file such as `README.pipeline.md`. Both use the same findings revision. Compare each decision, its evidence, the next action and any missing input. The owner chooses which wording to keep. If one file is missing, check that path’s error before repeating any engineering work.
+A caller that supports [report comparison](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md) can deliver the ordinary report and a separate file such as `README.pipeline.md`. Both use the same findings revision. Compare each decision, its evidence, the next action and any missing input. The owner chooses which wording to keep. If one file is missing, check that path’s error before repeating any engineering work.
 
 ## Inspect controls and recover work
 
@@ -60,7 +60,7 @@ If a command is absent from the chat menu, check the [operator controls](https:/
 
 A project owner can enable optional incident capture in the private `.engineering-skills/capture.json` file. The owner selects an existing private Markdown file under `_local/`; the launcher records selected submission, route, interaction and operation events there. The launcher makes no model request to capture or summarize those events.
 
-Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report links event IDs to matching current-session jobs and available procedure, goal and evidence references. It reports repeated causes, suspected duplicate checks, explicit completion mismatches and questions only when captured evidence supports them. It identifies missing coverage and log diagnostics; missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](../harness.md#capture-workflow-evidence).
+Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report links event IDs to matching current-session jobs and available procedure, goal and evidence references. It reports repeated causes, suspected duplicate checks, explicit completion mismatches and questions only when captured evidence supports them. It identifies missing coverage and log diagnostics; missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#capture-workflow-evidence).
 
 ## Know where work runs
 

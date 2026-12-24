@@ -5,7 +5,7 @@ title: Sources and design references
 
 # Sources and design references
 
-[Engineering Skills](../README.md) › [Sources, validation and direction](../DOCUMENTATION.md#sources-validation-and-direction)
+[Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Sources, validation and direction](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#sources-validation-and-direction)
 
 ## Cognitive science and neuroscience
 

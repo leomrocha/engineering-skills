@@ -5,7 +5,7 @@ title: Save and recall project evidence
 
 # Save and recall project evidence
 
-[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+[Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Memory and knowledge](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#memory-and-knowledge)
 
 ## Reopen a logbook entry
 

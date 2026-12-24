@@ -5,7 +5,7 @@ title: Detailed architecture
 
 # Detailed architecture
 
-[Engineering Skills](../../README.md) › [Architecture and implementation](../../DOCUMENTATION.md#architecture-and-implementation)
+[Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Architecture and implementation](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#architecture-and-implementation)
 
 Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. The project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the seven views below.
 
@@ -60,7 +60,7 @@ flowchart TB
     core -->|optional permitted dispatch| service["Model service"]
 ```
 
-A profile identifies the discipline. A skill supplies the procedure. A project binding selects the local runtime. The Model Context Protocol (MCP) gives a compatible client a way to query enabled knowledge collections. [Project setup and runtime](overview.md)
+A profile identifies the discipline. A skill supplies the procedure. A project binding selects the local runtime. The Model Context Protocol (MCP) gives a compatible client a way to query enabled knowledge collections. [Project setup and runtime](https://leomrocha.github.io/engineering-skills/architecture/overview.html)
 
 ## 2. Client hooks and runtime enforcement
 
@@ -94,7 +94,7 @@ sequenceDiagram
     A-->>U: Report result or blocker
 ```
 
-Local code checks permission, retrieves records, compares a measurement with explicit limits and renders structured reports without a model call. Those operations consume no model tokens themselves. When the client gives the result to the agent, the result occupies model context. [Launcher controls](../harness.md) · [Reporting](../reporting.md)
+Local code checks permission, retrieves records, compares a measurement with explicit limits and renders structured reports without a model call. Those operations consume no model tokens themselves. When the client gives the result to the agent, the result occupies model context. [Launcher controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md) · [Reporting](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md)
 
 ## 3. Project memory and recall
 
@@ -117,7 +117,7 @@ flowchart TD
     original --> context["Optional case, component, units, conditions and outcome"]
 ```
 
-For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. The launcher checks whether that basis permits reuse. [Save and recall project evidence](../memory-and-knowledge.md)
+For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
 ## 4. Knowledge-base schemas and source evidence
 
@@ -154,7 +154,7 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. [Knowledge interfaces](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md) · [Source tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/schema.sql) · [Resource tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/resources.sql) · [Ontology](https://github.com/leomrocha/engineering-skills/blob/master/kb/ontology.sql) · [Discovery index](https://github.com/leomrocha/engineering-skills/blob/master/kb/discovery.sql)
 
 ## 5. Project observations, calculations and reports
 
@@ -174,7 +174,7 @@ flowchart LR
     rule -->|criteria| evaluated
 ```
 
-In the bore example, the drawing gives inclusive limits of 19.95 mm and 20.05 mm. The inspection gives 20.03 mm. The comparison returns `WITHIN`. The report identifies the feature, measurement, limits and drawing revision so another person can check the verdict. [Project inference schema](../../kb/project.sql) · [Report fields](../reporting.md)
+In the bore example, the drawing gives inclusive limits of 19.95 mm and 20.05 mm. The inspection gives 20.03 mm. The comparison returns `WITHIN`. The report identifies the feature, measurement, limits and drawing revision so another person can check the verdict. [Project inference schema](https://github.com/leomrocha/engineering-skills/blob/master/kb/project.sql) · [Report fields](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md)
 
 ## 6. Private work and optional contributions
 
@@ -195,7 +195,7 @@ flowchart TD
     submit -->|Submit| shared["Share reviewed change"]
 ```
 
-The Verified Improvement patch checker exercises specific routing cases against a clean package. The reviewer also tests the changed skill's own task. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](../../skills/verified-improvement/SKILL.md)
+The Verified Improvement patch checker exercises specific routing cases against a clean package. The reviewer also tests the changed skill's own task. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations
 
@@ -215,4 +215,4 @@ flowchart LR
     design -->|attribution and reuse terms| register["Source register"]
 ```
 
-The cognitive and clinical papers describe human memory. For software behavior, inspect the task recall tests. For attribution and reuse terms, consult the source register. [Books, papers, web pages and project references](../design-sources.md) · [Source register](../../SOURCE-REGISTER.md) · [Recall tests](../../tests/test_phase1_recall.py)
+The cognitive and clinical papers describe human memory. For software behavior, inspect the task recall tests. For attribution and reuse terms, consult the source register. [Books, papers, web pages and project references](https://leomrocha.github.io/engineering-skills/design-sources.html) · [Source register](https://github.com/leomrocha/engineering-skills/blob/master/SOURCE-REGISTER.md) · [Recall tests](https://github.com/leomrocha/engineering-skills/blob/master/tests/test_phase1_recall.py)
