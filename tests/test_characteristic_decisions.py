@@ -12,6 +12,15 @@ class CharacteristicDecisionTests(unittest.TestCase):
              {"kb": "fixture", "kind": "passage", "id": "p2", "locator": "Page 5"}},
             {"id": "c1", "value": "observed interference", "source":
              {"kb": "fixture", "kind": "passage", "id": "p1", "locator": "Page 4"}},
+            {"id": "travel", "value": 1, "unit": "mm", "applicability":
+             {"scope": "pin-bore", "conditions": "assembly state"}, "source":
+             {"kb": "fixture", "kind": "drawing", "id": "d1", "locator": "Detail A", "revision": "A"}},
+            {"id": "method", "value": "de-burr bearing edge", "use": "method_only",
+             "applicability": {"scope": "pin-bore", "conditions": "assembly state"}, "source":
+             {"kb": "fixture", "kind": "procedure", "id": "m1", "locator": "Step 2", "revision": "A"}},
+            {"id": "constraint", "value": "bearing land remains intact",
+             "applicability": {"scope": "pin-bore", "conditions": "assembly state"}, "source":
+             {"kb": "fixture", "kind": "drawing", "id": "d1", "locator": "Detail B", "revision": "A"}},
         ]}
         assessment = {"characteristics": [
             {"id": "fit", "subject": "pin", "function": "fit bore", "scope": "pin-bore",
@@ -21,7 +30,8 @@ class CharacteristicDecisionTests(unittest.TestCase):
              "consequence": "assembly cannot seat", "method": "de-burr bearing edge",
              "interfaces": "bearing land", "check": "verify free seating",
              "alternatives": [{"name": "de-burr bearing edge", "method": "de-burr bearing edge",
-                               "feasible": True, "supported": True},
+                               "claim_ids": ["travel", "method", "constraint"],
+                               "method_claim_id": "method", "feasible": True, "supported": True},
                               {"name": "heat fit", "feasible": False, "reason": "thermal limit"}],
              "recommendation": "de-burr", "retain": ["nominal diameter"],
              "continuation": "inspect the mating bore"},
@@ -192,13 +202,20 @@ class ScopedLimits(unittest.TestCase):
         self.parts = []
         for key, value in (("face", 0.8), ("max", 0.6), ("travel", 0.3), ("method", "Move the stop.")):
             method = key == "method"
-            claim = dict(id=key, value=value, applicability=basis, quantity="clearance", unit="mm",
+            claim = dict(id=key, value=value, use="method_only" if method else "numeric",
+                         applicability=basis, quantity="clearance", unit="mm",
+                         datum="joint-axis", conditions="cold",
                          source=dict(locator=key, digest="a"*64, revision=2))
             self.parts.append(dict(claims=[claim], disposition=dict(conflicts=[]), transfer=dict(
                 numeric=dict(status="NONE" if method else "AVAILABLE", claim_ids=[] if method else [key]),
                 method=dict(status="AVAILABLE" if method else "NONE", claim_ids=[key] if method else []))))
+        constraint = dict(id="constraint", value="shoulder preserved", applicability=basis,
+                          source=dict(locator="constraint", digest="b"*64, revision=2))
+        self.parts.append(dict(claims=[constraint], disposition=dict(conflicts=[]), transfer=dict(
+            numeric=dict(status="NONE", claim_ids=[]), method=dict(status="NONE", claim_ids=[]))))
         self.adjust = dict(name="stop", travel="travel", method="method", requires=dict(material="steel"),
-                           direction="reduce", one_to_one=True, compatible=True)
+                           constraint_claim_ids=["constraint"], direction="reduce", one_to_one=True,
+                           compatible=True)
         self.row = dict(id="fit", identity="A", subject="clearance", function="retain", scope_role="target",
                         consequence="Loss of capture.", check="Measure again.", interfaces="Keep the shoulder.",
                         limit_check=dict(observed="face", limit="max", bound="maximum", unit="mm",
@@ -209,22 +226,130 @@ class ScopedLimits(unittest.TestCase):
         return produce_characteristic_delivery(combine_investigations(self.parts),
                                                dict(characteristics=[self.row]))[0]
 
-    def test_decisions(self):
+    def test_normal_1_supported_adjustment_uses_sourced_method_and_constraint(self):
         record = self.evaluate()
-        self.assertIn("0.2 mm", record["method"])
-        self.assertEqual(record["evidence"][0]["digest"], "a"*64)
-        self.row["owner_reserved"] = True
-        self.assertNotIn("method", self.evaluate())
-        self.row.pop("owner_reserved")
-        self.adjust["requires"]["material"] = "wood"
-        self.assertNotIn("recommendation", self.evaluate())
-        self.row["limit_check"]["adjustments"] = []
-        self.assertEqual(self.evaluate()["verdict"], "FAIL")
-        self.parts[0]["claims"][0]["value"] = 0.4
-        self.assertEqual(self.evaluate()["verdict"], "PASS")
-        self.parts[0]["transfer"]["numeric"]["status"] = "WITHHELD"
+        self.assertEqual(record["method"], "Move the stop. Target adjustment 0.2 mm.")
+        self.assertIn("0.2 mm", record["action"])
+        self.assertEqual(record["recommendation"]["alternative"], "stop")
+        self.assertTrue({"travel", "method", "constraint"}.issubset(
+            {row["locator"] for row in record["evidence"]}))
+
+    def test_normal_2_uncertainty_outside_limit_sizes_adjustment_to_worst_case(self):
+        self.row["limit_check"]["uncertainty"] = {"lower": 0.02, "upper": 0.05, "unit": "mm"}
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertIn("0.25 mm", record["action"])
+
+    def test_normal_3_non_target_boundary_keeps_supported_finding_without_method(self):
+        self.row["scope_role"] = "boundary"
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertNotIn("recommendation", record)
+        self.assertIn("boundary condition", record["action"])
+
+    def test_failure_1_uncertainty_crossing_limit_keeps_point_and_opens_verdict(self):
+        self.row["limit_check"]["uncertainty"] = {"lower": 0.1, "upper": 0.1, "unit": "mm"}
+        self.parts[0]["claims"][0]["value"] = 0.59
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "UNKNOWN")
+        self.assertEqual(record["point_verdict"], "PASS")
+        self.assertIn("Point assessment PASS is retained", record["missing_facts"][-1]["impact"])
+
+    def test_failure_2_datum_mismatch_blocks_numeric_comparison(self):
+        self.parts[1]["claims"][0]["datum"] = "remote-face"
         self.assertEqual(self.evaluate()["verdict"], "UNKNOWN")
 
+    def test_failure_3_caller_feasibility_flags_without_constraint_evidence_do_not_select(self):
+        self.adjust.pop("constraint_claim_ids")
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertNotIn("recommendation", record)
+
+    def test_edge_equal_feasible_alternatives_leave_tie_order_independent(self):
+        second = dict(self.adjust, name="second stop")
+        self.row["limit_check"]["adjustments"].append(second)
+        first = self.evaluate()
+        self.row["limit_check"]["adjustments"].reverse()
+        reversed_record = self.evaluate()
+        self.assertEqual(first["conflict"], reversed_record["conflict"])
+        self.assertNotIn("method", first)
+        self.assertNotIn("method", reversed_record)
+
+    def test_edge_owner_reservation_blocks_method_selection(self):
+        self.row["owner_reserved"] = True
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertEqual(record["conflict"], "The owner reserved method selection.")
+        self.assertNotIn("method", record)
+
+    def test_edge_changed_application_condition_invalidates_adjustment_only(self):
+        self.adjust["requires"]["material"] = "wood"
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertNotIn("recommendation", record)
+        self.assertTrue(record["evidence"])
+
+
+    def test_failure_4_condition_mismatch_blocks_numeric_comparison(self):
+        self.parts[0]["claims"][0]["conditions"] = "hot"
+        self.assertEqual(self.evaluate()["verdict"], "UNKNOWN")
+
+    def test_failure_5_quantity_mismatch_blocks_numeric_comparison(self):
+        self.parts[0]["claims"][0]["quantity"] = "axial travel"
+        self.assertEqual(self.evaluate()["verdict"], "UNKNOWN")
+
+    def test_failure_6_method_text_without_typed_method_claim_is_not_selected(self):
+        self.parts[3]["claims"][0].pop("use")
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertNotIn("method", record)
+
+    def test_edge_point_equal_to_maximum_passes(self):
+        self.parts[0]["claims"][0]["value"] = 0.6
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "PASS")
+        self.assertNotIn("point_verdict", record)
+
+    def test_edge_asymmetric_uncertainty_allows_larger_lower_bound(self):
+        self.row["limit_check"]["uncertainty"] = {"lower": 0.08, "upper": 0.01, "unit": "mm"}
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertIn("0.21 mm", record["action"])
+
+    def test_edge_nonfinite_uncertainty_leaves_limit_open(self):
+        self.row["limit_check"]["uncertainty"] = {"lower": "NaN", "upper": 0.01, "unit": "mm"}
+        self.assertEqual(self.evaluate()["verdict"], "UNKNOWN")
+
+    def test_edge_caller_policy_text_does_not_break_a_method_tie(self):
+        second = dict(self.adjust, name="second stop")
+        self.row["limit_check"]["adjustments"].append(second)
+        self.row["selected_alternative"] = "stop"
+        self.row["selection_policy"] = "choose the first option"
+        record = self.evaluate()
+        self.assertIn("multiple feasible", record["conflict"])
+        self.assertNotIn("method", record)
+
+    def test_edge_unrelated_missing_fact_does_not_erase_supported_method(self):
+        self.row["missing_facts"] = [{"fact": "production batch size", "decision": "planning",
+                                      "impact": "production quantity only"}]
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertEqual(record["method"], "Move the stop. Target adjustment 0.2 mm.")
+        self.assertEqual(record["evidence_status"], "incomplete")
+
+    def test_failure_7_method_claim_without_revision_or_digest_is_not_selected(self):
+        self.parts[3]["claims"][0]["source"].pop("digest")
+        self.parts[3]["claims"][0]["source"].pop("revision")
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "FAIL")
+        self.assertNotIn("method", record)
+
+    def test_edge_crossing_uncertainty_preserves_point_failure(self):
+        self.row["limit_check"]["uncertainty"] = {"lower": 0.1, "upper": 0.1, "unit": "mm"}
+        self.parts[0]["claims"][0]["value"] = 0.65
+        record = self.evaluate()
+        self.assertEqual(record["verdict"], "UNKNOWN")
+        self.assertEqual(record["point_verdict"], "FAIL")
     def test_job(self):
         import json
         from tempfile import TemporaryDirectory
@@ -254,3 +379,46 @@ class ScopedLimits(unittest.TestCase):
             self.assertEqual(result["pipeline"]["literal_omissions"], [])
             self.assertIn("a.png", path.with_suffix(".pipeline.md").read_text())
             self.assertEqual(json.loads((path.parent/"result.json").read_text())["delivery"][0]["verdict"], "FAIL")
+
+
+class IndependentMethodEvidenceTests(unittest.TestCase):
+    def run_case(self, subject, function, source_id, finding, method, constraint):
+        investigation = {"claims": [
+            {"id": "finding", "value": finding, "use": "numeric",
+             "applicability": {"scope": source_id, "conditions": "test state"}, "source":
+             {"kind": "fixture", "id": source_id, "locator": "observation", "revision": "A"}},
+            {"id": "method", "value": method, "use": "method_only",
+             "applicability": {"scope": source_id, "conditions": "test state"}, "source":
+             {"kind": "fixture", "id": source_id, "locator": "method", "revision": "A"}},
+            {"id": "constraint", "value": constraint, "use": "numeric",
+             "applicability": {"scope": source_id, "conditions": "test state"}, "source":
+             {"kind": "fixture", "id": source_id, "locator": "constraint", "revision": "A"}},
+        ]}
+        assessment = {"characteristics": [{
+            "id": source_id, "subject": subject, "function": function, "scope": source_id,
+            "scope_role": "target", "verdict": "FAIL", "evidence_status": "complete",
+            "action": "correct the finding", "identity": source_id, "conditions": "test state",
+            "claim_ids": ["finding"], "requirement": "required behavior", "deviation": finding,
+            "consequence": "function lost", "interfaces": "preserve interface", "check": "repeat check",
+            "alternatives": [{"name": method, "claim_ids": ["method", "constraint"],
+                              "method_claim_id": "method", "feasible": True, "supported": True}],
+        }]}
+        return produce_characteristic_delivery(investigation, assessment)[0]
+
+    def test_normal_1_mechanical_adjustment_has_its_own_sourced_method(self):
+        record = self.run_case("latch travel", "retain closure", "mechanical-a",
+                               "travel short", "shim stop", "minimum clearance retained")
+        self.assertEqual(record["method"], "shim stop")
+        self.assertEqual(record["verdict"], "FAIL")
+
+    def test_normal_2_software_correction_has_its_own_sourced_method(self):
+        record = self.run_case("retry handling", "recover request", "software-b",
+                               "retry duplicates effect", "deduplicate by event identity", "stored receipt preserved")
+        self.assertEqual(record["method"], "deduplicate by event identity")
+        self.assertEqual(record["evidence"][1]["source"], ":fixture:software-b")
+
+    def test_normal_3_measurement_procedure_has_its_own_sourced_method(self):
+        record = self.run_case("bore inspection", "measure diameter", "measurement-c",
+                               "reading lacks datum", "register gauge at datum A", "calibration current")
+        self.assertEqual(record["method"], "register gauge at datum A")
+        self.assertEqual(record["recommendation"]["alternative"], "register gauge at datum A")

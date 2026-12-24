@@ -31,18 +31,26 @@ def produce_characteristic_delivery(investigation, assessment):
             raise ValueError(f"characteristics[{index}] lacks {', '.join(absent)}")
         evidence = []
         cited_ids = list(item.get("claim_ids", []))
+        alternative_ids = set()
+        for alternative in item.get("alternatives", []):
+            if type(alternative) is dict:
+                alternative_ids.update(alternative.get("claim_ids", []))
+                cited_ids.extend(alternative.get("claim_ids", []))
         for group in item.get("evidence_groups", []):
             matched = [key for key, claim in claims.items() if claim.get("evidence_group") == group]
             cited_ids.extend(matched or [f"group {group}"])
         cited_ids = list(dict.fromkeys(cited_ids))
         missing_claims = []
+        evidence_claim_ids = set()
         for claim_id in cited_ids:
             claim = claims.get(claim_id)
             if (claim is None or claim_id in blocked or claim.get("evidence_group") in unavailable
                     or not claim.get("source", {}).get("locator")):
-                missing_claims.append(claim_id)
+                if claim_id not in alternative_ids:
+                    missing_claims.append(claim_id)
                 continue
             source = claim.get("source", {})
+            evidence_claim_ids.add(claim_id)
             locator = source["locator"]
             value = str(claim.get("value"))
             if claim.get("unit") and type(claim.get("value")) in (float, int):
@@ -75,20 +83,33 @@ def produce_characteristic_delivery(investigation, assessment):
         for alternative in alternatives:
             if type(alternative) is not dict:
                 continue
-            supported_ids = alternative.get("claim_ids", cited_ids)
+            supported_ids = alternative.get("claim_ids", [])
+            method_claim_id = alternative.get("method_claim_id")
+            method_claim = claims.get(method_claim_id, {})
             supported = (alternative.get("supported") is not False and bool(supported_ids)
-                         and all(ident in cited_ids and ident not in missing_claims for ident in supported_ids))
+                         and method_claim_id in supported_ids and method_claim.get("value")
+                         and method_claim.get("use") == "method_only"
+                         and any(method_claim.get("source", {}).get(key) is not None
+                                 for key in ("revision", "digest", "sha256"))
+                         and all(ident in evidence_claim_ids
+                                 and claims.get(ident, {}).get("applicability") ==
+                                 dict(scope=item["scope"], conditions=item["conditions"])
+                                 and any(claims.get(ident, {}).get("source", {}).get(key) is not None
+                                         for key in ("revision", "digest", "sha256"))
+                                 for ident in supported_ids))
             if alternative.get("feasible") is True and supported:
-                feasible.append(alternative)
+                detail = alternative.get("calculated_detail")
+                method_text = str(method_claim["value"])
+                if detail:
+                    method_text += " " + str(detail)
+                feasible.append({**alternative, "method": method_text})
             else:
                 rejected.append({"name": alternative.get("name"), "reason": alternative.get("reason"),
                                  "feasible": alternative.get("feasible"), "supported": supported})
-        selected = item.get("selected_alternative")
-        if selected and item.get("selection_policy"):
-            feasible = [option for option in feasible if option["name"] == selected]
+        # Caller-supplied selection and policy text do not break a supported tie.
         if item.get("conflict") or item.get("owner_reserved"):
             record["conflict"] = item.get("conflict") or "The owner reserved method selection."
-        elif len(feasible) == 1 and not (item.get("limit_check") and (gaps or record["verdict"] != "FAIL")):
+        elif len(feasible) == 1 and not (item.get("limit_check") and record["verdict"] != "FAIL"):
             chosen = feasible[0]
             record["method"] = chosen.get("method", chosen.get("name"))
             record["recommendation"] = {"alternative": chosen.get("name"),
@@ -104,7 +125,7 @@ def produce_characteristic_delivery(investigation, assessment):
             record["evidence_status"] = "incomplete"
         if rejected:
             record["excluded_alternatives"] = rejected
-        for key in ("figure", "calculations", "question", "requirement", "deviation", "consequence", "method", "interfaces", "check",
+        for key in ("figure", "calculations", "question", "requirement", "deviation", "point_verdict", "consequence", "method", "interfaces", "check",
                     "conflict", "alternatives", "recommendation", "retain",
                     "reason", "continuation", "selection_policy", "recovery", "selected_alternative"):
             if key in {"method", "recommendation"} and (alternatives or record.get("conflict") or not evidence):
@@ -160,20 +181,67 @@ def assess_limit(item, investigation):
     transfer = investigation.get("transfer", {})
     numeric = transfer.get("numeric", {})
     allowed = set(numeric.get("claim_ids", []))
+    observed_claim = claims.get(spec["observed"], {})
+    limit_claim = claims.get(spec["limit"], {})
+    observed_datum = observed_claim.get("datum")
+    limit_datum = limit_claim.get("datum")
+    if observed_datum is None and isinstance(observed_claim.get("conditions"), dict):
+        observed_datum = observed_claim["conditions"].get("datum")
+    if limit_datum is None and isinstance(limit_claim.get("conditions"), dict):
+        limit_datum = limit_claim["conditions"].get("datum")
+    same_datum = ((observed_datum is None and limit_datum is None)
+                  or (bool(observed_datum) and observed_datum == limit_datum))
+    same_conditions = (observed_claim.get("conditions") == limit_claim.get("conditions")
+                       and observed_claim.get("conditions") == item["conditions"])
+    same_quantity = (bool(observed_claim.get("quantity"))
+                     and observed_claim.get("quantity") == limit_claim.get("quantity"))
     if (None in (observed, limit) or spec["observed"] == spec["limit"]
-            or claims[spec["observed"]]["quantity"] != claims[spec["limit"]]["quantity"] or numeric.get("status") != "AVAILABLE"
+            or not same_quantity or not same_datum or not same_conditions
+            or numeric.get("status") != "AVAILABLE"
             or not allowed.issuperset(row["claim_ids"]) or item.get("conflict")):
-        gap("applicable same-unit numeric evidence", item["subject"], "Cannot compare the observation.")
+        gap("applicable same-unit numeric evidence with matching quantity, datum and conditions",
+            item["subject"], "Cannot compare the observation.")
         return row
+    uncertainty = spec.get("uncertainty", {})
+    if uncertainty:
+        try:
+            from decimal import InvalidOperation
+            lower = Decimal(str(uncertainty["lower"]))
+            upper = Decimal(str(uncertainty["upper"]))
+            if (not lower.is_finite() or not upper.is_finite() or lower < 0 or upper < 0
+                    or uncertainty.get("unit") != unit):
+                raise ValueError
+        except (InvalidOperation, KeyError, TypeError, ValueError):
+            gap("valid asymmetric uncertainty bounds in the comparison unit", item["subject"],
+                "The measurement uncertainty cannot be applied.")
+            return row
+    else:
+        lower = upper = None
     delta = (observed - limit) * sign
+    deviation = f"Observed {observed} {unit}."
+    if lower is not None:
+        deviation = f"Observed {observed} {unit} with uncertainty -{lower}/+{upper} {unit}."
     row.update(requirement=f"{direction.capitalize()} {limit} {unit}.",
-               deviation=f"Observed {observed} {unit}.",
-               evidence_status="incomplete" if gaps else "complete")
-    if delta <= 0:
+               deviation=deviation, evidence_status="incomplete" if gaps else "complete")
+    lower = lower if lower is not None else Decimal("0")
+    upper = upper if upper is not None else Decimal("0")
+    worst_delta = ((observed + upper - limit) if sign == 1
+                   else (limit - (observed - lower)))
+    best_delta = ((observed - lower - limit) if sign == 1
+                  else (limit - (observed + upper)))
+    if best_delta <= 0 < worst_delta:
+        point_verdict = "FAIL" if delta > 0 else "PASS"
+        gap("uncertainty interval relative to the limit", item["subject"],
+            f"Point assessment {point_verdict} is retained; the limit verdict remains unresolved.")
+        row.update(verdict="UNKNOWN", point_verdict=point_verdict,
+                   action="Resolve the limit decision using the applicable uncertainty rule.")
+        return row
+    if worst_delta <= 0:
         row.update(verdict="PASS", action=f"Retain the measured {item['subject']}.")
         return row
     verb = "Reduce" if sign == 1 else "Increase"
-    row.update(verdict="FAIL", action=f"{verb} {item['subject']} by at least {delta} {unit}.")
+    required_change = worst_delta
+    row.update(verdict="FAIL", action=f"{verb} {item['subject']} by at least {required_change} {unit}.")
     for field in ("consequence", "interfaces", "check"):
         if not item.get(field):
             gap(field, "correction", "Complete the engineering assessment before choosing a method.")
@@ -189,20 +257,32 @@ def assess_limit(item, investigation):
         applicable = (isinstance(conditions, dict) and bool(conditions)
                       and all(v is not None and actual.get(k) == v for k, v in conditions.items()))
         method_source = claims.get(method, {}).get("source", {})
+        raw_constraint_ids = adjustment.get("constraint_claim_ids", [])
+        constraint_ids = raw_constraint_ids if isinstance(raw_constraint_ids, list) else []
+        row["claim_ids"].extend(constraint_ids)
+        ids.extend(constraint_ids)
+        constraint_claims = [claims.get(ident, {}) for ident in constraint_ids]
+        constraints_supported = (isinstance(raw_constraint_ids, list) and bool(constraint_ids)
+                                 and all(claim.get("source", {}).get("locator")
+                                         and claim.get("applicability") == basis
+                                         and ident not in blocked
+                                         for ident, claim in zip(constraint_ids, constraint_claims)))
         supported = (available is not None and method_source.get("locator")
                      and any(method_source.get(k) is not None for k in ("revision", "digest", "sha256"))
                      and claims.get(method, {}).get("applicability") == basis and travel in allowed and methods.get("status") == "AVAILABLE"
-                     and method not in blocked and method in methods.get("claim_ids", []) and claims.get(method, {}).get("value")
-                     and adjustment.get("direction") == verb.lower() and applicable
+                     and method not in blocked and method in methods.get("claim_ids", [])
+                     and claims.get(method, {}).get("value") and claims.get(method, {}).get("use") == "method_only"
+                     and adjustment.get("direction") == verb.lower() and applicable and constraints_supported
                      and adjustment.get("one_to_one") is True and adjustment.get("compatible") is True)
         if not supported:
             options.append(dict(name=adjustment["name"], feasible=None, supported=False,
                                 reason="Verify source applicability, direction, travel and interface compatibility."))
             continue
-        options.append(dict(name=adjustment["name"], feasible=available >= delta,
-                            claim_ids=ids + [spec["observed"], spec["limit"]],
-                            reason=f"Available travel {available} {unit}. Required travel {delta} {unit}.",
-                            method=f"{claims[method]['value']} Target adjustment {delta} {unit}."))
+        options.append(dict(name=adjustment["name"], feasible=available >= required_change,
+                            claim_ids=ids + [spec["observed"], spec["limit"], *constraint_ids],
+                            method_claim_id=method,
+                            calculated_detail=f"Target adjustment {required_change} {unit}.",
+                            reason=f"Available travel {available} {unit}. Required travel {required_change} {unit}."))
     if item["scope_role"] != "target":
         row["action"] = "Record the boundary condition and review the affected target."
         return row
