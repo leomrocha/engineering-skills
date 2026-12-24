@@ -82,6 +82,13 @@ class Build(unittest.TestCase):
         data, problems = self.build('M || 4 || shaft || || class || || axle')
         self.assertEqual((data['entities'], data['meanings'], data['forms'], problems), ([], [], [], []))
 
+    def test_term_with_an_acronym_stays_without_definition(self):
+        data, problems = self.build('M || 4 || shaft drive unit || || class || || SDU')
+        self.assertEqual([(m['entity_id'], m['definition']) for m in data['meanings']], [('se:ShaftDriveUnit', '')])
+        self.assertEqual([(f['written_form'], f['form_type']) for f in data['forms']],
+                         [('shaft drive unit', 'canonical'), ('SDU', 'acronym')])
+        self.assertEqual(problems, [])
+
     def test_id_selects_one_of_several_senses(self):
         data, problems = self.build('M || 4 || controller || se:DataController || class || ||',
                                     'F || 4 || controller || part || gear')

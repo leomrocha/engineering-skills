@@ -288,9 +288,11 @@ def build(source_id, lines, passages, entities, language='en', valid_from=None):
                     **(dict(valid_from=valid_from) if valid_from else {})))
         except ValueError as error:
             problems.append(dict(line=count, error=str(error), text=' || '.join(cells)[:200]))
-    # A term without a definition stays only when a fact links it.
+    # A term without a definition stays only when a fact links it or the page gives its acronym.
     linked = {term for fact in data['facts'] for term in (fact['triple'][0], fact['triple'][2])}
-    loose = {m['meaning_id'] for m in data['meanings'] if not m['definition'] and m['entity_id'] not in linked}
+    short = {f['meaning_id'] for f in data['forms'] if f['form_type'] == 'acronym'}
+    loose = {m['meaning_id'] for m in data['meanings']
+             if not m['definition'] and m['entity_id'] not in linked and m['meaning_id'] not in short}
     data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in loose]
     data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in loose]
     used = linked | {m['entity_id'] for m in data['meanings']}
