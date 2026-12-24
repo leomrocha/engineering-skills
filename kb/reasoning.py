@@ -8,19 +8,35 @@ a fact (fixed point), so the facts of stratum S are closed under the rules of th
 A rule exception (NOT EXISTS) may negate only a predicate that no rule of the same or a later stratum
 produces (stratified negation). After the run, each rule with an exception is evaluated again; a fact
 that the rule derived and no longer derives stops the run (the negated predicate appeared later).
+
+Identity. An OWL 2 RL rule that allows one value concludes that two values are the same individual. The engine holds
+this conclusion (identity='hold'): two names in two sources are no evidence of one thing. Two values that disagree give
+a kb:violates fact whose premises are the claims, so each conclusion that uses one of them reaches the conflict. Two
+subjects that share an identifying value give a kb:possibleSameAs fact. No rule copies facts across it. An asserted
+owl:sameAs keeps its OWL 2 RL effect. identity='merge' gives the closure of the OWL 2 RL specification.
 """
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import re
 import sqlite3
 
-from relational import identity
+from relational import identity as _identity
 from fact_attestations import OCCURRENCE_PREFIX
 from row_write import write
 
 MAX_ROUNDS = 10000
+LIMIT_ROWS = 20
 READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, 'SQLITE_RECURSIVE', 33)}
 VIOLATION = 'kb:violates'
+POSSIBLE_IDENTITY = 'kb:possibleSameAs'
+SAME = 'owl:sameAs'
+# Rules that conclude an identity because a property allows one value, or because two subjects share a value.
+ONE_VALUE_RULES = ('owl2rl:prp-fp', 'owl2rl:cls-maxc2', 'owl2rl:cls-maxqc3', 'owl2rl:cls-maxqc4')
+SHARED_VALUE_RULES = ('owl2rl:prp-ifp', 'owl2rl:prp-key')
+NUMERIC = tuple('xsd:' + name for name in (
+    'decimal', 'integer', 'double', 'float', 'int', 'long', 'short', 'byte', 'nonNegativeInteger', 'positiveInteger',
+    'nonPositiveInteger', 'negativeInteger', 'unsignedInt', 'unsignedLong', 'unsignedShort', 'unsignedByte'))
 NEGATION = re.compile(r'\bNOT\s+EXISTS\b|\bNOT\s+IN\b|\bEXCEPT\b', re.IGNORECASE)
 # Tables that a rule body must read through active_fact only (validity dates apply there).
 FACT_TABLES = {'kb_fact', 'kb_fact_trace', 'kb_fact_premise'}
@@ -29,8 +45,8 @@ FACT_TABLES = {'kb_fact', 'kb_fact_trace', 'kb_fact_premise'}
 def fact_id(subject, predicate, obj, kind='entity', datatype=None, language=None):
     """Fact identity. Datatype and language enter the identity only when one of them is set."""
     if datatype is None and language is None:
-        return identity('fact', subject, predicate, obj, kind)
-    return identity('fact', subject, predicate, obj, kind, datatype, language)
+        return _identity('fact', subject, predicate, obj, kind)
+    return _identity('fact', subject, predicate, obj, kind, datatype, language)
 
 
 def register(db):
@@ -106,7 +122,8 @@ def compile_pattern(body, head, negated=(), filters=()):
 
     body: list of [s, p, o], [s, p, o, kind] or [s, p, o, literal, datatype]; head: [s, p, o] or [s, p, o, kind];
     negated: list of pattern groups; each group becomes one NOT EXISTS (an exception);
-    filters: list of [left, operator, right] with operator '=' or '<>'.
+    filters: list of [left, operator, right]. '=' and '<>' compare the stored text. '<', '<=', '>' and '>=' compare
+    numbers: a variable needs an object with a numeric datatype, and a constant is a number.
     A variable used as a subject or predicate, or as the head subject, binds only to entity objects.
     """
     if not body:
@@ -156,6 +173,21 @@ def compile_pattern(body, head, negated=(), filters=()):
     if _is_var(head[1]):
         entity_vars.add(head[1])
     for left, op, right in filters:
+        if op in ('<', '<=', '>', '>='):
+            sides = []
+            for x in (left, right):
+                if _is_var(x):
+                    ref, column, alias = binding[x]
+                    if column != 'object':
+                        raise ValueError('a numeric condition needs an object variable')
+                    where.append(f"{alias}.object_kind='literal' AND {alias}.datatype IN ({','.join(map(_literal, NUMERIC))})")
+                    sides.append(f'CAST({ref} AS REAL)')
+                elif type(x) in (int, float):
+                    sides.append(repr(x))
+                else:
+                    raise ValueError('a numeric condition needs a number')
+            where.append(f'{sides[0]}{op}{sides[1]}')
+            continue
         if op not in ('=', '<>'):
             raise ValueError('unsupported filter operator')
         terms = [binding[x][0] if _is_var(x) else _literal(x) for x in (left, right)]
@@ -238,19 +270,25 @@ def check_negation(body_sql, declared):
 
 def check_stratification(db, rules):
     """Refuse a rule whose exception negates a predicate produced in its own or a later stratum."""
+    problems = stratification_problems(db, rules)
+    if problems:
+        raise ValueError('negation is not stratified: ' + '; '.join(sorted({text for _, text in problems})))
+
+
+def stratification_problems(db, rules):
+    """The pairs (rule ID, problem) of the rules whose negation is undeclared or not stratified."""
     problems = []
     for rule_id, version, _, stratum, _, _, body in rules:
         declared = exceptions(db, rule_id, version)
         try:
             check_negation(body, declared)
         except ValueError as error:
-            problems.append(f'{rule_id}: {error}')
+            problems.append((rule_id, f'{rule_id}: {error}'))
         for negated in declared:
             for other in rules:
                 if other[3] >= stratum and (other[5] is None or other[5] == negated):
-                    problems.append(f'{rule_id} negates {negated}, produced by {other[0]} in stratum {other[3]}')
-    if problems:
-        raise ValueError('negation is not stratified: ' + '; '.join(sorted(set(problems))))
+                    problems.append((rule_id, f'{rule_id} negates {negated}, produced by {other[0]} in stratum {other[3]}'))
+    return problems
 
 
 def rule_digest(db, rules):
@@ -305,17 +343,322 @@ def _rows(db, rule_id, head_predicate, body):
     return out
 
 
-def reason(db, as_of, kinds=('owl2rl', 'kb')):
+def saturate(db, rules, store, identity='hold', blocked=()):
+    """Run the rules over the view active_fact to the fixed point. store(batch, round) writes the new facts.
+
+    batch maps a fact ID to (subject, predicate, object, kind, datatype, language, premises, rule ID, version).
+    blocked holds the fact IDs that no rule may add. Result: the round count and the held identities of
+    SHARED_VALUE_RULES, as {(x, y): (rule ID, version, premises)}.
+    """
+    total_rounds, shared = 0, {}
+    for stratum in sorted({r[3] for r in rules}):
+        layer = [r for r in rules if r[3] <= stratum]
+        while True:
+            total_rounds += 1
+            if total_rounds > MAX_ROUNDS:
+                raise ValueError('no fixed point within the round limit')
+            added = 0
+            for rule_id, version, _kind, _stratum, _priority, head_predicate, body in layer:
+                batch = {}
+                for fid, s, p, o, kind, datatype, language, premises in _rows(db, rule_id, head_predicate, body):
+                    if fid in batch or fid in blocked or db.execute(
+                            'SELECT 1 FROM active_fact WHERE fact_id=?', (fid,)).fetchone():
+                        continue
+                    if identity == 'hold' and p == SAME and rule_id in ONE_VALUE_RULES + SHARED_VALUE_RULES:
+                        if rule_id in SHARED_VALUE_RULES and s < o:
+                            shared.setdefault((s, o), (rule_id, version, json.loads(premises)))
+                        continue
+                    batch[fid] = (s, p, o, kind, datatype, language, json.loads(premises), rule_id, version)
+                store(batch, total_rounds)
+                added += len(batch)
+            if not added:
+                break
+    return total_rounds, shared
+
+
+# Each query returns the declaration premises as a JSON array, then the subject and the property. The values follow
+# from active_fact, except for cls-maxqc3, which counts the values of one class.
+_RESTRICTION = """SELECT json_array(m.fact_id,q.fact_id%s,t.fact_id),t.subject,q.object%s FROM active_fact m
+  JOIN active_fact q ON q.subject=m.subject AND q.predicate='owl:onProperty'%s
+  JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.subject AND t.object_kind='entity'
+  WHERE m.predicate='%s' AND m.object='1' AND m.datatype='xsd:nonNegativeInteger'%s"""
+_ON_CLASS = " JOIN active_fact c ON c.subject=m.subject AND c.predicate='owl:onClass'"
+ONE_VALUE = {
+    'owl2rl:prp-fp': """SELECT DISTINCT json_array(d.fact_id),f.subject,f.predicate,NULL FROM active_fact d
+        JOIN active_fact f ON f.predicate=d.subject
+        WHERE d.predicate='rdf:type' AND d.object='owl:FunctionalProperty' AND d.object_kind='entity'""",
+    'owl2rl:cls-maxc2': _RESTRICTION % ('', ',NULL', '', 'owl:maxCardinality', ''),
+    'owl2rl:cls-maxqc3': _RESTRICTION % (',c.fact_id', ',c.object', _ON_CLASS, 'owl:maxQualifiedCardinality',
+                                         " AND c.object<>'owl:Thing'"),
+    'owl2rl:cls-maxqc4': _RESTRICTION % (',c.fact_id', ',NULL', _ON_CLASS, 'owl:maxQualifiedCardinality',
+                                         " AND c.object='owl:Thing'"),
+}
+# A value that is narrower than another value agrees with it: stainless steel is a steel.
+NARROWER = ('rdfs:subClassOf', 'skos:broader', 'skos:broaderTransitive', 'skos:exactMatch', 'owl:equivalentClass',
+            'rdf:type', SAME)
+
+
+def applicability(annotations):
+    """The declared applicability of a fact: the object 'applicability' of its annotations, or an empty object."""
+    value = json.loads(annotations).get('applicability') if annotations else None
+    return value if isinstance(value, dict) else {}
+
+
+def _number(kind, value, datatype):
+    if kind != 'literal' or datatype not in NUMERIC:
+        return None
+    try:
+        return Decimal(value.strip())
+    except InvalidOperation:
+        return None
+
+
+def _reaches(db, start, goal):
+    """True when start reaches goal through NARROWER relations of the active facts."""
+    marks = ','.join('?' * len(NARROWER))
+    return db.execute(f"""WITH RECURSIVE up(node) AS (SELECT ? UNION
+        SELECT f.object FROM up JOIN active_fact f ON f.subject=up.node AND f.predicate IN ({marks}) AND f.object_kind='entity')
+        SELECT 1 FROM up WHERE node=?""", (start, *NARROWER, goal)).fetchone() is not None
+
+
+def relation_of_values(db, a, b):
+    """How two values of a property that allows one value relate. a and b are rows of active_fact as a dict.
+
+    'agree'       equal numbers, one text in two languages, a stated identity, or one value narrower than the other.
+    'conditions'  both facts declare an applicability, and one shared condition has two values.
+    'different'   two literals, or two entities that a fact states to be different or disjoint.
+    'unresolved'  two entities with no statement on their identity: two values, or two names of one thing.
+    """
+    left, right = applicability(a['annotations']), applicability(b['annotations'])
+    if any(key in right and right[key] != value for key, value in left.items()):
+        return 'conditions'
+    kinds = (a['object_kind'], b['object_kind'])
+    if kinds == ('literal', 'literal'):
+        x, y = (_number('literal', v['object'], v['datatype']) for v in (a, b))
+        if x is not None and y is not None:
+            return 'agree' if x == y else 'different'
+        translated = a['language'] and b['language'] and a['language'] != b['language']
+        return 'agree' if a['object'] == b['object'] or translated else 'different'
+    if kinds != ('entity', 'entity'):
+        return 'different'
+    if db.execute("""SELECT 1 FROM active_fact WHERE predicate IN ('owl:differentFrom','owl:disjointWith')
+                     AND ((subject=? AND object=?) OR (subject=? AND object=?))""",
+                  (a['object'], b['object'], b['object'], a['object'])).fetchone() or _all_different(db, a['object'], b['object']):
+        return 'different'
+    if _reaches(db, a['object'], b['object']) or _reaches(db, b['object'], a['object']):
+        return 'agree'
+    return 'unresolved'
+
+
+def _all_different(db, x, y):
+    """True when one owl:AllDifferent or owl:AllDisjointClasses list holds both entities."""
+    return db.execute("""WITH RECURSIVE walk(owner,node) AS (
+        SELECT f.subject,f.object FROM active_fact f JOIN active_fact d ON d.subject=f.subject AND d.predicate='rdf:type'
+          AND d.object IN ('owl:AllDifferent','owl:AllDisjointClasses')
+          WHERE f.predicate IN ('owl:members','owl:distinctMembers')
+        UNION SELECT w.owner,r.object FROM walk w JOIN active_fact r ON r.subject=w.node AND r.predicate='rdf:rest')
+        SELECT 1 FROM walk w JOIN active_fact m ON m.subject=w.node AND m.predicate='rdf:first'
+        WHERE m.object IN (?,?) GROUP BY w.owner HAVING count(DISTINCT m.object)=2""", (x, y)).fetchone() is not None
+
+
+def _records(cursor):
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, row)) for row in cursor]
+
+
+def find_value_conflicts(db, versions):
+    """The groups of values that disagree for one subject and one property that allows one value.
+
+    versions maps the ID of each rule of the run to its version. Result rows: rule_id, version, subject, property,
+    status ('different' or 'unresolved'), premises (the declaration and the claims) and values (the claims).
+    """
+    found = {}
+    for rule_id, sql in ONE_VALUE.items():
+        if rule_id not in versions:
+            continue
+        for declaration, subject, predicate, of_class in db.execute(sql).fetchall():
+            if (subject, predicate) in found:
+                continue
+            rows = _records(db.execute('SELECT * FROM active_fact WHERE subject=? AND predicate=? ORDER BY fact_id',
+                                       (subject, predicate)))
+            declared = json.loads(declaration)
+            if of_class:
+                typed = {row['object']: db.execute(
+                    "SELECT fact_id FROM active_fact WHERE subject=? AND predicate='rdf:type' AND object=?",
+                    (row['object'], of_class)).fetchone() for row in rows if row['object_kind'] == 'entity'}
+                rows = [row for row in rows if typed.get(row['object'])]
+                declared += [typed[row['object']][0] for row in rows]
+            values, states = {}, set()
+            for i, a in enumerate(rows):
+                for b in rows[i + 1:]:
+                    state = relation_of_values(db, a, b)
+                    if state in ('different', 'unresolved'):
+                        states.add(state)
+                        values.update({a['fact_id']: a, b['fact_id']: b})
+            if values:
+                found[subject, predicate] = dict(
+                    rule_id=rule_id, version=versions[rule_id], subject=subject, property=predicate,
+                    status='different' if 'different' in states else 'unresolved',
+                    premises=list(dict.fromkeys(declared + sorted(values))), values=list(values.values()))
+    return list(found.values())
+
+
+def stored_value_conflicts(db):
+    """The value conflicts of the last run, each with its claims, their sources and the count of the conclusions whose
+    stored proof uses the claim. It writes no row."""
+    result = []
+    for violation, subject, name, rule_id, annotations in db.execute(
+            """SELECT f.fact_id,f.subject,f.object,t.rule_id,f.annotations FROM kb_fact f JOIN kb_fact_trace t USING(fact_id)
+               WHERE f.predicate=? AND instr(f.object,t.rule_id||'#')=1 ORDER BY f.subject,f.object""", (VIOLATION,)).fetchall():
+        predicate = name[len(rule_id) + 1:]
+        values = _records(db.execute(
+            """SELECT f.fact_id,f.object,f.object_kind,f.datatype,f.origin,f.passage_id,f.valid_from,f.valid_until,f.annotations
+               FROM kb_fact_premise p JOIN kb_fact f ON f.fact_id=p.premise_fact_id
+               WHERE p.fact_id=? AND f.subject=? AND f.predicate=? ORDER BY f.object""", (violation, subject, predicate)))
+        for value in values:
+            value['dependent_facts'] = db.execute(
+                """WITH RECURSIVE use(fact_id) AS (SELECT ? UNION
+                     SELECT p.fact_id FROM use JOIN kb_fact_premise p ON p.premise_fact_id=use.fact_id)
+                   SELECT count(*) FROM use JOIN kb_fact f USING(fact_id) WHERE f.fact_id<>? AND f.predicate<>?""",
+                (value['fact_id'], value['fact_id'], VIOLATION)).fetchone()[0]
+        result.append(dict(violation_fact_id=violation, subject=subject, property=predicate, rule_id=rule_id,
+                           status=json.loads(annotations or '{}').get('status'), values=values, decision='owner'))
+    return result
+
+
+def _trial(db, as_of, rules, without):
+    """The facts that the rules derive at the date when the facts of without are absent, as {fact ID: triple}.
+
+    The rows go to a temporary table. The knowledge base does not change, so a read-only connection is sufficient."""
+    db.execute('CREATE TEMP TABLE trial_fact AS SELECT * FROM main.kb_fact WHERE 0')
+    db.execute('CREATE UNIQUE INDEX temp.trial_fact_id ON trial_fact(fact_id)')
+    db.execute('CREATE INDEX temp.trial_fact_terms ON trial_fact(subject,predicate)')
+    db.execute('CREATE INDEX temp.trial_fact_object ON trial_fact(predicate,object)')
+    hidden = ','.join(map(_literal, without)) or "''"
+    date = _literal(as_of)
+    db.execute(f"""CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact WHERE origin='asserted'
+        AND subject NOT GLOB '{OCCURRENCE_PREFIX}*' AND predicate NOT GLOB '{OCCURRENCE_PREFIX}*'
+        AND (object_kind='literal' OR object NOT GLOB '{OCCURRENCE_PREFIX}*')
+        AND (valid_from IS NULL OR valid_from<={date}) AND (valid_until IS NULL OR valid_until>{date})
+        AND fact_id NOT IN ({hidden}) UNION ALL SELECT * FROM temp.trial_fact""")
+    result = {}
+
+    def store(batch, _round):
+        for fid, (s, p, o, kind, datatype, language, *_) in batch.items():
+            db.execute("INSERT INTO temp.trial_fact(fact_id,subject,predicate,object,object_kind,datatype,language,origin) "
+                       "VALUES(?,?,?,?,?,?,?,'derived')", (fid, s, p, o, kind, datatype, language))
+            result[fid] = [s, p, o]
+    try:
+        saturate(db, rules, store, blocked=set(without))
+    finally:
+        db.execute('DROP VIEW temp.active_fact')
+        db.execute('DROP TABLE temp.trial_fact')
+    return result
+
+
+def compare_choices(db, violation_fact_id):
+    """What follows from each value of one stored value conflict, for the person who decides.
+
+    One trial run for each value leaves out the other claims. holds_in_every_choice counts the conclusions that the
+    decision does not change. only_here lists the conclusions that need this choice. The function selects no value.
+    """
+    register(db)
+    conflict = next((row for row in stored_value_conflicts(db) if row['violation_fact_id'] == violation_fact_id), None)
+    if conflict is None:
+        raise ValueError('unknown value conflict ' + violation_fact_id)
+    as_of = db.execute('SELECT as_of FROM kb_reasoning_run').fetchone()[0]
+    rules = active_rules(db, as_of)
+    bad = {rule_id for rule_id, _ in stratification_problems(db, rules)}
+    rules = [rule for rule in rules if rule[0] not in bad]
+    claims = [value['fact_id'] for value in conflict['values']]
+    outcomes = {fid: _trial(db, as_of, rules, [c for c in claims if c != fid]) for fid in claims}
+    common = set.intersection(*(set(rows) for rows in outcomes.values()))
+    choices = []
+    for value in conflict['values']:
+        only = sorted(triple for fid, triple in outcomes[value['fact_id']].items() if fid not in common)
+        choices.append(dict(object=value['object'], fact_id=value['fact_id'], passage_id=value['passage_id'],
+                            only_here=only[:LIMIT_ROWS], only_here_count=len(only)))
+    return dict(violation_fact_id=violation_fact_id, subject=conflict['subject'], property=conflict['property'],
+                status=conflict['status'], as_of=as_of, choices=choices, holds_in_every_choice=len(common), decision='owner')
+
+
+def missing_premises(db, goal, as_of, kinds=('kb',), limit=LIMIT_ROWS):
+    """The rules that can conclude the goal triple, each with the smallest set of body patterns that no active fact meets.
+
+    A row holds rule_id, version, missing (patterns, a free term starts with '?'), premises (fact IDs that exist) and
+    unless (the exception groups, which this function does not evaluate). The row with the fewest missing patterns comes
+    first. An empty list states that no pattern rule of kinds concludes the goal. The function writes no row.
+    """
+    db.execute('DROP VIEW IF EXISTS temp.active_fact')
+    db.execute(ACTIVE_FACT % (_literal(as_of), _literal(as_of)))
+    patterns = {(row[0], row[1]): row[2] for row in db.execute(
+        'SELECT rule_id,version,body_pattern FROM kb_inference_rule WHERE body_pattern IS NOT NULL')}
+
+    def ground(triple, bound):
+        return [bound.get(term, term) for term in triple[:3]] + list(triple[3:])
+
+    def search(todo, bound, missing, premises, best):
+        if best and len(missing) >= len(best[0]):
+            return best
+        if not todo:
+            return missing, premises, bound
+        # The pattern with the most bound terms comes first.
+        todo = sorted(todo, key=lambda triple: sum(_is_var(term) for term in ground(triple, bound)[:3]))
+        triple, rest = ground(todo[0], bound), todo[1:]
+        known = [(column, term) for column, term in zip(('subject', 'predicate', 'object'), triple) if not _is_var(term)]
+        if known and len(known) + (len(rest) == len(todo) - 1) > 1:
+            where = ' AND '.join(f'{column}=?' for column, _ in known)
+            for row in db.execute(f'SELECT fact_id,subject,predicate,object FROM active_fact WHERE {where} LIMIT 200',
+                                  [term for _, term in known]).fetchall():
+                extended, agrees = dict(bound), True
+                for term, value in zip(triple, row[1:]):
+                    if _is_var(term):
+                        agrees = agrees and extended.setdefault(term, value) == value
+                if agrees:
+                    best = search(rest, extended, missing, premises + [row[0]], best)
+        return search(rest, bound, missing + [todo[0]], premises, best)
+
+    result = []
+    try:
+        for rule_id, version, *_ in active_rules(db, as_of, kinds):
+            pattern = json.loads(patterns.get((rule_id, version)) or 'null')
+            if not pattern:
+                continue
+            bound, unified = {}, True
+            for term, value in zip(pattern['head'][:3], goal):
+                unified = unified and (bound.setdefault(term, value) == value if _is_var(term) else term == value)
+            if not unified:
+                continue
+            missing, premises, final = search(pattern['body'], bound, [], [], None)
+            result.append(dict(rule_id=rule_id, version=version, missing=[ground(triple, final) for triple in missing],
+                               premises=premises, unless=[[ground(t, final) for t in group] for group in pattern['negated']]))
+    finally:
+        db.execute('DROP VIEW temp.active_fact')
+    return sorted(result, key=lambda row: (len(row['missing']), row['rule_id']))[:limit]
+
+
+def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstratified=False):
     """Recompute all derived facts for the date as_of. Returns the run summary.
 
     An asserted fact outside its validity dates is inactive. When a rule derives the same triple at the date,
     the existing row gets a trace and becomes active through it; its origin stays 'asserted'.
+    identity: 'hold' or 'merge' (module text). With leave_out_unstratified, a rule of kind kb whose negation is not
+    stratified does not run, and excluded_rules of the summary names it. Without it, such a rule stops the run.
     """
+    if identity not in ('hold', 'merge'):
+        raise ValueError('identity is hold or merge')
     register(db)
     rules = active_rules(db, as_of, kinds)
-    check_stratification(db, rules)
     digest = rule_digest(db, rules)
-    run_id = identity('run', as_of, digest)
+    excluded = {}
+    if leave_out_unstratified:
+        kind_of = {rule[0]: rule[2] for rule in rules}
+        for rule_id, problem in stratification_problems(db, rules):
+            if kind_of[rule_id] == 'kb':
+                excluded.setdefault(rule_id, set()).add(problem)
+        rules = [rule for rule in rules if rule[0] not in excluded]
+    check_stratification(db, rules)
+    run_id = _identity('run', as_of, digest)
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
@@ -323,32 +666,36 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
         write(db, 'kb_reasoning_run', (run_id, as_of, digest), columns=('run_id', 'as_of', 'rule_digest'))
         db.execute('DROP VIEW IF EXISTS temp.active_fact')
         db.execute(ACTIVE_FACT % (_literal(as_of), _literal(as_of)))
-        total_rounds = 0
-        for stratum in sorted({r[3] for r in rules}):
-            layer = [r for r in rules if r[3] <= stratum]
-            while True:
-                total_rounds += 1
-                if total_rounds > MAX_ROUNDS:
-                    raise ValueError('no fixed point within the round limit')
-                added = 0
-                for rule_id, version, _kind, _stratum, _priority, head_predicate, body in layer:
-                    batch = {}
-                    for fid, s, p, o, kind, datatype, language, premises in _rows(db, rule_id, head_predicate, body):
-                        if fid in batch or db.execute('SELECT 1 FROM active_fact WHERE fact_id=?', (fid,)).fetchone():
-                            continue
-                        batch[fid] = (s, p, o, kind, datatype, language, json.loads(premises))
-                    for fid, (s, p, o, kind, datatype, language, _) in batch.items():
-                        if not db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
-                            write(db, 'kb_fact', (fid, s, p, o, kind, datatype, language, 'derived', run_id),
-                                  columns=('fact_id', 'subject', 'predicate', 'object', 'object_kind', 'datatype',
-                                           'language', 'origin', 'run_id'))
-                    for fid, (*_, premises) in batch.items():
-                        write(db, 'kb_fact_trace', (fid, rule_id, version, run_id, total_rounds))
-                        write(db, 'kb_fact_premise', rows=[(fid, i, premise) for i, premise in enumerate(premises)])
-                    added += len(batch)
-                if not added:
-                    break
+
+        def store(batch, round_, annotations=None):
+            for fid, (s, p, o, kind, datatype, language, _premises, _rule, _version) in batch.items():
+                if not db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
+                    write(db, 'kb_fact', (fid, s, p, o, kind, datatype, language, 'derived', run_id, annotations),
+                          columns=('fact_id', 'subject', 'predicate', 'object', 'object_kind', 'datatype',
+                                   'language', 'origin', 'run_id', 'annotations'))
+            for fid, (*_, premises, rule_id, version) in batch.items():
+                write(db, 'kb_fact_trace', (fid, rule_id, version, run_id, round_))
+                write(db, 'kb_fact_premise', rows=[(fid, i, premise) for i, premise in enumerate(premises)])
+
+        total_rounds, shared = saturate(db, rules, store, identity)
         check_stable(db, rules, run_id)
+        possible = 0
+        if identity == 'hold':
+            for row in find_value_conflicts(db, {rule[0]: rule[1] for rule in rules}):
+                name = f"{row['rule_id']}#{row['property']}"
+                store({fact_id(row['subject'], VIOLATION, name, 'literal'): (
+                    row['subject'], VIOLATION, name, 'literal', None, None, row['premises'], row['rule_id'], row['version'])},
+                    total_rounds, json.dumps(dict(status=row['status'])))
+            for (x, y), (rule_id, version, premises) in shared.items():
+                if db.execute('SELECT 1 FROM active_fact WHERE subject=? AND predicate=? AND object=?', (x, SAME, y)).fetchone():
+                    continue
+                pair = [dict(object=term, object_kind='entity', annotations=None) for term in (x, y)]
+                if relation_of_values(db, *pair) == 'different':
+                    terms = (x, VIOLATION, f'{rule_id}#{y}', 'literal')
+                else:
+                    terms = (x, POSSIBLE_IDENTITY, y, 'entity')
+                    possible += 1
+                store({fact_id(*terms): (*terms, None, None, premises, rule_id, version)}, total_rounds)
         missing = db.execute("""SELECT count(*) FROM kb_fact_premise p WHERE NOT EXISTS
             (SELECT 1 FROM kb_fact f WHERE f.fact_id=p.premise_fact_id)""").fetchone()[0]
         if missing:
@@ -361,7 +708,9 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
                                   (run_id,)).fetchall())
         db.execute('DROP VIEW temp.active_fact')
     return dict(run_id=run_id, as_of=as_of, rules=len(rules), rounds=total_rounds, derived=derived,
-                inconsistencies=violations, derived_by_rule=by_rule)
+                inconsistencies=violations, derived_by_rule=by_rule, value_conflicts=stored_value_conflicts(db),
+                possible_identities=possible,
+                excluded_rules=[dict(rule_id=key, problems=sorted(value)) for key, value in sorted(excluded.items())])
 
 
 def check_stable(db, rules, run_id):
@@ -409,7 +758,6 @@ WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
 ORDER BY 1,2,3,5"""
 # kb_fact_trace holds one row per fact: a reader takes no count of independent proofs from it.
 PROOF_SCOPE = 'one stored path; other derivations can exist'
-LIMIT_ROWS = 20
 
 
 class ProofReader:
@@ -493,7 +841,7 @@ class ProofReader:
             shared = [premise for premise in premises if premise in tree]
             if shared and violation != fact_id:
                 subject, rule_id, as_of = self.db.execute(
-                    'SELECT f.subject,f.object,u.as_of FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) '
+                    "SELECT f.subject,CASE WHEN instr(f.object,t.rule_id||'#')=1 THEN t.rule_id ELSE f.object END,u.as_of FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) "
                     'LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id WHERE f.fact_id=?', (violation,)).fetchone()
                 found.append(dict(violation_fact_id=violation, subject=subject, rule_id=rule_id,
                                   premise_fact_ids=premises, shared_premise_fact_ids=shared, as_of=as_of,

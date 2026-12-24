@@ -1,4 +1,286 @@
-"""Build characteristic-level report delivery records from supplied assessment."""
+"""Weigh options, select a test that separates causes, and build report delivery records.
+
+weigh and next_test are pure functions. They give a recommendation with its reasons and counter reasons. They never
+decide: each result states final_decision "owner". Claims that disagree stay in the result.
+"""
+from itertools import product
+import math
+
+# Two scores between 0 and 1 count as equal when their difference is not larger.
+MARGIN = 0.05
+MAX_WEIGHTED_GOALS = 8
+
+
+def _check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _keyed(rows, name):
+    _check(type(rows) is list and all(type(row) is dict and isinstance(row.get("id"), str) and row["id"] for row in rows),
+           f"{name}: expected a list of records with an id")
+    result = {row["id"]: row for row in rows}
+    _check(len(result) == len(rows), f"{name}: duplicate id")
+    return result
+
+
+def _states(claims):
+    """The state of each claim from the attacks: accepted, defeated or undecided (grounded semantics)."""
+    attackers = {ident: {other for other, row in claims.items() if ident in row.get("attacks", [])} for ident in claims}
+    state = {}
+    while True:
+        new = {ident for ident in claims if ident not in state
+               and all(state.get(other) == "defeated" for other in attackers[ident])}
+        if not new:
+            return {ident: state.get(ident, "undecided") for ident in claims}, attackers
+        state.update(dict.fromkeys(new, "accepted"))
+        for ident in new:
+            for target in claims[ident].get("attacks", []):
+                state[target] = "defeated"
+
+
+def _scores(options, goals, claims, state):
+    """Score ranges between 0 and 1, the contradictions and the absent evidence.
+
+    A score is the ratio to the best value. Two sources with two values give a range that holds both. An absent value
+    gives the range 0 to 1.
+    """
+    from .reporting import in_base_unit, values_agree
+
+    scores, contradictions, unknown = {}, [], []
+    for goal in goals:
+        ident, ranges, dimensions = goal["id"], {}, set()
+        for option in options:
+            rows = [row for row in claims.values() if row["option_id"] == option and row.get("criterion_id") == ident
+                    and row.get("value") is not None and state[row["id"]] != "defeated"]
+            if not rows:
+                unknown.append(dict(option_id=option, criterion_id=ident))
+                continue
+            bounds = []
+            for row in rows:
+                value = row["value"] if isinstance(row["value"], list) else [row["value"]] * 2
+                _check(len(value) == 2 and all(type(v) in (int, float) and math.isfinite(v) for v in value)
+                       and value[0] <= value[1], f"claim {row['id']}: expected a number or a range [low, high]")
+                converted = [in_base_unit(v, row.get("unit"), row.get("uncertainty", 0)) for v in value]
+                dimensions.add(converted[0][0])
+                bounds.append((converted[0][1] - converted[0][2], converted[1][1] + converted[1][2]))
+            ranges[option] = (min(low for low, _ in bounds), max(high for _, high in bounds))
+            if max(low for low, _ in bounds) > min(high for _, high in bounds) + 1e-9 * max(map(abs, ranges[option])):
+                contradictions.append(dict(option_id=option, criterion_id=ident, claim_ids=[row["id"] for row in rows],
+                                           values=[row["value"] for row in rows],
+                                           evidence_ids=[row.get("evidence_id") for row in rows]))
+        _check(len(dimensions) < 2, f"criterion {ident}: the claims use units that do not convert")
+        lower = goal.get("direction", "higher") == "lower"
+        ends = [end for pair in ranges.values() for end in pair]
+        least, most = (min(ends), max(ends)) if ends else (0, 0)
+
+        def score(value):
+            if least < 0:  # no ratio exists: use the position in the range
+                place = (value - least) / (most - least) if most > least else 1
+                return 1 - place if lower else place
+            if lower:
+                return least / value if value > least else 1
+            return value / most if most else 1
+
+        for option in options:
+            pair = [score(end) for end in ranges[option]] if option in ranges else [0, 1]
+            scores[option, ident] = (min(pair), max(pair))
+    return scores, contradictions, unknown
+
+
+def _weightings(goals):
+    """The corners of the permitted weights. Without a weight, each goal alone is a corner: each weighting is possible."""
+    if not any("weight" in goal for goal in goals):
+        return [[float(i == j) for j in range(len(goals))] for i in range(len(goals))]
+    _check(len(goals) <= MAX_WEIGHTED_GOALS, f"at most {MAX_WEIGHTED_GOALS} goals can have weights")
+    ranges = []
+    for goal in goals:
+        weight = goal.get("weight", [0, 1])
+        weight = weight if isinstance(weight, list) else [weight, weight]
+        _check(len(weight) == 2 and all(type(w) in (int, float) for w in weight) and 0 <= weight[0] <= weight[1] < math.inf,
+               f"criterion {goal['id']}: expected a weight or a range [low, high]")
+        ranges.append(weight)
+    corners = [[w / sum(corner) for w in corner] for corner in product(*ranges) if sum(corner) > 0]
+    _check(corners, "one weight must be above zero")
+    return corners
+
+
+def _dominated(options, goals, scores):
+    """The options that another option equals or exceeds for each permitted weighting, with that other option."""
+    if not goals:
+        return {}
+    corners = _weightings(goals)
+
+    def total(option, weights, end):
+        return sum(w * scores[option, goal["id"]][end] for w, goal in zip(weights, goals))
+
+    result = {}
+    for option in options:
+        for other in options:
+            if other == option or result.get(other) == option:
+                continue
+            gaps = [total(other, corner, 0) - total(option, corner, 1) for corner in corners]
+            if min(gaps) >= -MARGIN and max(gaps) > MARGIN:
+                result[option] = other
+                break
+    return result if len(result) < len(options) else {}
+
+
+def _excluded_causes(options, tests, observations):
+    """Causes whose prediction differs from each observed result of one test."""
+    results = {}
+    for row in observations:
+        _check(row.get("test_id") in tests, f"observation of an unknown test {row.get('test_id')}")
+        results.setdefault(row["test_id"], []).append(row["result"])
+    excluded = {}
+    for test_id, seen in results.items():
+        for option, prediction in tests[test_id].get("predictions", {}).items():
+            if option in options and prediction not in seen:
+                excluded.setdefault(option, []).append(test_id)
+    return excluded, [dict(test_id=key, values=seen) for key, seen in results.items() if any(v != seen[0] for v in seen)]
+
+
+def weigh(question):
+    """Weigh the options of one question and return a recommendation with its reasons, or the open options.
+
+    question holds options (id, statement) and optionally question_type ("design", "value" or "cause"), criteria,
+    claims, tests and observations.
+    criteria: a string, or id, kind ("goal" or "constraint"), direction ("higher" or "lower") and weight [low, high].
+    claims: id, option_id, side ("for" or "against"), text, evidence_id, and optionally criterion_id, value with unit
+    and uncertainty, grade (1 is the strongest) with grade_basis, and attacks (the claim IDs that it refutes).
+    An accepted claim against a constraint excludes the option. A cause question always keeps the option "other".
+    """
+    _check(type(question) is dict, "expected a question object")
+    kind = question.get("question_type", "design")
+    _check(kind in ("design", "value", "cause"), "unknown question_type")
+    options = _keyed(question.get("options"), "options")
+    _check(options, "a question needs an option")
+    if kind == "cause":
+        options.setdefault("other", dict(id="other", statement="A cause that this list does not name"))
+    criteria = _keyed([dict(id=row) if isinstance(row, str) else row for row in question.get("criteria", [])], "criteria")
+    claims = _keyed(question.get("claims", []), "claims")
+    tests = _keyed(question.get("tests", []), "tests")
+    for ident, row in claims.items():
+        _check(row.get("option_id") in options, f"claim {ident}: unknown option")
+        _check(row.get("side") in ("for", "against"), f"claim {ident}: side is for or against")
+        _check(row.get("criterion_id") is None or row["criterion_id"] in criteria, f"claim {ident}: unknown criterion")
+        _check(set(row.get("attacks", [])) <= claims.keys(), f"claim {ident}: attacks an unknown claim")
+        _check(row.get("evidence_id"), f"claim {ident}: evidence_id is absent")
+        _check("grade" not in row or type(row["grade"]) is int and row["grade"] > 0 and row.get("grade_basis"),
+               f"claim {ident}: a grade is a positive integer with a grade_basis")
+    state, attackers = _states(claims)
+    goals = [row for row in criteria.values() if row.get("kind", "goal") == "goal"]
+    excluded, contradictions = _excluded_causes(options, tests, question.get("observations", []))
+    for row in criteria.values():
+        if row.get("kind", "goal") != "constraint":
+            continue
+        for option in options:
+            sides = {side: [c["id"] for c in claims.values() if c["option_id"] == option and c["side"] == side
+                            and c.get("criterion_id") == row["id"] and state[c["id"]] == "accepted"]
+                     for side in ("for", "against")}
+            if sides["for"] and sides["against"]:
+                contradictions.append(dict(option_id=option, criterion_id=row["id"],
+                                           claim_ids=sides["for"] + sides["against"]))
+            elif sides["against"]:
+                excluded.setdefault(option, []).extend(sides["against"])
+    viable = [option for option in options if option not in excluded]
+    scores, differing, unknown = _scores(viable, goals, claims, state)
+    contradictions += differing
+    beaten = _dominated(viable, goals, scores)
+    close = [option for option in viable if option not in beaten]
+    support = []
+    for option in viable:
+        rows = [c for c in claims.values() if c["option_id"] == option and c["side"] == "for" and state[c["id"]] != "defeated"]
+        support.append(dict(option_id=option, best_grade=min((c["grade"] for c in rows if "grade" in c), default=None),
+                            independent_sources=len({c["evidence_id"] for c in rows})))
+    selected, reason = None, None
+    named = [option for option in close if option != "other"] if kind == "cause" else close
+    if kind == "value" and len(close) > 1:
+        graded = [row for row in support if row["option_id"] in close and row["best_grade"]]
+        best = [row for row in graded if row["best_grade"] == min(r["best_grade"] for r in graded)]
+        if len(best) == 1:
+            selected = best[0]["option_id"]
+            reason = f"{selected} has the strongest evidence grade ({best[0]['best_grade']}). The other values stay possible."
+    elif kind == "cause":
+        confirmed = {row["test_id"] for row in question.get("observations", [])
+                     if len(named) == 1 and tests[row["test_id"]].get("predictions", {}).get(named[0]) == row["result"]}
+        if len(named) == 1 and (confirmed or next(r for r in support if r["option_id"] == named[0])["independent_sources"]):
+            selected = named[0]
+            reason = f"{selected} is the one named cause that the evidence supports and does not contradict. Another cause stays possible."
+    elif len(close) == 1:
+        selected = close[0]
+        if len(viable) == 1 and len(options) > 1:
+            reason = f"{selected} is the one option that no constraint excludes."
+        elif len(viable) == 1:
+            reason = f"{selected} is the one option of the question. No comparison exists."
+        else:
+            weighted = any("weight" in goal for goal in goals)
+            reason = (f"{selected} equals or exceeds each other option "
+                      + ("in the full range of the weights." if weighted else "on each criterion."))
+    # A criterion on which another open or beaten option has a higher score is a reason against the selected option.
+    leaders = {goal["id"]: max(viable, key=lambda o: sum(scores[o, goal["id"]])) for goal in goals if viable}
+    better = [dict(criterion_id=goal["id"], better_option=leaders[goal["id"]]) for goal in goals
+              if selected and scores[leaders[goal["id"]], goal["id"]][0] > scores[selected, goal["id"]][1] + 1e-9]
+    needs = []
+    if selected is None:
+        absent = sorted({row["criterion_id"] for row in unknown if row["option_id"] in close})
+        if absent:
+            needs.append("evidence on " + ", ".join(absent))
+        if contradictions:
+            needs.append("a decision on the claims that disagree")
+        if kind == "cause":
+            needs.append("a test that separates the open causes")
+        elif kind == "design" and len(set(leaders.values())) > 1 and not any("weight" in goal for goal in goals):
+            needs.append("the weight of " + ", ".join(leaders))
+        reason = (f"The evidence does not separate {', '.join(close)}. "
+                  f"The decision needs {' and '.join(needs) or 'a further criterion'}.")
+    conditions = [f"the weight of {row['criterion_id']} increases ({row['better_option']} is better on it)" for row in better]
+    conditions += [f"evidence on {row['criterion_id']} for {row['option_id']} appears" for row in unknown]
+    conditions += [f"claim {ident} is refuted" for option in excluded for ident in excluded[option] if ident in claims]
+    mine = [row for row in claims.values() if row["option_id"] == selected and state[row["id"]] != "defeated"]
+    return dict(
+        question_type=kind,
+        recommendation=dict(
+            option_id=selected, reason=reason,
+            **{"for": [row["id"] for row in mine if row["side"] == "for"]},
+            against=[dict(claim_id=row["id"], criterion_id=row.get("criterion_id")) for row in mine if row["side"] == "against"] + better,
+            change_condition=("; ".join(conditions) or "A new claim or criterion appears.") if selected else None),
+        close_options=close,
+        excluded=[dict(option_id=option, excluded_by=reasons) for option, reasons in excluded.items()],
+        dominated=[dict(option_id=option, by=other) for option, other in beaten.items()],
+        scores=[dict(option_id=option, criterion_id=goal, range=list(pair)) for (option, goal), pair in scores.items()],
+        support=support, contradictions=contradictions, unknown=unknown, needs=needs,
+        undecided_claims=[ident for ident in claims if state[ident] == "undecided"],
+        defeated_claims=[dict(claim_id=ident, defeated_by=sorted(a for a in attackers[ident] if state[a] == "accepted"))
+                         for ident in claims if state[ident] == "defeated"],
+        margin=MARGIN, final_decision="owner")
+
+
+def next_test(question):
+    """Return the test whose predictions separate the most pairs of open causes. Risk and then cost break a tie.
+
+    A test holds id, predictions (option ID to expected result), and optionally risk and cost as numbers. A cause
+    without a prediction is not separated. An observed test does not come again.
+    """
+    tests = _keyed(question.get("tests", []), "tests")
+    open_causes = [option for option in weigh(dict(question, question_type="cause"))["close_options"] if option != "other"]
+    observed = {row["test_id"] for row in question.get("observations", [])}
+    ranked = []
+    for ident, test in tests.items():
+        predictions = test.get("predictions", {})
+        known = [option for option in open_causes if option in predictions]
+        pairs = [[a, b] for i, a in enumerate(known) for b in known[i + 1:] if predictions[a] != predictions[b]]
+        if pairs and ident not in observed:
+            ranked.append((-len(pairs), test.get("risk", 0), test.get("cost", 0), ident, pairs,
+                           [option for option in open_causes if option not in predictions]))
+    ranked.sort(key=lambda row: row[:4])
+    if not ranked:
+        return dict(test_id=None, separates=[], without_prediction=open_causes, other_tests=[],
+                    reason="No test separates the open causes.", final_decision="owner")
+    best = ranked[0]
+    return dict(test_id=best[3], separates=best[4], without_prediction=best[5], other_tests=[row[3] for row in ranked[1:]],
+                reason=f"{best[3]} separates {-best[0]} of {len(open_causes) * (len(open_causes) - 1) // 2} pairs of open causes.",
+                final_decision="owner")
 
 
 def produce_characteristic_delivery(investigation, assessment):
@@ -33,10 +315,10 @@ def produce_characteristic_delivery(investigation, assessment):
             matched = [key for key, claim in claims.items() if claim.get("evidence_group") == group]
             cited_ids.extend(matched or [f"group {group}"])
         cited_ids = list(dict.fromkeys(cited_ids))
-        missing_claims = []
+        missing_claims, contested = [], []
         for claim_id in cited_ids:
             claim = claims.get(claim_id)
-            if (claim is None or claim_id in blocked or claim.get("evidence_group") in unavailable
+            if (claim is None or claim.get("evidence_group") in unavailable
                     or not claim.get("source", {}).get("locator")):
                 missing_claims.append(claim_id)
                 continue
@@ -50,8 +332,16 @@ def produce_characteristic_delivery(investigation, assessment):
                 "locator": str(locator), "revision": source.get("revision"),
                 "unit": claim.get("unit"), "claim": value,
             })
+            if claim_id in blocked:
+                contested.append((claim_id, f"{value} ({evidence[-1]['source']}, {locator})"))
         record = {key: item[key] for key in required}
         record["evidence"] = evidence
+        if contested:
+            record["conflict"] = item.get("conflict") or (
+                f"The sources disagree on {item['subject']}: " + "; ".join(text for _, text in contested))
+            if len(contested) == len(evidence) and record["verdict"] in {"PASS", "FAIL"}:
+                record.update(verdict="CONFLICT", evidence_status="conflict",
+                              action="Choose between the claims that disagree, or obtain a further observation.")
         gaps = list(item.get("missing_facts", []))
         gaps.extend({"fact": f"investigation claim {claim_id}", "decision": "characteristic assessment",
                      "impact": "the claim is unavailable; no evidence transfer is made",
@@ -68,22 +358,38 @@ def produce_characteristic_delivery(investigation, assessment):
         alternatives = item.get("alternatives", [])
         feasible = []
         rejected = []
+        undecided = []
+        disputed = {claim_id for claim_id, _ in contested}
         for alternative in alternatives:
             if type(alternative) is not dict:
                 continue
             supported_ids = alternative.get("claim_ids", cited_ids)
             supported = (alternative.get("supported") is not False and bool(supported_ids)
-                         and all(ident in cited_ids and ident not in missing_claims for ident in supported_ids))
+                         and all(ident in cited_ids and ident not in missing_claims and ident not in disputed
+                                 for ident in supported_ids))
             if alternative.get("feasible") is True and supported:
                 feasible.append(alternative)
             else:
-                rejected.append({"name": alternative.get("name"), "reason": alternative.get("reason"),
-                                 "feasible": alternative.get("feasible"), "supported": supported})
+                # Only a statement that the option is infeasible excludes it. An option without an examination or
+                # without evidence stays open.
+                (rejected if alternative.get("feasible") is False else undecided).append(
+                    {"name": alternative.get("name"), "reason": alternative.get("reason"),
+                     "feasible": alternative.get("feasible"), "supported": supported})
         selected = item.get("selected_alternative")
         if selected and item.get("selection_policy"):
             feasible = [option for option in feasible if option["name"] == selected]
-        if item.get("conflict") or item.get("owner_reserved"):
-            record["conflict"] = item.get("conflict") or "The owner reserved method selection."
+        chosen_by_owner = bool(selected and item.get("selection_policy") and feasible)
+        if record.get("conflict") or item.get("conflict") or item.get("owner_reserved"):
+            record["conflict"] = (record.get("conflict") or item.get("conflict")
+                                  or "The owner reserved method selection.")
+        elif undecided and feasible and not chosen_by_owner:
+            names = ", ".join(str(option["name"]) for option in undecided)
+            gaps.append({"fact": f"examination of {names}", "decision": "selection of an alternative",
+                         "impact": "an open alternative can change the selection",
+                         "next_action": f"examine {names}"})
+            record["missing_facts"] = gaps
+            record["evidence_status"] = "incomplete"
+            record["recommendation"] = None
         elif len(feasible) == 1:
             chosen = feasible[0]
             record["method"] = chosen.get("method", chosen.get("name"))
@@ -100,6 +406,8 @@ def produce_characteristic_delivery(investigation, assessment):
             record["evidence_status"] = "incomplete"
         if rejected:
             record["excluded_alternatives"] = rejected
+        if undecided:
+            record["open_alternatives"] = undecided
         for key in ("requirement", "deviation", "consequence", "method", "interfaces", "check",
                     "conflict", "alternatives", "recommendation", "retain",
                     "reason", "continuation", "selection_policy", "recovery", "selected_alternative"):

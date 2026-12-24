@@ -432,8 +432,43 @@ def comparison(data):
     )
 
 
+# Unit: (dimension, factor to the base unit, offset in the base unit).
+UNITS = {
+    **{name: ("length", factor, 0) for name, factor in dict(
+        m=1, km=1e3, dm=0.1, cm=1e-2, mm=1e-3, um=1e-6, nm=1e-9, inch=0.0254, ft=0.3048).items()},
+    "µm": ("length", 1e-6, 0), "μm": ("length", 1e-6, 0),
+    **{name: ("mass", factor, 0) for name, factor in dict(kg=1, g=1e-3, mg=1e-6, t=1e3).items()},
+    **{name: ("time", factor, 0) for name, factor in dict(s=1, ms=1e-3, us=1e-6, ns=1e-9, min=60, h=3600).items()},
+    **{name: ("frequency", factor, 0) for name, factor in dict(Hz=1, kHz=1e3, MHz=1e6, GHz=1e9).items()},
+    **{name: ("force", factor, 0) for name, factor in dict(N=1, kN=1e3, MN=1e6).items()},
+    **{name: ("pressure", factor, 0) for name, factor in dict(Pa=1, kPa=1e3, MPa=1e6, GPa=1e9, bar=1e5).items()},
+    **{name: ("voltage", factor, 0) for name, factor in dict(V=1, mV=1e-3, kV=1e3).items()},
+    **{name: ("current", factor, 0) for name, factor in dict(A=1, mA=1e-3, uA=1e-6).items()},
+    **{name: ("power", factor, 0) for name, factor in dict(W=1, mW=1e-3, kW=1e3, MW=1e6).items()},
+    "K": ("temperature", 1, 0), "degC": ("temperature", 1, 273.15), "°C": ("temperature", 1, 273.15),
+    "degF": ("temperature", 5 / 9, 273.15 - 32 * 5 / 9), "°F": ("temperature", 5 / 9, 273.15 - 32 * 5 / 9),
+}
+
+
+def in_base_unit(value, unit, uncertainty=0):
+    """Return (dimension, value, uncertainty) in the base unit. An unknown unit is its own dimension."""
+    dimension, factor, offset = UNITS.get(unit, (unit, 1, 0))
+    return dimension, value * factor + offset, uncertainty * factor
+
+
+def values_agree(first, other):
+    """True when the difference of two claims is within their uncertainties and the precision of the numbers."""
+    (_, a, ua), (_, b, ub) = (in_base_unit(row["value"], row["unit"], row.get("uncertainty", 0)) for row in (first, other))
+    return abs(a - b) <= ua + ub + 1e-9 * max(abs(a), abs(b))
+
+
 def compare_investigation_claims(claims):
-    """Compare registered numeric claims only when their full basis matches."""
+    """Compare registered numeric claims only when their full basis matches.
+
+    Units of one dimension are converted for the comparison, and each claim keeps its source value and unit. The
+    optional field uncertainty is a half range in the unit of the claim. The optional fields grade, grade_basis,
+    edition and issued stay with the claim. Two claims that disagree both stay in the result.
+    """
     require(type(claims) is list, "investigation claims: expected a list")
     normalized = []
     seen = set()
@@ -457,14 +492,19 @@ def compare_investigation_claims(claims):
         impact = claim.get("impact", "unknown")
         require(isinstance(impact, str) and impact.strip() and impact.isprintable(),
                 f"investigation claim {ident}: impact is malformed")
+        uncertainty = claim.get("uncertainty", 0)
+        require(type(uncertainty) in (int, float) and 0 <= uncertainty < math.inf,
+                f"investigation claim {ident}: expected a finite uncertainty of zero or more")
         normalized.append(dict(id=ident, value=value, unit=unit, quantity=quantity,
                                applicability=dict(scope=scope, conditions=conditions),
-                               source=source, impact=impact))
+                               source=source, impact=impact,
+                               **{key: claim[key] for key in ("uncertainty", "grade", "grade_basis", "edition", "issued")
+                                  if key in claim}))
 
     conflicts, gaps = [], []
     bases = {}
     for row in normalized:
-        basis = (row["quantity"], row["unit"], row["applicability"]["scope"],
+        basis = (row["quantity"], in_base_unit(row["value"], row["unit"])[0], row["applicability"]["scope"],
                  row["applicability"]["conditions"])
         bases.setdefault(basis, []).append(row)
     if len(bases) > 1:
@@ -474,10 +514,12 @@ def compare_investigation_claims(claims):
     for basis, rows in bases.items():
         for index, first in enumerate(rows):
             for other in rows[index + 1:]:
-                if other["value"] != first["value"]:
+                if not values_agree(first, other):
                     conflicts.append(dict(claim_ids=[first["id"], other["id"]],
                                           values=[first["value"], other["value"]],
-                                          unit=basis[1], quantity=basis[0],
+                                          unit=first["unit"], quantity=basis[0],
+                                          **({"units": [first["unit"], other["unit"]]}
+                                             if first["unit"] != other["unit"] else {}),
                                           applicability=dict(scope=basis[2], conditions=basis[3]),
                                           sources=[first["source"], other["source"]],
                                           impact="; ".join(dict.fromkeys((first["impact"], other["impact"])))))

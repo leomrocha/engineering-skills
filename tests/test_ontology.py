@@ -207,7 +207,7 @@ class OwlRlRuleTests(unittest.TestCase):
             with self.subTest(rule=name):
                 db = new_db()
                 ontology.load(db, dict(facts=facts(*asserted)))
-                reasoning.reason(db, AS_OF)
+                reasoning.reason(db, AS_OF, identity='merge')
                 self.assertEqual(derived(db, *expected), 'owl2rl:' + name)
 
     def test_no_rule_fires_without_its_premises(self):

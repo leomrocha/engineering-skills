@@ -11,6 +11,9 @@ Commands (JSON output):
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
   reason [--as-of DATE]      recompute the derived facts to a fixed point at the as-of date
   explain FACT_ID            derivation trace of one fact
+  value-conflicts            claims that disagree on a property with one value, with their sources
+  compare-choices FACT_ID    what follows from each claim of one value conflict; the person decides
+  missing-premises S P O     the facts that each rule needs to conclude the triple
   query SQL                  run one read-only SELECT
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
@@ -3595,6 +3598,9 @@ def command_parser():
     r = sub.add_parser('reason')
     r.add_argument('--as-of', default=argparse.SUPPRESS, help='as-of date YYYY-MM-DD; same as the option before the command')
     sub.add_parser('explain').add_argument('fact_id')
+    sub.add_parser('value-conflicts')
+    sub.add_parser('compare-choices').add_argument('fact_id', help='violation_fact_id of value-conflicts')
+    sub.add_parser('missing-premises').add_argument('triple', nargs=3, metavar=('SUBJECT', 'PREDICATE', 'OBJECT'))
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
     sub.add_parser('definition-coverage').add_argument('file', type=Path)
@@ -3802,6 +3808,12 @@ def _run(a, db, data, as_of, writes, values):
             result = reasoning.reason(db, as_of)
         elif a.action == 'explain':
             result = explain_command(a, db)
+        elif a.action == 'value-conflicts':
+            result = reasoning.stored_value_conflicts(db)
+        elif a.action == 'compare-choices':
+            result = reasoning.compare_choices(db, a.fact_id)
+        elif a.action == 'missing-premises':
+            result = reasoning.missing_premises(db, a.triple, as_of)
         elif a.action == 'query':
             result = query_command(a, db)
         elif a.action == 'cq':
