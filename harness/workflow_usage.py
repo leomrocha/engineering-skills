@@ -235,7 +235,8 @@ def _repeated_checks(operations, state, store):
     groups = defaultdict(list)
     jobs = state.get("jobs", {})
     for row in operations:
-        if row.get("status") != "VERIFIED" or row.get("retry_of") is not None:
+        if (row.get("status") != "VERIFIED" or row.get("retry_of") is not None
+                or row.get("reused_from") is not None):
             continue
         candidate = jobs.get(row.get("request_id")) if type(jobs) is dict else None
         job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
@@ -259,7 +260,10 @@ def _completion_findings(rows):
     for row in rows:
         if row.get("kind") == "operation" and row.get("status") == "VERIFIED":
             expected, actual = row.get("expected"), row.get("actual")
-            if expected is not None and actual is not None and expected != actual:
+            if expected is None or actual is None:
+                findings.append({"event_id": row.get("event_id"), "finding": "completion support unknown",
+                                 "basis": "no check observed this completion"})
+            elif expected != actual:
                 findings.append({"event_id": row.get("event_id"), "finding": "unsupported completion",
                                  "basis": "recorded expected and actual values differ"})
         if row.get("kind") == "goal" and str(row.get("status", "")).upper() in {"COMPLETE", "COMPLETED", "DONE"}:

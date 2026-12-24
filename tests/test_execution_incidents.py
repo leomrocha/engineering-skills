@@ -1,7 +1,8 @@
 from unittest import TestCase
 from unittest.mock import patch
 
-from harness import incidents, operations, registry, workflow_usage
+from harness import components, incidents, operations, registry, workflow_usage
+from harness.state import digest
 import test_harness
 import test_stage_decisions
 
@@ -105,6 +106,56 @@ class LocalExecutionIncidentTests(TestCase):
             self.assertEqual(recalled[kind]["operation_incident_refs"]["recovery_event_id"],
                              operation_events[1]["event_id"])
 
+    def test_reused_calculation_is_not_a_repeated_check(self):
+        contract = dict(test_harness.Work.contract(self, 2), calculation=dict(
+            access="read-only", deterministic=True, inputs=["length"],
+            assumptions={"unit": "mm"}, formula="result = length * 2", result_reference="result"))
+        revision = registry.stage(self.store, contract)["revision"]
+        registry.activate(self.store, "measure", revision, None, "reviewer")
+        with patch.object(operations, "evidence", return_value={"search": {"matches": []}}):
+            for ident in ("first", "second"):
+                operations.prepare(self.store, "measure", dict(
+                    request_id=ident, input={"length": 3, "object": "fixture", "purpose": "check",
+                                             "input_revision": "R1"}, conditions={"unit": "mm"}))
+                operations.run(self.store, ident)
+        rows, _ = incidents.events(self.store)
+        verified = [row for row in rows if row["kind"] == "operation" and row["status"] == "VERIFIED"]
+        self.assertEqual([row.get("reused_from") for row in verified], [None, "first"])
+        usage = workflow_usage.report(self.store, self.store.snapshot())
+        self.assertEqual(usage["repeated_checks"], [])
+        self.assertEqual(usage["completion_findings"], [])
+
+    def test_timeline_links_complaint_failure_recovery_and_unaffected_request(self):
+        revision = registry.stage(self.store, test_harness.Work.contract(self, 1))["revision"]
+        registry.activate(self.store, "measure", revision, None, "reviewer")
+        with patch.object(operations, "evidence", return_value={"search": {"matches": []}}):
+            for ident, length in (("affected", 3), ("unaffected", 4)):
+                operations.prepare(self.store, "measure", dict(
+                    request_id=ident, input={"length": length, "object": "fixture",
+                                             "stage": "measure-stage"}, conditions={"unit": "mm"}))
+            with patch.object(registry, "invoke", side_effect=OSError("temporary local failure")):
+                operations.run(self.store, "affected")
+            event = dict(hook_event_name="UserPromptSubmit", prompt="This is wrong.",
+                         event_id="host-event", session_id="host-session", cwd=str(self.project),
+                         task_context={"current_task": {
+                             "request_id": "affected", "project": self.store.key,
+                             "receipt_digest": digest(self.store.snapshot()["jobs"]["affected"])}})
+            with patch.object(components, "effective", return_value=True):
+                for _ in range(2):
+                    incidents.capture_hook(self.store, event, lambda store, value: {}, lambda response: 0)
+            operations.run(self.store, "affected", resume=True)
+            operations.run(self.store, "unaffected")
+        state = self.store.snapshot()
+        usage = workflow_usage.report(self.store, state, request_id="affected")
+        self.assertEqual(usage["interactions"]["categories"], {"wrong_result": 1})
+        self.assertEqual(usage["submissions"], 1)
+        self.assertEqual(usage["operations"]["statuses"], {"FAILED": 1, "VERIFIED": 1})
+        self.assertEqual(usage["operations"]["recoveries"], 1)
+        self.assertEqual(usage["unlinked_host_events"], 0)
+        other = workflow_usage.report(self.store, state, request_id="unaffected")
+        self.assertEqual(other["operations"]["statuses"], {"VERIFIED": 1})
+        self.assertEqual(other["interactions"]["count"], 0)
+
 
     def test_direct_worklist_captures_effect_and_repair_without_a_managed_goal(self):
         cases = [
@@ -177,6 +228,12 @@ class StageResultIncidentTests(TestCase):
         self.assertEqual(operation_events[0]["attempt_id"], first_handoff)
         self.assertEqual(operation_events[1]["actual"], "NO_EFFECT")
         self.assertEqual(operation_events[1]["failure_code"], "stage_result_no_effect")
+        # A caller receipt reports the status. No check observed this completion.
+        self.assertNotIn("actual", operation_events[0])
+        self.assertEqual(operation_events[0]["reported_status"], "VERIFIED")
+        self.assertEqual(
+            [(row["finding"], row["basis"]) for row in workflow_usage._completion_findings(operation_events)],
+            [("completion support unknown", "no check observed this completion")])
 
 
     def test_stage_effect_requires_readback_even_after_software_success(self):

@@ -24,3 +24,13 @@ Run the same apply command to complete an interrupted operation. To disable the 
 ```sh
 uv run --offline --no-sync --no-cache python -B "$tool" --stage "$STAGE" rollback --approval "$APPROVAL"
 ```
+
+## Optional local language models
+
+The optional extra `nlp` installs spaCy and two pipelines with word vectors: `en_core_web_md` for English and `fr_core_news_md` for French. The extra pins each version and `uv.lock` pins each digest. The models run without a network. The French model has the license LGPL-LR. The package does not contain the model files.
+
+```sh
+uv sync --inexact --extra nlp
+```
+
+Load a model by its name, for example `spacy.load("en_core_web_md")`. The import of spaCy takes some seconds, so keep one process open for repeated calls.

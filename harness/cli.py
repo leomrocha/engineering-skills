@@ -246,7 +246,7 @@ def conflict_menu_action(store, state):
             if record["continuation_limit"] == "through_stage":
                 record["endpoint_stage_id"] = input("Recorded route endpoint stage ID: ").strip()
         require(action in {"select", "correct", "limit", "require_decision", "withdraw", "acknowledge",
-                           "preference", "rule_approve", "rule_withdraw", "goal"}, "unsupported owner action")
+                           "preference", "rule_approve", "rule_withdraw", "goal", "select_option", "outcome"}, "unsupported owner action")
     print("Proposed local decision:", json.dumps(record, ensure_ascii=False))
     if input("Type `confirm` to record this decision: ") == "confirm":
         print(json.dumps(operations.record_conflict_decision(store, record, origin="operator"), ensure_ascii=False))
@@ -391,7 +391,36 @@ def plan_request(store, value):
 
     state = store.snapshot()
     require_planning(store, state)
+    if type(value) is dict and "question" in value:
+        from .decisions import answer
+
+        require(set(value) == {"question"}, "a question request holds only the field question")
+        return answer(value["question"])
     return plan(case_request(store.project, value), store=store, state=state)
+
+
+def render_report(store, payload):
+    from .reporting import read_settings, report
+
+    if "report_request" in payload:
+        readback = payload.get("readback")
+        report_request = payload.get("report_request")
+        require(type(readback) is dict and readback.get("status") == "completed",
+                "report delivery requires a completed readback")
+        operation_id = text(readback.get("operation_id"))
+        require("operation_id" not in payload or payload["operation_id"] == operation_id,
+                "report delivery readback operation ID differs")
+        require(type(report_request) is dict and report_request.get("request_id") == operation_id,
+                "report request operation ID differs")
+        require(type(payload.get("remaining")) is list and not payload["remaining"],
+                "report delivery has remaining targets")
+        require(not payload.get("blocker"), "report delivery has a blocker")
+        if "expected_effect" in payload:
+            check = operations.check_effect(payload["expected_effect"], readback.get("observed_effect"))
+            if check["status"] != "VERIFIED":
+                raise ValueError(f"report delivery failed at {check['field']}: {check['reason']}")
+        payload = report_request
+    return report(payload, settings=read_settings(store), store=store)
 
 
 def hook_reply(result):
@@ -475,6 +504,10 @@ def invoke(store, args):
                                           "conflict_id": record.get("conflict_id"),
                                           "goal_id": (record.get("goal") or {}).get("goal_id")
                                           if isinstance(record.get("goal"), dict) else None}), file=terminal_out)
+                        if record.get("action") == "select_option":
+                            from .decisions import choice_preview
+
+                            print("\n".join(choice_preview(record)), file=terminal_out)
                         print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
                         require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
                 except OSError as error:
@@ -504,28 +537,7 @@ def invoke(store, args):
             pin.update(edition=edition, locator=locator)
         return operations.evaluate_resource(store, pin, read())
     if action == "report":
-        from .reporting import read_settings, report
-
-        payload = read()
-        if "report_request" in payload:
-            readback = payload.get("readback")
-            report_request = payload.get("report_request")
-            require(type(readback) is dict and readback.get("status") == "completed",
-                    "report delivery requires a completed readback")
-            operation_id = text(readback.get("operation_id"))
-            require("operation_id" not in payload or payload["operation_id"] == operation_id,
-                    "report delivery readback operation ID differs")
-            require(type(report_request) is dict and report_request.get("request_id") == operation_id,
-                    "report request operation ID differs")
-            require(type(payload.get("remaining")) is list and not payload["remaining"],
-                    "report delivery has remaining targets")
-            require(not payload.get("blocker"), "report delivery has a blocker")
-            if "expected_effect" in payload:
-                check = operations.check_effect(payload["expected_effect"], readback.get("observed_effect"))
-                if check["status"] != "VERIFIED":
-                    raise ValueError(f"report delivery failed at {check['field']}: {check['reason']}")
-            payload = report_request
-        return report(payload, settings=read_settings(store), store=store)
+        return render_report(store, read())
     if action == "route":
         return operations.route(args.role, args.mode, store=store, detail=getattr(args, "detail", "full"))
     if action == "confirm-vpn":
@@ -619,6 +631,12 @@ def invoke(store, args):
                         pin = dict(kb=data["kb"], id=data["id"], rev=data["revision"],
                                    snapshot=data["snapshot"], scope=data["scope"])
                         return operations.evaluate_resource(store, pin, {"facts": data["facts"]})
+                if (capability_id, entry_point) == ("planning", "eng_sk plan"):
+                    return plan_request(store, data)
+                if (capability_id, entry_point) == ("report-rendering", "eng_sk report"):
+                    return render_report(store, data)
+                if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
+                    return operations.prepare(store, data["operation"], data["request"])
         return job
     if action == "resume":
         return operations.continue_goal(store, args.request_id, resume=True)

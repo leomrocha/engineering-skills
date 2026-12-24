@@ -56,13 +56,36 @@ Image results with a local relative path show a small preview through the same-o
 
 Search controls use explicit labels. The suggestions list and query history use named navigation regions. Search-result actions use native buttons. At viewport widths up to 760 CSS pixels, search controls, filters and result pages use a single-column or wrapping layout; wider viewports use a four-column primary search row and a responsive filter grid.
 
+## Stored proof of a fact
+
+`facts`, `fact_record`, `search_kbs` and `impact` return the stored proof of a fact in the fact record. `origin`, `passage_id`, `valid_from` and `valid_until` describe the stored fact. For an asserted fact, they describe the assertion. `derivation` describes the trace of the last reasoning run. A fact can have both: an assertion outside its validity dates that a rule derives again.
+
+A fact with a trace has these fields:
+
+1. `derivation.rule_id`, `version`, `rule_passage_id`, `exceptions`: the rule, its passage, and each negated predicate with its description and passage. The conclusion holds only while no fact of the exception exists.
+2. `derivation.run_id`, `as_of`, `round`: the run. The conclusion applies to the date `as_of`. Compare this date with the date of the question.
+3. `derivation.premise_fact_ids`: the ordered premises. `search_kbs` follows them as `proof-premise-N` links. Read one premise with `fact_record`.
+4. `derivation.proof_scope`: the database stores one path for each fact. Other derivations can exist, and the record does not name them.
+5. `derivation.assertion_active`: `false` when the stored assertion is outside its validity dates and only the trace supports the fact at `as_of`.
+6. `derivation.freshness`: `stale` when a rule version or a premise date of the proof differs from the run. `mismatches` names each rule version with the `selected_version`, or each premise with its dates. Else `unknown`: the reader does not detect a fact or a rule that a later load added. A read runs no rule. Run `reason` to compute the proof again.
+7. `derivation.incomplete`: the terms of the proof whose meaning has no definition at `as_of`, with `premise_fact_id`, `entity_id`, `meaning_id` and `mark` or `case_id`. `missing: completeness check` means that the database has no mark columns.
+8. `inferred_support`: the passages of the premises and of the rules. It omits the passage of an assertion that is outside its validity dates.
+
+`conflicts` lists each `kb:violates` fact whose premises include the fact or a fact of its proof. Each entry has the rule, all premises of the violation (`premise_fact_ids`) and the shared premises (`shared_premise_fact_ids`). Each entry also has the run date (`as_of`), `freshness` and, for a `stale` violation, `mismatches` and `mismatch_count`, as `derivation` does. A `stale` violation stays stored until the next run. The database stores no resolution policy, and the order of the list gives no priority. A record without `conflicts` has no stored violation. A contradiction between two source statements is a `contradicts` link of `statement_relationship`.
+
+`mismatches`, `incomplete` and `conflicts` hold at most 20 entries. `mismatch_count`, `incomplete_count` and `conflict_count` give the totals. A compact reference (`detail: references`) has `metadata.derivation` with the rule, `as_of`, `freshness` and the count of marks, and `metadata.conflict_count`. Its `expand` call returns the full record.
+
+Each citation has `document_id` and `edition_id`. Two citations with one `document_id` are editions or passages of one document. They are no independent confirmation. Two different `document_id` values do not establish independence: the ancestry stays unknown until a record states it.
+
+A derived fact without `derivation` comes from a database without the trace tables.
+
 ## Impact query
 
 The MCP tool `impact` and the command `kb/resources.py --db FILE impact` call one read-only function, `impact` of `kb/catalog_search.py`. The function lists the records that depend on one record of one knowledge base. A dependent stores a link to the record that it depends on.
 
 The input is `{kb, kind, id, rev?, relations?, depth?, limit?, offset?, snapshot?}`. `kind` is `statement`, `passage`, `fact`, `resource` or `media`. The function refuses the kind `private`: the command `private-impact` reads the references of a private record. `relations` is a list of link names. An unknown name gives an error that names the accepted names. Without `relations`, the function follows `depends_on`, `uses`, `verifies`, `applies_to`, `source-statement`, `asserted-passage`, `direct_attestations`, `inferred_support` and `proof-premise-N`, and no predicate of `statement_relationship`. `proof-premise-N` selects the premise links of each position. `depth` is a positive integer. `limit` goes from 1 to 200 and defaults to 80. `offset` goes from 0 to 200.
 
-The function reads the incoming links of each level, with a visited set, to the last level. It stops at 200 dependents or 500 links. For a passage, it reads the facts of `kb_fact.passage_id`, the facts of the view `fact_source_passage` (`inferred_support`) and the facts of the reified occurrences of the passage. It keeps an attestation link only when the fact record lists the passage in `direct_attestations` or `inferred_support`. The SQL of each level reads only the links of the selected names. The function counts a link for the 500 links after this check, and it applies the limit of 200 dependents to the checked dependents only.
+The function reads the incoming links of each level, with a visited set, to the last level. It stops at 200 dependents or 500 links. For a passage, it reads the facts of `kb_fact.passage_id`, the facts of the view `fact_source_passage` (`inferred_support`) and the facts of the reified occurrences of the passage. It keeps an attestation link only when the fact record lists the passage in `direct_attestations` or `inferred_support`. The passage of an expired assertion gives the link `asserted-passage` and no link `inferred_support`, also when a rule derives the same fact again. The SQL of each level reads only the links of the selected names. The function counts a link for the 500 links after this check, and it applies the limit of 200 dependents to the checked dependents only.
 
 The reply contains `root`, `relations` (the followed set), `statement_predicates`, `depth`, `limits`, `dependents`, `unavailable`, `total`, `page` and `outcome` with `reasons`. Each dependent has `kb`, `kind`, `id`, `revision`, `record`, `depth` and `path`. Each link of `path` has `source`, `relation` and `target`, and `origin` and `verification_status` when the dependent stores them. `incomplete` lists the marks of a known unknown of the dependent with the missing part: a row of `kb_vocabulary_gap`, or a marked meaning of a term of a derived fact or of its premises. `path_incomplete` lists the records of the path with such marks. `valid_until_passed` gives the end of validity of a dependent on the end date for a fact and after the end date for a resource. The reasons are `depth limit` (a record of the last level has a further dependent), `node limit of 200 reached`, `edge limit of 500 reached`, `unavailable dependent records` and `more dependents remain; request the next offset`.
 

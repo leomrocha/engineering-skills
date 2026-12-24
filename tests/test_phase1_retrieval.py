@@ -1,5 +1,6 @@
 """I4 source catalog tests using only synthetic search and evidence databases."""
 
+import base64
 from contextlib import closing, contextmanager
 import hashlib
 import json
@@ -12,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import operations, reporting
+from harness import operations, registry, reporting
 from harness.cli import control
 from harness.state import Store, digest
 
@@ -1009,6 +1010,43 @@ class Phase1Retrieval(unittest.TestCase):
                                                          related_terms=["cold", "warm", "hot", "hot"])))
         self.assertEqual(phases, [("authored-alias", "warm", None), ("authored-alias", "cold", None),
                                   ("related-term", "hot", None), ("fts", "cold", None)])
+
+    def test_a_question_priority_keeps_the_pinned_requirement_order(self):
+        self.evidence_fixture()
+        match = {"scope": "applicable", "edition_id": "edition", "quantity": "force", "unit": "N",
+                 "conditions": "load case A"}
+        requirements = {name: self.item(record_id=record, claim_field="value", matching=match)
+                        for name, record in (("source-scope", "exact"), ("later-source", "conflict-a"))}
+        claims = [dict(evidence_requirement=name, field="value", quantity="force", unit="N", conditions="load case A")
+                  for name in requirements]
+        groups = [dict(id=name, question_id=question, scope="applicable", permitted_uses=["check"], affects=affects)
+                  for name, question, affects in (("source-scope", "Q-A", "carry load"),
+                                                  ("later-source", "Q-B", "other duty"))]
+        conditions = {"function": "carry load", "interface": "applicable"}
+        contract = dict(operation="load-lookup", role="independent-technical-reviewer", entry="review.py",
+                        owner="fixture-owner", source="fixture source", term="fixture", aliases=["fixture"],
+                        conditions=conditions, checks=["result"], cases=[], evidence_requirements=requirements,
+                        investigation=dict(id="INV", question_id="Q-INV", claims=claims, required_groups=groups))
+        script = base64.b64encode(b'import json\nprint(json.dumps({"result": 1}))\n').decode()
+        snapshot = dict(files={"review.py": script}, contract=contract, host=registry.host())
+        revision = digest(snapshot)
+        with self.store.transaction() as state:
+            state["stages"][revision] = snapshot
+            state["active"]["load-lookup"] = revision
+
+        def provision(_call, hit, _source, source_revision):
+            pin = dict(kb=hit["kb"], kind=hit["kind"], id=hit["id"], revision=hit["revision"],
+                       source_revision=source_revision, edition_id="edition", locator="Section 2")
+            return dict(pin=pin, content="v", content_sha256="a" * 64, claim=4.0)
+
+        request = dict(request_id="priority", input={"object": "x"}, conditions=conditions,
+                       questions=[dict(id="Q-A", question="Which load?", evidence_requirement="source-scope")])
+        with patch.object(operations, "read_provision", side_effect=provision), \
+                patch.object(mcp_catalog, "launch_paths", return_value=(self.config, None)):
+            job = operations.prepare(self.store, "load-lookup", request)
+            self.assertEqual([row["id"] for row in job["evidence"]["required_evidence"]], sorted(requirements))
+            result = operations.run(self.store, "priority")
+        self.assertEqual(result["status"], "VERIFIED", result.get("gap"))
 
     def test_real_evidence_consumer_exact_authored_synonym_and_fts(self):
         self.evidence_fixture()

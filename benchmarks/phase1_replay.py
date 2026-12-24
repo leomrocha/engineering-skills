@@ -672,7 +672,7 @@ def pipeline_coverage(value, index):
     parts = re.split(r"(?<!\\) *\| *", lines[row])
     if len(parts) != 7:
         return None
-    counts = re.fullmatch(r"([0-9,]+) (.+) of ([0-9,]+) \2", parts[3])
+    counts = re.fullmatch(r"([0-9,]+) (.+) of ([0-9,]+) \2(?: · Outstanding: .+)?", parts[3])
     ratio = re.fullmatch(r"([0-9,]+) / ([0-9,]+)", parts[4])
     if not counts or not ratio:
         return None

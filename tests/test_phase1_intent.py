@@ -393,6 +393,19 @@ class Phase1Intent(unittest.TestCase):
                     if '"architect profile"' in prompt:
                         self.assertIn('"architect profile"', observed["subject"])
 
+    def test_compound_file_extension_is_not_a_step_file(self):
+        for prompt in ("Review the software change in checkout.step.ts.",
+                       "Audit the software implementation of pipeline.step.py."):
+            with self.subTest(prompt=prompt):
+                selected = operations.classify_prompt(prompt)
+                self.assertEqual(selected["owner_profile"], "software-engineer")
+                self.assertNotEqual(selected["operation"], "inspect STEP")
+        for prompt in ("Review the file bracket.step.", "Check SHAFT.STP, please.",
+                       "Inspect bracket.step.gz", "Check part.stp.bak"):
+            with self.subTest(prompt=prompt):
+                selected = operations.classify_prompt(prompt)
+                self.assertEqual((selected["owner_profile"], selected["operation"]), ("cad-expert", "inspect STEP"))
+
     def test_scoped_stop_instructions_preserve_other_actions(self):
         current = {"task_id": "repair-1", "revision": "R1", "owner": "software-engineer",
                    "scope": "repair missing connections", "subject": "repair missing connections"}

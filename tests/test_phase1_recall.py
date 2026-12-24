@@ -253,6 +253,68 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(self.journal.read_bytes(), before)
         self.assertFalse((self.store.base / "state.lock").exists())
 
+    def test_repaired_request_keeps_its_failed_attempt(self):
+        state = self.seeded()
+        repaired = self.job("repaired")
+        operations.keep_failed_attempt(dict_job := dict(repaired, status="FAILED", gap=SECRET), "oserror")
+        repaired["failed_attempts"] = dict_job["failed_attempts"]
+        state["jobs"]["repaired"] = repaired
+        self.write(state)
+        task = self.task()
+        failures = self.rows(task, "failure")
+        self.assertEqual(set(failures), {"repaired"})
+        self.assertEqual((failures["repaired"]["failed_status"], failures["repaired"]["status"],
+                          failures["repaired"]["failure_code"]), ("FAILED", "VERIFIED", "oserror"))
+        self.assertIn("repaired", self.rows(task, "case-memory"))
+        self.assertNotIn(SECRET, json.dumps(task))
+
+    def test_task_recall_lists_the_applicable_project_decision_rules(self):
+        self.write(self.seeded())
+
+        def approve(ident, session=None, **changes):
+            rule = dict(project=self.store.key, domain="engineering", operation="audit", field="result." + ident,
+                        purpose="audit", conditions={"object": "fixture"}, exclusions=[], source_priority=["original"],
+                        continuation_limit="draft", revision=1, expiry=4102444800, rationale=SECRET, owner="operator")
+            rule.update(changes)
+            operations.record_conflict_decision(
+                Store(self.project, session), dict(event_id="approve-" + ident, action="rule_approve",
+                                                   rule_id=ident, rule=rule))
+            return rule
+
+        rule = approve("current")
+        approve("shared", session="other-session")
+        approve("expired", expiry=1)
+        approve("other-condition", conditions={"object": "other"})
+        approve("excluded", exclusions=[{"stage": "review"}])
+        approve("other-operation", operation="measure")
+        withdrawn = approve("withdrawn")
+        operations.record_conflict_decision(self.store, dict(
+            event_id="withdraw", action="rule_withdraw", rule_id="withdrawn", rule=withdrawn, target_rule_revision=1))
+        approve("left", field="result.pair")
+        approve("right", field="result.pair")
+        with self.store.transaction() as state:
+            state["decision_rules"]["other-actor"] = [
+                dict(state["decision_rules"]["current"][0], actor="other-actor", event_id="other-actor")]
+            state["decision_rules"]["other-actor"][0]["rule"] = dict(rule, field="result.other-actor")
+
+        task = self.task()
+        rows = self.rows(task, "decision-rule")
+        # A project rule governs each session of the project. It stays out for another actor.
+        self.assertEqual(set(rows), {"current", "shared", "left", "right"})
+        row = rows["current"]
+        self.assertEqual(row["reference"]["revision"], 1)
+        self.assertEqual(row["reference"]["digest"], digest(self.store.snapshot()["decision_rules"]["current"][0]))
+        self.assertEqual(row["expiry"], rule["expiry"])
+        self.assertEqual(row["rule_scope"], {key: rule[key] for key in (
+            "domain", "operation", "field", "purpose", "conditions", "exclusions")})
+        self.assertEqual((row["eligibility"], row["authority"]), ("ELIGIBLE", "NONE"))
+        self.assertEqual({rows[key]["eligibility"] for key in ("left", "right")}, {"UNKNOWN"})
+        self.assertNotIn(SECRET, json.dumps(task))
+        self.cli("status", "original", "--detail", "task", "--session", "other-session", success=False)
+        reference = row["reference"]
+        found = self.task("original", "--reference", "decision-rule", "current", "1", reference["digest"])
+        self.assertEqual(found["status"], "FOUND")
+
     def test_functional_context_scopes_recall_without_changing_legacy_scope(self):
         legacy = operations.recall_scope({"object": "fixture"}, purpose="audit")
         self.assertEqual(set(legacy), {"object", "purpose", "stage", "input_revision"})

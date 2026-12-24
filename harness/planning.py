@@ -630,7 +630,31 @@ def procedure_routes(request, evidence):
     return routes, unavailable
 
 
-def compare(request, alternatives):
+def criterion_records(values):
+    """Accept a criterion as a string or as a record with an id. lower_cost has the direction lower."""
+    require(type(values) is list, "expected an array of criteria")
+    rows = [dict(id=text(value)) if isinstance(value, str) else dict(value) for value in values]
+    for row in records(rows).values():
+        if row["id"] == "lower_cost":
+            row["direction"] = "lower"
+    return rows
+
+
+def weigh_routes(request, routes, comparable_cost):
+    """Weigh the routes of one outcome with the supplied claims and the cost records."""
+    from .decisions import weigh
+
+    ids = {row["id"] for row in routes}
+    claims = [row for row in request.get("claims", []) if row.get("option_id") in ids]
+    if comparable_cost:
+        claims += [dict(id=f"cost of {row['id']}", option_id=row["id"], criterion_id="lower_cost", side="for",
+                        value=row["cost"]["amount"], evidence_id=row["cost"]["source"],
+                        text=f"{row['cost']['amount']} {row['cost']['unit']}") for row in routes]
+    return weigh(dict(options=[dict(id=row["id"], statement=row["rationale"]) for row in routes],
+                      criteria=criterion_records(request.get("criteria", [])), claims=claims))
+
+
+def compare(request, alternatives, unavailable=()):
     groups = {}
     for route in alternatives:
         key = (route["purpose"], route["scope"], route["outcome"])
@@ -663,31 +687,49 @@ def compare(request, alternatives):
         if group["purpose"] == request["purpose"]
         and group["outcome"] == request["intended_result"]
     ]
-    selected = None
+    selected, weighed = None, None
+    open_reason = "Project decision or comparable evidence required."
     if len(primary) == 1 or (not primary and len(applicable) == 1):
         selected = (primary or applicable)[0]
         reason = "Only one applicable route for this outcome."
+        blocked = [row["id"] for row in unavailable if row["id"] != selected["id"]]
+        if blocked:
+            reason += f" Its merit was not compared. Other routes lack a prerequisite: {', '.join(blocked)}."
         condition = (
             "Another procedure supplies the same outcome with applicable evidence."
         )
-    elif (
-        len(primary) > 1
-        and "lower_cost" in request.get("criteria", [])
-        and len(primary_groups) == 1
-    ):
-        if primary_groups[0]["comparable_cost"]:
-            ranked = sorted(primary, key=lambda row: row["cost"]["amount"])
-            if ranked[0]["cost"]["amount"] < ranked[1]["cost"]["amount"]:
-                selected = ranked[0]
-                reason = "Lowest cost on the project's comparison basis."
-                condition = "A cost observation or the comparison basis changes."
+        if not primary:
+            reason = (
+                "No applicable route reaches the intended result. "
+                f"This route supplies a separate outcome: {selected['outcome']}."
+            )
+            condition = "A procedure supplies the intended result with applicable evidence."
+        if any(c.get("option_id") == selected["id"] for c in request.get("claims", [])):
+            weighed = weigh_routes(request, [selected], False)
+            if not weighed["recommendation"]["option_id"]:
+                open_reason = weighed["recommendation"]["reason"]
+                selected = None
+    elif len(primary) > 1 and len(primary_groups) == 1 and request.get("criteria"):
+        names = [row["id"] for row in criterion_records(request["criteria"])]
+        weighed = weigh_routes(request, primary, primary_groups[0]["comparable_cost"] and "lower_cost" in names)
+        chosen = weighed["recommendation"]
+        selected = next((row for row in primary if row["id"] == chosen["option_id"]), None)
+        if selected and names == ["lower_cost"]:
+            reason = "Lowest cost on the project's comparison basis."
+            condition = "A cost observation or the comparison basis changes."
+        elif selected:
+            reason, condition = chosen["reason"], chosen["change_condition"]
+        elif names != ["lower_cost"]:
+            open_reason += " " + chosen["reason"]
     recommendation = (
         dict(route_id=selected["id"], reason=reason, change_condition=condition)
         if selected
         else dict(
-            route_id=None, reason="Project decision or comparable evidence required."
+            route_id=None, reason=open_reason
         )
     )
+    if weighed and request.get("claims"):
+        recommendation["weighing"] = weighed
     return comparisons, recommendation
 
 
@@ -703,8 +745,11 @@ def plan(request, *, store=None, state=None):
         require(field in request, f"missing {field}")
         text(request[field])
     request = deepcopy(request)
-    criteria = identifiers(request.get("criteria", []))
+    criteria = [row["id"] for row in criterion_records(request.get("criteria", []))]
     evidence = records(request.get("evidence", []))
+    for ident, claim in records(request.get("claims", [])).items():
+        require(claim.get("evidence_id") in evidence and evidence[claim["evidence_id"]].get("applicable") is True,
+                f"claim {ident} needs applicable evidence")
     for pin in evidence.values():
         require(
             type(pin.get("revision")) in (str, int) or pin.get("sha256"),
@@ -770,7 +815,7 @@ def plan(request, *, store=None, state=None):
             available[revised["id"]] = revised
         except (ValueError, KeyError, TypeError) as error:
             conflict = str(error)
-    alternatives, seen = [], set()
+    alternatives, seen = [], {}
     for route in available.values():
         key = digest(
             {
@@ -790,10 +835,12 @@ def plan(request, *, store=None, state=None):
             }
         )
         if key in seen and route["id"] != request.get("edit", {}).get("route_id"):
+            unavailable.append(dict(id=route["id"], prerequisite=(
+                f"a stage, source or cost that differs from route {seen[key]}. The two routes are equal")))
             continue
-        seen.add(key)
+        seen.setdefault(key, route["id"])
         alternatives.append(route)
-    groups, recommendation = compare(request, alternatives)
+    groups, recommendation = compare(request, alternatives, unavailable)
     proposal = (
         None
         if alternatives

@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import action_mcp, cli, operations, planning, registry
+from harness import state as state_module
 from harness.state import digest, encode
 import test_stage_decisions as stage_fixtures
 
@@ -73,12 +74,12 @@ class GuardTests(unittest.TestCase):
             fields["input"] = inputs
         return self.governed(ident, ref, path, **fields)
 
-    def mcp(self, tool, request_id):
+    def mcp(self, tool, request_id, **arguments):
         messages = [
             dict(jsonrpc="2.0", id=1, method="initialize"),
             dict(jsonrpc="2.0", method="notifications/initialized"),
             dict(jsonrpc="2.0", id=2, method="tools/call",
-                 params=dict(name=tool, arguments=dict(request_id=request_id))),
+                 params=dict(name=tool, arguments=dict(arguments, request_id=request_id))),
         ]
         lines = "".join(json.dumps(message) + "\n" for message in messages)
         output = io.StringIO()
@@ -812,6 +813,48 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(state["jobs"]["goal-independent"]["status"], "VERIFIED")
         self.assertEqual(state["jobs"]["goal-interrupted"]["status"], "INTERRUPTED")
 
+    def test_mcp_names_the_recovery_of_an_unqueued_and_a_blocked_request(self):
+        preview = operations.prepare(self.store, "status", dict(request_id="preview", input={}))
+        self.assertEqual(preview["status"], "AVAILABLE")
+        blocked = operations.prepare(self.store, "plan", dict(request_id="incomplete", input={}))
+        before = self.store.snapshot()
+        for tool, mode in (("eng_sk_execute", "full"), ("eng_sk_execute", "compact"), ("eng_sk_resume", "full")):
+            with self.subTest(tool=tool, mode=mode):
+                reply = self.mcp(tool, "preview", response_mode=mode)["result"]
+                self.assertTrue(reply["isError"])
+                value = reply["structuredContent"]
+                self.assertEqual((value["status"], value["gap"]), ("BLOCKED", "prepared job unavailable"))
+                self.assertIn("eng_sk execute OPERATION", value["next"])
+                reply = self.mcp(tool, "incomplete", response_mode=mode)["result"]
+                self.assertTrue(reply["isError"])
+                value = reply["structuredContent"]
+                self.assertEqual(value["status"], "BLOCKED")
+                self.assertIn(blocked["next"], (value.get("next"), value.get("next_action")))
+                self.assertIn("missing inputs: planning-case", json.dumps(value))
+        self.assertEqual(self.mcp("eng_sk_status", "preview")["error"]["message"], "prepared job unavailable")
+        self.assertEqual(self.store.snapshot(), before)
+
+    def test_goal_names_a_registered_command_and_completes_the_independent_request(self):
+        refs = []
+        for operation, request in (
+                ("status", dict(request_id="goal-status", input={})),
+                ("fixture-conversion", dict(request_id="goal-value", input={"value": 2}, conditions=self.conditions))):
+            filename = request["request_id"] + ".json"
+            self.fixture.write(filename, dict(request, operation=operation))
+            refs.append(dict(request_id=request["request_id"], path=filename, operation=operation,
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        self.conversion("goal-value")
+        operations.record_goal(self.store, dict(
+            goal_id="command-goal", project=self.store.key, route_revision=1, artifact_revision="R1",
+            targets=[dict(id="value", request_id="goal-value")], completion_criterion="complete the conversion",
+            completion_checks=[dict(id="value-check", request_id="goal-value", check_id="result")],
+            permitted_operations=["status", "fixture-conversion"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:command-goal", preference="to_goal"))
+        summary = operations.continue_goal(self.store, "goal-value")["goal_summary"]
+        self.assertEqual([row["status"] for row in summary["completion_checks"]], ["PASS"])
+        self.assertEqual([row["request_id"] for row in summary["blockers"]], ["goal-status"])
+        self.assertIn("eng_sk execute status", summary["blockers"][0]["reason"])
+
     def test_goal_choices_use_pinned_project_and_knowledge_evidence(self):
         project_record = {"layout": {"method": "reuse"}}
         project_path = self.project / "decision.json"
@@ -961,6 +1004,30 @@ class GuardTests(unittest.TestCase):
         recovered = self.run_job("transient")
         self.assertEqual(recovered["status"], "VERIFIED")
         self.assertEqual(recovered["fingerprint"], failed["fingerprint"])
+        self.assertEqual(self.failed_recall("transient"), [("transient", "FAILED", "oserror", "VERIFIED")])
+
+    def failed_recall(self, request_id):
+        state = self.store.snapshot()
+        scope = operations.job_recall_scope(state["jobs"][request_id])
+        return [(row["reference"]["id"], row.get("failed_status"), row["failure_code"], row["status"])
+                for row in operations.recall_projection(self.store, state, scope)["references"]
+                if row["reference"]["kind"] == "failure"]
+
+    def test_repaired_block_and_recovered_claim_stay_in_failure_recall(self):
+        target = self.project / "late.json"
+        target.write_text("{}", encoding="utf-8")
+        blocked = self.conversion("late", output_path=target.name)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        target.unlink()
+        self.assertEqual(self.conversion("late", output_path=target.name)["status"], "PENDING")
+        self.assertEqual(self.failed_recall("late"), [("late", "BLOCKED", "prepare_blocked", "PENDING")])
+
+        self.conversion("stopped")
+        with self.store.transaction() as state:
+            state["jobs"]["stopped"]["status"] = "CLAIMED"
+        self.invoke("recover", request_id="stopped")
+        self.assertEqual(self.run_job("stopped")["status"], "VERIFIED")
+        self.assertIn(("stopped", "INTERRUPTED", "INTERRUPTED", "VERIFIED"), self.failed_recall("stopped"))
 
     def test_interruption_and_uncertain_publication_recover_original_id(self):
         self.conversion("independent")
@@ -990,6 +1057,163 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(recovered["fingerprint"], interrupted["fingerprint"])
             self.assertEqual(recovered["claim"], interrupted["claim"])
             self.assertEqual(digest(path.read_bytes()), recovered["output_digest"])
+
+    def test_failed_publication_registration_discards_only_its_candidate(self):
+        path = self.project / "registered.json"
+        path.write_bytes(b'{"preserve": 1}')
+        previous = path.read_bytes()
+        unrelated = self.project / ".eng-sk-other.pending"
+        unrelated.write_text("keep", encoding="utf-8")
+        self.prepare_write("unregistered", path.name, digest(previous))
+        save = state_module.save
+        failed = []
+
+        def fail_registration(target, data):
+            if not failed and b'"PREPARED"' in data:
+                failed.append(target)
+                raise OSError("synthetic journal failure")
+            save(target, data)
+
+        with patch.object(state_module, "save", side_effect=fail_registration):
+            result = self.run_job("unregistered")
+        self.assertEqual(result["status"], "QUARANTINED")
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertEqual(list(self.project.glob("*.pending")), [unrelated])
+        self.assertEqual(self.store.snapshot()["quarantine"][-1]["result"], {"result": 2})
+
+    def fail_journal_once(self, marker):
+        """Run with one failed journal write, at the first write that holds the marker."""
+        save = state_module.save
+        failed = []
+
+        def fail(target, data):
+            if not failed and marker in data:
+                failed.append(target)
+                raise OSError("synthetic journal failure")
+            save(target, data)
+
+        return patch.object(state_module, "save", side_effect=fail)
+
+    def test_journal_failure_after_the_worker_resumes_under_the_same_request(self):
+        for ident, marker in (("read-only", b'"output_digest"'), ("write", b'"PREPARED"')):
+            path = self.project / "write.json"
+            if ident == "write":
+                self.prepare_write(ident, path.name)
+            else:
+                self.conversion(ident)
+            with self.fail_journal_once(marker):
+                result = self.run_job(ident)
+            self.assertEqual(result["status"], "QUARANTINED", ident)
+            control = self.invoke("status", request_id=ident, detail="task", since=None, reference=None)["control"]
+            self.assertEqual(control["command"], f"eng_sk resume {ident}")
+            with patch.object(registry, "invoke") as worker:
+                with self.assertRaisesRegex(ValueError, "current state"):
+                    operations.run(self.store, ident)
+                worker.assert_not_called()
+            publish = operations.publish_candidate
+            with patch.object(operations, "publish_candidate", side_effect=publish) as published, \
+                    patch.object(registry, "invoke", side_effect=registry.invoke) as worker:
+                resumed = self.run_job(ident)
+                again = self.run_job(ident)
+            self.assertEqual((resumed["status"], again["status"]), ("VERIFIED", "VERIFIED"), ident)
+            worker.assert_called_once()
+            self.assertEqual(published.call_count, 1 if ident == "write" else 0)
+            self.assertEqual(resumed["request_id"], ident)
+            self.assertNotIn("quarantine_cause", resumed)
+            self.assertIn((ident, "QUARANTINED", "oserror", "VERIFIED"), self.failed_recall(ident))
+        self.assertEqual(json.loads(path.read_bytes()), {"result": 2})
+        self.assertEqual(list(self.project.glob("*.pending")), [])
+
+    def test_journal_failure_resume_checks_authority_target_and_evidence_again(self):
+        self.install_helper("searched", self.conditions, {"value": 2}, require_search=True)
+
+        def record(revision):
+            return dict(lookup=dict(sources=["local"]), search=dict(
+                outcome="complete", sources=[dict(kb="local", revision=revision, outcome="complete")],
+                matches=[dict(id="m")]))
+
+        request = dict(request_id="changed-evidence", input={"value": 2}, conditions=self.conditions,
+                       output_path="changed-evidence.json")
+        with patch.object(operations, "evidence", return_value=record("A")):
+            self.assertEqual(self.invoke("prepare", request, operation="searched")["status"], "PENDING")
+            with self.fail_journal_once(b'"PREPARED"'):
+                self.assertEqual(self.run_job("changed-evidence")["status"], "QUARANTINED")
+        for ident in ("withdrawn", "changed-target", "late-withdrawal"):
+            path = self.project / f"{ident}.json"
+            self.prepare_write(ident, path.name)
+            with self.fail_journal_once(b'"PREPARED"'):
+                self.assertEqual(self.run_job(ident)["status"], "QUARANTINED")
+        withdraw = lambda ident: self.fixture.event(
+            "local", "withdraw-" + ident, "withdraw", authorization_event_id="auth-" + ident)
+
+        (self.project / "changed-target.json").write_bytes(b'{"other": 1}')
+        with patch.object(registry, "invoke") as worker:
+            with self.assertRaisesRegex(ValueError, "stale output approval"):
+                self.run_job("changed-target")
+            with patch.object(operations, "evidence", return_value=record("B")):
+                changed = self.run_job("changed-evidence")
+            self.assertEqual((changed["status"], changed["gap"]), ("FAILED", "required knowledge changed"))
+            worker.assert_not_called()
+
+        def late(snapshot, inputs):
+            withdraw("late-withdrawal")
+            return {"result": 2}
+
+        with patch.object(registry, "invoke", side_effect=late):
+            self.assertEqual(self.run_job("late-withdrawal")["status"], "QUARANTINED")
+        withdraw("withdrawn")
+        with patch.object(registry, "invoke") as worker:
+            with self.assertRaisesRegex(ValueError, "current state"):
+                self.run_job("late-withdrawal")
+            with self.assertRaisesRegex(ValueError, "authorization"):
+                self.run_job("withdrawn")
+            worker.assert_not_called()
+        for ident in ("withdrawn", "changed-evidence", "late-withdrawal"):
+            self.assertFalse((self.project / f"{ident}.json").exists())
+        self.assertEqual((self.project / "changed-target.json").read_bytes(), b'{"other": 1}')
+
+    def test_goal_resumes_a_journal_failure_only_on_explicit_resume(self):
+        self.conversion("goal-journal")
+        request = dict(request_id="goal-journal", input={"value": 2}, conditions=self.conditions)
+        path = self.project / "goal-journal.json"
+        path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        operations.record_goal(self.store, dict(
+            goal_id="journal-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="goal-journal")],
+            completion_criterion="verified conversion", completion_checks=[dict(id="result", request_id="goal-journal")],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-journal", path=path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:journal-goal", preference="to_goal"))
+        with self.fail_journal_once(b'"output_digest"'):
+            operations.continue_goal(self.store, "goal-journal")
+        status = lambda: self.store.snapshot()["jobs"]["goal-journal"]["status"]
+        self.assertEqual(status(), "QUARANTINED")
+        operations.continue_goal(self.store, "goal-journal")
+        self.assertEqual(status(), "QUARANTINED")
+        operations.continue_goal(self.store, "goal-journal", resume=True)
+        self.assertEqual(status(), "VERIFIED")
+
+    def test_registered_candidate_survives_a_failure_after_the_journal_write(self):
+        self.prepare_write("registered", "kept.json")
+        save = state_module.save
+        failed = []
+
+        def fail_after_write(target, data):
+            save(target, data)
+            if not failed and b'"PREPARED"' in data:
+                failed.append(target)
+                raise OSError("synthetic directory sync failure")
+
+        with patch.object(state_module, "save", side_effect=fail_after_write):
+            interrupted = self.run_job("registered")
+        self.assertEqual(interrupted["status"], "INTERRUPTED")
+        self.assertEqual([item.name for item in self.project.glob("*.pending")],
+                         [interrupted["publication"]["candidate"]])
+        with patch.object(registry, "invoke") as worker:
+            self.assertEqual(self.run_job("registered")["status"], "VERIFIED")
+            worker.assert_not_called()
+        self.assertEqual(list(self.project.glob("*.pending")), [])
 
     def test_two_ids_interleave_and_only_first_publisher_updates_target(self):
         path = self.project / "race.json"
