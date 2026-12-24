@@ -231,7 +231,7 @@ def _store_annotation_index(index: sqlite3.Connection, rowid: int, kind: str, an
                               (rowid,key,value.casefold()))
 
 
-def _index_rows(index: sqlite3.Connection, rows) -> int:
+def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True) -> int:
     index.execute('DELETE FROM search_refresh_seen')
     changed = 0
     for row in rows:
@@ -264,7 +264,7 @@ def _index_rows(index: sqlite3.Connection, rows) -> int:
                             (kind,ident,revision,language_norm,subject_norm,media_type or '',annotations)).lastrowid
         _store_annotation_index(index,rowid,kind,annotations)
         index.execute("INSERT INTO search_fts(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
-        index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
+        if trigrams: index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
         for label, lang in labels:
             index.execute("INSERT INTO search_alias VALUES(?,?,?,?,?,?)",
                           (label,lang,kind,ident,revision,_normalize(label)))
@@ -553,7 +553,8 @@ def _read_changes(source, index, token):
         return None
     memory = sqlite3.connect(':memory:', check_same_thread=False)
     _schema(memory)
-    _index_rows(memory, _documents(source, only))
+    # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
+    _index_rows(memory, _documents(source, only), trigrams=False)
     memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
     memory.commit()
     gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
@@ -699,7 +700,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         annotation_filters=args.get('annotation_filters') or {}
         annotation_only=not term.strip() and bool(annotation_filters)
         table='search_tri' if channel=='trigram' else 'search_fts'
-        ranked=False
+        ranked=False;scan=None
         if mode=='exact' and not annotation_only:
             clause=''.join(' AND '+item for item in filters)
             sql=('SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM search_meta m WHERE m.ident=?'+clause+
@@ -726,6 +727,13 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                 clauses.append('('+' OR '.join(f"f.{field} LIKE ? ESCAPE '\\'" for field in FIELDS)+')')
                 values.extend([pattern]*len(FIELDS))
             texts=' JOIN search_fts f ON f.rowid=m.rowid' if patterns else ''
+            if channel=='trigram' and changed is not None:
+                part=clauses,values
+                if not patterns:
+                    part=([*clauses,'('+' OR '.join(f"f.{field} LIKE ? ESCAPE '\\'" for field in FIELDS)+')'],
+                          [*values,*['%'+_literal(query[1:-1].replace('""','"'))+'%']*len(FIELDS)])
+                scan=('SELECT m.rowid,m.kind,m.ident,m.revision,-1.0/(1+length(f.title)+length(f.body)) FROM search_meta m '
+                      'JOIN search_fts f ON f.rowid=m.rowid WHERE '+' AND '.join(part[0]),part[1])
             if channel=='scan':
                 sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m'+texts
             else:
@@ -736,7 +744,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
             if clauses: sql+=' WHERE '+' AND '.join(clauses)
         found=[]
         for number,layer in enumerate(layers):
-            rows=[(number,*row) for row in layer.execute(sql,values)]
+            rows=[(number,*row) for row in layer.execute(*(scan if number and scan else (sql,values)))]
             if number==0 and changed is not None:
                 rows=[row for row in rows if tuple(row[2:5]) not in changed[1]]
             rows.sort(key=lambda row:(row[5],row[2],row[3],type(row[4]) is str,row[4] or 0))

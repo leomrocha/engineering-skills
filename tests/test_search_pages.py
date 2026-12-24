@@ -250,7 +250,8 @@ class StaleIndex(Case):
         self.add('one', facts=20, pages=0)
         self.write('one', "UPDATE kb_fact SET object='turquoise gasket' WHERE fact_id='f00003'")
         for mode, term in (('auto', 'gasket'), ('phrase', 'turquoise gasket'), ('prefix', 'gask'), ('substring', 'aske'),
-                           ('wildcard', 'gas*t'), ('typo', 'gaskat'), ('auto', 'which gasket would someone order?')):
+                           ('wildcard', 'gas*t'), ('wildcard', 'quoise gas*'), ('substring', 'e g'),
+                           ('substring', 'oise ga'), ('typo', 'gaskat'), ('auto', 'which gasket would someone order?')):
             with self.subTest(mode=mode, term=term):
                 self.assertEqual(self.union(term, mode=mode, kinds=['fact']), [('one', 'fact', 'f00003')])
 
