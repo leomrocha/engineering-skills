@@ -68,6 +68,35 @@ Encoding speed on a laptop with 32 GB beside other work: `multilingual-static` 2
 
 The translations of the questions and passages come from a language model, and no second reader checked them.
 
+## Comparison of the retrieval methods
+
+`benchmarks/retrieval_methods.py` asks the knowledge server the same ten requests with each method. The records are invented. One small set gives an example of each kind of request and no general rate.
+
+```sh
+uv run --offline --no-sync python -B benchmarks/retrieval_methods.py
+uv run --offline --no-sync python -B benchmarks/retrieval_methods.py --vectors
+```
+
+Without `--vectors` the program loads no model. It runs each method two times and compares the order. Nine requests have a relevant record, with ten relevant records in total. Five restrictions must reach the caller. Requests with the relevant record first, recall, relevant rows of all rows, and missed restrictions:
+
+- exact (`mode="exact"`): 1 of 9, 1 of 10, 1 of 1, 5 of 5. It finds an identifier or an alias only.
+- lexical (`mode="auto"`): 8 of 9, 9 of 10, 9 of 16, 3 of 5. It misses the request in another language.
+- linked (lexical and the stored links): 8 of 9, 9 of 10, 9 of 26, 1 of 5. The link gives the restriction that shares no word with the request.
+- parser (one lexical search for each clause): 8 of 9, 9 of 10, 9 of 14, 3 of 5.
+- vector (`mode="semantic"`): 8 of 9, 10 of 10, 10 of 130, 0 of 5. It orders every record, also for a request on another subject.
+- combined (`mode="hybrid"`): 9 of 9, 10 of 10, 10 of 130, 0 of 5.
+
+The methods without a model give the same order in each run. The vector methods need a model load of 11 seconds in this run.
+
+## Rank for each sentence
+
+A long task holds several subjects. `sentence_points` in `kb/catalog_ranking.py` ranks the records for the whole task and for each sentence. A record keeps its best text plus half of its points for the whole task, with `1/(20+place)`. 20 tasks that did not choose this formula, 125 expected rules among 12,131 rules, share of the expected rules in the first 20 and 100:
+
+- Words and vectors, whole task: 0.42 and 0.66. With each sentence: 0.70 and 0.86. 16 tasks are better, 1 is worse and 3 are equal.
+- Words only, whole task: 0.49 and 0.64. With each sentence: 0.53 and 0.74. 8 tasks are better, 4 are worse and 8 are equal.
+
+`search_kbs` with `kinds=["rule"]` uses the vectors of the rules when the option is ON. The field `vectors` of the source state gives `on` or the reason for an order from words only. This measurement covers rules. Records and pages keep one rank for the whole request.
+
 ## Pictures
 
 `text-image` puts texts and pictures in one vector space. A build with `--images FOLDER` gives each media record one more vector, from the picture file that `metadata_json.image_file` names below the folder.

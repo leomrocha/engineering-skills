@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
+from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
 from file_cache import file_value  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
@@ -1725,9 +1726,7 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
             'items': results}
 
 
-# Scripts that write words without spaces. The unicode61 tokenizer keeps such a run as one token, so a word inside the
-# run matches only through ngram_text.
-UNSPACED_SCRIPT = re.compile('[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]')
+# A word inside a run of UNSPACED_SCRIPT matches only through ngram_text.
 WORD_COLUMNS = '{title metadata_text content}'
 BM25 = 'bm25(discovery_fts,8.0,2.0,1.0,0.2,0.0,0.0)'
 # One full-text match holds this count of added forms. Further forms get their own match.
@@ -1738,6 +1737,8 @@ EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
 # A search with fewer rows than QUESTION_ROWS adds every row with any subject word of the question. Another search names
 # the words in subject_words_omitted when a row holds only some of them.
 QUESTION_ROWS = 10
+# A longer query first looks for a page with this number of its first words.
+LONG_QUERY_WORDS = 32
 EXCERPT_WINDOW = 400
 
 LEADER = re.compile(r'(?:[.\u2024\uff0e\u30fb\u00b7_][ \u00a0]?){5,}|\u2026{2,}')
@@ -2104,6 +2105,8 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             return None, {'index': 'missing', 'count': 0, 'has_more': False, 'offset': 0,
                           'outcome': 'unavailable', 'reason': 'discovery index tables are absent'}
         words, substring = _match_query(query)
+        typed = [word for word in query.split() if re.search(r'[^\W_]', word)]
+        first_words = _match_query(' '.join(typed[:LONG_QUERY_WORDS]).rstrip('*')) if len(typed) > LONG_QUERY_WORDS else None
         where, params = _record_filter(args)
         fields = 'r.rowid,r.source_id,r.source_sha256,r.locator,r.discovery_id'
 
@@ -2113,6 +2116,11 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                 WHERE discovery_fts MATCH ? AND {where}{condition}""", (match, *params, *values))
 
         found = {}      # row number -> score, source ID, file digest, locator, discovery ID
+
+        def possible(place):
+            # A page with the whole text holds its first words. FTS5 reads the pages of each word of a phrase, so a long
+            # text without such a page needs no comparison.
+            return first_words is None or not first_words[place] or next(matching(first_words[place], '0.0'), None) is not None
 
         def keep(rows, tier):
             for rank, rowid, *identity in rows:
@@ -2124,8 +2132,11 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                 WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}""",
                               (query, query, *params)):
             found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
-        keep(matching(words), TYPED_TIER)
+        if possible(0):
+            keep(matching(words), TYPED_TIER)
         unspaced = bool(UNSPACED_SCRIPT.search(query))
+        if substring and not possible(1):
+            substring = ''
         if substring and unspaced:
             keep(matching(substring), TYPED_TIER)
         automatic = args.get('mode', 'auto') == 'auto' and not query.endswith('*')

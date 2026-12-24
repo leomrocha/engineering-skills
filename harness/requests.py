@@ -186,8 +186,8 @@ ORDINARY = (
     r"m[ée]taphore|tatouages?|synonymes?|polici[èe]re?|yoga|camping|soir[ée]e|refrain|couple traverse|mon couple|cover letter|r[ée]visions|running club|friendship|weekend|corv[ée]es|chores|gifts?|cadeaux?|blagues?|jardin|h[ôo]tel|r[ée]seau social|r[ée]seaux sociaux|panne d['’]inspiration|discours|sc[ée]nario|histoire de)\b")
 
 THRESHOLD = 2
-# A longer request is judged from its first part, so that the time of the hook stays bounded.
-MAX_TEXT = 4000
+# The characters that suggest reads by default, so that the time of the hook stays bounded. A caller can give another count.
+MAX_TEXT = 40_000
 
 
 def _terms(value):
@@ -243,11 +243,21 @@ def question_type(text):
     return "cause" if _SYMPTOM.search(text) else None
 
 
-def suggest(text):
-    """Suggest from the words of a request.
+def suggest(text, limit=MAX_TEXT):
+    """Suggest from the words of a request. limit=None reads the whole text.
 
-    Return question_type and up to two disciplines, or None for a request without technical terms."""
-    text = text[:MAX_TEXT].replace("’", "'")
+    Return question_type and up to two disciplines, or None for a request without technical terms. For a longer text the
+    result is never None: it states the characters read and the total."""
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("limit must be a positive integer or None")
+    found = _suggest(text if limit is None else text[:limit])
+    if limit is None or len(text) <= limit:
+        return found
+    return dict(found or dict(question_type=None, disciplines=[]), characters_read=limit, characters_total=len(text))
+
+
+def _suggest(text):
+    text = text.replace("’", "'")
     found = disciplines(text)
     if _ORDINARY.search(text):
         found = [row for row in found if row["strong"] and row["score"] >= 2 * THRESHOLD]

@@ -45,10 +45,29 @@ class SuggestionTests(unittest.TestCase):
     def test_long_text_takes_bounded_time(self):
         for part in ("sensor ", "a-b ", "or ", "which one is the ", "12 mm, ", "l'", "x", "\n", "- - "):
             with self.subTest(part=part):
-                start = time.perf_counter()
+                # The time of this process only, so that other programs do not change the result.
+                start = time.process_time()
                 suggest(part * 20000)
                 operations.classify_prompt(part * 500)
-                self.assertLess(time.perf_counter() - start, 2)
+                self.assertLess(time.process_time() - start, 2)
+
+    def test_a_question_after_a_long_introduction_is_read(self):
+        question = "Why does the pump bearing overheat?"
+        for length in (0, 4_000, 30_000):
+            with self.subTest(length=length):
+                result = suggest("hello " * (length // 6) + question)
+                self.assertEqual((result["question_type"], "characters_total" in result), ("cause", False))
+
+    def test_a_cut_states_the_characters_read_and_the_total(self):
+        question = "Why does the pump bearing overheat?"
+        late = "hello " * 10_000 + question
+        self.assertEqual(suggest(late), dict(question_type=None, disciplines=[], characters_read=40_000, characters_total=len(late)))
+        self.assertEqual(suggest(late, None), suggest(question))
+        self.assertEqual(suggest(question + " " + "x" * 100, 35), dict(suggest(question), characters_read=35, characters_total=136))
+        self.assertNotIn("characters_total", suggest(question, 35))
+        for limit in (0, -1, True, "all"):
+            with self.subTest(limit=limit), self.assertRaisesRegex(ValueError, "limit"):
+                suggest(question, limit)
 
     def test_each_term_matches_whole_and_no_common_word(self):
         common = "de la le les un une et ou the a of for with is in on avec pour dans sur que qui it this mon ma my"

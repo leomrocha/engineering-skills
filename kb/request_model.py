@@ -20,7 +20,8 @@ ENGINEERING = 'engineering'
 EPOCHS, SEED = 25, 1
 # The least probability of an answer. A lower probability gives no answer.
 THRESHOLD = 0.5
-MAX_TEXT = 4000
+# The characters that the classifier reads. harness/requests.py states the same default.
+MAX_TEXT = 40_000
 
 
 def import_spacy():

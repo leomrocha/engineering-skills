@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "7107f61adbb4b74ecff5d9b396e98a43ca333fc06f869f30476d50588f2a3f92"
+    "sha256": "cf81096a5c89ec70a50b87de8140f8b05e10bf4d2bc2d3718bb39806a7f700df"
   },
   "files": [
     ".env",
@@ -2637,6 +2637,7 @@
     "tests/test_selection.py",
     "tests/test_search_index.py",
     "tests/test_search_pages.py",
+    "tests/test_exact_order.py",
     "tests/test_discovery.py",
     "tests/test_docling_convert.py",
     "tests/test_document_items.py",

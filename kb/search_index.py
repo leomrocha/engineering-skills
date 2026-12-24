@@ -15,6 +15,7 @@ import time
 import unicodedata
 from fnmatch import fnmatchcase
 
+from catalog_ranking import UNSPACED_SCRIPT
 from file_cache import file_value
 
 INDEX_VERSION = "6"
@@ -144,16 +145,30 @@ def _documents(source: sqlite3.Connection, only: dict | None = None):
     if "kb_fact" in tables and needed("fact"):
         fact_columns={row[1] for row in source.execute('PRAGMA table_info(kb_fact)')}
         annotation_column='f.annotations' if 'annotations' in fact_columns else "''"
-        forms=("SELECT m.entity_id,group_concat(lf.written_form,char(31)) AS labels,"
-               "group_concat(lf.language,',') AS languages FROM kb_meaning m "
-               "JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form lf USING(form_id) "
-               "GROUP BY m.entity_id" if {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables else empty.replace('statement_id','entity_id'))
+        parameters=values("fact")
+        if not {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables:
+            forms=empty.replace('statement_id','entity_id')
+        elif only is None:
+            forms=("SELECT m.entity_id,group_concat(lf.written_form,char(31)) AS labels,"
+                   "group_concat(lf.language,',') AS languages FROM kb_meaning m "
+                   "JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form lf USING(form_id) GROUP BY m.entity_id")
+        else:
+            # The forms of the requested facts only. The order of the labels equals the order of the query for all facts,
+            # and CROSS JOIN keeps the planner from a scan of every written form.
+            entities=json.dumps(sorted({entity for row in source.execute(
+                "SELECT subject,object FROM kb_fact"+chosen("fact","fact_id"),parameters) for entity in row if entity}))
+            parameters=(entities,entities,*parameters)
+            forms=("SELECT entity_id,group_concat(written_form,char(31)) AS labels,group_concat(language,',') AS languages "
+                   "FROM (SELECT m.entity_id,lf.written_form,lf.language FROM kb_meaning m "
+                   "CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form lf USING(form_id) "
+                   "WHERE m.entity_id IN (SELECT value FROM json_each(?)) "
+                   "ORDER BY m.entity_id,mf.meaning_id,mf.form_id) GROUP BY entity_id")
         query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages,"
                "o.labels,o.languages,"+annotation_column+" FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject "
                "LEFT JOIN ("+forms+") o ON o.entity_id=f.object "+
                chosen("fact","f.fact_id")+"ORDER BY f.fact_id")
         from annotation_schema import public_annotations
-        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages, raw_annotations in source.execute(query,values("fact")):
+        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages, raw_annotations in source.execute(query,parameters):
             labels=unpack_labels(form_labels,lang or '')+unpack_labels(object_labels,lang or '')
             langs=",".join(sorted({x for values in (form_languages,object_languages)
                                    for x in (values or '').split(',') if x} | ({lang} if lang else set())))
@@ -404,6 +419,12 @@ def _fts_query(term: str, mode: str):
         longest=max(runs,key=len,default='')
         return ('trigram','"'+_normalize(longest).replace('"','""')+'"') if len(longest)>=3 else ('scan' if longest else 'none',longest)
     words=re.findall(r"[^\W_]+",raw,re.UNICODE)
+    if mode=='runs':
+        # Words of a script without spaces are parts of a longer run. The trigram index finds each part.
+        long=[word for word in words if len(word)>=3]
+        return ('trigram' if long else 'scan' if words else 'none'),' AND '.join('"'+word+'"' for word in long or words)
+    # A repeated word changes no match. A long text repeats many words, and each repetition costs one more read.
+    if len(term)>512: words=list(dict.fromkeys(words))
     return 'fts',' AND '.join('"'+w.replace('"','""')+'"' for w in words)
 
 
@@ -682,6 +703,14 @@ class Hits:
         return result
 
 
+def _unit_forms(unit):
+    """The spellings of a unit with each code point of ohm and of micro. The case stays."""
+    forms=[unit]
+    for pair in ('\u03a9\u2126','\u03bc\u00b5'):
+        forms=[form.replace(old,new) for form in forms for old,new in (pair,pair[::-1])]
+    return sorted({unit,*forms})
+
+
 def _conditions(args, kinds, language, subject):
     """Return the SQL conditions on search_meta for the filters of a request, with their values."""
     filters=[]
@@ -713,8 +742,9 @@ def _conditions(args, kinds, language, subject):
             qclauses=[];qvalues=[]
             for key,column in (('quantity_name','name'),('unit','unit'),('status','status')):
                 if key in annotation_filters:
-                    qclauses.append('q.'+column+'=?')
-                    qvalues.append(annotation_filters[key].casefold() if key in {'quantity_name','status'} else annotation_filters[key])
+                    forms=_unit_forms(annotation_filters[key]) if key=='unit' else [annotation_filters[key].casefold()]
+                    qclauses.append('q.'+column+' IN ('+','.join('?' for _ in forms)+')')
+                    qvalues.extend(forms)
             numeric=[];numeric_values=[]
             if 'minimum' in annotation_filters:
                 numeric.append('(q.value_numeric>=? OR q.range_upper>=?)')
@@ -771,9 +801,9 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     try:
         if stopped(): return failed()
         mode=args.get('mode','auto');term=args.get('term','')
-        if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','question'}:
+        if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','question','runs'}:
             raise ValueError('unsupported search mode')
-        if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
+        if not isinstance(term,str): raise ValueError('term must be a string')
         if mode=='auto' and term.strip().startswith('"') and term.strip().endswith('"'):
             mode='phrase'
         kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
@@ -816,6 +846,9 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                 terms=[t for t in re.split(r'\s+',_normalize(term)) if t]
                 if not all(re.fullmatch(r'[^*?%_]+\*',part) for part in terms):
                     patterns=['%'+_literal(token).replace('*','%').replace('?','_')+'%' for token in terms]
+            elif mode=='runs':
+                words=re.findall(r"[^\W_]+",_normalize(term))
+                patterns=['%'+_literal(word)+'%' for word in words if channel=='scan' or len(word)<3]
             elif channel=='scan':
                 patterns=['%'+_literal(query)+'%']
             for pattern in patterns:
@@ -824,7 +857,11 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
             texts=' JOIN search_fts f ON f.rowid=m.rowid' if patterns else ''
             if channel=='trigram' and changed is not None:
                 part=clauses,values
-                if not patterns:
+                if mode=='runs':
+                    known=[pattern for word in words if (pattern:='%'+_literal(word)+'%') not in patterns]
+                    part=([*clauses,*['('+' OR '.join(f"f.{field} LIKE ? ESCAPE '\\'" for field in FIELDS)+')']*len(known)],
+                          [*values,*(pattern for pattern in known for _ in FIELDS)])
+                elif not patterns:
                     part=([*clauses,'('+' OR '.join(f"f.{field} LIKE ? ESCAPE '\\'" for field in FIELDS)+')'],
                           [*values,*['%'+_literal(query[1:-1].replace('""','"'))+'%']*len(FIELDS)])
                 scan=('SELECT m.rowid,m.kind,m.ident,m.revision,-1.0/(1+length(f.title)+length(f.body)) FROM search_meta m '
@@ -853,6 +890,12 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                                            for rank,row in enumerate(part)),key=lambda item:item[:2])]
         else:
             rows=sorted(found[0]+found[1],key=lambda row:(row[2],row[3],type(row[4]) is str,row[4] or 0))
+        if mode=='auto' and channel=='fts' and UNSPACED_SCRIPT.search(term):
+            # The word index keeps a run without spaces as one word, so a word inside the run needs the other index.
+            runs,runs_state=match_keys(source,alias,{**args,'mode':'runs'},deadline,changes=changes)
+            if runs_state['index'] not in {'ready','stale-with-changes'}: return runs,runs_state
+            present={row[2:5] for row in rows}
+            rows+=[row for row in runs.rows if row[2:5] not in present]
         omitted=[]
         if rows and mode=='auto' and channel=='fts':
             omitted=_omitted_words(rows,layers,reader,changed,term,filters,params)
@@ -870,6 +913,22 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         return failed(None if timed_out else str(exc))
     finally:
         index.set_progress_handler(None,0)
+        index.close()
+
+
+def records_with(source: sqlite3.Connection, match: str):
+    """Return the (kind, ID, revision) of the records that a full-text match finds, or None without a usable index."""
+    index,_,changed=_open_layers(source)
+    if index is None: return None
+    sql=('SELECT m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
+         'WHERE search_fts MATCH ?')
+    try:
+        found={tuple(row) for row in index.execute(sql,(match,))}
+        if changed is not None:
+            with changed.reader() as layer:
+                found=(found-changed.gone)|{tuple(row) for row in layer.execute(sql,(match,))}
+        return found
+    finally:
         index.close()
 
 
@@ -899,7 +958,7 @@ def autocomplete(source: sqlite3.Connection, alias: str, term: str, limit: int |
     """Return the terms that start with the last word of term. limit=None gives all of them."""
     if limit is not None and (type(limit) is not int or limit<1): raise ValueError('limit must be a positive integer')
     if type(offset) is not int or offset<0: raise ValueError('offset must be nonnegative')
-    if not isinstance(term,str) or len(term)>256: raise ValueError('term must be a string of at most 256 characters')
+    if not isinstance(term,str): raise ValueError('term must be a string')
     index,state=_open_index(source)
     prefix=_normalize(term).split()[-1] if _normalize(term) else ''
     stopped=lambda:int(deadline is not None and time.monotonic()>deadline)
@@ -933,7 +992,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
     """Scan the source under a SQLite deadline when it has no usable index. cap=None gives every match."""
     tables={r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     term=args.get('term','');mode=args.get('mode','auto')
-    if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
+    if not isinstance(term,str): raise ValueError('term must be a string')
     needle=_normalize(term.strip('"'))
     kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
     language=(args.get('language') or '').casefold();subject=_normalize(args.get('subject') or '')

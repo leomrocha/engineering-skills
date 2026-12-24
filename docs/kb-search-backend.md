@@ -55,9 +55,28 @@ The `mode` field accepts:
 - `wildcard`: apply `*` and `?` within terms after the trigram index narrows candidates. A pattern without a run of three literal characters scans the stored text of the index.
 - `typo`: find vocabulary terms within one edit for query words up to five characters and within two edits for longer query words, then rank document candidates with BM25. The search compares each query word with the whole vocabulary and keeps every term with the smallest distance. Loose matching can return false positives.
 
-SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. Pages of documents (`discovery`) have an index in the source file with its own BM25 scale. The server joins the two lists of a source by their ranks: each list adds `1/(60+rank)` for a record. A contents page or an index page of a document gets a quarter of its points. The server compares no BM25 magnitudes of separate indexes. Sources alternate by the rank in each source. Ties sort by points, source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
+SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. Pages of documents (`discovery`) have an index in the source file with its own BM25 scale. The server joins the two lists of a source by their ranks: each list adds `1/(60+rank)` for a record (`joined_points` in `kb/catalog_ranking.py`). A contents page or an index page of a document gets a quarter of its points. The server compares no BM25 magnitudes of separate indexes. Sources alternate by the rank in each source. Ties sort by points, source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
 
 The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (no upper limit) and `offset`. It returns vocabulary-prefix suggestions, the state of each source index, and `page` with `total` and `next_offset`. `documents` adds the counts of the sources. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
+
+## Quantities, sound marks and long terms
+
+A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The word index ignores case, signs and decimal marks. The server then reads the source text of the matches that hold the number and the unit:
+
+- A match with the exact number and the exact unit comes first, over all sources. The other matches follow in their usual order. No match leaves the result, and `page.total` stays.
+- A match with the asked number and the unit in another case gets a sentence in `match_explanation.warnings`. The sentence names both units: `mΩ (milliohm)` and `MΩ (megaohm)`. A unit symbol without a number, for example `MΩ range`, gets the same check when another case is also a unit.
+- `match_explanation.quantities` gives `symbol`, `name` and `text` for the quantities of a fact, also from its annotations. It is a reading of the text. `record` keeps the wording of the source.
+- `2-4 bar` is a range. It is no `2.4 bar` and no `4 bar`. `1,250 kg` counts as 1.25 and as 1250.
+- `Ω` has the code points U+03A9 and U+2126, and `µ` has U+00B5 and U+03BC. The search and the filter `annotation_filters.unit` read both. The case stays exact.
+- The search converts no unit: `5 kV` does not match `5000 V`.
+
+`kb/catalog_ranking.py` holds the names of the units. A lowercase word can be a unit symbol: the text `5 a day` gets a warning for the request `5 A`. The word index keeps `7MΩ` as one word, so the request `7 MΩ` does not find it when other records hold the two words.
+
+Kana, Thai, Chinese and Korean text has no space between two words. For a term in one of these scripts, `auto` adds the records that hold the term inside a longer run. The word index removes the sound marks of kana, so `ガス` also finds `カス`. The record with the typed marks comes first.
+
+The step that reads the source text uses at most half of the time that remains for the source. When it stops, the state holds `exact-order-incomplete`, the outcome is `incomplete`, and the matches keep their usual order.
+
+A term has no length limit. In a knowledge base of 1.1 GB, a text of 4,000 characters took 9 seconds. A text of 40,000 characters took the 30 seconds of the deadline and 1.4 GB of memory, and gave no match. The state then says `search deadline reached`. Search a long text in parts.
 
 ## Deadlines and record expansion
 
@@ -77,7 +96,7 @@ Run focused search regressions from the repository root:
 
 ```sh
 PYTHONPATH=tests uv run --offline --no-sync python -B -m unittest -v \
-  test_search_index test_search_pages test_multi_kb_search test_search_kbs_time_limit \
+  test_search_index test_search_pages test_exact_order test_multi_kb_search test_search_kbs_time_limit \
   test_mcp_catalog test_kb_search_benchmark
 ```
 
