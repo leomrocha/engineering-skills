@@ -85,7 +85,10 @@ CATALOG_TOOLS = {
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
                    'Add page_size for indexed bounded search; omit it for exhaustive compatibility search. Continue '
                    'bounded searches with page.next_offset and page.snapshot. Read index, reason and action of each '
-                   'source state. Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
+                   'source state. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
+                   'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
+                   'the term and names them in added_forms; mode phrase searches the typed text only. '
+                   'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
                    'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term.',
@@ -193,6 +196,10 @@ TOOL_ARGUMENTS.update({
         'offset': 'Dependent offset of the page; take it from page.next_offset. Example: 80.',
     },
 })
+
+
+# File path -> stamp, layers and tools of the last file that passed capabilities in this process.
+CHECKED_FILES = {}
 
 
 def table_names(db):
@@ -534,6 +541,21 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     return canonical, paths, extensions, discoveries, settings_record
 
 
+def checked_capabilities(db, path):
+    """Return capabilities(db), and keep the result of one file until its stamp changes.
+
+    capabilities reads the whole file for its integrity check. A compact call opens its catalog again each time.
+    """
+    stamp = catalog_file_stamp(path)
+    known = CHECKED_FILES.get(str(path))
+    if known is not None and known[0] == stamp:
+        return list(known[1]), list(known[2])
+    layers, ops = capabilities(db)
+    if catalog_file_stamp(path) == stamp:
+        CHECKED_FILES[str(path)] = stamp, tuple(layers), tuple(ops)
+    return layers, ops
+
+
 def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None):
     if metadata is None:
         metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None)
@@ -586,7 +608,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     layers,ops = ['private'],['private_records']
                     access[alias] = (project,path,identity)
                 else:
-                    layers, ops = capabilities(db)
+                    layers, ops = checked_capabilities(db, path)
                 if alias in canonical:
                     expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
                     if alias == 'engineering' and 'engineering-resources' not in canonical:
