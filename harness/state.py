@@ -3,6 +3,7 @@
 from collections import namedtuple
 from contextlib import contextmanager
 import fcntl
+from functools import lru_cache
 import hashlib
 from itertools import groupby
 import json
@@ -364,11 +365,19 @@ rapport result reviewer simulation software status step structural structurel st
 """.split())
 # A number after one of these words names a state of an object, not another object.
 STATE_WORDS = frozenset("attempt edition essai etape page rev revision run step v version".split())
-LABEL_WORDS = frozenset("n nr no num number numero nummer".split())
-JOINING_WORDS = frozenset("and et or ou to".split())
+LABEL_WORDS = frozenset("n nr no nos num number numbers numero numeros nummer".split())
+RANGE_WORDS = frozenset("a au bis through thru to \u5230 \u81f3".split())
+LIMIT_WORDS = frozenset("between de entre from von zwischen".split())
+JOINING_WORDS = LIMIT_WORDS | frozenset("also and as et maybe or ou perhaps plus possibly then to und well \u53ca \u548c \u6216 \u4e0e \u8207".split())
+RANGE_SIGNS = frozenset(("-", "..", "...", "~"))
 DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2212"), "-") | {0x2044: "/"}
 NUMBER = re.compile(r"(?:(?<![^\s(=,;:])-)?\d+(?:[.,:/\-]\d+)*")
+DATE = re.compile(r"\d{4}([-/])\d{1,2}\1\d{1,2}|\d{1,2}([-/])\d{1,2}\2\d{4}")
+# A sign after a number that makes it a designation: 3\u53f7 is "number 3".
+COUNTERS = frozenset("\u53f7\u865f\u756a\ud638\ubc88")
 ObjectTerm = namedtuple("ObjectTerm", "text gap script number")
+# `basis` tells how a number belongs to the word when it does not follow the word directly.
+Identifier = namedtuple("Identifier", "word number suffix code basis span source")
 
 
 def _script(char):
@@ -403,49 +412,146 @@ def object_terms(value):
         for script, group in groupby(range(start, end), key=lambda index: _script(key[index])):
             span = list(group)
             raw = key[span[0]:span[-1] + 1]
+            begin = span[0]
+            if begin == start and start and key[start - 1].isdecimal() and raw[0] in COUNTERS and len(raw) > 1:
+                rest, raw = raw[1:], raw[0]
+                add(raw, begin, script)
+                begin, raw = begin + 1, rest
             if script and not (script == "hiragana" and len(raw) == 1):
-                add(raw, span[0], script)
+                add(raw, begin, script)
 
     raw, position = "", 0
     for found in NUMBER.finditer(key):
         words(position, found.start())
         raw = found[0]
         # 04 and 4 agree. A sign or a separator inside the number stays: 1.5 and 1-5 differ.
-        plain = "".join(str(unicodedata.decimal(char)) for char in raw).lstrip("0") or "0" if raw.isdecimal() else raw
+        plain = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in raw)
+        plain = re.sub(r"(?<![\d.,:])0+(?=\d)", "", plain)
         add(plain, found.start(), "number", True)
         position = found.end()
     words(position, len(key))
     return terms
 
 
+def _decimals(number):
+    """Return the spellings of one number: 1,5 can mean 1.5, and 1,000 can mean 1000."""
+    result = {number}
+    if re.fullmatch(r"-?\d+,\d+", number):
+        result.add(number.replace(",", "."))
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+", number):
+        result.add(number.replace(",", ""))
+    return result
+
+
+def _whole(number):
+    return int(number) if number.isdecimal() and len(number) <= 18 else None
+
+
+@lru_cache(maxsize=4096)
+def _readings(number):
+    """Return the values and the ranges that a written number can mean: 4/5, 4,5 and 4-6 can name several objects."""
+    values, spans = _decimals(number), []
+    sign = next((sign for sign in ",/-" if sign in number), None)
+    if sign and not number.startswith("-") and not DATE.fullmatch(number):
+        parts = [part.lstrip("0") or "0" if part.isdecimal() else part for part in number.split(sign)]
+        for part in parts:
+            more, ranges = _readings(part)
+            values |= more
+            spans += ranges
+        ends = [_whole(part) for part in parts]
+        if sign == "-" and len(parts) == 2 and None not in ends and ends[0] < ends[1]:
+            spans.append(tuple(ends))
+    return frozenset(values), tuple(spans)
+
+
+def _same_number(left, right):
+    """True when two identifiers can mean one number. The caller names a difference in the spelling."""
+    if left.number == right.number:
+        return True
+    (values, spans), (others, ranges) = (
+        (frozenset(), (row.span,)) if row.span else _readings(row.number) for row in (left, right))
+
+    def inside(numbers, limits):
+        return limits and any(low <= value <= high for value in map(_whole, numbers) if value is not None
+                              for low, high in limits)
+
+    return bool(values & others or inside(values, ranges) or inside(others, spans)
+                or any(low <= end and start <= high for low, high in spans for start, end in ranges))
+
+
 def _identifiers(terms):
-    """Return (word, number, suffix, code) for each number that follows the name of an object.
+    """Return each number with the name of its object.
 
     Bay 04 gives a name with a number. P-101A gives a code: its letters name no object without the number.
+    A list and a range give each number that they hold: "bays 1, 2 and 3", "bays 4 to 6".
     """
     result = []
+
+    def suffix_at(index):
+        term = terms[index] if 0 < index < len(terms) else None
+        return term.text if (term and term.gap == "" and terms[index - 1].number and term.script == "word"
+                             and len(term.text) <= 2) else ""
+
+    def numeric(index):
+        """The term is a number, or the letter or the counter that ends one."""
+        return index >= 0 and (terms[index].number or bool(suffix_at(index)) or (
+            index > 0 and terms[index].text in COUNTERS and terms[index].gap == "" and terms[index - 1].number))
+
+    def joins(index):
+        return numeric(index - 1) and (terms[index].text in JOINING_WORDS or terms[index].text in RANGE_WORDS)
+
+    def low_end(index, word, direct):
+        """Return the position of the first number when a range ends at this number."""
+        second = index
+        if index and (terms[index - 1].text == word or terms[index - 1].text in LABEL_WORDS):
+            second -= 1
+        low = None
+        if numeric(second - 1) and terms[second].gap.strip() in RANGE_SIGNS and not (direct and second == index):
+            low = second - 1
+        elif second > 1 and numeric(second - 2):
+            joint, first = terms[second - 1].text, second - 2 if terms[second - 2].number else second - 3
+            before = first - 1
+            if before > 0 and terms[before].text == word:
+                before -= 1
+            if joint in RANGE_WORDS or joint in {"and", "et", "und"} and before >= 0 and (
+                    terms[before].text in {"between", "entre", "zwischen"}):
+                low = first
+        return low if low is None or terms[low].number else low - 1
+
+    # The position of the word before each run of numbers and joining words.
+    heads = [-1]
     for index, term in enumerate(terms):
+        skipped = numeric(index) or joins(index) or term.text in LABEL_WORDS or term.text in JOINING_WORDS
+        heads.append(heads[-1] if skipped else index)
         if not term.number:
             continue
-        following = terms[index + 1] if index + 1 < len(terms) else None
-        suffix = following.text if (following and following.gap == "" and following.script == "word"
-                                    and len(following.text) <= 2) else ""
-        previous = index - 1
-        code = False
-        if previous >= 0 and not terms[previous].number and term.gap in {"", "-", "_"}:
+        suffix, previous = suffix_at(index + 1), index - 1
+        word, code, basis = None, False, ""
+        direct = previous >= 0 and not terms[previous].number and term.gap in {"", "-", "_"} and not joins(previous)
+        if direct:
             word, code = terms[previous].text, len(terms[previous].text) <= 3
         else:
-            while previous >= 0 and (terms[previous].number or terms[previous].text in LABEL_WORDS | JOINING_WORDS):
-                previous -= 1
-            # "bays 04 and 07" names two bays; in "bay 04, 2 defects" the number 2 counts defects.
-            if previous < 0 or previous < index - 1 and terms[index - 1].number:
-                continue
-            word = terms[previous].text
-            if word in FUNCTION_WORDS:
-                continue
+            previous = heads[index]
+            if previous >= 0 and terms[previous].text not in FUNCTION_WORDS:
+                word = terms[previous].text
+                # In "bay 04, 2 defects" the number 2 can also count defects. The reason of the match names the list.
+                basis = "list" if previous < index - 1 and numeric(index - 1) else ""
         # v3 is a version. V-3 is a code.
-        if word not in STATE_WORDS or word == "v" and term.gap == "-":
-            result.append((word, term.text, suffix, code))
+        if word and (word not in STATE_WORDS or word == "v" and term.gap == "-"):
+            result.append(Identifier(word, term.text, suffix, code, basis, None, frozenset({term.text})))
+            low = low_end(index, word, direct)
+            ends = (None, None) if low is None else (_whole(terms[low].text), _whole(term.text))
+            if None not in ends and ends[0] < ends[1]:
+                result.append(Identifier(word, f"{ends[0]} to {ends[1]}", "", code, "range", ends,
+                                         frozenset(row.text for row in terms[low:index + 1])))
+        # The number can stand before the name: "3\u53f7\u6c34\u6cf5" and "\u6c34\u6cf53\u53f7" name one pump.
+        after = index + 1
+        counter = after < len(terms) and terms[after].text in COUNTERS and numeric(after)
+        after += counter
+        if (counter or index and terms[index - 1].text.endswith("\u7b2c")) and after < len(terms) and (
+                terms[after].script not in {"word", "number"} and terms[after].gap.strip() == ""):
+            result.append(Identifier(terms[after].text, term.text, "", False, "order" if word else "", None,
+                                     frozenset({term.text})))
     return result
 
 
@@ -468,16 +574,24 @@ def _one_edit(left, right):
         left[at:at + 2] == right[at:at + 2][::-1] and left[at + 2:] == right[at + 2:])
 
 
-def names_object(clauses):
+def names_object(clauses, ignored=FUNCTION_WORDS):
     """A request can name an object when one word is more than grammar, courtesy or action."""
-    return any(term.text not in FUNCTION_WORDS for clause in clauses for term in object_terms(clause))
+    return any(term.text not in ignored for clause in clauses for term in object_terms(clause))
+
+
+RESTRICTED = 5
+NAMED = "the request names the object"
 
 
 class RelatedObjects(dict):
-    """Give the match of each recorded object with one request. The first read of an object computes its match."""
+    """Give the match of each recorded object with one request. The first read of an object computes its match.
 
-    def __init__(self, clauses, originals=()):
+    `subjects` holds the clauses without their restrictions, when a clause has one.
+    """
+
+    def __init__(self, clauses, originals=(), subjects=None):
         super().__init__()
+        self.subject = None if subjects is None else RelatedObjects(subjects)
         self.terms = [object_terms(clause) for clause in clauses]
         self.identifiers = [row for terms in self.terms for row in _identifiers(terms)]
         self.words = {term.text: term for terms in self.terms for term in terms}
@@ -507,11 +621,19 @@ class RelatedObjects(dict):
             elif not term.number and len(term.text) > 1:
                 found = {text for text, other in self.words.items()
                          if other.script == term.script and term.text in text}
+            elif term.number:
+                found = {text for text, other in self.words.items()
+                         if other.number and _decimals(text) & _decimals(term.text)}
             self.agreement[key] = found, close
         return self.agreement[key]
 
     def __missing__(self, recorded):
-        self[recorded] = result = self.match(recorded) if type(recorded) is str else None
+        result = self.match(recorded) if type(recorded) is str else None
+        if result and result["rank"] and self.subject is not None:
+            detail = result["reason"].removeprefix(NAMED)
+            result = self.subject[recorded] or dict(result, rank=RESTRICTED, reason=f"{NAMED} only in a restriction" + (
+                "; " * (not detail.startswith(";")) + detail if detail else ""))
+        self[recorded] = result
         return result
 
     def match(self, recorded):
@@ -529,26 +651,36 @@ class RelatedObjects(dict):
             core = named
         if all(term.number for term in core):
             core = terms
-        shared, different, codes = [], [], set()
-        for word, number, suffix, code in _identifiers(terms):
-            codes.update({word, suffix} if code else {suffix})
-            script = next(term.script for term in terms if term.text == word)
-            names = self.agree(ObjectTerm(word, "", script, False))[0]
-            others = [row for row in self.identifiers if row[0] in names]
-            if any(row[1] == number and (row[2] == suffix or not row[2] or not suffix) for row in others):
-                shared.append((f"{word} {number}{suffix}", names | {number}))
-            elif others:
-                different.append(f"{word} {number}{suffix}")
+        shared, different, codes, notes = [], [], set(), []
+        for row in _identifiers(terms):
+            codes.update({row.word, row.suffix} if row.code else {row.suffix})
+            script = next(term.script for term in terms if term.text == row.word)
+            names = self.agree(ObjectTerm(row.word, "", script, False))[0]
+            others = [other for other in self.identifiers if other.word in names]
+            label = f"{row.word} {row.number}{row.suffix}"
+            same = [other for other in others if (other.suffix == row.suffix or not other.suffix or not row.suffix)
+                    and _same_number(other, row)]
+            if same:
+                best = min(same, key=lambda other: (other.number != row.number, bool(other.basis)))
+                shared.append((label, names | best.source))
+                if best.number != row.number:
+                    notes.append(f"the request gives {best.number} and the record gives {row.number}")
+                elif "list" in (best.basis, row.basis):
+                    notes.append(f"number {row.number} read from a list")
+            elif others and not row.basis:
+                different.append(label)
         # Another number after the same word names another object, unless a second identifier agrees.
         if different and not shared:
             return None
         found = {term.text: self.agree(term) for term in core}
         agreed = [text for text, (names, _) in found.items() if names]
+        notes += [f"the request gives {min(found[term.text][0])} and the record gives {term.text}" for term in core
+                  if term.number and found[term.text][0] and term.text not in found[term.text][0]]
         words = [term.text for term in core
                  if not term.number and term.text not in codes and (len(term.text) > 1 or term.script != "word")]
         common = [text for text in agreed if text in words]
         if not different and len(agreed) == len(found):
-            rank, reason, basis = 1, "the request names the object", agreed
+            rank, reason, basis = 1, NAMED, agreed
         elif shared:
             rank, basis = 2, [text for text, _ in shared]
             reason = "shared identifier " + ", ".join(basis)
@@ -566,6 +698,8 @@ class RelatedObjects(dict):
         close = [text for text in agreed if found[text][1]]
         if close:
             reason += "; similar spelling only: " + ", ".join(close)
+        for note in dict.fromkeys(notes):
+            reason += "; " + note
         self.used.update(*(found[text][0] for text in agreed), *(names for _, names in shared))
         return dict(rank=rank, reason=reason, terms=basis)
 
@@ -576,8 +710,9 @@ class RelatedObjects(dict):
             for index, term in enumerate(terms):
                 suffix = index and terms[index - 1].number and term.gap == "" and terms[index - 1].text in self.used
                 if term.text in self.used or suffix:
-                    joined = parts and index and term.gap in {"", "-"} and terms[index - 1].text in self.used
-                    parts.append((term.gap if joined else " ") + term.text)
+                    near = parts and index and terms[index - 1].text in self.used
+                    sign = near and term.gap.strip() in RANGE_SIGNS
+                    parts.append((term.gap if near and term.gap in {"", "-"} or sign else " ") + term.text)
         return "".join(parts).strip()
 
 

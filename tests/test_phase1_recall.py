@@ -880,17 +880,90 @@ class RelatedWorkTests(RecallProject):
         rest = self.cli(*shlex.split(page["next"])[1:])
         self.assertEqual((rest["status"], len(rest["references"]), rest["next"]), ("FOUND", 10, None))
 
+    def test_each_number_of_a_list_or_a_range_is_found(self):
+        self.open("Fan 1", "Fan 2", "Fan 3", "Fan 9", "Relay K-3", "Relay K-4", "Relay K-5", "Batch 6", "Batch 7", "Batch 8")
+        for expected, prompts in {
+            (0, 1, 2): ("Review the mechanical design of fans 1, 2 and 3.", "Review the mechanical design of fans 1 to 3.",
+                        "Review the mechanical design of fans 01-03.", "Are fans 1/2/3 safe?", "Look at fans 1, 2; 3.",
+                        "Check the fans between 1 and 3.", "Compare from fan 1 to fan 3."),
+            (4, 5, 6): ("Review the electrical design of relays K-3, 4 and 5.", "Why do relays K-3 to K-5 fail?"),
+            (7, 8, 9): ("Why did the import of batches 6, 7, 8 fail?", "Batches 6,7,8 again."),
+            (1,): ("Review the mechanical design of fan 2.",),
+        }.items():
+            for prompt in prompts:
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(self.found(prompt), {f"task-{number}" for number in expected})
+                    page = self.cli("recall", prompt)
+                    self.assertEqual(page["total"], 2 * len(expected))
+        self.open("Fan 2")
+        self.assertEqual(self.cli("recall", "Review the mechanical design of fans 1, 2 and 3.")["total"], 2)
+
+    def test_the_short_command_keeps_a_range(self):
+        self.open(*["Fan 1", "Fan 2", "Fan 3"] * 20)
+        for prompt in ("Review the mechanical design of fans 1 to 3.", "Explain why the fans 1 - 3 are loud."):
+            with self.subTest(prompt=prompt):
+                reply = self.ask(prompt)
+                self.assertEqual(reply["recall_total"], 120)
+                self.assertEqual(len(self.pages(reply["recall_next"])), 120)
+
+    def test_a_restriction_inside_a_sentence_is_named_and_comes_last(self):
+        self.open("Fan 1", "Fan 2")
+        restricted = "the request names the object only in a restriction"
+        for prompt in ("Review the drawing of fan 1, do not touch fan 2.", "Review the drawing of fan 1 without touching fan 2.",
+                       "Review the drawing of fan 1, leave fan 2 unchanged."):
+            with self.subTest(prompt=prompt):
+                page = self.cli("recall", prompt)
+                self.assertEqual([(row["object"], row["match"]) for row in page["objects"]],
+                                 [("Fan 1", "the request names the object"), ("Fan 2", restricted)])
+                self.assertEqual([row["task"] for row in page["references"]], ["task-0"] * 2 + ["task-1"] * 2)
+                self.assertEqual({row["authority"] for row in page["references"]}, {"NONE"})
+                self.assertEqual([row["match"] for row in self.ask(prompt)["recall"]][-1], restricted)
+        for prompt in ("Review the drawing of fan 1. Do not touch fan 2.", "Do not touch fan 2, repair fan 1."):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.found(prompt), {"task-0"})
+        page = self.cli("recall", "Review fan 2 without changing fan 2.")
+        self.assertEqual(page["objects"][0]["match"], "the request names the object")
+
+    def test_a_quotation_is_the_subject_when_no_other_word_names_one(self):
+        self.open("Fan 1", "Fan 2")
+        for prompt in ('Review the drawing of "Fan 1".', "Review the drawing of `Fan 1`.", '"fan 1"'):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.found(prompt), {"task-0"})
+        for prompt in ('Explain the label "Fan 1".', 'Stop "Fan 1".', 'Do not touch "Fan 1".',
+                       'Review the drawing of fan 2 for the text "Fan 1".'):
+            with self.subTest(prompt=prompt):
+                self.assertNotIn("task-0", self.found(prompt))
+
+    def test_a_command_for_standard_input_says_what_to_supply(self):
+        self.open(*["Pump\nskid"] * 30, *["Fan 1"] * 30)
+        related = operations.related_recall(self.store, self.store.snapshot(), "Fan 1")
+        prompt = "Fan 1 again, please."
+        reply = self.ask(prompt)
+        self.assertNotIn("recall_input", reply)
+        with patch.object(operations.RelatedObjects, "short_text", return_value=""):
+            reply = operations.prompt_route(self.store, "Fan 1 again.\nIt is loud.")
+        payload = json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Earlier work: ", 1)[1])
+        self.assertEqual((payload["recall_next"], payload["recall_input"]), ("eng_sk recall -", operations.RECALL_INPUT))
+        self.assertEqual(payload["recall_total"], len(related["references"]))
+        long = operations.recall_page(self.store, self.store.snapshot(), "Fan 1 " + "again " * 1000)
+        self.assertEqual(long["next_input"], operations.RECALL_INPUT)
+        self.assertNotIn("next_input", operations.recall_page(self.store, self.store.snapshot(), "Fan 1"))
+
     def test_object_match(self):
         for recorded, request in (
             ("Crémaillère du portail", "vérifie la CREMAILLERE du portail"), ("第3ポンプ", "第3ポンプを確認してください"),
             ("ガス配管", "ガス配管の漏れ"), ("Probe 1.5", "probe 1.5 again"), ("P-101", "check P101"),
             ("Bay 04", "compare bay 07 with bay 4"), ("Bay 07", "bays 04 and 07"), ("Tower A", "crane of tower A"),
+            ("Probe 1.5", "probe 1,5"), ("Probe 1,5", "probe 1.5"), ("Batch 1000", "batch 1,000"),
+            ("水泵3号", "请检查3号水泵"), ("3号水泵", "检查水泵3号"), ("水泵2号", "检查水泵1号、2号和3号"),
+            ("Bays 4-6", "bay 5"), ("Panel LP-4B", "panels LP-3A, 4B"), ("Bay 06", "bays 4 as well as 6"),
             ("Flange gasket", "replace the flagne gasket"), ("Pump skid revision 3", "pump skid revision 4"),
         ):
             with self.subTest(recorded=recorded, request=request):
                 self.assertTrue(object_match(recorded, request)["reason"])
         for recorded, request in (
-            ("Probe 1.5", "probe 1-5"), ("第3ポンプ", "第7ポンプを確認してください"), ("ガス", "カス"), ("Bay 04", "bay 07"),
+            ("Probe 1.5", "probe 1-5"), ("Probe 1.05", "probe 1,5"), ("水泵5号", "请检查3号水泵"), ("5号水泵", "检查水泵3号"),
+            ("Bay 07", "bays 4 to 6"), ("Bay 05", "bays 4 and 6"), ("Bay 12", "bay 4 2026-12-24"), ("第3ポンプ", "第7ポンプを確認してください"), ("ガス", "カス"), ("Bay 04", "bay 07"),
             ("P-101", "P-102"), ("Valve V-3A", "valve V-3B"), ("Hall 2 IFC reconstruction", "Bay 4 IFC reconstruction"),
             ("Review the mechanical design of the pump", "Review the mechanical design of the gearbox"),
             ("", "pump"), ("pump", ""), (None, "pump"),
@@ -898,6 +971,8 @@ class RelatedWorkTests(RecallProject):
             with self.subTest(recorded=recorded, request=request):
                 self.assertIsNone(object_match(recorded, request))
         self.assertIn("similar spelling only: flange", object_match("Flange gasket", "flagne gasket")["reason"])
+        self.assertIn("the request gives 4 to 6 and the record gives 5", object_match("Bay 05", "bays 4 to 6")["reason"])
+        self.assertIn("number 5 read from a list", object_match("Bay 05", "bays 4, 5")["reason"])
         self.assertIn("building 2", object_match("Building 2 bay 4", "building 3 bay 4")["reason"])
 
 

@@ -23,6 +23,7 @@ RECORDS = (
     ("audit-1", "Gearbox GX-12 housing", "audit assembly", "bolt preload has no source"),
     ("sensor-1", "Humidity sensor H7 drift", "investigate signal", "reference instrument unavailable"),
     ("bay-1", "EXECUTE the Bay 04 IFC reconstruction correction", RECONSTRUCTION, "footing level unresolved"),
+    ("fan-2", "Fan 2", "audit assembly", "balance report absent"),
 )
 REQUESTS = (
     ("recorded wording", "EXECUTE the Bay 04 IFC reconstruction correction", "bay-1"),
@@ -31,6 +32,8 @@ REQUESTS = (
     ("restriction", "Audit the gearbox GX12 housing again. Do not change the model.", "audit-1"),
     ("spelling", "Why did the suplier price table import fail?", "import-1"),
     ("paraphrase", "Explain the software behind the drifting humidity sensor H7.", "sensor-1"),
+    ("middle of a list", "Review the mechanical design of fans 1, 2 and 3.", "fan-2"),
+    ("middle of a range", "Review the mechanical design of fans 1 to 3.", "fan-2"),
     ("other object", "Review the drawing of Bay 05.", None),
     ("name in a restriction", "Explain the software design. Do not touch the gearbox GX-12 housing.", None),
     ("ordinary conversation", "Thank you, see you tomorrow.", None),
@@ -104,8 +107,8 @@ def main():
                                 match=next((row["match"] for row in rows if "match" in row), None),
                                 correct=tasks == ([expected] if expected else []), seconds=seconds))
         many = Project(place / "many", source, [
-            (f"run-{number:03}", RECORDS[-1][1], RECONSTRUCTION, "footing level unresolved") for number in range(205)])
-        reply, seconds = many.ask(RECORDS[-1][1])
+            (f"run-{number:03}", RECORDS[3][1], RECONSTRUCTION, "footing level unresolved") for number in range(205)])
+        reply, seconds = many.ask(RECORDS[3][1])
         pages = many.follow(reply.get("recall_next"))
         results.append(dict(case="205 failed runs", shown=len(reply.get("recall", [])), total=reply.get("recall_total"),
                             command=reply.get("recall_next"), reached=len(set(pages)), repeated=len(pages) - len(set(pages)),

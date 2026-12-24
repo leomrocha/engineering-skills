@@ -15,7 +15,7 @@ from .policy import resolve
 from .state import (
     RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, recall_metadata, recall_namespace,
     publication_matches, publish_candidate, recall_pointer_key, recall_scope, reference_identity,
-    functional_context, names_object,
+    FUNCTION_WORDS, GENERIC_WORDS, RESTRICTED, functional_context, names_object,
     require, stage_publication, store_reference, text,
 )
 
@@ -1801,16 +1801,36 @@ def active_clauses(prompt):
     return clauses, constraints, original
 
 
+ACTION = (r"(?:audit|carry on|check|compare|continue|correct|examine|execute|explain|find|fix|inspect|investigate|open|plan"
+          r"|prepare|propose|read|repair|resume|review|show|summari[sz]e|test|verify|v[ée]rifie\w*|corrige\w*|r[ée]pare\w*)\b")
 STOP_JOINED = re.compile(r"\s+and\s+(?=(?:stop|halt|pause)\s+.+$)", re.I)
 STOP_THEN = re.compile(
     r"\s+and\s+(?=(?:continue|resume|carry on|fix|repair|review|check|audit|explain)\b)", re.I
 )
 
 
+EFFECT_WORD = r"(?:alter|chang|delet|edit|modif|mov|overwrit|remov|renam|replac|touch|supprim|d[ée]plac)\w*"
+# "Review bay 5, do not touch bay 4" and "review bay 5 without touching bay 4": the restriction stays in the clause.
+RESTRICTION = re.compile(
+    r"(?:(?:do\s+not|don['’]?t|never|without|ne|sans)\s+(?:\w+ly\s+)?" + EFFECT_WORD + r"|(?:leave|leaving|keep|keeping)\s+(?=[^,]*\bunchanged\b))"
+    r"(?:(?!\s+(?:and|then|but|et|puis)\s+" + ACTION + r")[^,]|,(?=\s*(?:(?:and|or|et|ou)\s+)?#?\d))*", re.I
+)
+RESTRICTION_END = re.compile(r"(?:,\s*(?:(?:and|then|but|et|puis)\s+)?|\s+(?:and|then|but|et|puis)\s+)(?=" + ACTION + ")", re.I)
+NUMBER_LIST = re.compile(r"(?=.*\d)(?:\b(?:and|or|to|et|ou|no)\b|[\s\d.,/#&+-])+", re.I)
+
+
 def request_names(prompt):
-    """Return the clauses that can name the subject. A restriction, a quotation and a stop order name none."""
+    """Return the clauses that can name the subject, their source text and the clauses without restrictions.
+
+    A restriction in its own sentence and a stop order name no subject. A restriction inside a clause stays in the
+    first two results. A quotation names the subject only when no other word of the request does.
+    """
     names, originals = [], []
-    clauses, _, original = active_clauses(prompt)
+    clauses, constraints, original = active_clauses(prompt)
+    # "Do not touch bay 4, review bay 5" holds a request after the restriction.
+    for constraint in constraints:
+        if following := RESTRICTION_END.search(INACTIVE_TEXT.sub(lambda found: " " * len(found[0]), constraint)):
+            clauses, original = [*clauses, constraint[following.end():]], [*original, constraint[following.end():]]
     for clause, raw in zip(clauses, original):
         if joined := STOP_JOINED.search(clause):
             clause = raw = clause[:joined.start()]
@@ -1821,9 +1841,18 @@ def request_names(prompt):
             if not following:
                 continue
             clause = raw = clause[following.end():]
+        if names and NUMBER_LIST.fullmatch(clause):
+            # "Pumps 1, 2; 3" continues the list of the clause before.
+            names[-1], originals[-1] = f"{names[-1]}, {clause}", f"{originals[-1]}, {raw}"
+            continue
         names.append(clause)
         originals.append(raw)
-    return names, originals
+    if (names or not clauses and not constraints) and not names_object(names, FUNCTION_WORDS | GENERIC_WORDS):
+        quoted = [found[0].strip("\"'`“”‘’«» ") for raw in (originals or [prompt])
+                  for found in INACTIVE_TEXT.finditer(raw) if not found["fence"]]
+        names, originals = names + quoted, originals + quoted
+    subjects = [RESTRICTION.sub(" ", clause) for clause in names]
+    return names, originals, subjects if subjects != names else None
 
 
 def profile_phrase(value):
@@ -2244,6 +2273,8 @@ def fit_recall(payload, related, render):
         fields = dict(recall=rows[:shown], recall_total=len(rows))
         if shown < len(rows):
             fields["recall_next"] = command
+            if command == related["commands"][-1]:
+                fields["recall_input"] = RECALL_INPUT
         if shown < rules:
             fields["recall_rules_omitted"] = rules - shown
         if related["diagnostics"]:
@@ -7698,6 +7729,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
 RELATED_KINDS = ("decision-rule", "case-memory", "decision", "option-decision", "failure", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
 RECALL_PAGE = 20
+RECALL_INPUT = "supply the complete text of the request on standard input"
 
 
 def recall_command(store, text, *, operation=None, task=None, after=None):
@@ -7740,12 +7772,13 @@ def related_recall(store, state, text, *, operation=None, task=None):
     for row in rows:
         if "match" in row:
             row["match"] = {key: row["match"][key] for key in ("reason", "terms")}
-    matched = {name for name, match in objects.items() if match}
+    matched = {name: match["rank"] == RESTRICTED for name, match in objects.items() if match}
     commands = [recall_command(store, "-", operation=operation, task=task)]
     for candidate in (text.strip(), objects.short_text()):
         # Offer a shorter text only when it finds the same objects.
         again = RelatedObjects(*request_names(candidate))
-        if candidate and candidate.isprintable() and {name for name in objects if again[name]} == matched:
+        found = {name: match["rank"] == RESTRICTED for name in objects if (match := again[name])}
+        if candidate and candidate.isprintable() and found == matched:
             commands.insert(0, recall_command(store, candidate, operation=operation, task=task))
     return dict(references=rows, diagnostics=projection["diagnostics"], objects=objects, commands=commands)
 
@@ -7778,11 +7811,15 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None):
     if after is not None:
         expected, _, position = after.partition(":")
         if expected != receipt or not re.fullmatch(r"[0-9]{1,9}", position) or not 0 < int(position) < total:
+            if repeat == "-":
+                result["next_input"] = RECALL_INPUT
             return dict(result, status="UNKNOWN", offset=None, references=[],
                         reason="the records changed or the cursor belongs to another search; start the search again",
                         next=recall_command(store, repeat, operation=operation, task=task))
         offset = int(position)
     end = offset + RECALL_PAGE
+    if end < total and repeat == "-":
+        result["next_input"] = RECALL_INPUT
     return dict(result, status="FOUND" if rows else "EMPTY", offset=offset, references=rows[offset:end],
                 next=recall_command(store, repeat, operation=operation, task=task,
                                     after=f"{receipt}:{end}") if end < total else None)

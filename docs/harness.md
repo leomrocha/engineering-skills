@@ -117,6 +117,8 @@ The hook gives earlier work on the object that the request names. It reads the p
 - `recall_total`: the number of all references.
 - `recall_next`: the complete [`eng_sk recall`](#find-earlier-work-by-its-object) command that reaches every reference. The field is absent when `recall` holds all of them.
 
+When no short text finds the same objects, the command is `eng_sk recall -`. The field `recall_input` then says what to supply: the complete text of the request on standard input.
+
 When the project decision rules do not all fit, `recall_rules_omitted` gives the number of missing rules. Run `recall_next` before the work continues: its first references are the rules. `recall_diagnostics` names records that the hook cannot read. When the total and the command do not fit beside the route of a long request, the hook shortens the copy of the request in `subject` and marks the cut with `...`. When they still do not fit, the hook returns the full-route fallback.
 
 The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
@@ -197,9 +199,17 @@ The command compares names in this order:
 4. The name without its number or code. The request `the cooling loop` gives `Cooling loop L1` and `Cooling loop L2`. The reason names the missing part.
 5. At least two shared words that are half of the words of the recorded object.
 
-A word with one changed letter can agree; the reason then says `similar spelling only`. Another number after the same word names another object: `bay 07` does not give `Bay 04`, and `1.5` does not give `1-5`. When a second identifier agrees, the record stays and the reason names the difference. A name inside a restriction, a stop order or a quotation is not the subject. The command compares words and not meanings, so a synonym finds nothing. It also joins `mΩ` and `MΩ`: read the unit in `scope.object`.
+A word with one changed letter can agree; the reason then says `similar spelling only`. Another number after the same word names another object: `bay 07` does not give `Bay 04`, and `1.5` does not give `1-5`. When a second identifier agrees, the record stays and the reason names the difference. The command compares words and not meanings, so a synonym finds nothing. It also joins `mΩ` and `MΩ`: read the unit in `scope.object`.
 
-Each page gives 20 references, `total` and `next`. Run the command in `next` until `next` is `null`; the pages hold each reference one time. When a record changes between two pages, the cursor returns `status: "UNKNOWN"`, no reference and exit code 1. Run its `next` command to start again. For the text `-`, the command reads standard input. A page of a text over 4,096 characters gives a `next` command with `-`: supply the same text again.
+A request can name several numbers. `Pumps 1, 2 and 3`, `bays 4/5`, `bays 04-06`, `bays 4 to 6` and `panels LP-3, 4 and 5` give each object of the list or the range. A number of a list can also count something, as in `bay 04, 2 defects`, and `4,5` can be a list or a decimal number. The command gives each candidate and the reason names the reading: `number 2 read from a list`, or `the request gives 4 to 6 and the record gives 5`. `1,5` and `1.5` agree, and so do `水泵3号` and `3号水泵`. When another word stands between two numbers, the second number can lose its object name: repeat the name.
+
+The place of a name in the request changes the result:
+
+- **Separate restriction or stop order:** the sentence `Do not touch bay 4.` and the order `Stop the bay 4 correction.` name no subject. The command does not search their objects.
+- **Restriction inside a sentence:** `Review bay 5, do not touch bay 4` and `Review bay 5 without touching bay 4` give both objects. Bay 4 comes last with the reason `the request names the object only in a restriction`. The restriction ends at the next comma or at the next action, such as `and review`. The command recognizes the verbs of a change, such as `touch`, `change`, `edit`, `move` and `remove`. After another verb, the object has the usual reason.
+- **Quotation:** `Review the drawing of "Bay 04"` gives Bay 04, because no other word names an object. In `Explain the label "Bay 04"` the quotation is data, and the command does not search it. Write the name without quotation marks to search it.
+
+Each page gives 20 references, `total` and `next`. Run the command in `next` until `next` is `null`; the pages hold each reference one time. When a record changes between two pages, the cursor returns `status: "UNKNOWN"`, no reference and exit code 1. Run its `next` command to start again. For the text `-`, the command reads standard input. A page of a text over 4,096 characters gives a `next` command with `-` and the field `next_input`: supply the same text again.
 
 `--operation NAME` adds the project decision rules of that operation. `--task REQUEST_ID` names the current task. Only a record with the complete scope and the pins of that task can be `ELIGIBLE`. Every other related record is `UNKNOWN` or `STALE`: check its scope and pins, then use `prepare`. A match grants no permission.
 
