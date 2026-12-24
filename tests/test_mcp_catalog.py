@@ -314,11 +314,9 @@ class Catalog(unittest.TestCase):
             db.executescript((KB/'schema.sql').read_text())
             db.executescript((KB/'ontology.sql').read_text())
             db.create_function('as_of_date',0,lambda:'2026-12-16',deterministic=True)
+            # A layer without the column stores no view that names it.
             for view in [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='view'")]:
                 db.execute(f'DROP VIEW {view}')
-            # A layer without the column stores no view that names it.
-            for name, in db.execute("SELECT name FROM sqlite_schema WHERE type='view'").fetchall():
-                db.execute(f'DROP VIEW "{name}"')
             db.execute('ALTER TABLE kb_fact DROP COLUMN annotations')
             db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
                        "VALUES('fact-legacy','legacy:subject','label','legacy','literal','asserted','source')")

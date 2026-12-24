@@ -1,5 +1,6 @@
 """Search selected local catalogs and follow exact stored links in one request."""
 from collections import deque
+from contextlib import contextmanager
 from itertools import islice
 import json
 import hashlib
@@ -1278,6 +1279,24 @@ def impact_kinds(info):
     return sorted(kinds)
 
 
+@contextmanager
+def _as_of_date(db, day):
+    """The view fact_source_passage calls as_of_date(). Register it with the date of the request on a connection
+    without it, and remove it at the end. After the removal, a call of the function raises OperationalError."""
+    try:
+        db.execute('SELECT as_of_date()')
+    except sqlite3.OperationalError:
+        pass  # No function: never registered, or removed by an earlier request.
+    else:
+        yield
+        return
+    db.create_function('as_of_date', 0, lambda: day, deterministic=True)
+    try:
+        yield
+    finally:
+        db.create_function('as_of_date', 0, None)
+
+
 def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=IMPACT_NODES,
            max_edges=IMPACT_EDGES, today=None, wrap=None):
     """List the records that depend on one record through stored links, level by level, read-only."""
@@ -1320,8 +1339,9 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
     selected, predicates = _impact_relations(db, tables, args.get('relations'))
     today = today or (date.fromisoformat(args['as_of']).isoformat() if 'as_of' in args else date.today().isoformat())
-    result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
-                            offset, max_nodes, max_edges, today, observe)
+    with _as_of_date(db, today):
+        result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
+                                offset, max_nodes, max_edges, today, observe)
     if before != catalog_revision(db, catalog[alias])[0]:
         raise ValueError('database changed, restart impact')
     if compact:
@@ -1336,8 +1356,6 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
 def _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit, offset,
                    max_nodes, max_edges, today, observe):
     alias, kind, ident = args['kb'], args['kind'], args['id']
-    # The view fact_source_passage reads the validity dates at the date of this request.
-    db.create_function('as_of_date', 0, lambda: today, deterministic=True)
     reader = _Reader(databases, dispatch, records, db, tables, today)
     root_record = resolve((alias, kind, ident, args.get('rev')), databases, dispatch, records)
     root = node(alias, kind, root_record)
