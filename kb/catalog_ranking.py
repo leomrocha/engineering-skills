@@ -80,9 +80,12 @@ UNIT_ALIASES.update({'u' + _name[1:]: UNIT_ALIASES.get(_name, _name) for _name i
 FOLDED_UNITS = {}
 for _name in [*UNIT_NAMES, *UNIT_ALIASES]:
     FOLDED_UNITS.setdefault(_name.casefold(), set()).add(UNIT_ALIASES.get(_name, _name))
+# One key for the spellings of a unit without its case: 'kohm' gives 'kω', and 'uf' gives 'μf'.
+FOLDED_ALIASES = {_name.casefold(): _symbol.casefold() for _name, _symbol in UNIT_ALIASES.items()
+                  if _name.casefold() != _symbol.casefold() and not _symbol.endswith('N·m')}
 
 # Scripts that write words without spaces. The unicode61 tokenizer keeps such a run as one token.
-UNSPACED = '\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff'
+UNSPACED = '\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff'
 UNSPACED_SCRIPT = re.compile(f'[{UNSPACED}]')
 # A letter or a digit before or after a quantity makes it a part of a word. Scripts without spaces are no such letter.
 BEFORE, AFTER = rf'(?<![^\W{UNSPACED}])', rf'(?![^\W{UNSPACED}])'
@@ -134,12 +137,27 @@ def unit_key(text):
     return ''.join(parts)
 
 
+@functools.lru_cache(maxsize=4096)
 def _fold(key):
-    return key.replace('N·m', 'Nm').casefold()
+    parts = re.split('([/·])', key.casefold().replace('n·m', 'nm'))
+    for number in range(0, len(parts), 2):
+        symbol, power = re.fullmatch(r'(.*?)(-?\d*)', parts[number], re.S).groups()
+        parts[number] = FOLDED_ALIASES.get(symbol, symbol) + power
+    return ''.join(parts)
 
 
 def _atoms(key):
     return [re.fullmatch(r'(.*?)(-?\d*)', part, re.S).groups() for part in re.split('[/·]', key.replace('N·m', 'Nm'))]
+
+
+SPELLINGS = {}
+for _name in [*UNIT_NAMES, *UNIT_ALIASES]:
+    SPELLINGS.setdefault(_fold(_name), set()).add(_name)
+
+
+def unit_spellings(key):
+    """For each symbol of a unit key: its spellings in every case and its power."""
+    return [(sorted(SPELLINGS.get(_fold(symbol), {symbol})), power) for symbol, power in _atoms(_fold(key))]
 
 
 def unit_name(key):

@@ -3,6 +3,7 @@ from array import array
 from base64 import b64decode
 from collections import OrderedDict, deque
 from contextlib import closing, contextmanager
+from decimal import Decimal
 from heapq import heappop, heappush
 import json
 import hashlib
@@ -16,7 +17,7 @@ import secrets
 import unicodedata
 
 from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, candidates as partial_candidates, explain, joined_points,
-                             rank)
+                             rank, unit_spellings)
 from external_sources import PROVIDERS, query_edition
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
@@ -698,36 +699,71 @@ def vector_search(db, text, kinds):
 
 
 # The version of the order that puts the matches with an exact quantity or with the typed sound marks first.
-EXACT_ORDER = 'exact order 1'
-# Kana and Thai have marks that change the word. The word index removes them, so the source text decides.
-SOUND_MARKS = re.compile('[\u0e00-\u0e7f\u3040-\u30ff]')
+EXACT_ORDER = 'exact order 2'
+SUPERSCRIPTS = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
+# Kana, Thai, Lao, Burmese and Khmer have marks that change the word. The word index removes them, so the source text decides.
+SOUND_MARKS = re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff]')
 
 
 def exact_first(term):
-    """The quantities of a request and its runs of kana or Thai, or None when no source text changes the order."""
+    """The quantities of a request and its runs with sound marks, or None when no source text changes the order."""
     wanted = asked(term)
     marked = [run for run in re.findall(f'{UNSPACED_SCRIPT.pattern}+', unicodedata.normalize('NFKC', term)) if SOUND_MARKS.search(run)]
     return (wanted, marked) if wanted or marked else None
 
 
-def quantity_match(wanted):
-    """A full-text match for the records that can hold an asked quantity: its number and its unit, apart or as one word."""
+def _number_words(value):
+    """The words that the index can hold for a number: words of a separate number, and words that a unit can follow."""
+    value = Decimal(value.numerator) / Decimal(value.denominator)
+    whole, _, rest = format(value, 'f').partition('.')
+    words, ends = {whole}, {rest or whole}
+    if len(whole) > 3:                      # '1 250' and '1,250,000'
+        words.add(whole[:(len(whole) - 1) % 3 + 1])
+        ends.add(whole[-3:])
+    if value:                               # '.5', '5e3', '1e-3' and '1.5e3'
+        words |= {rest} - {''} if whole == '0' else set()
+        first, power = format(value, 'e').split('e')
+        first, _, last = first.partition('.')
+        last, power = last.rstrip('0'), str(abs(int(power)))
+        words |= {first if last else whole}
+        if power != '0':
+            words |= {(last or first) + 'e' + power, (last or first) + 'e'}
+            ends |= {(last or first) + 'e' + power, power}
+    return words, ends
+
+
+def quantity_match(wanted, term='', units=True):
+    """A full-text match for the records that can hold an asked quantity: its number and its unit, apart or as one word.
+
+    The match finds more records than the exact ones, because the source text decides. units=False compares the numbers only.
+    """
     from search_index import _normalize
+    typed = {word for text in (term, _normalize(term)) for word in re.findall(r'[^\W_]+', text) if word[0].isdigit()}
+    quoted = lambda words: ' OR '.join(f'"{word}"' for word in sorted(words))
     parts = []
     for numbers, key in wanted:
-        unit = re.findall(r'[^\W_]+', _normalize(key.replace('N·m', 'Nm')))
+        # Each symbol of the unit is one word with its power, or the words of one spelling.
+        symbols = []
+        for spellings, power in unit_spellings(key):
+            symbols.append([words for name in spellings for words in [re.findall(r'[^\W_]+', _normalize(name))]])
+            symbols[-1] += [[*words[:-1], words[-1] + form] for words in symbols[-1] if words and power.isdigit()
+                            for form in (power, power.translate(SUPERSCRIPTS))]
+        unit = ' AND '.join('(' + ' OR '.join(sorted({'(' + ' AND '.join(f'"{word}"' for word in words) + ')'
+                                                      for words in symbol})) + ')' for symbol in symbols if all(symbol))
         values = [abs(value) for number in numbers for value in (number if isinstance(number, tuple) else (number,))]
-        values = [value for value in values if value < 10 ** 40]
-        whole = ' OR '.join(sorted({f'"{int(value)}"' for value in values}))
-        apart = ' AND '.join(f'"{word}"' for word in unit)
-        if whole and unit:
-            # '7MΩ' is one word of the index. '2.4bar' has the words 2 and 4bar.
-            parts += sorted({f'"{re.split("[.]", str(value if value.denominator == 1 else float(value)))[-1]}{unit[0]}"'
-                             for value in values})
-            parts.append(f'(({whole}) AND {apart})')
-        else:
-            parts.append(f'({whole or apart})')
-    return ' OR '.join(part for part in parts if part != '()')
+        pairs = [_number_words(value) for value in values if value < 10 ** 40]
+        if not pairs:
+            if unit:
+                parts.append(f'({unit})')
+            continue
+        apart = quoted(typed.union(*(words for words, _ in pairs)))
+        parts.append(f'(({apart}) AND {unit})' if units and unit else f'({apart})')
+        # '7MΩ' is one word of the index. '2.4bar' has the words 2 and 4bar.
+        joined = {end + words[0] for _, ends in pairs for end in ends for words in symbols[0] if words}
+        joined |= {word for word in typed if not word.isdigit()}
+        if joined:
+            parts.append(f'({quoted(joined)})')
+    return ' OR '.join(parts)
 
 
 def _texts(value):
@@ -738,7 +774,7 @@ def _texts(value):
     return [text for part in parts for text in _texts(part)]
 
 
-def exact_matches(db, exact, lexical, match, vectors):
+def exact_matches(db, term, exact, lexical, match, vectors):
     """Read the source text of the matches that can hold an asked quantity or a typed run.
 
     Return for each of them the count of the exact quantities and the entries of its match_explanation.
@@ -746,7 +782,7 @@ def exact_matches(db, exact, lexical, match, vectors):
     from discovery import TYPED_TIER, WORD_COLUMNS
     from search_index import _documents, records_with
     wanted, marked = exact
-    query = quantity_match(wanted)
+    query = quantity_match(wanted, term)
     found = records_with(db, query) if query else None
     found = found and {record_key(*key) for key in found}
     keys = {key for key, _, _ in lexical if marked or found is None or key in found}
@@ -765,6 +801,8 @@ def exact_matches(db, exact, lexical, match, vectors):
             result[key] = count + holds, notes
     pages = {rowid: (ident, score) for rowid, score, ident in match['rows']} if match else {}
     if query and pages:
+        # The tokenizer of the pages drops a sign such as '℃' and keeps the wide digits, so only the numbers select the pages.
+        query = quantity_match(wanted, term, units=False)
         numbers = pages.keys() & {row[0] for row in db.execute(
             'SELECT rowid FROM discovery_fts WHERE discovery_fts MATCH ?', (f'{WORD_COLUMNS} : ({query})',))}
         for rowid, *texts in db.execute(
@@ -1080,7 +1118,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
                 db.set_progress_handler(lambda:int(source_stopped() or time.monotonic()>=step_end),1000)
                 try:
-                    exact=exact_matches(db,exact_first(term),lexical,match,vectors)
+                    exact=exact_matches(db,term,exact_first(term),lexical,match,vectors)
                 except sqlite3.OperationalError as error:
                     if not interrupted(error):
                         raise

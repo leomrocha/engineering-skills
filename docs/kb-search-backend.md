@@ -61,7 +61,7 @@ The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (no u
 
 ## Quantities, sound marks and long terms
 
-A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The word index ignores case, signs and decimal marks. The server then reads the source text of the matches that hold the number and the unit:
+A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The word index ignores case, signs and decimal marks. The server then reads the source text of the matches that can hold the number and the unit. It accepts each spelling of a unit, for example `MΩ`, `Mohm` and `MOhm`, `µF` and `uF`, `N·m` and `Nm`, `mm²` and `mm^2`, `°C` and `degC`:
 
 - A match with the exact number and the exact unit comes first, over all sources. The other matches follow in their usual order. No match leaves the result, and `page.total` stays.
 - A match with the asked number and the unit in another case gets a sentence in `match_explanation.warnings`. The sentence names both units: `mΩ (milliohm)` and `MΩ (megaohm)`. A unit symbol without a number, for example `MΩ range`, gets the same check when another case is also a unit.
@@ -70,9 +70,9 @@ A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The 
 - `Ω` has the code points U+03A9 and U+2126, and `µ` has U+00B5 and U+03BC. The search and the filter `annotation_filters.unit` read both. The case stays exact.
 - The search converts no unit: `5 kV` does not match `5000 V`.
 
-`kb/catalog_ranking.py` holds the names of the units. A lowercase word can be a unit symbol: the text `5 a day` gets a warning for the request `5 A`. The word index keeps `7MΩ` as one word, so the request `7 MΩ` does not find it when other records hold the two words.
+`kb/catalog_ranking.py` holds the names of the units. A lowercase word can be a unit symbol: the text `5 a day` gets a warning for the request `5 A`. The word index keeps `7MΩ` as one word. With a ready index, the requests `7 MΩ` and `7MΩ` do not find the records of each other, and the outcome is `complete`. Search both spellings. The index joins no digits of two scripts: `7 MΩ` does not find `٧ MΩ`.
 
-Kana, Thai, Chinese and Korean text has no space between two words. For a term in one of these scripts, `auto` adds the records that hold the term inside a longer run. The word index removes the sound marks of kana, so `ガス` also finds `カス`. The record with the typed marks comes first.
+Kana, Thai, Lao, Burmese, Khmer and Chinese text has no space between two words, and a Korean compound has none. For a term in one of these scripts, `auto` adds the records that hold the term inside a longer run. The word index removes the sound marks of kana, and some marks of Thai, Lao, Burmese and Khmer, so `ガス` also finds `カス`. The record with the typed marks comes first.
 
 The step that reads the source text uses at most half of the time that remains for the source. When it stops, the state holds `exact-order-incomplete`, the outcome is `incomplete`, and the matches keep their usual order.
 
