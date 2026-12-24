@@ -930,6 +930,90 @@ class SourceBatchTest(unittest.TestCase):
             extract = __import__('extract')
             extract.sequences({'pages': 5, 'outline': []}, 4, [(2, 6)])
 
+    def test_inspect_gives_each_pdf_page_one_stage_and_shows_a_corrected_page_alone(self):
+        path = self.sources / 'stages.pdf'
+        test_extract.make_pdf(path, [(612, 792, f'Page {page}.') for page in range(1, 7)],
+                              outline=[('A', 1, []), ('B', 4, []), ('C', 5, [])])
+        register = self.root / 'stages.jsonl'
+        acquire.write_source_list(register, [dict(id='stages', path='sources/stages.pdf', edition='e1')])
+        batch = self.root / 'batches' / 'stages'
+        state = load_sources.prepare_batch(register, 'stages', batch, 'revision-42')
+        self.assertEqual(state['page_stages'], {'pending': {'pages': [[1, 6]], 'action': 'advance-batch-pdf'}})
+        first, unreadable, last = state['pdf_windows']
+        picture = {'label': 'picture', 'prov': test_extract.text_item('x', 2)['prov']}
+        test_extract.write_output(first, [test_extract.text_item('Title only', 1, 'title')],
+                                  {'page': 1, 'text': 'Title only'}, pictures=[picture], empty_pages=[3],
+                                  sequence_end=True)
+        Path(unreadable['output']).write_text('{}')
+        test_extract.write_output(last, [test_extract.text_item('Head', 5, 'section_header'),
+                                         test_extract.text_item('Body five.', 5),
+                                         test_extract.text_item('Head six', 6, 'section_header'),
+                                         test_extract.text_item('Body six.', 6)],
+                                  {'page': 6, 'text': 'Body six.'}, sequence_end=True)
+        state = load_sources.advance_batch_pdf(batch)
+        for window in state['pdf_windows']:
+            Path(window['output']).write_text('{}')
+        recovery = load_sources.advance_batch_pdf(batch)['pdf_recovery']
+        Path(recovery['output']).write_text(json.dumps(dict(
+            producer='fixture', source_id='stages', texts=[], tables=[], pictures=[],
+            not_found=[dict(window_file=side['window_file'], page=side['window_pages'][0],
+                            description='The page image is black.') for side in recovery['outputs']])))
+        state = load_sources.advance_batch_pdf(batch)
+        stages = {name: row['pages'] for name, row in state['page_stages'].items()}
+        self.assertEqual(stages, {'passage_not_cited': [[1, 1], [5, 6]], 'without_passage': [[2, 2]],
+                                  'blank': [[3, 3]], 'unreadable': [[4, 4]]})
+        self.assertEqual(state['page_errors'][0]['page'], 4)
+        self.assertIn('The page image is black.', state['page_errors'][0]['defects'])
+        spans = load_sources._batch_span_rows(batch / 'out', 'stages')
+        page_five = next(key for key, span in spans.items() if span['page'] == 5)
+        records = {'occurrences': [dict(passage_id=page_five, written_form='bank', language='en', method='manual',
+                                        candidate_meaning_ids=['ex:river', 'ex:money'])],
+                   'passages': [dict(passage_id='psg:stages:manual-4', section_id='sec:stages',
+                                     locator='PDF physical page 4', summary='Reviewed transcription.')],
+                   'facts': [dict(triple=['ex:A', 'ex:states', 'B'], object_kind='literal',
+                                  passage_id='psg:stages:manual-4')]}
+        (batch / 'records.json').write_text(json.dumps(records))
+        corrected = load_sources.inspect_batch(batch)
+        stages = {name: row['pages'] for name, row in corrected['page_stages'].items()}
+        self.assertEqual((stages['cited'], stages['subject_unresolved']), ([[4, 4]], [[5, 5]]))
+        self.assertEqual(stages['without_passage'], [[2, 2]])
+        self.assertEqual(corrected['page_errors'], [])
+        self.assertEqual(corrected['unresolved_subjects'][0]['candidate_meaning_ids'], ['ex:river', 'ex:money'])
+        self.assertEqual(corrected['record_counts'],
+                         {'literal_facts': 1, 'relation_facts': 0, 'facts_without_passage': 0, 'rules': 0})
+        self.assertEqual(corrected['next_action'], 'mark-batch-ready')
+
+    def test_readiness_refuses_a_record_that_the_import_cannot_load(self):
+        batch = self.prepare('alpha')
+        row = dict(passage_id='psg:alpha:0001', written_form='state', language='en')
+        for occurrence, message in ((row, "lacks the key 'method'"),
+                                    (dict(row, method='review'), 'CHECK constraint')):
+            (batch / 'records.json').write_text(json.dumps({'occurrences': [occurrence]}))
+            with self.assertRaisesRegex(ValueError, message):
+                load_sources.mark_batch_ready(batch)
+            self.assertEqual(load_sources.inspect_batch(batch)['next_action'], 'mark-batch-ready')
+        (batch / 'records.json').write_text(json.dumps({'occurrences': [dict(row, method='manual')]}))
+        self.assertEqual(load_sources.mark_batch_ready(batch)['next_action'], 'import-batch')
+        done = self.import_batch(batch)
+        self.assertEqual((done['status'], done['next_action']), ('complete', None))
+
+    def test_batch_folder_below_a_symbolic_link_keeps_the_source_path(self):
+        (self.root / 'deep' / 'er').mkdir(parents=True)
+        (self.root / 'link').symlink_to(self.root / 'deep' / 'er')
+        state = load_sources.prepare_batch(self.register, 'alpha', self.root / 'link' / 'batch', 'revision-42')
+        self.assertEqual(state['status'], 'prepared')
+
+    def test_interrupted_preparation_names_its_recovery_and_keeps_the_page_selection(self):
+        import extract
+        with mock.patch.object(extract, 'plan', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                self.prepare_pdf('2-3')
+        batch = self.root / 'batches' / 'pdf-fixture'
+        with self.assertRaisesRegex(ValueError, 'run prepare-batch again'):
+            load_sources.inspect_batch(batch)
+        state = load_sources.prepare_batch(self.pdf_register, 'pdf-fixture', batch, 'revision-42')
+        self.assertEqual(state['pdf_coverage']['selected'], [[2, 3]])
+
     def test_normal_builder_cli_resolves_batch_paths_from_another_working_directory(self):
         batch = self.root / 'batches' / 'cli-alpha'
         command = [sys.executable, str(ROOT / 'kb' / 'build.py')]

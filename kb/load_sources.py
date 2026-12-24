@@ -178,8 +178,9 @@ def _page_ranges(pages):
     return ranges
 
 
-def pdf_coverage(out, source_id):
-    """Return selected, inspected, unreadable, deferred and pending physical page ranges for one PDF."""
+def _pdf_pages(out, source_id):
+    """Page sets of one PDF from its plan, progress and accepted outputs. blank: pages that an output lists in
+    empty_pages and that hold no item. errors: page -> reported defects of a failed or not found page."""
     import extract
     folder = extract.pdf_folder(out, source_id)
     plan = extract.read_json(folder / "plan.json")
@@ -187,14 +188,18 @@ def pdf_coverage(out, source_id):
     total = set(range(1, plan["pages"] + 1))
     selected = {page for first, last in (plan.get("page_ranges") or [[1, plan["pages"]]])
                 for page in range(first, last + 1)}
-    inspected, unreadable = set(), set()
+    inspected, unreadable, empty, filled, errors = set(), set(), set(), set(), {}
     for part in plan["sequences"]:
         state = progress["sequences"][str(part["sequence"])]
-        unreadable.update(row["page"] for row in state.get("failed_pages", []))
+        for row in state.get("failed_pages", []):
+            unreadable.add(row["page"])
+            errors.setdefault(row["page"], []).extend(row.get("defects", []))
         for accepted in state.get("accepted", []):
             output = extract.read_output(accepted)
             pages = {page for kind in extract.ITEM_LISTS for item in output.get(kind, [])
                      for page in extract.item_pages(item)}
+            filled.update(pages)
+            empty.update(page for page in output.get("empty_pages", []) if type(page) is int)
             pages.update(page for page in output.get("empty_pages", []) if type(page) is int)
             end_page = output.get("end", {}).get("page")
             start_page = accepted.get("start_page")
@@ -207,15 +212,119 @@ def pdf_coverage(out, source_id):
         recovered = extract.recovery_to_original(extract.read_json(recovery["output"]), recovery_input)
         recovered_pages = {page for kind in extract.ITEM_LISTS for item in recovered.get(kind, [])
                            for page in extract.item_pages(item)}
+        filled.update(recovered_pages)
+        empty.update(page for page in recovered.get("empty_pages", []) if type(page) is int)
         recovered_pages.update(page for page in recovered.get("empty_pages", []) if type(page) is int)
+        for point in recovered.get("not_found", []):
+            errors.setdefault(point.get("page"), []).append(point.get("description"))
         inspected.update(recovered_pages & selected)
         unreadable.difference_update(recovered_pages)
-    deferred = total - selected
-    pending = selected - inspected - unreadable
-    return {"status": "PARTIAL" if deferred or unreadable or pending else "COMPLETE",
-            "total_pages": plan["pages"], "selected": _page_ranges(selected),
-            "inspected": _page_ranges(inspected), "unreadable": _page_ranges(unreadable & selected),
-            "deferred": _page_ranges(deferred), "pending": _page_ranges(pending)}
+    return {"total": total, "selected": selected, "inspected": inspected, "unreadable": unreadable & selected,
+            "deferred": total - selected, "pending": selected - inspected - unreadable,
+            "blank": (empty - filled) & selected, "errors": errors}
+
+
+def pdf_coverage(out, source_id):
+    """Return selected, inspected, unreadable, deferred and pending physical page ranges for one PDF."""
+    pages = _pdf_pages(out, source_id)
+    return {"status": "PARTIAL" if pages["deferred"] or pages["unreadable"] or pages["pending"] else "COMPLETE",
+            "total_pages": len(pages["total"]),
+            **{key: _page_ranges(pages[key]) for key in
+               ("selected", "inspected", "unreadable", "deferred", "pending")}}
+
+
+def _unresolved_subjects(records):
+    """Occurrences whose meaning the curator left open, with their candidates."""
+    return [{key: row.get(key) for key in
+             ('passage_id', 'written_form', 'start_offset', 'candidate_meaning_ids', 'review_reason')}
+            for row in records.get('occurrences', [])
+            if row.get('candidate_meaning_ids') is not None and not row.get('meaning_id')]
+
+
+def _record_counts(records):
+    facts = records.get('facts', [])
+    literal = sum(fact.get('object_kind') == 'literal' for fact in facts)
+    return {'literal_facts': literal, 'relation_facts': len(facts) - literal,
+            'facts_without_passage': sum(not fact.get('passage_id') for fact in facts),
+            'rules': len(records.get('rules', []))}
+
+
+def _page_stages(out, manifest, records, media_rows, recovery_rejected):
+    """Give each physical PDF page one stage, from the page plan, the span maps and the batch records. No file holds
+    the stages. Returns ({stage: {pages, action}}, [{page, defects}] of the unreadable pages)."""
+    source_id, phase = manifest['source_id'], manifest['phase']
+    pages = _pdf_pages(out, source_id)
+    on_page = {}
+
+    def place(passage_id, page):
+        on_page.setdefault(page, set()).add(passage_id)
+
+    if (out / MAP_INDEX).is_file():
+        for passage_id, span in _batch_span_rows(out, source_id).items():
+            for page in span.get('physical_pages') or [span.get('page')]:
+                place(passage_id, page)
+    for row in records.get('passages', []):
+        match = re.fullmatch(r'PDF physical page ([1-9][0-9]*)', str(row.get('locator')))
+        if match:
+            place(row.get('passage_id'), int(match.group(1)))
+    cited = {row.get('passage_id') for field in ('facts', 'occurrences', 'forms', 'meanings', 'rules')
+             for row in records.get(field, [])} | {row.get('passage_id') for row in media_rows}
+    unresolved = {row['passage_id'] for row in _unresolved_subjects(records)}
+    stages = {}
+    for page in sorted(pages['total']):
+        passages_here = on_page.get(page, set())
+        if page in pages['deferred']:
+            stage = 'deferred'
+        elif page in pages['pending']:
+            stage = 'pending'
+        elif passages_here:
+            stage = ('subject_unresolved' if passages_here & unresolved else
+                     'cited' if passages_here & cited else 'passage_not_cited')
+        elif page in pages['unreadable']:
+            stage = 'unreadable'
+        elif page in pages['blank']:
+            stage = 'blank'
+        else:
+            stage = 'awaiting_assembly' if phase == 'pdf' else 'without_passage'
+        stages.setdefault(stage, []).append(page)
+    actions = {'deferred': 'extend-batch-pdf', 'pending': 'advance-batch-pdf',
+               'awaiting_assembly': 'advance-batch-pdf',
+               'unreadable': ('retry-batch-pdf-recovery' if recovery_rejected else
+                              'advance-batch-pdf' if phase == 'pdf' else 'add a reviewed passage to records.json'),
+               'without_passage': 'add a reviewed passage to records.json',
+               'subject_unresolved': 'set meaning_id in records.json when the source identifies the subject'}
+    editable = manifest['status'] in ('awaiting-pdf', 'prepared')
+    errors = [{'page': page, 'defects': pages['errors'].get(page, [])} for page in stages.get('unreadable', [])]
+    return ({stage: {'pages': _page_ranges(found), 'action': actions.get(stage) if editable else None}
+             for stage, found in stages.items()}, errors)
+
+
+def _check_record_keys(records):
+    """Refuse a record that lacks a key which ontology.load reads. Each record runs through the loader on a new empty
+    database. Other errors depend on rows of the destination, and the import reports them."""
+    with tempfile.TemporaryDirectory() as folder:
+        db = ontology.open_db(Path(folder) / 'check.sqlite3', 'init')
+        try:
+            ontology.create(db, {})
+            for field in ontology.RECORD_LISTS:
+                if field == 'namespaces':
+                    continue
+                for index, record in enumerate(records.get(field, [])):
+                    try:
+                        with db:
+                            db.execute('BEGIN IMMEDIATE')
+                            db.execute('PRAGMA defer_foreign_keys=ON')
+                            ontology._load_record(db, field, dict(record), {})
+                            db.rollback()
+                    except KeyError as error:
+                        raise ValueError(f'records.{field}[{index}] lacks the key {error}') from error
+                    except sqlite3.IntegrityError as error:
+                        if str(error).startswith(('CHECK constraint', 'NOT NULL constraint')):
+                            raise ValueError(f'records.{field}[{index}]: {error}') from error
+                    except (ValueError, TypeError, sqlite3.Error):
+                        pass
+        finally:
+            db.close()
 
 
 def _unsupported_errors(entry):
@@ -306,6 +415,8 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     if root.exists() and root.is_symlink():
         raise ValueError('batch output directory must not be a symbolic link')
     root.mkdir(parents=True, exist_ok=True)
+    # Relative source paths must start in the real folder: a symbolic link in a parent changes the meaning of '..'.
+    root = root.resolve()
     for relative in ('source-register.jsonl', 'source.jsonl', 'batch.json', 'records.json', 'media.jsonl',
                      'review.json', 'out'):
         candidate = root / relative
@@ -356,12 +467,17 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
                     'source_list': 'source.jsonl', 'source_register': 'source-register.jsonl',
                     'out': 'out', 'records': 'records.json', 'media': 'media.jsonl', 'review': 'review.json',
                     'source_register_sha256': hashlib.sha256(original_bytes).hexdigest()}
+        if pdf_pages:
+            manifest['pdf_pages'] = pdf_pages
         _batch_write(manifest_path, manifest)
     if _empty_prepared_batch(root, manifest):
         manifest.update(status='preparing', phase='preparing')
         manifest.pop('span_index_sha256', None)
         manifest.pop('prepared_source_sha256', None)
         _batch_write(manifest_path, manifest)
+    if manifest.get('phase') == 'preparing':
+        # An interrupted preparation keeps its page selection when the rerun omits it.
+        pdf_pages = pdf_pages or manifest.get('pdf_pages')
     out_dir = root / manifest['out']
     records_path, media_path, review_path = (root / manifest[key] for key in ('records', 'media', 'review'))
     if not records_path.exists():
@@ -453,6 +569,9 @@ def inspect_batch(batch):
     root = _batch_root(batch)
     manifest = _batch_manifest(root)
     _batch_source(root, manifest)
+    if manifest['phase'] == 'preparing':
+        raise ValueError('batch preparation did not finish: run prepare-batch again with the same source list, '
+                         'source ID, KB revision and batch directory')
     for key in ('records', 'review'):
         path = root / manifest[key]
         if path.is_symlink() or not path.is_file():
@@ -566,6 +685,15 @@ def inspect_batch(batch):
             (rejected_recovery.get('defects') or retry_state.get('status') == 'pending')):
         result['pdf_recovery_errors'] = rejected_recovery['defects']
         result['pdf_recovery_retry'] = 'retry-batch-pdf-recovery'
+    result['next_action'] = {'awaiting-pdf': 'advance-batch-pdf', 'ready': 'import-batch',
+                             'importing': 'import-batch'}.get(manifest['status'])
+    if manifest['status'] == 'prepared':
+        result['next_action'] = result.get('pdf_recovery_retry') or 'mark-batch-ready'
+    result['record_counts'] = _record_counts(records)
+    result['unresolved_subjects'] = _unresolved_subjects(records)
+    if coverage:
+        result['page_stages'], result['page_errors'] = _page_stages(
+            out, manifest, records, media_rows, bool(result.get('pdf_recovery_retry')))
     return result
 
 
@@ -1037,6 +1165,7 @@ def mark_batch_ready(batch, media_root=None):
     before_projection_passages = len(records.get('passages', []))
     _ensure_projection_passages(records, projected)
     _validate_record_shape(records)
+    _check_record_keys(records)
     inspect_batch(root)
     out = root / manifest['out']
     extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))

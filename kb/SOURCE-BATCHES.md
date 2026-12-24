@@ -54,6 +54,27 @@
 
    The command returns `annotation_warnings` for malformed declared common fact annotation fields. Each warning gives the fact index and invalid field names. The check does not change `records.json`, fact literals, passage citations, or annotations. Unknown producer fields remain stored and do not appear in the warning list. Keep incomplete evidence in the batch; correct a field only from source evidence.
 
+   The result also gives these fields. No file stores them: the command derives them from the batch files on each call.
+
+   - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `null` for `complete`. The value does not replace the review.
+   - `record_counts`: `literal_facts`, `relation_facts`, `facts_without_passage` and `rules` of `records.json`.
+   - `unresolved_subjects`: each occurrence with `candidate_meaning_ids` and no `meaning_id`, with its passage and candidates.
+   - `page_stages` (PDF): each physical page has one stage. Each stage gives `pages` and `action`. `action` is `null` when no work is required or the batch is `ready`, `importing` or `complete`.
+
+     | Stage | Page | Action |
+     |---|---|---|
+     | `deferred` | outside the selected range | `extend-batch-pdf` |
+     | `pending` | selected, no accepted output | `advance-batch-pdf` |
+     | `awaiting_assembly` | accepted output, no passage yet | `advance-batch-pdf` |
+     | `blank` | listed in `empty_pages`, no item | none |
+     | `unreadable` | failed or not found, no passage | `advance-batch-pdf`, `retry-batch-pdf-recovery`, or a reviewed passage in `records.json` |
+     | `without_passage` | accepted output, no text passage | a reviewed passage in `records.json` |
+     | `passage_not_cited` | passage, no record or media reference cites it | none: a page needs no fact |
+     | `subject_unresolved` | passage with an unresolved occurrence | set `meaning_id` when the source identifies the subject |
+     | `cited` | a record or media reference cites the passage | none |
+
+   - `page_errors` (PDF): the reported defects of each `unreadable` page. A blank page that forms its own window reaches the recovery agent, which reports `No content on the page.` here.
+
 4. After a reviewer has read the source evidence, extraction manifest, span index, records, media references, language tags, evidence gaps, and conflicts, mark that batch ready:
 
    ```sh
@@ -67,6 +88,8 @@
      --batch path/to/batches/SOURCE_ID --media-root path/to/media
    ```
 
+   The command refuses a record that lacks a key of `ontology.load` or breaks a `CHECK` or `NOT NULL` constraint, and names the list and index of the record. The check runs on a new empty database. References to stored rows are checked at import.
+
    The command applies `media_reference.normalize()` to each media row before it pins a ready revision. The existing segment types include `figure`. Table image regions use `figure` because `table` is not a media segment type. Invalid metadata or segment types leave the batch in its prior state and leave the canonical database unchanged.
 
    Curated records may add page-local rows under `records.json` key `passages`. Each manual passage must use `psg:SOURCE_ID:` and section `sec:SOURCE_ID`. For a selected PDF, set `locator` to exactly `PDF physical page N`. `N` is the one-based physical page number in the original PDF and must belong to the selected page ranges. Put printed page labels and within-page positions, for example `Printed p. 22, Figure 7, lower-right mortise detail`, in the passage `summary`. `write_spans()` generates extracted passage locators from Docling page metadata. Keep extracted locators as generated.
@@ -74,6 +97,10 @@
    For a drawing media segment, set `page_number` to the one-based physical page in the original PDF. Set `source_locator` to the printed page, figure or table label and the within-page position. Set `region` to an object with `x`, `y`, `width`, `height`, `frame_width`, and `frame_height` that describes the drawing region in its page or image frame. Facts and media references may cite manual passage IDs in the same batch. The coordinator checks stored passage identity conflicts before the source transaction.
 
    Readiness pins `records.json`, `media.jsonl`, `review.json`, the extraction manifest, Docling output, span files and span maps. `import-batch` checks the pinned hashes and source identity after taking the source-batch writer lock and before opening the canonical writer. A changed artifact fails before the first source commit. The importer repeats these checks on retries.
+
+## Interrupted preparation
+
+`inspect-batch` refuses a batch with phase `preparing`. Run `prepare-batch` again with the same source list, source ID, KB revision and batch directory. The batch manifest keeps the `--pdf-pages` value.
 
 ## Coordinator import
 
