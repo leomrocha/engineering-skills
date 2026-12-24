@@ -350,6 +350,69 @@ class ScopedLimits(unittest.TestCase):
         record = self.evaluate()
         self.assertEqual(record["verdict"], "UNKNOWN")
         self.assertEqual(record["point_verdict"], "FAIL")
+    def test_limit_boundaries_and_disputed_support_across_domains(self):
+        from copy import deepcopy
+        from harness.decisions import combine_investigations
+        for scope, quantity, unit, condition, bound, limit, method in (
+                ("groove", "depth", "mm", "dry", "minimum", 0.02, "Lower the groove floor."),
+                ("timer", "delay", "ms", "under load", "maximum", 80, "Reduce the retry delay."),
+                ("dial", "offset", "Pa", "zero reference", "maximum", 0, "Change the offset.")):
+            with self.subTest(scope=scope):
+                basis = dict(scope=scope, conditions=condition)
+                parts = deepcopy(self.parts)
+                for block in parts:
+                    claim, = block["claims"]
+                    claim.update(applicability=basis, unit=unit, quantity=quantity, datum=scope, conditions=condition,
+                                 source=dict(id=scope, locator=scope+"/"+claim["id"], revision="R-3"))
+                face, upper, travel, procedure, constraint = [p["claims"][0] for p in parts]
+                upper["value"] = limit
+                procedure["value"] = method
+                constraint["value"] = f"Preserve {condition}"
+                travel["value"] = 0.01
+                spec = dict(observed="face", limit="max", bound=bound, unit=unit, application=dict(state=condition),
+                            adjustments=[dict(self.adjust, requires=dict(state=condition),
+                                              direction="reduce" if bound=="maximum" else "increase")])
+                row = dict(self.row, **basis, limit_check=spec, subject=quantity)
+                def assess():
+                    return produce_characteristic_delivery(combine_investigations(parts), dict(characteristics=[row]))[0]
+                sign = 1 if bound == "maximum" else -1
+                for delta, verdict in [(-0.01,"PASS"), (0,"PASS"), (0.01,"FAIL")]:
+                    face["value"] = round(limit + sign * delta, 4)
+                    result = assess()
+                    self.assertEqual(result["verdict"], verdict)
+                    self.assertEqual("method" in result, verdict == "FAIL")
+                self.assertIn(method, result["method"])
+                travel["value"] = 0.00999
+                self.assertNotIn("method", assess())
+                travel["value"] = 0.01
+                for field, wrong in (("datum","different"), ("conditions","incompatible"),
+                                      ("quantity","unrelated"), ("unit","other")):
+                    previous, travel[field] = travel[field], wrong
+                    result = assess()
+                    self.assertEqual(result["verdict"], "FAIL")
+                    self.assertNotIn("method", result)
+                    travel[field] = previous
+                constraint["compatible"] = False
+                self.assertNotIn("method", assess())
+                del constraint["compatible"]
+                spec["adjustments"][0]["constraint_claim_ids"] = ["method"]
+                self.assertNotIn("method", assess())
+                spec["adjustments"][0]["constraint_claim_ids"] = ["constraint"]
+                for unknown in (None, {}, dict(lower=0,upper=0.1,unit="wrong"), dict(lower=-1,upper=0,unit=unit)):
+                    spec["uncertainty"] = unknown
+                    self.assertEqual(assess()["verdict"], "UNKNOWN")
+                spec["uncertainty"] = dict(lower=0.01, upper=0.01, unit=unit)
+                for delta, verdict in ((-0.01,"PASS"),(0,"UNKNOWN"),(0.01,"UNKNOWN"),(0.01001,"FAIL")):
+                    face["value"] = round(limit+sign*delta, 6)
+                    self.assertEqual(assess()["verdict"], verdict)
+                del spec["uncertainty"]
+                face["value"] = None
+                self.assertEqual(assess()["verdict"], "UNKNOWN")
+                face["value"] = limit
+                parts[0]["evidence_handoff"] = [dict(group_id=scope, coverage="INCOMPLETE")]
+                face["evidence_group"] = scope
+                self.assertEqual(assess()["verdict"], "UNKNOWN")
+
     def test_job(self):
         import json
         from tempfile import TemporaryDirectory

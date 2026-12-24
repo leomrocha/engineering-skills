@@ -167,6 +167,10 @@ def assess_limit(item, investigation):
     blocked = {i for conflict in investigation.get("disposition", {}).get("conflicts", [])
                + investigation.get("method_conflicts", []) for i in conflict.get("claim_ids", [])}
 
+    unavailable = {group["group_id"] for group in investigation.get("evidence_handoff", [])
+                   if group["coverage"] != "COMPLETE"}
+    blocked.update(key for key, claim in claims.items() if claim.get("evidence_group") in unavailable)
+
     def read(key):
         claim = claims.get(key, {})
         value = claim.get("value")
@@ -203,7 +207,7 @@ def assess_limit(item, investigation):
             item["subject"], "Cannot compare the observation.")
         return row
     uncertainty = spec.get("uncertainty", {})
-    if uncertainty:
+    if "uncertainty" in spec:
         try:
             from decimal import InvalidOperation
             lower = Decimal(str(uncertainty["lower"]))
@@ -262,12 +266,25 @@ def assess_limit(item, investigation):
         row["claim_ids"].extend(constraint_ids)
         ids.extend(constraint_ids)
         constraint_claims = [claims.get(ident, {}) for ident in constraint_ids]
+        travel_claim = claims.get(travel, {})
+        travel_datum = travel_claim.get("datum")
+        if travel_datum is None and isinstance(travel_claim.get("conditions"), dict):
+            travel_datum = travel_claim["conditions"].get("datum")
+        same_axis = (travel_claim.get("conditions") == item["conditions"]
+                     and travel_claim.get("quantity") == observed_claim.get("quantity")
+                     and travel_datum == observed_datum)
+        reserved = {method, travel, spec["observed"], spec["limit"]}
         constraints_supported = (isinstance(raw_constraint_ids, list) and bool(constraint_ids)
+                                 and not reserved.intersection(constraint_ids)
                                  and all(claim.get("source", {}).get("locator")
+                                         and claim.get("value") not in (None, "")
+                                         and claim.get("compatible") is not False
+                                         and any(claim["source"].get(k) is not None
+                                                 for k in ("revision", "digest", "sha256"))
                                          and claim.get("applicability") == basis
                                          and ident not in blocked
                                          for ident, claim in zip(constraint_ids, constraint_claims)))
-        supported = (available is not None and method_source.get("locator")
+        supported = (same_axis and available is not None and method_source.get("locator")
                      and any(method_source.get(k) is not None for k in ("revision", "digest", "sha256"))
                      and claims.get(method, {}).get("applicability") == basis and travel in allowed and methods.get("status") == "AVAILABLE"
                      and method not in blocked and method in methods.get("claim_ids", [])
@@ -279,7 +296,7 @@ def assess_limit(item, investigation):
                                 reason="Verify source applicability, direction, travel and interface compatibility."))
             continue
         options.append(dict(name=adjustment["name"], feasible=available >= required_change,
-                            claim_ids=ids + [spec["observed"], spec["limit"], *constraint_ids],
+                            claim_ids=ids + [spec["observed"], spec["limit"]],
                             method_claim_id=method,
                             calculated_detail=f"Target adjustment {required_change} {unit}.",
                             reason=f"Available travel {available} {unit}. Required travel {required_change} {unit}."))

@@ -4625,14 +4625,22 @@ def select_functional_questions(request, active, functional):
                         question=f"What does {evidence_id} establish about the ability of {interface} to {duty}? "
                                  "Compare the observation with the requirement and explain the effect of failure.")
         selected.append(item)
+    if investigation.get("decision_type") in {"design", "failure"}:
+        covered = {(row["affects"], row["scope"]) for row in scoped}
+        for function, feature in sorted(duties - covered):
+            key = "unmapped-" + digest([function, feature])[:16]
+            selected.append(dict(id=key, evidence_requirement=key, origin="derived",
+                                 question=f"Which procedure and evidence verify that {feature} can {function}?"))
     return selected
 
 
 def record_functional_question_coverage(functional, evidence_result):
     """Attach observed evidence rows to each scoped expected question."""
     rows = evidence_result.get("required_evidence", ()) if isinstance(evidence_result, dict) else ()
-    by_id = {row.get("id"): row for row in rows if isinstance(row, dict)
-             and isinstance(row.get("id"), str)}
+    by_id = {}
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            by_id.setdefault(row["id"], []).append(row)
     coverage = []
     for expected in functional.get("question_coverage", ()):
         if not isinstance(expected, dict):
@@ -4640,7 +4648,12 @@ def record_functional_question_coverage(functional, evidence_result):
         expected = {key: expected[key] for key in ("question_id", "evidence_requirement", "origin")
                     if key in expected}
         evidence_id = expected["evidence_requirement"]
-        observed = by_id.get(evidence_id)
+        matches = by_id.get(evidence_id, [])
+        if len(matches) > 1:
+            coverage.append(dict(expected, performed=True, status="UNKNOWN",
+                                 gap="multiple evidence records for this requirement"))
+            continue
+        observed = matches[0] if matches else None
         if observed is None:
             coverage.append(dict(expected, performed=False, status="NOT_RUN",
                                  gap="expected evidence requirement absent from operation result"))

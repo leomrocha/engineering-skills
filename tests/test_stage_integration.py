@@ -157,6 +157,123 @@ class Integration(unittest.TestCase):
             ),
         )
 
+    def test_from_incomplete_duties_to_two_checked_reports_and_direct_readback(self):
+        from harness import comparison, workflow_usage
+        from time import perf_counter
+        self.write(".engineering-skills/capture.json", dict(enabled=True, path="_local/incidents.md"))
+        (self.project / "_local").mkdir(mode=0o700)
+        (self.project / "_local/incidents.md").touch(mode=0o600)
+        # Each case declares operating evidence, never the missing question or the expected verdict.
+        scenarios = [
+            ("rail", "tenon", "retain the panel", "allow insertion", "engagement", "mm",
+             "minimum", 0, 4, 5, 6, "Extend the blank.", "The panel can leave the rail.", "fixed posts"),
+            ("queue", "worker pool", "meet the deadline", "preserve throughput", "latency", "ms",
+             "maximum", 70, 50, 42, 20, "Shorten the polling interval.", "Jobs miss the deadline.", "peak traffic"),
+            ("port", "return valve", "limit backpressure", "maintain flow", "pressure", "kPa",
+             "maximum", 26, 22, 18, 8, "Reduce the regulator setting.", "The bypass opens.", "rated flow")]
+        for case, feature, duty, other, quantity, unit, bound, value, limit, control, travel, method, impact, state in scenarios:
+            with self.subTest(case=case):
+                folder = self.project / case
+                folder.mkdir()
+                revision = case + "-B"
+                request = dict(request_id=case, original_request=f"Check {quantity} at {feature}.",
+                    conditions=dict(function=duty, interface=feature),
+                    input=dict(functional_duties=[dict(function=other, interface=feature)]),
+                    questions=[dict(id="read", evidence_requirement="reading", question="What was measured?")],
+                    expected_checks=[dict(id=key, target=feature, criterion=label,
+                        required_literals=[f"{reading} {unit}"]) for key, label, reading in
+                        (("reading", duty, value), ("control", other, control))])
+                groups = [dict(id="reading", question_id="read", scope=feature, affects=duty),
+                          dict(id="control", question_id=case + "-control", scope=feature, affects=other)]
+                active = dict(investigation=dict(required_groups=groups, decision_type="design"))
+                start = perf_counter()
+                basis = dict(scope=feature, conditions=state)
+                evidence_path = folder / "observations.json"
+                observations = dict(reading=value, control=control, limit=limit, travel=travel, method=method,
+                                    protection="Preserve " + state)
+                evidence_path.write_text(json.dumps(observations))
+                original = evidence_path.read_bytes()
+                def investigate(task):
+                    context, _ = operations.prepare_functional_context(task, active, {}, {})
+                    readings = json.loads(evidence_path.read_bytes())
+                    provisions, parts, performed = [], [], []
+                    for key, observation in readings.items():
+                        pin = dict(kb=case, kind="record", id=key, locator=f"{case} sheet, {key}",
+                                   revision=revision, digest=digest(original))
+                        numeric = type(observation) is int
+                        claim = dict(id=key, value=observation, source=pin, applicability=basis,
+                                     quantity=quantity, conditions=state, datum=feature,
+                                     use="numeric" if numeric else "method_only" if key=="method" else "constraint")
+                        if numeric:
+                            claim["unit"] = unit
+                        parts.append(dict(claims=[claim], disposition=dict(conflicts=[]), transfer={
+                            k:dict(status="AVAILABLE" if valid else "NONE", claim_ids=[key] if valid else [])
+                            for k, valid in (("numeric",numeric), ("method",key=="method"))}))
+                        provisions.append(dict(id=key, status="PASS", provisions=[dict(pin=pin)]))
+                    operations.record_functional_question_coverage(context, dict(required_evidence=provisions))
+                    for entry in context["question_coverage"]:
+                        performed.append(dict(id=entry["evidence_requirement"], target=feature,
+                            revision=revision, status=entry["status"], evidence=entry.get("evidence_pins", [])))
+                    adjust = dict(name=case+" adjustment", travel="travel", method="method",
+                                  requires=dict(state=state), constraint_claim_ids=["protection"],
+                                  direction="increase" if bound=="minimum" else "reduce",
+                                  one_to_one=True, compatible=True)
+                    rows = [dict(id=key, subject=feature+" "+label, function=function, scope_role=role,
+                        identity=case+"-"+key, check=f"Repeat the {quantity} test.", consequence=impact,
+                        interfaces=readings["protection"], limit_check=dict(observed=key, limit="limit", bound=bound,
+                            unit=unit, application=dict(state=state), adjustments=[adjust]), **basis)
+                        for key, label, function, role in (("reading", quantity, duty, "target"),
+                                                         ("control", "reference", other, "control"))]
+                    return dict(request_id=case, original_request=task["original_request"], work_revision=revision,
+                                functional_context=context, check_results=performed,
+                                investigations=parts, assessments=dict(characteristics=rows))
+                def write(path, rev, findings):
+                    path.write_text(findings["original_request"]+"\n"+"\n".join(
+                        f"{r['subject']} {r['deviation']} {r['action']}" for r in findings["delivery"]))
+                    return rev
+                ready = []
+                receipt = comparison.investigate_and_compare(request, folder/"result.md", investigate, write,
+                    revision=revision, on_ready=lambda name, rec: ready.append(name))
+                self.assertTrue(receipt["comparable"], receipt)
+                self.assertEqual(set(ready), {"current","pipeline"})
+                saved = json.loads((folder/"result.json").read_bytes())
+                context = saved["functional_context"]
+                self.assertEqual([q["id"] for q in context["questions"]], ["read", case+"-control"])
+                self.assertFalse(context["scoped_gaps"])
+                defect, reference = saved["delivery"]
+                self.assertEqual((defect["verdict"], reference["verdict"]), ("FAIL","PASS"))
+                self.assertIn(method, defect["method"])
+                self.assertIn(f"{abs(limit-value)} {unit}", defect["action"])
+                self.assertFalse(receipt["incomplete_checks"])
+                self.assertEqual(receipt["proposals"], 1)
+                self.assertEqual(receipt["pipeline"]["writing"]["calls"], 0)
+                self.assertEqual(evidence_path.read_bytes(), original)
+                self.assertGreaterEqual(receipt["total_s"], receipt["elapsed_s"])
+                expected = dict(target=feature, artifact_revision=revision, checks={"delivered":True})
+                direct = dict(request_id=case, operation="deliver", expected_effect=expected)
+                prior = None
+                for attempt, branch in (("stale","current"), ("recovery","current")):
+                    readback = dict(target=feature, artifact_revision=revision, evidence=receipt[branch]["path"],
+                        values=dict(delivered=comparison.verify_document(dict(receipt[branch],
+                            sha256=digest(b"old") if attempt=="stale" else receipt[branch]["sha256"]))))
+                    result = operations.record_direct_result(self.store, dict(direct, attempt_id=attempt),
+                        readback, elapsed_s=perf_counter()-start, retry_of=prior)
+                    self.assertEqual(result["status"], "NO_EFFECT" if prior is None else "VERIFIED")
+                    prior = result["event_id"]
+                    start = perf_counter()
+                usage = workflow_usage.report(self.store, self.store.snapshot(), request_id=case)
+                self.assertEqual(usage["operations"]["recoveries"], 1)
+                self.assertEqual(usage["operations"]["attempts"], 2)
+                self.assertEqual(usage["diagnostic_coverage"]["interventions"], "UNKNOWN")
+                for amendment in (dict(function="unexpected", interface=feature),
+                                  dict(function=duty, interface="different")):
+                    update = dict(request, input=dict(functional_duties=[amendment]))
+                    revised = investigate(update)
+                    self.assertEqual(len(revised["functional_context"]["scoped_gaps"]), 1)
+                duplicate = dict(id="reading", status="PASS", provisions=[dict(pin="duplicate")])
+                operations.record_functional_question_coverage(context, dict(required_evidence=[duplicate, duplicate]))
+                self.assertEqual([x["status"] for x in context["scoped_gaps"]], ["UNKNOWN", "NOT_RUN"])
+
     def test_installed_layout_and_mounting_and_compact_replay(self):
         manifest = CAD_MANIFEST or self.fixture_package()
         readers, _, _, _ = procedure.cad_package(manifest)
