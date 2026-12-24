@@ -54,6 +54,32 @@ Use `eng_sk plan` with the [planning exchange contract](../../contracts/engineer
 
 For a requested change, use the existing route ID and revision. Recheck stage dependencies, source revisions and approval rules. Preserve the prior proposal when the change cannot satisfy the decision.
 
+## Weigh options, values and causes
+
+Use this procedure when a question has two or more possible answers: a choice between designs (`design`), sources that give two values (`value`), or a fault with several possible causes (`cause`). Write the question as a record and pass it to `eng_sk plan` as `{"question": {...}}`. The code compares the claims. The engineer reads the evidence, writes the claims and explains the result.
+
+1. **Contain present harm first.** For a fault that causes harm now, name the action that limits the harm before the search for the cause.
+2. **List every option.** Include the present state when it can meet the requirement. For a cause, include each cause that nobody examined. The code adds `other`.
+3. **Write one claim for each piece of evidence.** Give `option_id`, `side`, `criterion_id`, the value with its unit and uncertainty, and `evidence_id`. Write the claims against the preferred option too. When two sources disagree, write both claims. Never drop, average or merge them.
+4. **Mark what is no observation.** Give an assumed test result the origin `assumption`. Leave `set_by` and `confirmed_by` absent for each weight, grade or attack that the project owner did not state.
+5. **Read the result.** Report the recommendation with the reasons for and against it, the contradictions with `conflict_effect`, the open options, the absent evidence and the condition that changes the result. When the result has no recommendation, report what the decision needs. Ask at most three questions at a time, and start with the one that separates the most options.
+6. **For a cause, identify the test that separates the causes.** `next_test` names it. Write the prediction of each cause before the test. Run the test only within the authorized scope. Record the test ID, result, origin and evidence ID of each observation and weigh again. After the repair, check that the fault is absent under the conditions that produced it.
+7. **Leave the decision to the project owner.** The owner can choose each option. Prepare the `select_option` record with the reasons that the owner states and an `expected_outcome` that a later observation can contradict. The owner records it with `eng_sk decide` in the local terminal. When the observation exists, prepare the `outcome` record. A result `not_met` opens the question again.
+
+Example with invented values. Two sources disagree on the latency of the queue:
+
+```json
+{"question": {"id": "order-intake", "object": "order-intake", "question_type": "design",
+  "options": [{"id": "queue", "statement": "Durable queue"}, {"id": "direct", "statement": "Direct call"}],
+  "criteria": [{"id": "no order is lost", "kind": "constraint"}, {"id": "latency", "direction": "lower"}],
+  "claims": [
+    {"id": "c1", "option_id": "queue", "criterion_id": "latency", "side": "for", "value": 8, "unit": "ms", "evidence_id": "load-test-1", "text": "8 ms at 100 orders per second"},
+    {"id": "c2", "option_id": "queue", "criterion_id": "latency", "side": "against", "value": 0.035, "unit": "s", "evidence_id": "load-test-2", "text": "35 ms at 100 orders per second"},
+    {"id": "c3", "option_id": "direct", "criterion_id": "latency", "side": "for", "value": 20, "unit": "ms", "evidence_id": "load-test-3", "text": "20 ms at 100 orders per second"}]}}
+```
+
+The result recommends no option. It lists the contradiction between `c1` and `c2`: with 8 ms the queue leads, with 35 ms the direct call leads. It asks for a decision on these claims. A claim with the side `against` for the constraint `no order is lost` excludes its option and stays visible as the reason.
+
 ## General engineering practice
 
 1. **Establish the decision and its purpose.** Identify what the system must do, for whom, under which conditions and how success will be recognized. Determine whether the discussion concerns a present deficiency, a future requirement, an opportunity, a suspected cause or a choice between designs. These require different evidence. Trace a consequential requirement to its source. Distinguish requirements, preferences, constraints and proposed solutions. If the proposed requirement itself imposes cost or rules out a viable design, examine its rationale with the person who owns it.

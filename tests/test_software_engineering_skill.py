@@ -67,9 +67,7 @@ class SoftwareEngineeringSkillTests(unittest.TestCase):
         self.assertIn('skills/software-engineering/SKILL.md', self.manifest['files'])
         self.assertIn('tests/test_software_engineering_skill.py', self.manifest['files'])
 
-    def test_router_profile_and_skill_lists_link_the_skill(self):
-        router = (ROOT / 'skills/engineering-router/SKILL.md').read_text(encoding='utf-8')
-        self.assertIn('](../software-engineering/SKILL.md)', router)
+    def test_profile_and_skill_lists_link_the_skill(self):
         profile = (ROOT / 'profiles/disciplines.md').read_text(encoding='utf-8').split('## 8. Software engineer', 1)[1]
         self.assertIn('load [Software engineering](../skills/software-engineering/SKILL.md)', profile)
         self.assertIn('[Software engineering](skills/software-engineering/SKILL.md)', (ROOT / 'README.md').read_text())

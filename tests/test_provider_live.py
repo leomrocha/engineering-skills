@@ -15,6 +15,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kb'))
 from provider_live import SharedQuota, authorize, query, read_policy, retry_after
 from resource_mcp import serve
 

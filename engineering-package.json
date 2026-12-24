@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.39",
+  "version": "0.5.40",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "1133d2472e782f6c24dfd6dcea25670d4a58b63874fe9d904e7f7e67dcc18098"
+    "sha256": "5a47b1b50da772064d6e9ad6f3b94326e5a158d8e465f32cefb43506fc2417d7"
   },
   "files": [
     ".env",
@@ -56,6 +56,7 @@
     "harness/providers.py",
     "harness/registry.py",
     "harness/reporting.py",
+    "harness/requests.py",
     "harness/procedure.py",
     "harness/state.py",
     "harness/session_start.py",
@@ -196,6 +197,22 @@
     "kb/project.sql",
     "kb/promote.py",
     "kb/rdfimport.py",
+    "kb/check_records.py",
+    "kb/consult.py",
+    "kb/curation_lines.py",
+    "kb/detect_languages.py",
+    "kb/export_entities.py",
+    "kb/figures.py",
+    "kb/find_duplicates.py",
+    "kb/ingest_loop.py",
+    "kb/merge_entities.py",
+    "kb/merge_labels.py",
+    "kb/ocr_pages.py",
+    "kb/page_columns.py",
+    "kb/pdf_pages.py",
+    "kb/select_passages.py",
+    "kb/text_passages.py",
+    "kb/gaps.py",
     "kb/reasoning.py",
     "kb/relational.py",
     "kb/requirements-reasoning.txt",

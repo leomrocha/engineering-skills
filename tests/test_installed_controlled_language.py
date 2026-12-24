@@ -48,7 +48,7 @@ class ControlledLanguageTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='controlled-language-smoke-')
         self.addCleanup(temp.cleanup)
-        self.work = Path(temp.name)
+        self.work = Path(temp.name).resolve()
 
     def verify_delivery(self, skills, text, expected):
         with patch('subprocess.Popen', side_effect=AssertionError('review started a process')), \
@@ -59,7 +59,9 @@ class ControlledLanguageTests(unittest.TestCase):
         self.assertEqual(reviews, [(skills[0], expected)] if skills else [])
 
     def test_separately_copied_writing_and_discussion(self):
-        for skill, draft in ((WRITING, ANSWER), (DISCUSSION, CORRECTION)):
+        for skill, draft, scope in (
+                (WRITING, ANSWER, 'Answer the requested deliverable in its requested mode and scope.'),
+                (DISCUSSION, CORRECTION, 'Answer in the requested mode and scope.')):
             with self.subTest(skill=skill):
                 installed = self.work / skill / 'skills' / skill / 'SKILL.md'
                 installed.parent.mkdir(parents=True)
@@ -70,8 +72,8 @@ class ControlledLanguageTests(unittest.TestCase):
                 self.assertFalse((installed.parent.parent / SHARED).exists())
                 text = installed.read_text()
                 self.assertIn('use this standalone fallback:', text)
-                self.assertIn('Answer the requested deliverable in its requested mode and scope.', text)
-                self.assertIn('Trace material claims to evidence at the same scope.', text)
+                self.assertIn(scope, text)
+                self.assertRegex(text, r'Trace (?:material )?claims to evidence at the same scope\.')
                 self.assertIn('The outer ' + skill.removeprefix('engineering-').capitalize()
                               + ' skill owns the request and revision', text)
                 self.assertIn('performs one bounded review of the rendered answer', text)
@@ -228,5 +230,5 @@ class ControlledLanguageTests(unittest.TestCase):
         (helper.parent / 'binding.json').unlink()
         diagnostic = run(nested, *package, 'resolve', SHARED, status=3)
         self.assertIn('project runtime binding unavailable', diagnostic)
-        self.assertIn('embedded procedure', writing.read_text())
+        self.assertIn('use this standalone fallback:', writing.read_text())
         self.verify_delivery([WRITING], ANSWER, ANSWER)

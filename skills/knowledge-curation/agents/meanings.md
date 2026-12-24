@@ -34,6 +34,12 @@ Run each command from the repository root as `uv run python -B kb/ontology.py --
 
 For each entity that step `terms` found, write one `kb_entity` record and one meaning per domain. Take the definition from the cited span: first from a passage of the domain source (`authority` `domain_passage`), then from a domain reference (`domain_reference`), then from a general reference (`general_reference`, with title, URI, revision and locator). Load the records with `load` (lists `entities`, `meanings`, `forms`).
 
+Tests of a definition before you write it:
+
+- The quoted text says what the entity is or what it does. A sentence that only uses or mentions the term gives the definition `""`.
+- The quoted text is readable without the sentence before it. A quote that starts with "We", "It", "This" or "These" passes only when its referent stands in the quote.
+- The quoted text is a complete statement or a complete noun phrase. A fragment such as "to provide functionality to other nodes" gives the definition `""`.
+
 
 2. **Meaning without definition to defined meaning**
 

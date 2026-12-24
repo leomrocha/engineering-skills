@@ -49,10 +49,18 @@ Record each property with its domain and range (`rdfs:domain`, `rdfs:range`) and
 
 Link each rule, principle or step record to the records it constrains, with a fact that cites a passage. An entity with only a type fact or origin facts has no relation. For each entity without a relation, search a passage that states a relation of the entity in the order of item 8 "Search of a structure item".
 
+Tests of a relation before you write it:
+
+- `dcterms:requires` needs a passage that says needs, requires, depends on, uses as input or is based on.
+- Use `dcterms:hasPart`, `skos:broader` or `dcterms:requires` before `dcterms:relation` when the passage states one of them.
+- `dcterms:relation` needs a passage that states a link between the two things. A passage that only names both terms gives no fact.
+
 
 5. **Rules**
 
 For each rule and each procedure of a source, write a rule record with condition, action, exceptions, priority, stratum, source passage and validity dates (SKILL.md step 9). Use a triple pattern for the body where possible. Declare each negated predicate as an exception. Keep the source statement of the rule as the `statement_text` of a `source_statement` record, linked through `statement_id` of the cited passage.
+
+Keep the obligation level of the source in the action: "must", "shall" and "is required" stay an obligation; "should" and "is recommended" stay a recommendation; "may" and "can" stay a permission. Example: "It is RECOMMENDED that the entry document be named `openapi.json`" gives an action with the word "recommended", not a command.
 
 
 6. **Load and check**

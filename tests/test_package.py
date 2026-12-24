@@ -35,6 +35,14 @@ def save(path, obj):
 class InstallerRecordTests(unittest.TestCase):
     """Check that the installer records state no database checksum."""
 
+    def test_offline_case_and_curation_modules_have_no_bundled_project_data(self):
+        manifest = json.loads((ROOT / "engineering-package.json").read_text())
+        for name in ("harness/requests.py", "kb/consult.py", "kb/gaps.py", "kb/ingest_loop.py",
+                     "kb/pdf_pages.py", "kb/figures.py", "kb/merge_labels.py"):
+            self.assertIn(name, manifest["files"])
+        for prefix in ("kb/software-engineering/", "_local/", "tmp/", "tests/software-engineering/"):
+            self.assertFalse(any(name.startswith(prefix) for name in manifest["files"]))
+
     def test_scoped_retrieval_runtime_files(self):
         manifest = json.loads((ROOT / "engineering-package.json").read_text())
         self.assertIn("harness/operations.py", manifest["files"])

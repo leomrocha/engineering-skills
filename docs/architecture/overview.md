@@ -19,7 +19,21 @@ State the requested decision or deliverable, project revision, permitted changes
 
 ![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
 
-The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule. The planner checks applicable evidence even for a single route. A later observation can reopen a decision when the quantity and conditions match.
+
+```mermaid
+flowchart LR
+    Request --> Scope[Scope and authority]
+    Request -. suggestions .-> Planner
+    Scope --> Planner
+    Evidence[Source passages and dated proofs] --> Planner
+    Planner --> Review[Options and constraints]
+    Review --> Choice[Owner decision]
+    Choice --> Gate[Execution permission check]
+    Gate --> Result[Observed result]
+    Result --> Recheck[Compare quantity and conditions]
+    Recheck --> Review
+```
 
 ## Choose a setup
 

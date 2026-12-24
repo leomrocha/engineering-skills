@@ -105,9 +105,9 @@ class IterationTests(unittest.TestCase):
 class EmptyOutputTests(unittest.TestCase):
     def test_untrusted_marker_rejected_before_batch_write(self):
         with tempfile.TemporaryDirectory() as temp:
-            out = Path(temp) / "build"
+            out = Path(temp).resolve() / "build"
             batch = out / "work/decision-review/1/batch-2.out.json"
-            marker = Path(temp) / "foreign"
+            marker = Path(temp).resolve() / "foreign"
             nxt = {"step": "decision-review", "marker": str(marker), "inputs": {"batches": [{"output": str(batch)}]}}
             with self.assertRaises(ValueError):
                 empty_outputs(out, nxt)
@@ -121,12 +121,12 @@ class EmptyOutputTests(unittest.TestCase):
 
     def test_symlink_inside_build_cannot_redirect_output(self):
         with tempfile.TemporaryDirectory() as temp:
-            out = Path(temp) / "build"
+            out = Path(temp).resolve() / "build"
             out.mkdir()
-            (out / "agent-done").symlink_to(Path(temp))
+            (out / "agent-done").symlink_to(Path(temp).resolve())
             with self.assertRaises(ValueError):
                 empty_outputs(out, {"step": "terms", "marker": str(out / "agent-done/terms.json")})
-            self.assertFalse((Path(temp) / "terms.json").exists())
+            self.assertFalse((Path(temp).resolve() / "terms.json").exists())
 
 
 class InputCustodyTests(unittest.TestCase):
@@ -136,7 +136,7 @@ class InputCustodyTests(unittest.TestCase):
         import common
 
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             run = root / "loop/run"
             run.mkdir(parents=True)
             iteration_file = run / "iteration.json"
@@ -162,7 +162,7 @@ class InputCustodyTests(unittest.TestCase):
         import promote_sources
 
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
+            root = Path(temp).resolve()
             folder = root / "kb/demo"
             folder.mkdir(parents=True)
             (root / "unrelated-file").touch()

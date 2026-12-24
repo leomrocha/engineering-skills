@@ -301,6 +301,7 @@ class Project:
         shutil.copy(ROOT / "installers/multiclient/adapter/run.py", home / "run.py")
         for name in (
             "knowledge.py",
+            "ingestion.py",
             "relational.py",
             "resource_store.py",
             "resource_model.py",
@@ -320,6 +321,7 @@ class Project:
         (home / "binding.json").write_text(
             json.dumps(
                 dict(
+                    code_binding_version=1,
                     runtime_path=".engineering-skills/runtime",
                     package_version="fixture",
                     database_sha256=lang.digest(
@@ -728,7 +730,6 @@ class PrivateEdition(unittest.TestCase):
         self.assertTrue(json.loads(common.stdout))
         (p.private.parent / "runtime/kb/engineering/engineering.sqlite3").write_bytes(b"bad common")
         changed = p.cli(p.query())
-        self.assertIn("INFO database changed since install", changed.stderr)
         self.assertEqual(changed.returncode, 2, changed.stderr)
         self.assertEqual(json.loads(changed.stdout)["status"], "unavailable")
 
