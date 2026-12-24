@@ -2,6 +2,14 @@
 
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
+## Component map
+
+![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
+
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+
+Follow a command from the [launcher script](../../scripts/eng_sk.py) through [runtime policy](../../harness/policy.py) to the [operation worker](../../harness/worker.py). Inspect [session startup](../../harness/session_start.py) for hook handling and the [knowledge reader](../../kb/resource_mcp.py) for source access.
+
 ## Runtime connections
 
 ```mermaid

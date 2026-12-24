@@ -11,6 +11,12 @@ Start with the decision or deliverable you want. Say which project and revision 
 
 **Figure 1.** The client supplies the request. The project keeps its engineering evidence and deliverables. The available connections depend on the installation and the permissions for this project.
 
+## Component map
+
+![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
+
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+
 ## Choose a setup
 
 - **Individual skills.** Use the skills installer to make selected instructions and bundled helpers available to a client. Ask for the skill by name.

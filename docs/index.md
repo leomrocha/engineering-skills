@@ -26,6 +26,10 @@ In this example, the comparison returns `WITHIN`. It applies to the measured dia
 
 ## Architecture
 
+![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](architecture/component-map.svg)
+
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+
 ![The project owner supplies the task and permissions. Engineering Skills selects procedures and consults project evidence.](architecture/engineering-context.svg)
 
 Choose a **profile** for the discipline and a **skill** for the task. For example, a mechanical engineer can use Feature Tolerances to check a bore, then Engineering Format to write the inspection record. [Architecture and project setup](architecture/overview.html)
