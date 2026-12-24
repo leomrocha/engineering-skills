@@ -74,6 +74,10 @@ class Build(unittest.TestCase):
             data, _ = self.build(f'M || 3 || gear train || || class || A gear train is ... {last} ||')
             self.assertTrue(data['meanings'][0]['definition'].endswith('from one shaft to another.'), last)
 
+    def test_quote_keeps_its_opening_quote_mark(self):
+        self.assertEqual(cl.find_quote('Gear\u201d means ... with teeth', 'The \u201cGear\u201d means a wheel with teeth. End.'),
+                         '\u201cGear\u201d means a wheel with teeth.')
+
     def test_term_without_definition_and_link_stays_out(self):
         data, problems = self.build('M || 4 || shaft || || class || || axle')
         self.assertEqual((data['entities'], data['meanings'], data['forms'], problems), ([], [], [], []))

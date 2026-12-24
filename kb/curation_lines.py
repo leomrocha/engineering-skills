@@ -170,7 +170,11 @@ def find_quote(quote, text):
         cut = re.match(r'(.{40,}[.;])\s+\S+(?:\s+\S+){0,3}\s*$', words, re.S)
         rest = re.match(r'[^.;\n]*(?:\n(?!\s*\n)[^.;\n]*){0,3}[.;](?=\s|$)', text[found.end():])
         words = cut[1] if cut else words + rest[0] if rest and len(rest[0]) <= LONGEST_REST else words
-    return re.sub(r'\s+', ' ', re.sub(r'(?<=[a-z])-\s*\n\s*(?=[a-z])', '', words)).strip()
+    words = re.sub(r'\s+', ' ', re.sub(r'(?<=[a-z])-\s*\n\s*(?=[a-z])', '', words)).strip()
+    before = text[max(0, found.start() - 1):found.start()]
+    if before in ('"', '\u201c') and (words.count('"') % 2 or words.count('\u201d') > words.count('\u201c')):
+        words = before + words          # the quote starts inside a pair of quote marks
+    return words
 
 
 def build(source_id, lines, passages, entities, language='en', valid_from=None):
