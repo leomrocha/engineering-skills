@@ -1,6 +1,6 @@
 # Ontology layer of the SQLite knowledge base
 
-The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology.sql`. Code: `ontology.py` (records, queries, export), `reasoning.py` (forward-chaining engine), `owl2rl.py` (OWL 2 RL rules). Commands run from the package root. The commands of `ontology.py` except `check-owl` use the Python standard library only.
+The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology.sql`. Code: `ontology.py` (records, queries, export), `reasoning.py` (forward-chaining engine), `rule_evaluation.py` (evaluation of the rules), `owl2rl.py` (OWL 2 RL rules). Commands run from the package root. The commands of `ontology.py` except `check-owl` use the Python standard library only.
 
 ## Python environment
 
@@ -179,7 +179,11 @@ OWL 2 RL makes no unique name assumption: if a property allows one value and a p
 
 `consult.py DB OBSERVATIONS.json [--as-of DATE]` applies the rules to the observations of one task. Most curated rules name a class that only a task has an instance of, for example an incident, so a run on the stored facts gives them no result. The observations stay in temporary tables, and the database does not change. The result separates `conclusions` (with the rule, its passage, the observations and the assumptions), `checks` (a rule reports a violation only because nobody recorded a fact), `questions` (facts of the task that would complete a rule), `contradictions` and `withdrawn` (stored conclusions that an observation removes). The function decides nothing.
 
-`missing-premises SUBJECT PREDICATE OBJECT` lists the rules of kind `kb` that conclude the triple, each with the patterns that no active fact meets.
+The consultation starts from the stored conclusions of the last run. A fact that changed after the run counts as a new fact, and a stored conclusion whose premise is no longer active is derived again. `assumptions` is empty when one proof of the conclusion needs no assumption, and `other_proofs` counts the further proofs. `unused_fields` names each field of an observation that no rule reads, for example `unit`.
+
+`missing-premises SUBJECT PREDICATE OBJECT` lists the rules of kind `kb` that conclude the triple, each with the patterns that no active fact meets. `conditions` holds the conditions that an absent value must meet. `through` holds the rules that can conclude an absent pattern, and `ask` holds the facts to establish along the shortest way, at most 4 rules deep. `search_incomplete` marks a search that stopped after 5,000 facts.
+
+The evaluation joins only the facts that are new for a rule with all facts, so each combination of facts is read one time. A rule with a pattern that no fact meets does not run. The proof of a fact depends on the facts and the rules, and not on the load order of the facts. A numeric condition compares exact decimal numbers, and a text that is no number meets no condition. A rule can negate one class and conclude another class of `rdf:type`. A rule can read `kb:violates` and `kb:possibleSameAs`. When a run produces a fact that a rule negated, the step `reason` leaves this rule out and runs again.
 
 The step `reason` leaves out a `kb` rule whose negation is not stratified, and each rule that negates a conclusion of a rule that is left out. `excluded_rules` of the summary names them. The other rules run.
 
