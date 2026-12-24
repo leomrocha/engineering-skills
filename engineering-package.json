@@ -2616,6 +2616,7 @@
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py",
     "harness/workflow_usage.py",
+    "tests/test_reasoner.py",
     "benchmarks/existing-measures.md",
     "benchmarks/phase1_replay.py",
     "benchmarks/reasoning_cases.py",

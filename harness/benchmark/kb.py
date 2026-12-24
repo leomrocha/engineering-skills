@@ -25,11 +25,11 @@ def main(argv):
 
 def collect(folder, mode='fast'):
     """Write kb/statistics.json and kb/collections.csv. Return one text for run.json. The timed work is over."""
-    from .runner import write
+    from .runner import Clean, write
 
     try:
         stats = module()
-        value = stats.collect(mode=mode)
+        value = Clean(folder)(stats.collect(mode=mode))      # no private path enters the run
         write(folder / RUN_FILES['kb_statistics'], stats.encoded(value))
         write(folder / RUN_FILES['kb_collections'], stats.collections_csv(value))
         states = [row['state'] for row in value['collections']]

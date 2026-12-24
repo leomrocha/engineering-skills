@@ -155,7 +155,7 @@ class Existing(Suite):
         return [row for row in self.variants if (row.id != 'tool') == search]
 
     def prerequisites(self, case, variant):
-        needed = {'reasoning-cases': ['benchmarks/reasoning_cases.py', 'tests/fixtures/reasoner_cases.json'],
+        needed = {'reasoning-cases': ['benchmarks/reasoning_cases.py', 'tests/test_reasoner.py', 'tests/test_planning.py'],
                   'phase1-replay': ['benchmarks/phase1_replay.py', 'tests/fixtures/phase1-replay.json'],
                   'kb-measures-fixture': ['tests/fixtures/ontology_defects.json']}.get(case.id, [])
         needed = [*needed, *([case.input['database']] if 'database' in case.input else []),
