@@ -872,7 +872,7 @@ class Phase1Retrieval(unittest.TestCase):
             )
         parent = result["investigation"]
         self.assertEqual(parent["procedure_revision"], "procedure-R4")
-        self.assertEqual(parent["disposition"]["status"], "CONFLICT")
+        self.assertEqual(parent["disposition"]["status"], "CONFLICT", parent)
         self.assertEqual(parent["disposition"]["conflicts"][0]["values"], [4.0, 5.0])
         contract = {"evidence_requirements": requirements, "investigation": investigation}
         with self.assertRaisesRegex(ValueError, "investigation evidence coverage or disposition"):
@@ -922,6 +922,143 @@ class Phase1Retrieval(unittest.TestCase):
         })
         self.assertIn("Missing evidence group later-source", partial_report["markdown"])
         self.assertFalse(partial_report["gaps"])
+
+    def test_typed_decision_routes_research_and_separates_method_from_numeric_transfer(self):
+        self.evidence_fixture()
+        requirements = {
+            "source-scope": self.item(record_id="exact"),
+            "numeric-a": self.item(record_id="exact", claim_field="value",
+                                    matching={"scope": "applicable", "edition_id": "edition",
+                                              "quantity": "opening", "unit": "mm", "conditions": "view A"}),
+            "numeric-b": self.item(record_id="conflict-a", claim_field="value",
+                                    matching={"scope": "applicable", "edition_id": "edition",
+                                              "quantity": "opening", "unit": "mm", "conditions": "view A"}),
+            "method": self.item(record_id="exact", claim_field="statement_text",
+                                 matching={"scope": "applicable", "edition_id": "edition",
+                                           "quantity": "joining method", "unit": "text", "conditions": "view A"}),
+            "method-b": self.item(record_id="conflict-a", claim_field="statement_text",
+                                   matching={"scope": "applicable", "edition_id": "edition",
+                                             "quantity": "joining method", "unit": "text", "conditions": "view A"}),
+        }
+        investigation = {
+            "id": "INV-RECON-1", "question_id": "Q-ROOF", "decision_type": "reconstruction",
+            "required_groups": [
+                {"id": "source-scope", "question_id": "Q-SOURCE", "scope": "applicable",
+                 "permitted_uses": ["confirm source scope"]},
+                {"id": "numeric-a", "question_id": "Q-OPENING-A", "scope": "applicable",
+                 "permitted_uses": ["bound the opening"], "affects": "opening size"},
+                {"id": "numeric-b", "question_id": "Q-OPENING-B", "scope": "applicable",
+                 "permitted_uses": ["bound the opening"], "affects": "opening size"},
+                {"id": "method", "question_id": "Q-JOINT", "scope": "applicable",
+                 "permitted_uses": ["compare joining methods"], "affects": "joinery choice"},
+                {"id": "method-b", "question_id": "Q-JOINT-B", "scope": "applicable",
+                 "permitted_uses": ["compare joining methods"], "affects": "joinery choice"},
+            ],
+            "claims": [
+                {"evidence_requirement": "numeric-a", "field": "value", "quantity": "opening",
+                 "unit": "mm", "conditions": "view A", "use": "numeric", "permitted_use": "bound the opening",
+                 "impact": "opening size"},
+                {"evidence_requirement": "numeric-b", "field": "value", "quantity": "opening",
+                 "unit": "mm", "conditions": "view A", "use": "numeric", "permitted_use": "bound the opening",
+                 "impact": "opening size"},
+                {"evidence_requirement": "method", "field": "statement_text", "quantity": "joining method",
+                 "unit": "text", "conditions": "view A", "use": "method_only",
+                 "permitted_use": "compare joining methods", "impact": "joinery choice"},
+                {"evidence_requirement": "method-b", "field": "statement_text", "quantity": "joining method",
+                 "unit": "text", "conditions": "view A", "use": "method_only",
+                 "permitted_use": "compare joining methods", "impact": "joinery choice"},
+            ],
+        }
+
+        method_texts = {"exact": "The source describes a pegged lap joint.",
+                        "conflict-a": "The source describes a scarf joint."}
+
+        def exact_provision(_call, hit, spec, source_revision):
+            value = (method_texts[hit["id"]] if spec.get("claim_field") == "statement_text"
+                     else {"exact": 4.0, "conflict-a": 5.0}[hit["id"]])
+            return dict(pin=dict(kb=hit["kb"], kind=hit["kind"], id=hit["id"], revision=hit["revision"],
+                                 source_revision=source_revision, edition_id="edition", locator="Sheet 1"),
+                        content="synthetic provision", content_sha256=("a" if hit["id"] == "exact" else "b") * 64,
+                        claim=value)
+
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            result, _ = self.measured_evidence(
+                "search", requirements, extras={"investigation": investigation}, procedure_revision="procedure-R1")
+        parent = result["investigation"]
+        self.assertEqual(parent["decision_type"], "reconstruction")
+        self.assertEqual(parent["disposition"]["status"], "CONFLICT")
+        self.assertEqual(parent["transfer"]["numeric"]["status"], "WITHHELD")
+        self.assertEqual(parent["transfer"]["method"]["status"], "WITHHELD")
+        self.assertTrue(parent["method_conflicts"])
+        self.assertIn("The source describes a pegged lap joint.",
+                      reporting.investigation_summary(parent))
+        method_texts["conflict-a"] = method_texts["exact"]
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            matching_method, _ = self.measured_evidence(
+                "search", requirements, extras={"investigation": investigation}, procedure_revision="procedure-R1")
+        self.assertEqual(matching_method["investigation"]["transfer"]["numeric"]["status"], "WITHHELD")
+        self.assertEqual(matching_method["investigation"]["transfer"]["method"]["status"], "AVAILABLE")
+        comparison_investigation = dict(investigation, decision_type="comparative")
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            compared, _ = self.measured_evidence(
+                "search", requirements, extras={"investigation": comparison_investigation},
+                procedure_revision="procedure-R1")
+        self.assertEqual(compared["investigation"]["research_procedure"]["mode"], "compare_groups")
+        self.assertEqual(len(compared["investigation"]["research_procedure"]["required_group_ids"]), 5)
+        factual_investigation = {
+            "id": "INV-FACT-1", "question_id": "Q-OPENING", "decision_type": "factual",
+            "required_groups": [{"id": "source-scope", "question_id": "Q-SOURCE", "scope": "applicable",
+                                 "permitted_uses": ["read the exact source"]}],
+            "claims": [{"evidence_requirement": "source-scope", "field": "value", "quantity": "opening",
+                        "unit": "mm", "conditions": "view A", "use": "numeric",
+                        "permitted_use": "read the exact source"}],
+        }
+        factual_requirement = self.item(record_id="exact", claim_field="value", matching={
+            "scope": "applicable", "edition_id": "edition", "quantity": "opening", "unit": "mm",
+            "conditions": "view A"})
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            factual, _ = self.measured_evidence(
+                "search", {"source-scope": factual_requirement},
+                extras={"investigation": factual_investigation}, procedure_revision="procedure-R1")
+        self.assertEqual(factual["investigation"]["research_procedure"]["mode"], "short_path")
+        self.assertEqual(factual["investigation"]["research_procedure"]["required_group_ids"], ["source-scope"])
+
+        routed = {}
+        for decision_type in ("documentary", "reconstruction", "failure", "design"):
+            declaration = dict(investigation, decision_type=decision_type)
+            evidence = [dict(row) for row in matching_method["required_evidence"]]
+            evidence[1]["rejected"] = [dict(reason="revision outside requested scope", next_action="read the cited revision")]
+            evidence[1]["next_lookup"] = dict(tool="get", id="exact")
+            evidence[1]["status"] = "UNKNOWN"
+            evidence[1]["reason"] = "requested revision is not covered"
+            result = {"required_evidence": evidence}
+            operations.investigation_result({"investigation": declaration,
+                                             "evidence_requirements": requirements}, result, "procedure-R1")
+            handoff = result["investigation"]["evidence_handoff"][1]
+            self.assertEqual(handoff["question_id"], "Q-OPENING-A")
+            self.assertEqual(handoff["coverage"], "INCOMPLETE")
+            self.assertTrue(handoff["claim_ids"]["numeric"] or handoff["claim_ids"]["method"])
+            self.assertEqual(handoff["rejected"][0]["reason"], "revision outside requested scope")
+            self.assertEqual(handoff["next_lookup"]["tool"], "get")
+            routed[decision_type] = result["investigation"]["research_procedure"]["mode"]
+        self.assertEqual(len(set(routed.values())), 4, routed)
+        self.assertEqual(routed, {
+            "documentary": "trace_claims_and_contrary_evidence",
+            "reconstruction": "reconcile_target_evidence",
+            "failure": "compare_expected_and_observed_effects",
+            "design": "compare_feasible_alternatives",
+        })
+
+        missing_method = dict(requirements, **{
+            "method-b": self.item(record_id="not-present", claim_field="statement_text",
+                                  matching={"scope": "applicable", "edition_id": "edition",
+                                            "quantity": "joining method", "unit": "text", "conditions": "view A"}),
+        })
+        with patch.object(operations, "read_provision", side_effect=exact_provision):
+            incomplete, _ = self.measured_evidence(
+                "search", missing_method, extras={"investigation": investigation},
+                procedure_revision="procedure-R1")
+        self.assertEqual(incomplete["investigation"]["transfer"]["method"]["status"], "WITHHELD")
 
     def test_exact_provision_rejects_mismatched_registered_units(self):
         hit = dict(kb="fixture", kind="resource", id="load-record", revision=1,

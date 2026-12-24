@@ -253,6 +253,29 @@ class RecallTests(unittest.TestCase):
         self.assertEqual(self.journal.read_bytes(), before)
         self.assertFalse((self.store.base / "state.lock").exists())
 
+    def test_functional_context_scopes_recall_without_changing_legacy_scope(self):
+        legacy = operations.recall_scope({"object": "fixture"}, purpose="audit")
+        self.assertEqual(set(legacy), {"object", "purpose", "stage", "input_revision"})
+        state = self.seeded()
+        state.setdefault("decision_routes", {})
+        for ident, function, interface in (("base", "support", "base-seat"),
+                                           ("roof", "carry", "top-seat")):
+            job = self.job(ident, scope=dict(SCOPE))
+            job["request"]["conditions"].update(function=function, interface=interface,
+                                                 occurrence="line-A")
+            job["request"]["input"]["function"] = function
+            state["jobs"][ident] = job
+        query = self.job("selected", scope=dict(SCOPE))
+        query["request"]["conditions"].update(function="support", interface="base-seat",
+                                                occurrence="line-A")
+        projected = operations.recall_projection(
+            self.store, state, operations.job_recall_scope(query), current_request=query["request"])
+        memories = {row["reference"]["id"]: row for row in projected["references"]
+                    if row["reference"]["kind"] == "case-memory"}
+        self.assertEqual(set(memories), {"base"})
+        self.assertEqual(memories["base"]["scope"]["purpose"], "audit")
+        self.assertEqual(memories["base"]["scope"]["function"], "support")
+
     def test_scope_and_artifact_independent_recovery(self):
         state = self.seeded()
         for key in SCOPE:

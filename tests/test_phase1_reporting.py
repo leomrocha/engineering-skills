@@ -138,6 +138,55 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("After", result["markdown"])
         self.assertEqual(result["sections"][1]["markdown"], "")
 
+    def test_grouped_delivery_preserves_occurrences_and_requires_supported_correction(self):
+        evidence = [dict(source="inspection-R2", locator="View 4, contact A", claim="Measured contact exceeds limit.")]
+        base = dict(subject="Roof contact A", function="support contact", scope="roof model",
+                    scope_role="target", verdict="PASS",
+                    evidence_status="complete", action="retain", identity="contact-A/R2",
+                    conditions="nominal model", evidence=evidence)
+        rows = [
+            dict(base, id="O-1"), dict(base, id="O-2"),
+            dict(base, id="O-3", verdict="FAIL", action="retain", requirement="Limit is 0.6 mm.",
+                 deviation="Observed 0.8 mm.", consequence="Contact clearance fails.", method="Move contact face.",
+                 interfaces="Adjacent bearing face", check="Measure clearance after edit."),
+            dict(base, id="O-4", verdict="UNKNOWN", evidence_status="incomplete", action="resolve",
+                 missing_facts=[dict(fact="applicable limit", decision="acceptability", impact="cannot determine pass/fail")]),
+            dict(base, id="O-5", scope_role="deferred", action="deferred"),
+            dict(base, id="O-6", scope_role="excluded", action="excluded", conflict="Owner note excludes this contact; drawing includes it."),
+        ]
+        result = reporting.report(request(delivery=rows))
+        self.assertEqual(len(result["delivery"]["occurrences"]), 6)
+        self.assertEqual(result["delivery"]["groups"][0]["occurrences"], ["O-1", "O-2"])
+        self.assertEqual(len(result["delivery"]["proposals"]), 1)
+        self.assertIn("O-1, O-2", result["markdown"])
+        self.assertIn("Conflict for O-6", result["markdown"])
+        self.assertIn("applicable limit", result["markdown"])
+        changed = deepcopy(rows)
+        changed[1]["action"] = "inspect"
+        self.assertEqual(reporting.report(request(delivery=changed))["delivery"]["groups"], [])
+        changed_function = deepcopy(rows)
+        changed_function[1]["function"] = "stiffener"
+        self.assertEqual(reporting.report(request(delivery=changed_function))["delivery"]["groups"], [])
+        duplicate_defect = dict(rows[2], id="O-7")
+        repeated = reporting.report(request(delivery=[rows[2], duplicate_defect]))
+        self.assertEqual(len(repeated["delivery"]["proposals"]), 1)
+        self.assertEqual(repeated["delivery"]["proposals"][0]["occurrences"], ["O-3", "O-7"])
+        self.assertEqual(len(repeated["delivery"]["groups"]), 1)
+        with self.assertRaisesRegex(ValueError, "duplicate occurrence identifier"):
+            reporting.report(request(delivery=[rows[2], rows[2]]))
+        excluded_defect = dict(rows[2], id="O-8", scope_role="excluded",
+                               conflict="Owner note excludes this subject.")
+        self.assertEqual(reporting.report(request(delivery=[excluded_defect]))["delivery"]["proposals"], [])
+        unresolved_defect = dict(rows[2], id="O-9", missing_facts=[dict(
+            fact="inspection temperature", decision="deviation", impact="cannot establish operating state")])
+        self.assertEqual(reporting.report(request(delivery=[unresolved_defect]))["delivery"]["proposals"], [])
+        unsupported = dict(rows[2])
+        unsupported.pop("method")
+        blocked = reporting.report(request(delivery=[unsupported]))
+        self.assertEqual(blocked["delivery"]["proposals"], [])
+        self.assertEqual(len(blocked["delivery"]["gaps"]), 1)
+        self.assertIn("method", blocked["markdown"])
+
     def test_report_connects_question_to_exact_evidence_or_gap(self):
         store = Store(self.project)
         evidence = [
@@ -201,6 +250,22 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in result["question_results"]], ["ANSWERED", "UNKNOWN"])
         self.assertEqual(result["question_results"][0]["procedure_revision"], "procedure-R4")
         self.assertEqual(result["question_results"][1]["evidence_requirement"], "brace-material")
+
+    def test_report_reuses_delivery_from_verified_owned_job(self):
+        with patch.dict(os.environ, self.environment):
+            store = Store(self.project)
+        delivery = [{"id": "O-1", "subject": "Contact", "function": "support",
+                    "scope": "assembly", "scope_role": "target", "verdict": "PASS",
+                    "evidence_status": "complete", "action": "retain", "identity": "contact-1",
+                    "conditions": "nominal", "evidence": []}]
+        with store.transaction() as state:
+            state["jobs"]["delivery-job"] = {
+                "request_id": "delivery-job", "status": "VERIFIED", "session": store.session,
+                "project": store.key, "actor": store.actor,
+                "request": {}, "evidence": {"delivery": delivery},
+            }
+        result = reporting.report({"request_id": "delivery-job", "sections": []}, store=store)
+        self.assertEqual(result["delivery"]["occurrences"][0]["id"], "O-1")
 
     def test_unresolved_question_only_report_renders_explicit_gap(self):
         store = Store(self.project)
@@ -577,6 +642,16 @@ class ReportProjectionTests(unittest.TestCase):
         comparison = reporting.compare_investigation_claims([same, repeated])
         self.assertEqual(comparison["disposition"]["status"], "PASS")
         self.assertEqual(comparison["disposition"]["independent_source_count"], 1)
+        linked_a = dict(same, id="linked-a", source=dict(
+            kb="project-kb", kind="passage", id="page-a", revision="R1", digest="a" * 64,
+            locator="page 2", provision_pin=dict(kb="project-kb", kind="statement", id="statement-1",
+                                                  source_revision="catalog-R1", locator="§2")))
+        linked_b = dict(same, id="linked-b", source=dict(
+            kb="project-kb", kind="passage", id="page-b", revision="R1", digest="b" * 64,
+            locator="page 3", provision_pin=dict(kb="project-kb", kind="statement", id="statement-1",
+                                                  source_revision="catalog-R1", locator="§2")))
+        linked = reporting.compare_investigation_claims([linked_a, linked_b])
+        self.assertEqual(linked["disposition"]["independent_source_count"], 1)
         investigation = dict(id="parent-1", required_groups=[
             dict(id="group-1", question_id="Q-1", scope="fastener 1", permitted_uses=["clearance"]),
             dict(id="group-2", question_id="Q-2", scope="fastener 1", permitted_uses=["clearance"]),

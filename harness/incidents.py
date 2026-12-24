@@ -212,18 +212,61 @@ def events(store):
     return rows, diagnostics
 
 
+def event_context(row, state, store):
+    """Link an event to available journal context without copying raw content."""
+    request_id = row.get("request_id")
+    candidate = state.get("jobs", {}).get(request_id) if isinstance(request_id, str) else None
+    job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                        and candidate.get("actor") == getattr(store, "actor", None)
+                        and candidate.get("session") == store.session) else {}
+    procedure = job.get("revision")
+    request = job.get("request") if type(job.get("request")) is dict else {}
+    evidence = job.get("evidence")
+    evidence_refs = []
+    if type(evidence) is dict:
+        for key in ("required_evidence", "supporting_evidence"):
+            values = evidence.get(key)
+            if isinstance(values, list):
+                for item in values:
+                    if type(item) is dict:
+                        ref = {field: item[field] for field in
+                               ("id", "kind", "status", "source_id", "revision")
+                               if type(item.get(field)) in (str, int, float, bool)}
+                        if ref:
+                            evidence_refs.append(ref)
+    return {
+        "event_id": row.get("event_id"),
+        "request_id": request_id,
+        "goal_id": row.get("goal_id") or job.get("goal_id"),
+        "goal_revision": row.get("goal_revision") or job.get("goal_revision"),
+        "operation": row.get("operation") or job.get("operation"),
+        "stage_id": row.get("stage_id") or ((job.get("stage_ref") or {}).get("stage_id")
+                                             if type(job.get("stage_ref")) is dict else None),
+        "procedure_revision": procedure if type(procedure) in (str, int, float, bool) else "UNKNOWN",
+        "condition_fields": sorted(request["conditions"].keys())
+        if type(request.get("conditions")) is dict else "UNKNOWN",
+        "expected": row.get("expected"),
+        "actual": row.get("actual"),
+        "evidence": evidence_refs,
+        "retry_of": row.get("retry_of"),
+        "status": row.get("status"),
+        "failure_code": row.get("failure_code"),
+        "input_digest": row.get("input_digest"),
+    }
+
+
 def signal_matches(prompt):
     """Match direct user complaints and ignore quoted examples and technical discussion."""
     import re
 
-    revision = "direct-signals-2"
+    revision = "direct-signals-3"
     patterns = (
         ("wrong_result", 2, r"\b(?:you used the wrong|you got it wrong|this is wrong|wrong drawing|wrong result|not what i asked)\b"),
         ("missing_work", 2, r"\b(?:you (?:didn't|did not) (?:do|finish)|you forgot|you left out|you missed|you failed(?: to)?|you omitted)\b"),
         ("unauthorized_action", 3, r"\b(?:you (?:weren't|were not) authorized|you acted without permission|i didn't authorize|unauthorized action)\b"),
         ("repeat_order", 2, r"\b(?:i already told you|i have to keep repeating|you keep repeating|stop repeating)\b"),
         ("correction", 1, r"\b(?:i corrected you|you ignored my correction|i said|i asked|fix this)\b"),
-        ("frustration", 4, r"\b(?:i am exhausted|i['’]m exhausted|i give up|i am done|i['’]m done|you abandoned this|you left me without)\b"),
+        ("frustration", 4, r"\b(?:i am exhausted|i['’]m exhausted|i give up|i am done|i['’]m done|i got tired and angry|you abandoned this|you left me without)\b"),
         ("frustration", 2, r"\b(?:i am frustrated|i['’]m frustrated)\b"),
         ("rage", 4, r"\b(?:i am furious|i['’]m furious|i am enraged|i['’]m enraged|rage|raging|furious)\b"),
         ("insult", 4, r"\b(?:idiot|idiotic|stupid|useless|incompetent|moron|jackass|fuckgin|fucking)\b"),

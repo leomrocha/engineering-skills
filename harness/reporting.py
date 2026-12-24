@@ -477,8 +477,16 @@ def compare_investigation_claims(claims):
                                           applicability=dict(scope=basis[2], conditions=basis[3]),
                                           sources=[first["source"], other["source"]],
                                           impact="; ".join(dict.fromkeys((first["impact"], other["impact"])))))
-    independent = {(row["source"].get("kb"), row["source"].get("kind"), row["source"].get("id"),
-                    row["source"].get("revision"), row["source"].get("digest")) for row in normalized}
+    independent = set()
+    for row in normalized:
+        source = row["source"]
+        # A linked statement is the underlying source for a passage; count it once
+        # when several indexed passages point to the same pinned provision.
+        underlying = source.get("provision_pin")
+        identity = underlying if type(underlying) is dict else source
+        independent.add((identity.get("kb", source.get("kb")), identity.get("kind"), identity.get("id"),
+                         identity.get("revision"), identity.get("source_revision"),
+                         identity.get("locator") if underlying else source.get("digest")))
     disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
                        conflicts=conflicts, gaps=gaps,
                        independent_source_count=len(independent),
@@ -509,6 +517,28 @@ def investigation_summary(investigation):
             and set(child_ids).union(missing_ids) == set(required_ids),
             "investigation children and missing groups do not reconcile to required groups")
     blocks = [f"Investigation {text(investigation.get('id'))}: {disposition['status']}."]
+    decision_type = investigation.get("decision_type")
+    if decision_type is not None:
+        require(isinstance(decision_type, str) and decision_type in {
+            "factual", "documentary", "comparative", "reconstruction", "failure", "design"
+        },
+                "investigation decision type is invalid")
+        blocks.append(f"Selected research procedure: {text(decision_type)}.")
+        transfer = investigation.get("transfer", {})
+        require(type(transfer) is dict, "investigation transfer is malformed")
+        for channel in ("numeric", "method"):
+            item = transfer.get(channel, {})
+            require(type(item) is dict and item.get("status") in {"AVAILABLE", "WITHHELD", "NONE"},
+                    "investigation transfer status is missing or invalid")
+            blocks.append(f"{channel.capitalize()} transfer: {text(item['status'])}; "
+                          f"claims {', '.join(text(ident) for ident in item.get('claim_ids', [])) or 'none'}"
+                          + (f"; {text(item['reason'])}" if item.get("reason") else "") + ".")
+            for blocker in item.get("blocked_by", []):
+                require(type(blocker) is dict, "investigation transfer blocker is malformed")
+                blocks.append(f"{channel.capitalize()} transfer blocker: {text(blocker.get('kind'))}; "
+                              f"groups {blocker.get('group_id', 'none')}; claims "
+                              f"{', '.join(text(ident) for ident in blocker.get('claim_ids', [])) or 'none'}; "
+                              f"{text(blocker.get('reason', blocker.get('impact', '')))}.")
     for group in required_groups:
         require(type(group) is dict, "investigation required group is malformed")
         uses = group.get("permitted_uses", [])
@@ -555,12 +585,18 @@ def investigation_summary(investigation):
             continue
         source = claim.get("source")
         locator = source.get("locator", "locator unavailable") if type(source) is dict else "locator unavailable"
-        blocks.append(f"Unstructured source claim {text(claim.get('id'))}: {text(claim.get('value'))} "
+        label = "Method-only source claim" if claim.get("use") == "method_only" else "Unstructured source claim"
+        blocks.append(f"{label} {text(claim.get('id'))}: {text(claim.get('value'))} "
                       f"(locator {text(locator)}).")
     for conflict in disposition.get("conflicts", []):
         require(type(conflict) is dict, "investigation conflict is malformed")
         blocks.append(f"Material conflict between {', '.join(text(x) for x in conflict.get('claim_ids', []))}: "
                       f"{conflict.get('values')} {text(conflict.get('unit'))}; "
+                      f"impact: {text(conflict.get('impact', 'unknown'))}.")
+    for conflict in investigation.get("method_conflicts", []):
+        require(type(conflict) is dict, "investigation method conflict is malformed")
+        blocks.append(f"Method evidence conflict for {', '.join(text(x) for x in conflict.get('claim_ids', []))}: "
+                      f"{text(conflict.get('reason', 'source claims differ'))}; "
                       f"impact: {text(conflict.get('impact', 'unknown'))}.")
     for gap in disposition.get("gaps", []):
         require(type(gap) is dict, "investigation gap is malformed")
@@ -1522,6 +1558,62 @@ def lookup_gap(section, store, state):
     raise ValueError(f"required source {label}: supply the applicable evidence")
 
 
+def grouped_delivery(records):
+    """Group supplied occurrence records and derive eligible correction proposals."""
+    require(type(records) is list, "delivery: expected a list of occurrence records")
+    groups = {}
+    occurrences = []
+    gaps = []
+    conflicts = []
+    identifiers = set()
+    by_id = {}
+    grouped = {}
+    for index, record in enumerate(records):
+        require(type(record) is dict, f"delivery[{index}]: expected a record")
+        for field in ("id", "subject", "function", "scope", "scope_role", "verdict", "evidence_status", "action", "identity", "conditions"):
+            text(record.get(field))
+        require(record["id"] not in identifiers, f"delivery[{index}].id: duplicate occurrence identifier")
+        identifiers.add(record["id"])
+        evidence = record.get("evidence", [])
+        require(type(evidence) is list, f"delivery[{index}].evidence: expected a list")
+        for item in evidence:
+            require(type(item) is dict and all(text(item.get(key)) for key in ("source", "locator", "claim")),
+                    f"delivery[{index}].evidence: each item needs source, locator and claim")
+        row = dict(record)
+        row["evidence"] = evidence
+        occurrences.append(row)
+        by_id[row["id"]] = row
+        if record.get("conflict"):
+            conflicts.append(dict(id=text(record["id"]), detail=text(record["conflict"])))
+        if record.get("missing_facts"):
+            require(type(record["missing_facts"]) is list,
+                    f"delivery[{index}].missing_facts: expected a list")
+            for missing in record["missing_facts"]:
+                require(type(missing) is dict and all(text(missing.get(key)) for key in ("fact", "decision", "impact")),
+                        f"delivery[{index}].missing_facts: each item needs fact, decision and impact")
+                gaps.append(dict(occurrence=row["id"], **missing))
+        key = digest({field: value for field, value in record.items() if field != "id"})
+        grouped.setdefault(key, []).append(row["id"])
+    shared = [dict(occurrences=ids, record=by_id[ids[0]])
+              for ids in grouped.values() if len(ids) > 1]
+    proposals = []
+    for ids in grouped.values():
+        row = by_id[ids[0]]
+        eligible = (row["scope_role"] == "target" and row["verdict"] == "FAIL"
+                    and row["evidence_status"] == "complete" and row["evidence"]
+                    and not row.get("conflict") and not row.get("missing_facts"))
+        if not eligible:
+            continue
+        required = ("requirement", "deviation", "consequence", "method", "interfaces", "check")
+        missing = [key for key in required if not row.get(key)]
+        if missing:
+            gaps.append(dict(occurrence=", ".join(ids), fact=", ".join(missing),
+                             decision="corrective proposal", impact="the supported defect lacks a complete correction basis"))
+            continue
+        proposals.append(dict(occurrences=ids, **{key: row[key] for key in required}, evidence=row["evidence"]))
+    return dict(occurrences=occurrences, groups=shared, proposals=proposals, gaps=gaps, conflicts=conflicts)
+
+
 def report(request, *, settings=None, store=None, state=None):
     """Render supplied evidence and isolate section failures without retrieving sources."""
     require(type(request) is dict, "request: expected report object")
@@ -1568,6 +1660,12 @@ def report(request, *, settings=None, store=None, state=None):
         questions = stored_job.get("request", {}).get("questions")
     if investigation_result is None and stored_job is not None:
         investigation_result = stored_job.get("evidence", {}).get("investigation")
+    delivery_records = request.get("delivery")
+    if (delivery_records is None and stored_job is not None
+            and stored_job.get("status") == "VERIFIED"
+            and type(stored_job.get("evidence")) is dict
+            and "delivery" in stored_job["evidence"]):
+        delivery_records = stored_job["evidence"]["delivery"]
     if questions is not None:
         evidence = request.get("required_evidence")
         revision = request.get("procedure_revision")
@@ -1578,8 +1676,9 @@ def report(request, *, settings=None, store=None, state=None):
             questions, evidence or [], procedure_revision=revision,
         )
         sections.extend(answer_sections)
-    require(sections or questions is not None or investigation_result is not None,
+    require(sections or questions is not None or investigation_result is not None or delivery_records is not None,
             "supply report sections, named questions or an investigation")
+    delivery = grouped_delivery(delivery_records) if delivery_records is not None else None
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = []
@@ -1633,6 +1732,51 @@ def report(request, *, settings=None, store=None, state=None):
             errors.append(gap)
             output.append(dict(markdown="", gap=gap["reason"]))
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
+    if delivery is not None:
+        delivery_blocks = ["## Occurrence index"]
+        delivery_blocks.extend(
+            f"{row['id']} — {row['subject']}; function {row['function']}; scope {row['scope']}; "
+            f"scope role {row['scope_role']}; verdict {row['verdict']}; "
+            f"evidence {row['evidence_status']}; action {row['action']}; identity {row['identity']}; "
+            f"conditions {row['conditions']}"
+            + (f"; uncertainty {text(row['uncertainty'])}" if row.get("uncertainty") else "")
+            + (f"; recovery {text(row['recovery'])}" if row.get("recovery") else "")
+            for row in delivery["occurrences"]
+        )
+        delivery_blocks.extend(
+            f"Evidence for {row['id']} — " + "; ".join(
+                f"{item['source']} ({item['locator']}): {item['claim']}" for item in row["evidence"]
+            )
+            for row in delivery["occurrences"] if row["evidence"]
+        )
+        delivery_blocks.extend(
+            "Shared analysis — " + ", ".join(group["occurrences"]) + ": "
+            + f"{group['record']['subject']}; function {group['record']['function']}; "
+            + f"scope {group['record']['scope']} ({group['record']['scope_role']}); "
+            + f"{group['record']['verdict']}; conditions {group['record']['conditions']}"
+            + (f"; uncertainty {text(group['record']['uncertainty'])}"
+               if group["record"].get("uncertainty") else "")
+            + ("; sources " + "; ".join(
+                f"{item['source']} ({item['locator']})" for item in group["record"]["evidence"]
+            ) if group["record"]["evidence"] else "")
+            for group in delivery["groups"]
+        )
+        delivery_blocks.extend(
+            "Corrective proposal — occurrences " + ", ".join(row["occurrences"]) + "; requirement "
+            + row["requirement"] + "; observed deviation "
+            + row["deviation"] + "; consequence " + row["consequence"] + "; method " + row["method"]
+            + "; interfaces " + text(row["interfaces"]) + "; check " + row["check"]
+            + "; sources " + "; ".join(f"{item['source']} ({item['locator']})" for item in row["evidence"])
+            for row in delivery["proposals"]
+        )
+        delivery_blocks.extend(
+            f"Missing fact for {row['occurrence']} — {row['fact']}; affects {row['decision']}: {row['impact']}"
+            for row in delivery["gaps"]
+        )
+        delivery_blocks.extend(
+            f"Conflict for {row['id']} — {row['detail']}" for row in delivery["conflicts"]
+        )
+        markdown = "\n\n".join(filter(None, (markdown, "\n\n".join(delivery_blocks))))
     if investigation_result is not None:
         try:
             investigation_markdown = investigation_summary(investigation_result)
@@ -1687,11 +1831,13 @@ def report(request, *, settings=None, store=None, state=None):
         if unresolved or any(o.get("complete") is False for o in output)
         or (investigation_result is not None
             and investigation_result.get("disposition", {}).get("status") != "PASS")
+        or (delivery is not None and (delivery["gaps"] or delivery["conflicts"]))
         else "RENDERED",
         route=digests,
         sections=output,
         question_results=question_results,
         investigation=investigation_result,
+        delivery=delivery,
         markdown=markdown,
         gaps=errors,
         draft=draft,

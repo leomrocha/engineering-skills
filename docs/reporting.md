@@ -79,7 +79,39 @@ An operation can store a parent `investigation` beside its required evidence. Th
 
 The comparison helper accepts numeric claims with a named quantity, unit, scope, conditions and pinned source. It compares values only when all four basis fields match exactly. A different numeric value on that basis produces a conflict with both claim IDs and source pins. Different basis fields produce an applicability gap; the report retains both claims. Text wording alone remains a visible interpretation gap and does not establish a physical contradiction. The helper does not convert units. Repeated pins to the same source identity count once in `independent_source_count`.
 
+A caller can add `decision_type` to select `factual`, `documentary`, `comparative`, `reconstruction`, `failure` or `design` research. Factual retrieval uses one required evidence group; comparative research requires at least two groups. Each typed claim declares `use` as `numeric` or `method_only` and names one exact `permitted_use` from its evidence group. Numeric claims transfer only when evidence is complete, applicable and nonconflicting. Method-only claims retain their original text and pinned source, never enter numeric comparison, and transfer only when their evidence is complete and consistent. Different method statements remain visible as an interpretation conflict. The report names both transfer states so an unresolved numeric condition does not erase a supported method, and method evidence cannot supply a numeric result. Claims without `decision_type` retain the legacy numeric path.
+
+Each typed investigation carries `evidence_handoff` entries that connect the child `question_id` to its evidence group, claim IDs, coverage state, rejected reasons and available `next_lookup`. The handoff references claim IDs; it does not copy claim text or values. Documentary research routes to claim and contrary evidence tracing, reconstruction routes to target evidence reconciliation, failure investigation routes to expected and observed effect comparison, and design investigation routes to feasible alternative comparison. Those routes define the handoff focus only. They use the declared groups and supplied `affects` values and add no universal evidence prerequisites.
+
+When a passage carries an existing `provision_pin`, the comparison counts that linked provision as its underlying source. Multiple passages linked to the same pinned provision do not increase the independent source count. The report preserves each passage locator and the linked source pin.
+
 The parent disposition reports `PASS`, `UNKNOWN` or `CONFLICT`. A conflict remains visible alongside any missing coverage. Each missing group names its reason, affected action and available next lookup. The operation retains the same disposition for its action checks; the report presents that stored result and the original child evidence.
+
+## Deliver accepted occurrence records
+
+The caller can supply a `delivery` array to `report()` alongside report sections. Each record names `id`, `subject`, `function`, `scope`, `scope_role`, `verdict`, `evidence_status`, `action`, `identity`, `conditions` and `evidence`. Each evidence item names its `source`, `locator` and `claim`. The reporter retains every occurrence and its evidence links. The reporter rejects duplicate occurrence IDs. The reporter groups records only when every supplied fact except `id` matches, including function, evidence, uncertainty, conflicts, missing facts, recovery and correction details. A changed function or action therefore separates that occurrence from the shared analysis. The reporter performs no knowledge-base query and does not infer owner acceptance.
+
+The reporter derives correction eligibility from the supplied facts. It requires `scope_role` `target`, verdict `FAIL`, complete evidence, at least one source item, no unresolved `conflict`, and no `missing_facts`. An `action` value alone never authorizes a correction. For an eligible defect, the reporter emits one proposal per equivalent group only when the record supplies `requirement`, observed `deviation`, `consequence`, `method`, affected `interfaces` and `check`. If a correction basis item is absent, the report names it and states that the defect lacks a complete correction basis. A record can supply `missing_facts` with `fact`, `decision` and `impact`; the report prints each missing fact and the affected decision. A supplied `conflict` remains visible in the report. The shared analysis prints scope, function, verdict, conditions, uncertainty and evidence source locators. Each occurrence can also supply `recovery`.
+
+```json
+{
+  "request_id": "occurrence-review",
+  "original_request": "Deliver the supplied findings by occurrence.",
+  "delivery": [{
+    "id": "O-1",
+    "subject": "Roof contact A",
+    "function": "support contact",
+    "scope": "roof model",
+    "scope_role": "target",
+    "verdict": "PASS",
+    "evidence_status": "complete",
+    "action": "retain",
+    "identity": "contact-A/R2",
+    "conditions": "nominal model",
+    "evidence": [{"source": "inspection-R2", "locator": "View 4", "claim": "The contact passes."}]
+  }]
+}
+```
 
 ## Read report results and exit status
 

@@ -10,24 +10,32 @@ C4Container
     Person(owner, "Owner", "Defines the goal and authority")
     System_Ext(host, "Client", "Runs selected skills and trusted hooks")
     Container_Boundary(local, "Project environment") {
-        Container(launcher, "Project launcher", "Python", "Resolves the bound runtime and local controls")
-        Container(kb, "Knowledge reader", "MCP", "Reads permitted source records")
-        ContainerDb(state, "Private task state", "Local records", "Holds job and evidence references")
+        Container(launcher, "Project launcher", "Python", "Resolves request context and authority, reuses verified calculations, and evaluates typed goal checks")
+        Container(memory, "Associative Memory and Retrieval Module", "Scoped record lookup", "Returns candidates from five roles: working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, and decisions with route or stage results")
+        Container(kb, "Knowledge reader", "MCP", "Reads permitted source records with revision and locator provenance")
+        ContainerDb(state, "Private task state", "Local records", "Holds request, decision, evidence, result and dependency references")
         ContainerDb(capture, "Optional incident log", "Owner-private Markdown", "Stores selected workflow events under _local")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
+        Container(report, "Report renderer", "Typed records", "Renders grouped findings and claim references")
     }
     System_Ext(service, "Optional model service", "Requires permission and configuration")
     Rel(owner, host, "Requests work")
     Rel(host, launcher, "Requests a prompt route or invokes project commands")
     Rel(host, kb, "Queries configured collections")
-    Rel(launcher, state, "Retrieves and records task results")
+    Rel(launcher, memory, "Requests scoped candidates and evidence links")
+    Rel(memory, state, "Reads five task-scoped record roles")
+    Rel(launcher, state, "Reads current authority and verified calculation receipts; records task results and pins")
+    Rel(launcher, kb, "Requests source evidence")
+    Rel(kb, launcher, "Returns source revisions and locators")
     Rel(host, launcher, "Submits eligible host events for capture")
     Rel(launcher, capture, "Appends events when owner capture is enabled")
     Rel(launcher, worker, "Runs authorized operations")
+    Rel(launcher, report, "Supplies grouped, typed evidence for rendering")
+    Rel(launcher, capture, "Reads selected events for incident review")
     Rel(launcher, service, "Dispatches only on a permitted route")
 ```
 
-**Figure 1.** The client can retrieve a source without starting an operation. The launcher owns the checks on its execution path. Private incident capture is optional and records selected events only when the owner enables it. Its state and capture log cover requests and events that pass through it.
+**Figure 1.** The client can retrieve source evidence without starting an operation. The launcher composes request context from explicit conditions and applicable provenance-linked evidence, checks authority, reuses a saved calculation only after checking the current request and receipt basis, and evaluates typed goal checks. Associative Memory and Retrieval Module returns scoped references; references grant no authority. The launcher supplies grouped findings and claim references to the report renderer. The optional incident log records selected events when the owner enables capture; workflow review reports only captured evidence and matching current-session records.
 
 ## Trace a task
 
@@ -37,7 +45,7 @@ C4Container
 | [Knowledge Search](../../skills/knowledge-search/SKILL.md) | Call `list_kbs`, choose an available alias, expand the relevant references and inspect the original provision. For an encoded procedure follow its selection and evaluation rules. | Keep source revision, edition, locator, conditions and coverage. Distinguish an unavailable reader, an unfinished search and a complete lookup with no match. |
 | [Task operations](../../harness/operations.py) and [planning](../../harness/planning.py) | Use scoped recall, current inputs and the authority for the exact operation. Reuse an eligible result. Explain competing receipts and the policy or decision that applies. | `status REQUEST_ID --detail task` reads state. Use the existing job's recovery action for an authorized retry. Invalidate dependent stages only. |
 | [Launcher](../../scripts/eng_sk.py), [policy](../../harness/policy.py) and [dispatch](../../harness/dispatch.py) | Before effects check project and session controls, required evidence and destination. Treat external research, provider use and file writes as separate permissions. | Record the actual operation and effect. Preserve the affected request ID after a failure. Continue eligible independent work. |
-| [Workflow usage](../harness.md#capture-workflow-evidence) | Configure `.engineering-skills/capture.json` to select an existing owner-private `_local/` Markdown destination. Run `workflow-usage` with at most one request or goal filter. | The aggregate report reads incident events and dispatch journal state without model calls or recovery. Report `missing_coverage` and diagnostics; missing events do not establish that activity did not occur. Use task `status` and its recovery reference for individual recovery. |
+| [Workflow usage](../harness.md#capture-workflow-evidence) | Configure `.engineering-skills/capture.json` to select an existing owner-private `_local/` Markdown destination. Run `workflow-usage` with at most one request or goal filter. | Link event IDs only to current project, actor and session jobs. Report available goal, procedure revision, expected and actual values, and compact evidence IDs. Group repeated causes with separate event IDs and retry references. Mark duplicate checks as suspected only for identical verified inputs and outputs without a retry link or recorded reason. Diagnose completion or question handling only from explicit event fields. Call `review_case` in memory only for an existing complete review record; report unavailable conditions as `UNKNOWN`. Report `missing_coverage` and diagnostics; missing events do not establish that activity did not occur. Use task `status` and its recovery reference for individual recovery. |
 | [Reporting](../reporting.md) and [Verified Improvement](../../skills/verified-improvement/SKILL.md) | Supply explicit evidence and observed results. Select the requested view. Keep private records with their owner. For an investigation, retain child question IDs, required evidence groups, pinned claims and the operation's stored disposition. | Report outcomes, conflicts, failed actions, exact missing coverage and affected actions. Compare typed claims only on matching quantity, unit, scope and conditions. Preserve text disagreements as interpretation gaps. A rendered report establishes only the information it contains. |
 
 **Reconstruction.** Follow the [prompt route](../harness.md#follow-compact-prompt-routes) and reuse the existing feature record. Separate the permitted use of a method from any excluded dimensions. Check the artifact against an independent requirement. A recall candidate can guide a lookup. It grants no permission to edit.

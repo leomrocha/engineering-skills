@@ -128,6 +128,101 @@ class WorkflowUsageTests(unittest.TestCase):
         self.assertIn("incident capture gap: append failed", "".join(errors))
         self.assertNotIn("short write", "".join(errors))
 
+    def test_scoped_context_keeps_event_ids_and_uses_job_revision(self):
+        self.store.actor = "actor-a"
+        event = {"event_id": "failure-a", "request_id": "r1", "goal_id": "g1",
+                 "kind": "operation", "operation": "measure", "status": "FAILED",
+                 "expected": "verified", "actual": "blocked", "retry_of": None}
+        job = {"project": self.store.key, "actor": self.store.actor, "session": self.store.session,
+               "revision": "procedure-r3", "operation": "measure",
+               "request": {"conditions": {"load": "A", "stage": "fit"}},
+               "evidence": {"required_evidence": [{"id": "drawing", "kind": "source",
+                                                    "status": "PASS", "locator": "sheet 2"}]}}
+        context = incidents.event_context(event, {"jobs": {"r1": job}}, self.store)
+        self.assertEqual(context["event_id"], "failure-a")
+        self.assertEqual(context["procedure_revision"], "procedure-r3")
+        self.assertEqual(context["condition_fields"], ["load", "stage"])
+        self.assertEqual(context["evidence"][0]["id"], "drawing")
+        job["session"] = "other-session"
+        context = incidents.event_context(event, {"jobs": {"r1": job}}, self.store)
+        self.assertEqual(context["procedure_revision"], "UNKNOWN")
+        self.assertEqual(context["condition_fields"], "UNKNOWN")
+
+    def test_repeated_causes_preserve_distinct_ids_and_retry_links(self):
+        self.store.actor = "actor-a"
+        job = {"project": self.store.key, "actor": self.store.actor, "session": self.store.session,
+               "revision": "procedure-r3"}
+        rows = [
+            {"event_id": "failure-a", "request_id": "r1", "operation": "measure", "stage_id": "fit",
+             "input_digest": "abc", "failure_code": "source_missing", "status": "BLOCKED"},
+            {"event_id": "failure-b", "request_id": "r1", "operation": "measure", "stage_id": "fit",
+             "input_digest": "abc", "failure_code": "source_missing", "status": "BLOCKED", "retry_of": "failure-a"},
+        ]
+        grouped = workflow_usage._repeated_causes(rows, {"jobs": {"r1": job}}, self.store)
+        self.assertEqual(grouped[0]["event_ids"], ["failure-a", "failure-b"])
+        self.assertEqual(grouped[0]["retry_links"][1]["retry_of"], "failure-a")
+
+    def test_identical_verified_checks_are_flagged_as_suspected_duplicates(self):
+        self.store.actor = "actor-a"
+        job = {"project": self.store.key, "actor": self.store.actor, "session": self.store.session,
+               "revision": "procedure-r3"}
+        rows = [{"event_id": ident, "request_id": "r1", "operation": "check", "stage_id": "fit",
+                 "input_digest": "input-a", "output_digest": "output-a", "status": "VERIFIED"}
+                for ident in ("check-a", "check-b")]
+        found = workflow_usage._repeated_checks(rows, {"jobs": {"r1": job}}, self.store)
+        self.assertEqual(found[0]["event_ids"], ["check-a", "check-b"])
+        rows[1]["retry_of"] = "check-a"
+        self.assertEqual(workflow_usage._repeated_checks(rows, {"jobs": {"r1": job}}, self.store), [])
+
+    def test_explicit_completion_and_question_findings_need_recorded_evidence(self):
+        rows = [
+            {"event_id": "completion-a", "kind": "goal", "status": "COMPLETE", "remaining_count": 1},
+            {"event_id": "question-a", "kind": "question", "explicit_answer_available": True},
+            {"event_id": "question-b", "kind": "question"},
+            {"event_id": "operation-a", "kind": "operation", "status": "VERIFIED",
+             "expected": "pass", "actual": "blocked"},
+        ]
+        self.assertEqual([row["finding"] for row in workflow_usage._completion_findings(rows)],
+                         ["premature completion", "unsupported completion"])
+        self.assertEqual([row["event_id"] for row in workflow_usage._question_findings(rows)], ["question-a"])
+
+    def test_resource_review_uses_existing_review_case_in_memory(self):
+        self.store.actor = "actor-a"
+        review_case = {
+            "case": "fixture", "stage": "review", "owner": "operator", "decision": "use resource",
+            "inputs": {"condition": True},
+            "resources": [{"id": "evidence-check", "when": {"condition": True}, "severe": True,
+                            "needed_detail": "drawing revision", "observed": "unused"}],
+            "prior_decisions": [],
+        }
+        job = {"project": self.store.key, "actor": self.store.actor, "session": self.store.session,
+               "request": {"input": {"review_case": review_case}}}
+        result = workflow_usage._resource_reviews(
+            [{"event_id": "event-a", "request_id": "r1"}], {"jobs": {"r1": job}}, self.store)
+        self.assertEqual(result[0]["status"], "reviewed")
+        self.assertEqual(result[0]["resources"][0]["finding"], "missed")
+
+    def test_resource_review_does_not_read_another_actor_job(self):
+        review_case = {"case": "fixture", "stage": "review", "owner": "operator", "decision": "use",
+                       "inputs": {"condition": True},
+                       "resources": [{"id": "check", "when": {"condition": True}, "severe": False,
+                                      "needed_detail": "drawing", "observed": "on_time",
+                                      "observed_detail": "drawing"}], "prior_decisions": []}
+        job = {"project": self.store.key, "actor": "other-actor", "session": self.store.session,
+               "request": {"input": {"review_case": review_case}}}
+        result = workflow_usage._resource_reviews(
+            [{"event_id": "event-a", "request_id": "r1"}], {"jobs": {"r1": job}}, self.store)
+        self.assertEqual(result, [])
+
+    def test_question_event_fields_are_accepted_by_append_api(self):
+        event_id = incidents.emit(self.store, "question", request_id="r1",
+                                  explicit_answer_available=True, evidence_event_id="evidence-a")
+        rows, diagnostics = incidents.events(self.store)
+        self.assertTrue(event_id)
+        self.assertEqual(diagnostics, [])
+        self.assertEqual(rows[0]["explicit_answer_available"], True)
+        self.assertEqual(rows[0]["evidence_event_id"], "evidence-a")
+
 
 if __name__ == "__main__":
     unittest.main()

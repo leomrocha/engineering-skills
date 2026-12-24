@@ -1028,6 +1028,56 @@ class Work(unittest.TestCase):
             self.assertEqual(len(registry.stage(self.store, measure)["cases"]), 1)
             invoke.assert_called_once()
 
+    def test_identical_declared_calculation_reuses_result_before_worker_invocation(self):
+        contract = self.contract(2)
+        contract["calculation"] = dict(
+            access="read-only", deterministic=True, inputs=["length"],
+            assumptions={"unit": "mm"}, formula="result = length * 2",
+            result_reference="result",
+        )
+        revision = registry.stage(self.store, contract)["revision"]
+        registry.activate(self.store, "measure", revision, None, "reviewer")
+        with patch.object(registry, "invoke", wraps=registry.invoke) as invoke:
+            first = operations.prepare(self.store, "measure", dict(
+                request_id="calc-occurrence-1", input={"length": 3, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result1 = operations.run(self.store, first["request_id"])
+            self.assertEqual(result1["calculation_record"]["invocation_count"], 1)
+            second = operations.prepare(self.store, "measure", dict(
+                request_id="calc-occurrence-2", input={"length": 3, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result2 = operations.run(self.store, second["request_id"])
+            self.assertEqual(result2["calculation_record"]["invocation_count"], 0)
+            self.assertEqual(result2["calculation_record"]["formula"], "result = length * 2")
+            self.assertEqual(result2["calculation_record"]["reused_from"]["request_id"],
+                             first["request_id"])
+            self.assertEqual(invoke.call_count, 1)
+            changed_input = operations.prepare(self.store, "measure", dict(
+                request_id="calc-changed-input", input={"length": 4, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result3 = operations.run(self.store, changed_input["request_id"])
+            self.assertEqual(result3["calculation_record"]["invocation_count"], 1)
+            self.assertEqual(invoke.call_count, 2)
+
+            revised = self.contract(3)
+            revised["calculation"] = dict(
+                access="read-only", deterministic=True, inputs=["length"],
+                assumptions={"unit": "mm"}, formula="result = length * 3",
+                result_reference="result",
+            )
+            new_revision = registry.stage(self.store, revised)["revision"]
+            registry.activate(self.store, "measure", new_revision, revision, "reviewer")
+            changed_function = operations.prepare(self.store, "measure", dict(
+                request_id="calc-changed-function", input={"length": 3, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result4 = operations.run(self.store, changed_function["request_id"])
+            self.assertEqual(result4["calculation_record"]["invocation_count"], 1)
+            self.assertEqual(invoke.call_count, 4)
+
     @patch.object(operations, "evidence", return_value={"search": {"matches": []}})
     def test_revisions_and_recovery(self, lookup):
         first = registry.stage(self.store, self.contract(1))["revision"]
@@ -1083,6 +1133,19 @@ class Work(unittest.TestCase):
         self.assertEqual(
             json.loads((self.project / "result.json").read_text()), {"result": 3}
         )
+        published = self.store.snapshot()["jobs"]["test"]["publication"]["reference"]
+        self.assertEqual(published["retention"], "unknown")
+        self.assertEqual(published["size_bytes"], len(b'{"result":3}'))
+        self.assertEqual(published["revision"], self.store.snapshot()["jobs"]["test"]["revision"])
+        metadata_job = self.store.snapshot()["jobs"]["test"]
+        for path, retention in (("_local/reference.json", "durable"),
+                                ("tmp/reference.json", "temporary")):
+            reference = operations.publication_reference(
+                metadata_job, {"output_path": path, "input": {"purpose": "inspection"}},
+                17, {"dependency_pins": [{"id": "fixture", "revision": "R1"}]})
+            self.assertEqual(reference["retention"], retention)
+            self.assertEqual(reference["purpose"], "inspection")
+            self.assertEqual(reference["dependencies"], [{"id": "fixture", "revision": "R1"}])
         operations.prepare(other, "measure", dict(request, request_id="stale"))
         control(self.store, "/eng_sk_harness off")
         with self.assertRaises(ValueError):

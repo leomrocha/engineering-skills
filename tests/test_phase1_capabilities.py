@@ -8,9 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from io import StringIO
 from unittest.mock import patch
 
-from harness import capabilities, operations, registry
+from harness import capabilities, cli, operations, registry
 from harness.cli import control
 from harness.state import Store, digest
 from installers.multiclient.adapter.bind_runtime import tree_hash
@@ -501,6 +502,78 @@ class Phase1Capabilities(unittest.TestCase):
         self.assertEqual(result["capability"]["entry_point"], "catalog impact")
         self.assertEqual(result["capability_resolution"]["status"], "PASS")
         self.assertNotIn("typed-impact", self.store.snapshot()["jobs"])
+
+    def test_execute_dispatches_fully_pinned_read_only_catalog_operations(self):
+        from types import SimpleNamespace
+        from contextlib import contextmanager
+
+        payload = {"kb": "fixture", "kind": "resource", "id": "R-TEST", "revision": 1}
+        capability = {"id": "catalog-dependency-expansion", "access": "read-only",
+                      "entry_point": "catalog impact"}
+        calls = []
+
+        @contextmanager
+        def coordinator(*args, **kwargs):
+            def call(context, tool, parameters):
+                calls.append((tool, parameters))
+                return {"result": {"nodes": []}}
+            yield call, {}
+
+        request = {"request_id": "execute-impact", "input": payload, "conditions": {}}
+        with patch("mcp_catalog.coordinator", side_effect=coordinator), \
+             patch("harness.cli.sys.stdin", StringIO(json.dumps(request))):
+            result = cli.invoke(self.store, SimpleNamespace(action="execute", operation="dependency-expansion"))
+        self.assertEqual(result["result"], {"result": {"nodes": []}})
+        self.assertEqual(calls, [("impact", {"kb": "fixture", "kind": "resource",
+                                             "id": "R-TEST", "rev": 1})])
+        calls.clear()
+        continued = {"request_id": "execute-impact-page-2", "input": dict(payload, snapshot="impact-page-1")}
+        with patch("mcp_catalog.coordinator", side_effect=coordinator), \
+             patch("harness.cli.sys.stdin", StringIO(json.dumps(continued))):
+            cli.invoke(self.store, SimpleNamespace(action="execute", operation="dependency-expansion"))
+        self.assertEqual(calls, [("impact", {"kb": "fixture", "kind": "resource",
+                                             "id": "R-TEST", "rev": 1,
+                                             "snapshot": "impact-page-1"})])
+
+        compatibility = {"id": "pinned-compatibility", "access": "read-only",
+                         "entry_point": "eng_sk evaluate"}
+        evaluation_input = {"kb": "fixture", "id": "R-TEST", "revision": 1,
+                            "snapshot": "snapshot-R1", "scope": "fit", "facts": {"diameter": 100}}
+        resource = {"id": "R-TEST", "rev": 1, "kind": "resource", "scope": "fit", "goal": "fit"}
+        catalog_calls = []
+
+        @contextmanager
+        def evaluation_catalog(*args, **kwargs):
+            def call(context, tool, parameters):
+                catalog_calls.append((tool, parameters))
+                if tool == "list_kbs":
+                    return {"aliases": [{"kb": "fixture", "revision": "catalog-R1",
+                                         "availability": "available"}]}
+                if tool == "get":
+                    return {"result": resource}
+                if tool == "discover":
+                    return {"result": [resource]}
+                if tool == "select":
+                    return {"result": [{"id": "R-TEST", "rev": 1, "outcome": "PASS"}]}
+                if tool == "evaluate":
+                    return {"result": {"id": "R-TEST", "rev": 1, "outcome": "PASS"}}
+                raise AssertionError(tool)
+            yield call, {}
+
+        compatibility_request = {"request_id": "execute-compatibility", "input": evaluation_input,
+                                "conditions": {}}
+        with patch("mcp_catalog.coordinator", side_effect=evaluation_catalog), \
+             patch("harness.cli.sys.stdin", StringIO(json.dumps(compatibility_request))):
+            result = cli.invoke(self.store, SimpleNamespace(action="execute", operation="compatibility"))
+        self.assertEqual(result["status"], "PASS", result)
+        self.assertTrue(result["applicable"])
+        self.assertEqual(catalog_calls[1], ("get", {"kb": "fixture", "id": "R-TEST",
+                                                     "rev": 1, "snapshot": "snapshot-R1",
+                                                     "source_revision": "catalog-R1"}))
+        self.assertEqual(catalog_calls[-1], ("evaluate", {"kb": "fixture", "id": "R-TEST",
+                                                           "rev": 1, "snapshot": "snapshot-R1",
+                                                           "scope": "fit", "facts": {"diameter": 100},
+                                                           "source_revision": "catalog-R1"}))
 
     def test_fallback_precedence_generic_stage_and_modeling_order(self):
         self.activate()

@@ -248,12 +248,48 @@ class Store:
             if digest(state) != before:
                 save(path, encode(state))
 RECALL_KEYS = ("object", "purpose", "stage", "input_revision")
+RECALL_CONTEXT_KEYS = ("function", "occurrence", "interface")
 
 
 def recall_scope(data, *, purpose=None, stage=None, revision=None):
     """Select the identity fields of a task, without interpreting its title."""
-    return dict(object=data.get("object"), purpose=data.get("purpose", purpose),
-                stage=data.get("stage", stage), input_revision=data.get("input_revision", revision))
+    result = dict(object=data.get("object"), purpose=data.get("purpose", purpose),
+                  stage=data.get("stage", stage), input_revision=data.get("input_revision", revision))
+    result.update(recall_metadata(data, RECALL_CONTEXT_KEYS))
+    return result
+
+
+def functional_context(request, sources=(), required=()):
+    """Compose explicit functional conditions and source conflicts without inference."""
+    identity_keys = {"function", "occurrence", "interface"}
+    request_conditions = request.get("conditions", {})
+    keys = set(required) | identity_keys
+    if isinstance(request_conditions, dict):
+        keys.update(request_conditions)
+    for _, values in sources:
+        if isinstance(values, dict) and isinstance(values.get("conditions"), dict):
+            keys.update(values["conditions"])
+    keys = tuple(sorted(keys))
+    candidates = {key: [] for key in keys}
+    for label, values in [("request.conditions", request.get("conditions", {})),
+                          ("request.input", request.get("input", {})), *sources]:
+        if not isinstance(values, dict):
+            continue
+        nested = values.get("conditions") if isinstance(values.get("conditions"), dict) else {}
+        for key in keys:
+            value = values.get(key, nested.get(key))
+            if value is not None and type(value) in (str, int, float, bool):
+                candidates[key].append(dict(value=value, source=label))
+    conditions, competing, references = {}, {}, []
+    for key, rows in candidates.items():
+        distinct = {encode(row["value"]) for row in rows}
+        if len(distinct) == 1:
+            conditions[key] = rows[0]["value"]
+            references.extend(dict(field=key, source=row["source"]) for row in rows)
+        elif len(distinct) > 1:
+            competing[key] = rows
+    missing = sorted(key for key in required if key not in conditions)
+    return dict(conditions=conditions, sources=references, competing=competing, missing=missing)
 
 
 def recall_metadata(value, keys):

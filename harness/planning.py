@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .commands import slash
-from .state import digest, require, text
+from .state import digest, functional_context, require, text
 
 VERSION = 1
 COMMAND = slash("plan")
@@ -538,6 +538,28 @@ def procedure_routes(request, evidence):
             continue
         if procedure.get("purpose", request["purpose"]) != request["purpose"]:
             continue
+        context = procedure.get("conditions", {})
+        declared = dict(context) if isinstance(context, dict) else {}
+        declared.update({key: procedure[key] for key in ("function", "occurrence", "interface")
+                         if key in procedure})
+        supplied = {**request.get("conditions", {}), **{key: request[key] for key in declared if key in request}}
+        mismatched = [key for key, value in declared.items() if key in supplied and value != supplied[key]]
+        missing = [key for key in declared if key not in supplied]
+        # A procedure with declared occurrence/interface scope must also state
+        # each requested functional field. A truly generic procedure has no
+        # declared context and remains eligible for independent tasks.
+        if declared:
+            missing.extend(key for key in ("function", "occurrence", "interface")
+                           if key in supplied and key not in declared)
+        missing = list(dict.fromkeys(missing))
+        if mismatched or missing:
+            details = []
+            if mismatched:
+                details.append("different " + ", ".join(sorted(set(mismatched))))
+            if missing:
+                details.append("missing " + ", ".join(missing))
+            unavailable.append(dict(id=ident, prerequisite="Procedure context " + " and ".join(details)))
+            continue
         row = dict(procedure)
         row["method"] = procedure.get("method", procedure.get("title", ident))
         row["required_observations"] = list(
@@ -691,6 +713,41 @@ def plan(request, *, store=None, state=None):
     common = records(request.get("shared_stages", []))
     mandatory = set(identifiers(request.get("mandatory_stages", [])))
     raw = records(request.get("routes", []))
+    context_sources = []
+    requested_context = {**request.get("conditions", {}),
+                         **{key: request[key] for key in ("function", "occurrence", "interface")
+                            if key in request}}
+    required_conditions = set()
+    for ident, pin in evidence.items():
+        # Conditions only describe the current planning request when their pin
+        # applies to its revision, purpose, scope and explicit occurrence.
+        if pin.get("applicable", True) is not True:
+            continue
+        if pin.get("artifact_revision", request["revision"]) != request["revision"]:
+            continue
+        if pin.get("purpose", request["purpose"]) != request["purpose"]:
+            continue
+        if request.get("scope") is not None and pin.get("scope", request["scope"]) != request["scope"]:
+            continue
+        declared = pin.get("conditions", {}) if isinstance(pin.get("conditions"), dict) else {}
+        procedure = pin.get("procedure", {}) if isinstance(pin.get("procedure"), dict) else {}
+        if isinstance(procedure.get("conditions"), dict):
+            # A procedure states prerequisites; it does not establish facts about
+            # the current object or occurrence.
+            declared = {**declared, **procedure["conditions"]}
+        declared = {**declared, **{key: pin[key] for key in ("function", "occurrence", "interface")
+                                   if key in pin}}
+        if any(key in requested_context and requested_context[key] != value
+               for key, value in declared.items()):
+            continue
+        if any(key not in requested_context for key in ("occurrence",) if key in declared):
+            continue
+        if isinstance(procedure.get("conditions"), dict):
+            required_conditions.update(procedure["conditions"])
+        context_sources.append((f"evidence.{ident}", {"conditions": pin.get("conditions", {})}))
+    functional = functional_context({"conditions": requested_context, "input": {}},
+                                    context_sources, required_conditions)
+    request["conditions"] = {**requested_context, **functional["conditions"]}
     generated, unavailable = procedure_routes(request, evidence)
     for proposal in generated:
         raw.setdefault(proposal["id"], proposal)
@@ -752,6 +809,7 @@ def plan(request, *, store=None, state=None):
     result = dict(
         version=VERSION,
         request=request,
+        functional_context=functional,
         alternatives=alternatives,
         comparison_groups=groups,
         criteria=criteria,

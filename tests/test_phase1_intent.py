@@ -551,7 +551,7 @@ class Phase1Intent(unittest.TestCase):
                     code, response = self.evidence_call({key: value})
                     self.assertEqual(code, 2, response)
                     self.assertIn("pinned", response["reason"])
-                    self.assertEqual([tool for tool, _ in calls], ["list_kbs", "search_kbs", "get", "source"])
+                    self.assertEqual([tool for tool, _ in calls], ["list_kbs", "get", "source"])
             calls.clear()
             code, response = self.evidence_call(omit=("locator",))
             self.assertEqual(code, 2, response)
@@ -567,7 +567,7 @@ class Phase1Intent(unittest.TestCase):
             self.assertTrue(response["applicable"])
             self.assertEqual(response["evidence"]["resource_source"]["citation"], citation)
             self.assertEqual([tool for tool, _ in calls],
-                             ["list_kbs", "search_kbs", "get", "source", "discover", "select", "evaluate"])
+                             ["list_kbs", "get", "source", "discover", "select", "evaluate"])
             self.assertEqual(self.state(), {})
 
     def test_checklist_reads_a_synthetic_database_through_the_local_catalog(self):

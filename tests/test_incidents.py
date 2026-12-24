@@ -93,7 +93,8 @@ class IncidentTests(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertEqual(incidents.signal_matches(prompt), [])
         self.assertEqual(incidents.signal_matches("You used the wrong drawing.")[0]["signal"], "wrong_result")
-        for prompt in ("I'm exhausted.", "I give up.", "I am enraged.", "Fuckgin useless idiot."):
+        for prompt in ("I'm exhausted.", "I give up.", "I got tired and angry.",
+                       "I am enraged.", "Fuckgin useless idiot."):
             self.assertTrue(any(row["severity"] == 4 for row in incidents.signal_matches(prompt)), prompt)
 
     def test_signal_rules_keep_offsets_and_ignore_quoted_examples(self):

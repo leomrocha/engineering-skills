@@ -421,7 +421,7 @@ class Procedure(unittest.TestCase):
             ),
         )
 
-        def evidence(contract, data, *, project=None, store=None):
+        def evidence(contract, data, *, project=None, store=None, procedure_revision=None):
             if "resource" not in contract:
                 return dict(search=dict(sources=[], outcome="complete"))
             from resource_model import evaluate

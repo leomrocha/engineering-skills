@@ -2,7 +2,9 @@
 
 from collections import Counter, defaultdict
 from datetime import datetime
+from pathlib import Path
 import re
+import runpy
 
 from . import dispatch, incidents
 
@@ -62,6 +64,13 @@ def report(store, state, *, request_id=None, goal_id=None):
     statuses = Counter(row.get("status") for row in operations if isinstance(row.get("status"), str))
     interactions = [row for row in selected if row.get("kind") == "interaction.signal"]
     route_rows = [row for row in selected if row.get("kind") == "route"]
+    event_links = [incidents.event_context(row, state, store) for row in selected
+                   if row.get("kind") in {"operation", "goal", "question", "workflow.question"}]
+    repeated_causes = _repeated_causes(operations, state, store)
+    repeated_checks = _repeated_checks(operations, state, store)
+    completion_findings = _completion_findings(selected)
+    question_findings = _question_findings(selected)
+    resource_reviews = _resource_reviews(selected, state, store)
     elapsed_values = [row.get("elapsed_s") for row in operations
                       if type(row.get("elapsed_s")) in (int, float) and row["elapsed_s"] >= 0]
     route_ms = [row.get("duration_ms") for row in route_rows
@@ -134,9 +143,141 @@ def report(store, state, *, request_id=None, goal_id=None):
                            "status": row.get("status", "UNKNOWN"),
                            "remaining_count": row.get("remaining_count", "UNKNOWN")}
                           for row in selected if row.get("kind") == "goal"],
+        "event_links": event_links,
+        "repeated_causes": repeated_causes,
+        "repeated_checks": repeated_checks,
+        "completion_findings": completion_findings,
+        "question_findings": question_findings,
+        "resource_reviews": resource_reviews,
+        "diagnostic_coverage": {
+            "completion": "observed" if any(
+                row.get("kind") == "goal" or (row.get("kind") == "operation" and row.get("status") == "VERIFIED"
+                and row.get("expected") is not None and row.get("actual") is not None) for row in selected
+            ) else "UNKNOWN",
+            "questions": "observed" if any(row.get("kind") in {"question", "workflow.question"} for row in selected) else "UNKNOWN",
+            "resource_conditions": "observed" if resource_reviews else "UNKNOWN",
+            "duplicate_checks": "observed" if repeated_checks else "UNKNOWN",
+        },
         "missing_coverage": missing,
         "conflicts": sorted(relevant_conflicts),
     }
+
+
+def _repeated_causes(operations, state, store):
+    groups = defaultdict(list)
+    jobs = state.get("jobs", {})
+    for row in operations:
+        cause = row.get("failure_code")
+        candidate = jobs.get(row.get("request_id")) if type(jobs) is dict else None
+        job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                            and candidate.get("actor") == getattr(store, "actor", None)
+                            and candidate.get("session") == store.session) else {}
+        procedure = job.get("revision")
+        if not isinstance(cause, str) or not cause:
+            continue
+        key = (row.get("operation"), row.get("stage_id"), procedure,
+               row.get("input_digest"), cause, row.get("status"))
+        groups[key].append(row)
+    result = []
+    for key, rows in groups.items():
+        if len(rows) < 2:
+            continue
+        result.append({"operation": key[0], "stage_id": key[1], "procedure_revision": key[2],
+                       "input_digest": key[3], "cause": key[4], "outcome": key[5],
+                       "event_ids": [row.get("event_id") for row in rows],
+                       "retry_links": [{"event_id": row.get("event_id"), "retry_of": row.get("retry_of")}
+                                       for row in rows],
+                       "classification": "repeated cause; distinct event IDs retained"})
+    return result
+
+
+def _repeated_checks(operations, state, store):
+    groups = defaultdict(list)
+    jobs = state.get("jobs", {})
+    for row in operations:
+        if row.get("status") != "VERIFIED" or row.get("retry_of") is not None:
+            continue
+        candidate = jobs.get(row.get("request_id")) if type(jobs) is dict else None
+        job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                            and candidate.get("actor") == getattr(store, "actor", None)
+                            and candidate.get("session") == store.session) else {}
+        procedure = job.get("revision")
+        output = row.get("output_digest")
+        if not isinstance(procedure, str) or not isinstance(row.get("input_digest"), str) or not isinstance(output, str):
+            continue
+        key = (row.get("operation"), row.get("stage_id"), procedure, row["input_digest"], output)
+        groups[key].append(row)
+    return [{"operation": key[0], "stage_id": key[1], "procedure_revision": key[2],
+             "input_digest": key[3], "output_digest": key[4],
+             "event_ids": [row.get("event_id") for row in rows],
+             "classification": "suspected redundant check; identical verified inputs and output, no retry link or reason recorded"}
+            for key, rows in groups.items() if len(rows) > 1]
+
+
+def _completion_findings(rows):
+    findings = []
+    for row in rows:
+        if row.get("kind") == "operation" and row.get("status") == "VERIFIED":
+            expected, actual = row.get("expected"), row.get("actual")
+            if expected is not None and actual is not None and expected != actual:
+                findings.append({"event_id": row.get("event_id"), "finding": "unsupported completion",
+                                 "basis": "recorded expected and actual values differ"})
+        if row.get("kind") == "goal" and str(row.get("status", "")).upper() in {"COMPLETE", "COMPLETED", "DONE"}:
+            remaining = row.get("remaining_count")
+            if type(remaining) is int and remaining > 0:
+                findings.append({"event_id": row.get("event_id"), "finding": "premature completion",
+                                 "basis": "recorded remaining_count is positive"})
+            elif remaining == "UNKNOWN" or remaining is None:
+                findings.append({"event_id": row.get("event_id"), "finding": "completion support unknown",
+                                 "basis": "remaining_count unavailable"})
+    return findings
+
+
+def _question_findings(rows):
+    findings = []
+    for row in rows:
+        if row.get("kind") not in {"question", "workflow.question"}:
+            continue
+        if row.get("explicit_answer_available") is True or row.get("answer_available") is True:
+            findings.append({"event_id": row.get("event_id"), "finding": "unnecessary question",
+                             "basis": "event records an explicit available answer"})
+    return findings
+
+
+def _resource_reviews(rows, state, store):
+    records = []
+    jobs = state.get("jobs", {})
+    seen_requests = set()
+    review_case = None
+    for row in rows:
+        request_id = row.get("request_id")
+        if not isinstance(request_id, str) or request_id in seen_requests:
+            continue
+        seen_requests.add(request_id)
+        candidate = jobs.get(request_id) if isinstance(request_id, str) and type(jobs) is dict else None
+        job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                            and candidate.get("actor") == getattr(store, "actor", None)
+                            and candidate.get("session") == store.session) else None
+        if type(job) is not dict:
+            continue
+        request = job.get("request") if type(job.get("request")) is dict else {}
+        supplied = request.get("input") if type(request.get("input")) is dict else {}
+        record = supplied.get("review_case") if type(supplied.get("review_case")) is dict else None
+        if record is None and supplied.keys() >= {"case", "stage", "owner", "decision", "inputs", "resources", "prior_decisions"}:
+            record = supplied
+        if type(record) is not dict:
+            continue
+        try:
+            if review_case is None:
+                review_case = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package.py"))["review_case"]
+            reviewed = review_case(record)
+        except (KeyError, TypeError, ValueError, OSError):
+            records.append({"event_id": row.get("event_id"), "request_id": request_id,
+                            "status": "UNKNOWN", "reason": "supplied resource conditions unavailable or invalid"})
+            continue
+        records.append({"event_id": row.get("event_id"), "request_id": request_id,
+                        "status": "reviewed", "resources": reviewed["resources"]})
+    return records
 
 
 def _actual_tokens(attempts):

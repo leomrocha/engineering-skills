@@ -103,6 +103,88 @@ def pump():
 
 
 class Planning(unittest.TestCase):
+    def test_functional_context_ignores_stale_or_inapplicable_pins(self):
+        request = case([], conditions={"occurrence": "port-2"}, evidence=[
+            dict(id="stale", revision="F1", applicable=True, artifact_revision="R0",
+                 conditions={"function": "measure pressure", "occurrence": "port-2"}),
+            dict(id="inapplicable", revision="F2", applicable=False,
+                 conditions={"function": "measure pressure", "occurrence": "port-2"}),
+        ])
+        result = plan(request)
+        self.assertNotIn("function", result["request"]["conditions"])
+
+    def test_generic_procedure_does_not_require_occurrence_metadata(self):
+        request = case([], conditions={"occurrence": "port-2"}, procedures=[dict(
+            source_refs=["source"], purpose="Check installed fit",
+            **stage("generic", "Inspect the fit", "Clearance finding"),
+            scope="instrument", targets=["generic"],
+        )], evidence=[dict(id="source", revision="S1", applicable=True)])
+        result = plan(request)
+        self.assertTrue(any(row["id"] == "generic" for row in result["alternatives"]))
+
+    def test_scoped_procedure_requires_its_declared_interface(self):
+        request = case([], conditions={"occurrence": "port-2"}, procedures=[dict(
+            source_refs=["source"], purpose="Check installed fit",
+            **stage("scoped", "Inspect the sensing port", "Clearance finding"),
+            scope="instrument", targets=["scoped"],
+            conditions={"occurrence": "port-2", "interface": "sensing"},
+        )], evidence=[dict(id="source", revision="S1", applicable=True,
+                           conditions={"occurrence": "port-2"})])
+        result = plan(request)
+        self.assertFalse(any(row["id"] == "scoped" for row in result["alternatives"]))
+        self.assertIn("missing interface", next(row["prerequisite"] for row in result["unavailable"]
+                                                  if row["id"] == "scoped"))
+
+    def test_functional_context_uses_scoped_evidence_and_reports_competition(self):
+        request = case([], conditions={"occurrence": "port-2"}, evidence=[
+            dict(id="function-pin", revision="F1", conditions={
+                "function": "measure pressure", "occurrence": "port-2", "interface": "sensing"}),
+            dict(id="other-port", revision="F2", conditions={
+                "function": "isolate flow", "occurrence": "port-3", "interface": "sensing"}),
+            dict(id="competing", revision="F3", conditions={
+                "function": "measure flow", "occurrence": "port-2", "interface": "sensing"}),
+        ])
+        result = plan(request)
+        self.assertEqual(result["request"]["conditions"]["occurrence"], "port-2")
+        self.assertNotIn("function", result["request"]["conditions"])
+        self.assertIn("function", result["functional_context"]["competing"])
+        self.assertEqual(result["functional_context"]["missing"], [])
+
+    def test_procedure_context_can_come_from_nested_evidence_conditions(self):
+        request = case([], conditions={"occurrence": "port-2"}, evidence=[
+            dict(id="context", revision="F1", applicable=True, conditions={
+                "function": "measure pressure", "occurrence": "port-2", "interface": "sensing"}),
+            dict(id="measure", revision="P1", applicable=True, procedure=dict(
+                purpose="Check installed fit", conditions={
+                    "function": "measure pressure", "occurrence": "port-2", "interface": "sensing"},
+                source_refs=["context"], **stage("measure", "Measure pressure", "Clearance finding",
+                                                   observations=["context"]),
+                scope="instrument", targets=["measurement"])),
+        ])
+        result = plan(request)
+        self.assertEqual(result["request"]["conditions"]["function"], "measure pressure")
+        self.assertTrue(any(row["id"] == "measure" for row in result["alternatives"]))
+
+    def test_functional_context_requires_current_function_and_exposes_missing_range(self):
+        request = case([], conditions={"occurrence": "port-2"}, evidence=[
+            dict(id="function-pin", revision="F1", conditions={
+                "function": "measure pressure", "occurrence": "port-2"}),
+            dict(id="sibling-pin", revision="F2", conditions={
+                "function": "isolate flow", "occurrence": "port-3"}),
+            dict(id="procedure", revision="P1", procedure=dict(conditions={
+                "function": "measure pressure", "occurrence": "port-2",
+                "required_range": "0 to 10 kPa"})),
+        ])
+        result = plan(request)
+        self.assertEqual(result["request"]["conditions"]["function"], "measure pressure")
+        self.assertEqual(result["functional_context"]["missing"], ["required_range"])
+        self.assertNotIn("required_range", result["request"]["conditions"])
+
+        request["conditions"]["function"] = "isolate flow"
+        changed = plan(request)
+        self.assertEqual(changed["request"]["conditions"]["function"], "isolate flow")
+        self.assertEqual(changed["functional_context"]["conditions"]["function"], "isolate flow")
+
     def test_affected_stages_trace_root_and_immediate_predecessor(self):
         graph = {
             "source_refs": ["root"], "input_versions": {},
@@ -380,6 +462,29 @@ class Planning(unittest.TestCase):
             self.assertEqual(candidate["stages"][-1]["artifact_revision"], "R1")
         request["routes"][0]["targets"] = ["general-model"]
         self.assertEqual(len(plan(request)["alternatives"]), 1)
+
+    def test_procedure_context_selects_matching_function_and_interface(self):
+        outcome = "Applicable method"
+        request = case([], outcome=outcome, function="measure pressure", occurrence="instrument-2",
+                       interface="sensing-port", evidence=[
+            dict(id="base-method", revision="B1", applicable=True, procedure=dict(
+                stage("base-method", "Support inspection", outcome), scope="instrument",
+                conditions=dict(function="support", occurrence="instrument-2", interface="sensing-port"))),
+            dict(id="sensor-method", revision="S1", applicable=True, procedure=dict(
+                stage("sensor-method", "Measure pressure", outcome), scope="instrument",
+                conditions=dict(function="measure pressure", occurrence="instrument-2",
+                                interface="sensing-port"))),
+            dict(id="incomplete-method", revision="I1", applicable=True, procedure=dict(
+                stage("incomplete-method", "Generic inspection", outcome), scope="instrument",
+                conditions=dict(occurrence="instrument-2", interface="sensing-port"))),
+        ])
+        del request["routes"]
+        result = plan(request)
+        self.assertEqual([row["id"] for row in result["alternatives"]], ["sensor-method"])
+        unavailable = {row["id"]: row["prerequisite"] for row in result["unavailable"]}
+        self.assertEqual(set(unavailable), {"base-method", "incomplete-method"})
+        self.assertIn("different function", unavailable["base-method"])
+        self.assertIn("missing function", unavailable["incomplete-method"])
 
     def test_mechanical_stops_at_controlling_conflict(self):
         decision = "Drive alternative finding"

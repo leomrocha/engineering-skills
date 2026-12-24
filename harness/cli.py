@@ -575,10 +575,11 @@ def invoke(store, args):
             capabilities=inventory(store, state),
         )
     if action in ("prepare", "execute"):
-        job = operations.prepare(store, args.operation, read())
+        data = read()
+        job = operations.prepare(store, args.operation, data)
         if action == "execute":
             if job.get("request_id") and job.get("status") in {
-                    "PENDING", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED"}:
+                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED"}:
                 return operations.continue_goal(store, job["request_id"], prepared_reply=job)
             if job["status"] == "AVAILABLE":
                 handlers = {
@@ -588,6 +589,32 @@ def invoke(store, args):
                 entry_point = job.get("capability", {}).get("entry_point")
                 if entry_point in handlers:
                     return control(store, handlers[entry_point])
+                data = data.get("input", {}) if type(data) is dict else {}
+                capability_id = job.get("capability", {}).get("id")
+                entry_point = job.get("capability", {}).get("entry_point")
+                access = job.get("capability", {}).get("access")
+                if (capability_id == "catalog-dependency-expansion" and
+                        entry_point == "catalog impact" and access == "read-only"):
+                    required = {"kb", "kind", "id", "revision"}
+                    if type(data) is dict and required <= data.keys():
+                        from mcp_catalog import coordinator
+                        from resources import query
+
+                        args = dict(kb=data["kb"], kind=data["kind"], id=data["id"],
+                                    rev=data["revision"])
+                        if "snapshot" in data:
+                            args["snapshot"] = data["snapshot"]
+                        with coordinator(None, query, project=store.project,
+                                         session_id=store.session) as (call, _):
+                            return dict(status="AVAILABLE", capability=job["capability"],
+                                        result=call(None, "impact", args))
+                if (capability_id == "pinned-compatibility" and
+                        entry_point == "eng_sk evaluate" and access == "read-only"):
+                    required = {"kb", "id", "revision", "snapshot", "scope", "facts"}
+                    if type(data) is dict and required <= data.keys():
+                        pin = dict(kb=data["kb"], id=data["id"], rev=data["revision"],
+                                   snapshot=data["snapshot"], scope=data["scope"])
+                        return operations.evaluate_resource(store, pin, {"facts": data["facts"]})
         return job
     if action == "resume":
         return operations.continue_goal(store, args.request_id, resume=True)

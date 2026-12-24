@@ -140,6 +140,18 @@ The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engin
 
 For reconstruction, use one entry in the existing project record for each consequential choice. Name the target feature and parameter, source revision and locator, supported use, excluded use and remaining unknowns. Keep observations, historical or experimental variants, inferences and owner decisions distinct. An analogy can supply a method while excluding its dimensions or fit. If a lookup fails, record the failure immediately in the authorized private project log. Recover the exact missing claim from existing records, the original source or a permitted local lookup. Reuse matching answers and pass the same entry to the worker.
 
+## Select research for a typed decision
+
+When an existing investigation supplies `decision_type`, use that declared value to select the corresponding factual, documentary, comparative, reconstruction, failure or design procedure. Keep each child question and its required source group under the same parent investigation. Use each group's existing `permitted_uses` and source pins to scope retrieval. Do not infer the decision type from question wording or source claims.
+
+Factual retrieval follows one required evidence group. Comparative research requires at least two groups and preserves each group's coverage result. A typed claim must name one exact `permitted_use` declared by its evidence group. A missing group with no provisions remains incomplete and withholds the transfer for its declared use.
+
+Use the decision-specific handoff in the investigation result for documentary, reconstruction, failure and design work. Each handoff entry ties the child question ID to its group, claim IDs, coverage, rejected reasons and available next lookup. Claim IDs point to the existing claim record; do not copy source wording or values into the handoff. The four routes select different follow-up focus while using only declared groups and supplied `affects` values. They add no universal evidence prerequisites. Keep method transfer independent from unrelated numeric blockers when its own evidence is complete and consistent.
+
+Mark a claim `use: numeric` only when the operation needs its numeric quantity, unit, conditions and scope. Mark a claim `use: method_only` when the source can inform a procedure or mechanism but cannot supply the target's numeric value. Preserve the source text and locator for method-only evidence. Do not convert unlike units without an applicable existing conversion. Keep missing conditions, conflicting applicable values and differing method statements visible with the affected claim IDs. A numeric conflict withholds numeric transfer; complete method evidence can remain available. Incomplete or conflicting method evidence withholds method transfer. A method-only claim never satisfies a numeric requirement.
+
+Preserve existing provenance links when a passage points to a source provision. Count linked passages as one underlying source for corroboration while retaining every passage locator. Distinguish shared originals from independent source identities using those pins; do not infer independence from different editions alone.
+
 For an independent systems reviewer, use the [systems review handoff](references/systems-review.md) to distinguish the authority of a source and select the applicable verification or budget check.
 
 ## Find source statements and replay older rules

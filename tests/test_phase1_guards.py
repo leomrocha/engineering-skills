@@ -223,6 +223,69 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(impact(), {})
         self.assertEqual(self.run_job("measure-version")["status"], "VERIFIED")
 
+    def test_prepare_fills_only_missing_conditions_from_current_stage_pins(self):
+        self.assertEqual(self.conversion("ordinary-context-check")["status"], "PENDING")
+        base_conditions = dict(self.conditions, occurrence="instrument-1")
+        expanded = dict(base_conditions, function="measure pressure", range="0 to 10 kPa")
+        entry = self.project / "measure.py"
+        entry.write_text('import json\nprint(json.dumps({"result": 2}))\n', encoding="utf-8")
+        contract = dict(entry=entry.name, owner="fixture", source="fixture", role="mechanical-engineer",
+                        operation="measure", term="fixture check", conditions=expanded, checks=["result"],
+                        cases=[dict(input=self.fixture.sample, expected={"result": 2})], require_stage=True)
+        prior = self.store.snapshot()["active"]["measure"]
+        staged = registry.stage(self.store, contract)
+        registry.activate(self.store, "measure", staged["revision"], prior, "reviewer")
+        request_id = "context-prepare"
+        ref = self.authorize_measure(request_id, "context-prepare.json")
+        route_key = digest([ref["route_id"], ref["route_revision"]])
+        with self.store.transaction() as state:
+            record = state["decision_routes"][route_key]
+            route = record["route"]
+            record["evidence"]["function-pin"] = dict(
+                id="function-pin", revision="F1", applicable=True,
+                artifact_revision=route["artifact_revision"], scope=route["scope"],
+                purpose=route["purpose"], conditions={"function": "measure pressure",
+                                                       "range": "0 to 10 kPa"},
+                source_refs=["function-pin"],
+            )
+            route["source_refs"] = sorted(set(route.get("source_refs", [])) | {"function-pin"})
+        prepared = self.invoke("prepare", dict(request_id=request_id, input=self.fixture.sample,
+                            stage_ref=ref, output_path="context-prepare.json",
+                            conditions=base_conditions), operation="measure")
+        self.assertEqual(prepared["status"], "PENDING")
+        self.assertEqual(prepared["request"]["conditions"], base_conditions)
+        self.assertEqual(prepared["functional_context"]["conditions"]["function"], "measure pressure")
+        self.assertEqual(prepared["functional_context"]["missing"], [])
+
+        changed = dict(base_conditions, function="isolate flow")
+        changed_id = "context-changed-function"
+        changed_ref = self.authorize_measure(changed_id, "context-changed.json")
+        with self.assertRaisesRegex(ValueError, "conflicting functional evidence"):
+            self.invoke("prepare", dict(request_id=changed_id, input=self.fixture.sample,
+                                 stage_ref=changed_ref, output_path="context-changed.json",
+                                 conditions=changed), operation="measure")
+
+        missing_record_id = "context-missing-range"
+        missing_ref = self.authorize_measure(missing_record_id, "context-missing.json")
+        with self.store.transaction() as state:
+            record = state["decision_routes"][route_key]
+            record["evidence"]["function-pin"]["conditions"].pop("range")
+            record["evidence"]["function-pin"]["conditions"]["occurrence"] = "instrument-1"
+            record["evidence"]["sibling-pin"] = dict(
+                id="sibling-pin", revision="S1", applicable=True,
+                artifact_revision=record["route"]["artifact_revision"],
+                scope=record["route"]["scope"], purpose=record["route"]["purpose"],
+                conditions={"function": "measure pressure", "range": "0 to 10 kPa",
+                            "occurrence": "sibling"},
+            )
+            record["route"]["source_refs"] = sorted(set(record["route"].get("source_refs", []))
+                                                       | {"sibling-pin"})
+        missing = self.invoke("prepare", dict(request_id=missing_record_id, input=self.fixture.sample,
+                               stage_ref=missing_ref, output_path="context-missing.json",
+                               conditions=base_conditions), operation="measure")
+        self.assertIn("range", missing["functional_context"]["missing"])
+        self.assertEqual(missing["status"], "BLOCKED")
+
     def test_reuses_success_and_conflicts_on_same_id(self):
         self.assertEqual(self.prepare_write("original", "result.json")["status"], "PENDING")
         with patch.object(registry, "invoke", wraps=registry.invoke) as worker:
@@ -498,7 +561,7 @@ class GuardTests(unittest.TestCase):
             goal_id="conversion-goal", project=self.store.key, route_revision="route-1",
             artifact_revision="artifact-1", targets=[dict(id="converted", request_id="goal-reused")],
             completion_criterion="verified conversion", completion_checks=[
-                dict(id="result-field", request_id="goal-reused", check_id="result")],
+                dict(id="result-field", request_id="goal-reused", check_id="result", expected=2)],
             permitted_operations=["fixture-conversion"], request_refs=[dict(
                 request_id="goal-reused", path=request_path.name, operation="fixture-conversion",
                 input_digest=digest(request["input"]), request_digest=digest(request),
@@ -509,8 +572,142 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result["goal_summary"]["status"], "complete")
         self.assertEqual(result["goal_summary"]["completion_checks"][0]["status"], "PASS")
         self.assertEqual(result["goal_summary"]["targets"][0]["status"], "PASS")
+        self.assertEqual(result["goal_summary"]["completion_checks"][0]["actual"], 2)
+        self.assertEqual(result["goal_summary"]["completion_checks"][0]["expected"], 2)
         self.assertEqual(result["reuse"]["id"], "goal-original")
         self.assertEqual(self.store.snapshot()["decision_goals"]["conversion-goal"]["status"], "COMPLETED")
+
+    def test_goal_typed_expected_value_blocks_false_positive_on_fresh_receipt(self):
+        request = dict(request_id="goal-typed", input={"value": 2}, conditions=self.conditions)
+        self.conversion("goal-typed")
+        path = self.project / "goal-typed.json"
+        path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        goal = dict(
+            goal_id="typed-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="goal-typed")],
+            completion_criterion="verify the typed result", completion_checks=[
+                dict(id="typed-check", request_id="goal-typed", check_id="result", expected=False)],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-typed", path=path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:typed-goal", preference="to_goal")
+        operations.record_goal(self.store, goal)
+        result = operations.continue_goal(self.store, "goal-typed")
+        check_result = result["goal_summary"]["completion_checks"][0]
+        self.assertEqual(check_result["status"], "PENDING")
+        self.assertEqual(check_result["actual"], 2)
+        self.assertIs(check_result["expected"], False)
+        self.assertIn("actual=2", check_result["reason"])
+        self.assertIn("expected=False", check_result["reason"])
+        self.assertEqual(result["goal_summary"]["targets"][0]["status"], "PASS")
+
+    def test_goal_false_expected_value_passes_false_and_rejects_zero_on_reused_receipt(self):
+        self.conversion("goal-false-source")
+        self.assertEqual(self.run_job("goal-false-source")["status"], "VERIFIED")
+        with self.store.transaction() as state:
+            source = state["jobs"]["goal-false-source"]
+            source["result"] = {"result": False}
+            source["output_digest"] = digest(source["result"])
+        request = dict(request_id="goal-false-reuse", input={"value": 2}, conditions=self.conditions)
+        self.assertEqual(self.invoke("prepare", request, operation="fixture-conversion")["reuse"]["id"],
+                         "goal-false-source")
+        path = self.project / "goal-false-reuse.json"
+        path.write_text(json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+        goal = dict(
+            goal_id="false-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1", targets=[dict(id="target", request_id="goal-false-reuse")],
+            completion_criterion="verify false as a Boolean", completion_checks=[
+                dict(id="false-check", request_id="goal-false-reuse", check_id="result", expected=False)],
+            permitted_operations=["fixture-conversion"], request_refs=[dict(
+                request_id="goal-false-reuse", path=path.name, operation="fixture-conversion",
+                input_digest=digest(request["input"]), request_digest=digest(request))],
+            exceptions=[], owner_instruction_ref="operator:false-goal", preference="to_goal")
+        operations.record_goal(self.store, goal)
+        result = operations.continue_goal(self.store, "goal-false-reuse")
+        check_result = result["goal_summary"]["completion_checks"][0]
+        self.assertEqual(check_result["status"], "PASS")
+        self.assertIs(check_result["actual"], False)
+        with self.store.transaction() as state:
+            state["decision_goals"]["false-goal"]["status"] = "WITHDRAWN"
+        goal["goal_id"] = "zero-goal"
+        goal["completion_checks"] = [dict(id="zero-check", request_id="goal-false-reuse",
+                                           check_id="result", expected=0)]
+        goal["owner_instruction_ref"] = "operator:zero-goal"
+        operations.record_goal(self.store, goal)
+        zero_result = operations.continue_goal(self.store, "goal-false-reuse")
+        zero_check = zero_result["goal_summary"]["completion_checks"][0]
+        self.assertEqual(zero_check["status"], "PENDING")
+        self.assertIs(zero_check["actual"], False)
+        self.assertEqual(zero_check["expected"], 0)
+
+    def test_goal_failed_condition_blocks_dependent_but_runs_independent_stage(self):
+        phases = [
+            dict(stage_fixtures.stage("verdict", "Check required property", "verdict"), operation="measure"),
+            dict(stage_fixtures.stage("independent", "Check separate property", "independent"),
+                 operation="measure"),
+            dict(stage_fixtures.stage("dependent", "Use required property", "dependent",
+                                      prerequisites=["verdict"]), operation="measure"),
+        ]
+        definition = stage_fixtures.case(
+            [stage_fixtures.route("typed-route", "procedure", "dependent", phases)], outcome="dependent")
+        definition["request_id"] = "typed-case"
+        definition["routes"][0]["targets"] = ["independent", "dependent"]
+        self.fixture.write("typed-case.json", definition)
+        planned = self.invoke("plan", definition, case=None)
+        route = planned["alternatives"][0]
+        route_id = route["id"]
+        base = dict(project="fixture", route_id=route_id, route_revision=1,
+                    artifact_revision="R1", stage_id="verdict", scope=self.fixture.scope)
+        self.invoke("decide", dict(base, event_id="typed-choice", disposition="choose",
+                                    case="typed-case.json", plan_digest=planned["digest"],
+                                    route_digest=route["digest"]))
+        refs = []
+        for stage_id in ("verdict", "dependent", "independent"):
+            ident = "typed-" + stage_id
+            stage_base = dict(base, stage_id=stage_id)
+            pins = {key: stage_base[key] for key in operations.STAGE_FIELDS}
+            request = dict(request_id=ident, input=self.fixture.sample, conditions=self.conditions,
+                           stage_ref=pins)
+            with self.store.transaction() as state:
+                state["jobs"][ident] = dict(
+                    request_id=ident, operation="measure", status="PENDING", session=self.store.session,
+                    actor=self.store.actor, project=self.store.key, request=request,
+                    input_digest=digest(request["input"]), stage_ref=pins,
+                    fingerprint=digest(request), conditions=self.conditions)
+            filename = ident + ".json"
+            (self.project / filename).write_text(json.dumps(dict(request, operation="measure")), encoding="utf-8")
+            refs.append(dict(request_id=ident, path=filename, operation="measure", stage_id=stage_id,
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+        goal = dict(
+            goal_id="typed-dependency-goal", project=self.store.key, route_revision=1, artifact_revision="R1",
+            targets=[dict(id="dependent-target", request_id="typed-dependent"),
+                     dict(id="independent-target", request_id="typed-independent")],
+            completion_criterion="use the property only after its typed check passes",
+            completion_checks=[dict(id="verdict-check", request_id="typed-verdict",
+                                    check_id="result", expected=True)],
+            permitted_operations=["measure"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:typed-dependency-goal", preference="to_goal")
+        operations.record_goal(self.store, goal)
+        calls = []
+
+        def fake_run(store, ident, **kwargs):
+            calls.append(ident)
+            actual = False if ident == "typed-verdict" else True
+            with store.transaction() as state:
+                job = state["jobs"][ident]
+                job.update(status="VERIFIED", result={"result": actual},
+                           output_digest=digest({"result": actual}), checks=["result"])
+            return dict(request_id=ident, status="VERIFIED")
+
+        with patch.object(operations, "run", side_effect=fake_run):
+            result = operations.continue_goal(self.store, "typed-verdict")
+        self.assertIn("typed-verdict", calls)
+        self.assertNotIn("typed-dependent", calls)
+        self.assertIn("typed-independent", calls)
+        blocked = next(row for row in result["goal_summary"]["blockers"]
+                       if row["request_id"] == "typed-dependent")
+        self.assertIn("actual value differs from expected", blocked["reason"])
+        self.assertEqual(self.store.snapshot()["jobs"]["typed-independent"]["status"], "VERIFIED")
 
     def test_goal_does_not_skip_verified_receipt_with_unresolved_conflict(self):
         self.assertEqual(self.conversion("goal-conflict-original")["status"], "PENDING")
@@ -794,6 +991,89 @@ class GuardTests(unittest.TestCase):
                 self.run_job("candidate")
             worker.assert_not_called()
         self.assertEqual(path.read_bytes(), encode({"result": 2}))
+
+    def test_authorized_matching_output_uses_existing_bytes_without_staging(self):
+        path = self.project / "already-matching.json"
+        existing = encode({"result": 2})
+        path.write_bytes(existing)
+        expected = digest({"result": 2})
+        ref = self.authorize_measure("matching-output", path.name, expected,
+                                     output_digest=expected)
+        prepared = self.governed("matching-output", ref, path.name, previous_digest=expected)
+        self.assertEqual(prepared["status"], "PENDING")
+
+        with patch.object(operations, "stage_publication") as stage:
+            result = self.run_job("matching-output")
+
+        self.assertEqual(result["status"], "VERIFIED")
+        self.assertEqual(result["publication"]["disposition"], "MATCHED_EXISTING")
+        self.assertEqual(result["publication"]["digest"], expected)
+        self.assertEqual(path.read_bytes(), existing)
+        stage.assert_not_called()
+
+    def test_goal_retries_validated_search_cursor_once_and_keeps_blocked_sibling_runnable(self):
+        refs = []
+        for request_id in ("cursor-blocked", "cursor-sibling"):
+            prepared = self.conversion(request_id)
+            request = prepared["request"]
+            filename = request_id + ".json"
+            (self.project / filename).write_text(
+                json.dumps(dict(request, operation="fixture-conversion")), encoding="utf-8")
+            refs.append(dict(request_id=request_id, path=filename, operation="fixture-conversion",
+                             input_digest=digest(request["input"]), request_digest=digest(request)))
+
+        cursor_arguments = dict(sources=["fixture"], query="fixture evidence", offset=5,
+                                snapshot="fixture-snapshot")
+        prior_arguments = dict(sources=["fixture"], query="fixture evidence", offset=0)
+        evidence = dict(required_evidence=[dict(
+            id="fixture-requirement", status="INCOMPLETE",
+            next_lookup=dict(tool="search_kbs", arguments=cursor_arguments),
+            attempts=[dict(
+                method="provision", arguments=prior_arguments, coverage_complete=True,
+                page=dict(has_more=True, offset=0, next_offset=5, snapshot="fixture-snapshot"),
+                sources=[dict(kb="fixture", revision="R1", outcome="complete")],
+            )],
+        )])
+        with self.store.transaction() as state:
+            blocked = state["jobs"]["cursor-blocked"]
+            blocked.update(status="BLOCKED", gap="fixture evidence remains incomplete", evidence=evidence,
+                           evidence_contract_digest="fixture-contract",
+                           evidence_receipt_digest=digest(evidence))
+
+        goal = dict(
+            goal_id="cursor-continuation-goal", project=self.store.key, route_revision="route-1",
+            artifact_revision="artifact-1",
+            targets=[dict(id="blocked-target", request_id="cursor-blocked"),
+                     dict(id="sibling-target", request_id="cursor-sibling")],
+            completion_criterion="continue an eligible evidence lookup and its independent sibling",
+            completion_checks=[dict(id="blocked-check", request_id="cursor-blocked", check_id="result"),
+                               dict(id="sibling-check", request_id="cursor-sibling", check_id="result")],
+            permitted_operations=["fixture-conversion"], request_refs=refs, exceptions=[],
+            owner_instruction_ref="operator:cursor-continuation-goal", preference="to_goal",
+        )
+        operations.record_goal(self.store, goal)
+
+        original_prepare = self.store.snapshot()["jobs"]["cursor-blocked"]
+        run_calls = []
+
+        def fake_run(store, ident, **kwargs):
+            run_calls.append(ident)
+            result = dict(request_id=ident, status="VERIFIED", result={"result": 2},
+                          output_digest=digest({"result": 2}), checks=["result"])
+            with store.transaction() as state:
+                state["jobs"][ident].update(result)
+            return result
+
+        with patch.object(operations, "prepare", return_value=original_prepare) as prepare, \
+                patch.object(operations, "run", side_effect=fake_run) as run:
+            result = operations.continue_goal(self.store, "cursor-blocked")
+
+        prepare.assert_called_once_with(self.store, "fixture-conversion", original_prepare["request"])
+        self.assertEqual(run_calls, ["cursor-sibling"])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.store.snapshot()["jobs"]["cursor-blocked"]["status"], "BLOCKED")
+        self.assertEqual(self.store.snapshot()["jobs"]["cursor-sibling"]["status"], "VERIFIED")
+        self.assertIn("cursor-blocked", [row["request_id"] for row in result["goal_summary"]["blockers"]])
 
     def test_byte_check_and_feature_limit_are_read_only(self):
         path = self.project / "artifact.json"
