@@ -364,11 +364,28 @@ def lifecycle(store, data, observed, calls):
 
 
 def render_report(store, data, observed, calls):
-    object_keys(data, ("request_id", "original_request", "sections"), ("role",))
+    """Write the synthetic records of a case, then let the public command read the records that its sections name."""
+    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records"))
     require(isinstance(data["sections"], list) and len(data["sections"]) <= 64, "invalid report sections")
+    request = {key: value for key, value in data.items() if key != "records"}
+    for name, value in data.get("records", {}).items():
+        require(name.endswith(".json") and "/" not in identifier(name), "invalid record name")
+        (store.project / name).write_bytes(encode(value))
     calls.append("eng_sk.report")
-    with observe_read_only(store, observed):
-        result = invoke(store, "report", data)
+    read = []
+
+    def project_file(target, name, original=operations.project_file):
+        path = original(target, name)
+        read.append(path)
+        return path
+
+    with observe_read_only(store, observed), patch.object(operations, "project_file", project_file):
+        result = invoke(store, "report", request)
+    for row in result.get("evidence", ()):
+        # The reply names the file, the command opened it, and its digest is the digest of the bytes on disk.
+        path = store.project / row["path"]
+        if path in read and digest(path.read_bytes()) == row["sha256"]:
+            observed["evidence_reads"].add(path.stem)
     return result, {"host_input": data, "report_output": result.get("markdown", "")}
 
 
@@ -411,8 +428,10 @@ def catalog(store, data, observed, calls):
 
 
 def launcher(store, data, observed, calls):
+    operation = data.get("operation")
+    if operation == "recall":
+        return recall_journal(store, data, observed, calls)
     object_keys(data, ("operation",), ("request_id",))
-    operation = data["operation"]
     if operation == "interrupted-writer":
         return interrupted_writer(store, identifier(data["request_id"]), observed, calls)
     if operation == "stage-stop":
@@ -439,13 +458,11 @@ def launcher(store, data, observed, calls):
     return result, {"host_input": data, "launcher_output": result}
 
 
-def stage_stop(store, ident, observed, calls):
+def choose_route(store, calls, stages, *, scope, operation="procedure"):
+    """Record the owner choice of one synthetic route. `stages` gives each stage with its prerequisites."""
     from harness.planning import plan
 
-    require(ident != "independent", "reserved synthetic job ID")
     project = "fixture"
-    operation = "procedure"
-    scope = "fixture scope"
     output = "Fixture result"
     private = store.project / ".engineering-skills"
     private.mkdir()
@@ -455,11 +472,11 @@ def stage_stop(store, ident, observed, calls):
         "governed_operations": {operation: "model"},
     }}))
     policy_path.chmod(0o600)
-    stages = [
+    rows = [
         {"id": stage, "method": "Check fixture", "output": output, "protocol": "Check synthetic input",
          "approval_rule": "None", "failure_action": "Return the input gap", "stop_condition": "At output",
-         "prerequisites": [], "required_observations": [], "reviewer_roles": [], "operation": operation}
-        for stage in ("affected", "independent")
+         "prerequisites": before, "required_observations": [], "reviewer_roles": [], "operation": operation}
+        for stage, before in stages.items()
     ]
     request = {
         "version": 1, "project": project, "request_id": "decision-1", "revision": "R1",
@@ -467,7 +484,7 @@ def stage_stop(store, ident, observed, calls):
         "intended_result": output, "stop_condition": "At output",
         "routes": [{"id": "decision-route", "kind": "procedure", "scope": scope, "outcome": output,
                     "rationale": "Exercise standard launcher decisions", "first_useful_output": output,
-                    "stop_condition": "At output", "stages": stages, "targets": ["affected", "independent"]}],
+                    "stop_condition": "At output", "stages": rows, "targets": list(stages)}],
     }
     case_path = store.project / "case.json"
     case_path.write_bytes(encode(request))
@@ -477,9 +494,68 @@ def stage_stop(store, ident, observed, calls):
     route = {"project": project, "route_id": chosen["id"], "route_revision": chosen["revision"],
              "artifact_revision": chosen["artifact_revision"]}
     calls.append("eng_sk.decide.choose")
-    invoke(store, "decide", {**route, "stage_id": "affected", "scope": scope,
+    invoke(store, "decide", {**route, "stage_id": next(iter(stages)), "scope": scope,
                             "disposition": "choose", "event_id": "choose", "case": "case.json",
                             "plan_digest": result["digest"], "route_digest": chosen["digest"]})
+    return route
+
+
+JOURNAL_READS = {
+    "decision": {"prior.decisions"}, "decision-route": {"project.stages", "stage.dependencies"},
+    "failure": {"failure.log"}, "case-memory": {"prior.receipts"},
+}
+
+
+def recall_journal(store, data, observed, calls):
+    """Recall a synthetic journal through the public command.
+
+    A read counts when a returned reference has the digest of its record in the journal.
+    """
+    object_keys(data, ("operation", "text", "object", "stages", "tasks", "reads"))
+    require(all(label in JOURNAL_READS.get(kind, ()) for kind, label in data["reads"].items()), "unknown journal read")
+    stages = {}
+    for row in data["stages"]:
+        object_keys(row, ("id",), ("prerequisites",))
+        stages[string(row["id"], 128)] = row.get("prerequisites", [])
+    route = choose_route(store, calls, stages, scope=string(data["object"], 256))
+    with store.transaction() as state:
+        state["active"]["procedure"] = "fixture-method"
+        for number, row in enumerate(data["tasks"]):
+            object_keys(row, ("id", "stage", "status"), ("gap", "conditions"))
+            ident, value = identifier(row["id"]), {"task": row["id"]}
+            require(row["stage"] in stages, "unknown synthetic stage")
+            output = store.project / f"{ident}.result.json"
+            output.write_bytes(encode(value))
+            job = {"request_id": ident, "project": store.key, "actor": store.actor, "session": None,
+                   "operation": "procedure", "status": row["status"], "revision": "fixture-method", "completed": number + 1,
+                   "request": {"input": value, "output_path": output.name, "conditions": {
+                       "object": data["object"], "purpose": "procedure", "stage": row["stage"], "input_revision": "R1",
+                       **row.get("conditions", {})}},
+                   "input_digest": digest(value), "output_digest": digest(output.read_bytes())}
+            if row["status"] != "VERIFIED":
+                job.update(gap=string(row["gap"], 512), stage_ref={
+                    **route, "stage_id": row["stage"], "authorization_event_id": "fixture"})
+            state["jobs"][ident] = job
+    state = store.snapshot()
+    originals = {
+        "decision": state["decision_events"], "failure": state["jobs"], "case-memory": state["jobs"],
+        "decision-route": {row["route"]["id"]: row for row in state["decision_routes"].values()},
+    }
+    calls.append("eng_sk.recall")
+    with observe_read_only(store, observed):
+        result = invoke(store, "recall", None, text=string(data["text"], 4096), operation=None, task=None, after=None,
+                        source=[], limit=operations.RECALL_PAGE)
+    for row in result["references"]:
+        kind, ident = row["reference"]["kind"], row["reference"]["id"]
+        if kind in data["reads"] and digest(originals[kind].get(ident)) == row["reference"]["digest"]:
+            observed["evidence_reads"].add(data["reads"][kind])
+    return result, {"host_input": data, "launcher_output": result}
+
+
+def stage_stop(store, ident, observed, calls):
+    require(ident != "independent", "reserved synthetic job ID")
+    operation, scope = "procedure", "fixture scope"
+    route = choose_route(store, calls, {"affected": [], "independent": []}, scope=scope, operation=operation)
     data = {"intent": "verify fixture"}
 
     def authorize(stage, request_id, event_id):

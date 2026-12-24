@@ -696,7 +696,7 @@ def main(argv=None):
         "stage-result",
     ):
         commands.add_parser(action)
-    cmd = commands.add_parser("report", help="check and render supplied evidence on stdin")
+    cmd = commands.add_parser("report", help="check and render supplied evidence and named project records on stdin")
     cmd.add_argument("--view", choices=("json", "markdown"), default="json")
     commands.add_parser(
         "plan", help="compare decision routes from JSON on stdin"
@@ -738,7 +738,7 @@ def main(argv=None):
     view = status.add_mutually_exclusive_group()
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
-    recall = commands.add_parser("recall", help="find earlier work on the object that a request names")
+    recall = commands.add_parser("recall", help="find earlier work on the object that a request names, with its context")
     recall.add_argument("text", help="request text, or - for standard input")
     recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
                         help="source to search; repeat the option for several. The default is tasks")
