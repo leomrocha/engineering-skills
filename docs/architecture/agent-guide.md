@@ -98,7 +98,12 @@ flowchart TD
     P -->|Yes| C[Assess evidence against the requested checks]
     Q --> C
     B --> C
-    C --> R[Apply disclosure limits]
+    C --> V{Requested effect}
+    V -->|Direct| X[Compare worklist with target readback]
+    V -->|Managed| Y[Check stage binding and typed goal conditions]
+    V -->|Report only| R[Apply disclosure limits]
+    X --> R
+    Y --> R
     R --> D[Ordinary writer]
     R --> E[Save private findings]
     E --> F[Pipeline renderer]

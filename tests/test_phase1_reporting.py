@@ -387,6 +387,28 @@ class ReportProjectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "remaining targets"):
                 cli.invoke(store, SimpleNamespace(action="report"))
 
+    def test_direct_envelope_checks_effect_without_writing_state(self):
+        store = Store(self.project)
+        for task, checks, mismatch in (
+                ("export", {"revision": "build-3"}, {"revision": "build-2"}),
+                ("position", {"inserted": True}, {"inserted": False}),
+                ("contact", {"collision": False}, {"collision": 0})):
+            with self.subTest(task=task):
+                payload = dict(remaining=[], expected_effect=dict(target=task, artifact_revision="A", checks=checks),
+                               report_request=dict(request_id=task, original_request="Read back " + task,
+                                                   sections=[legacy(task)]))
+                for values in (mismatch, checks):
+                    observation = dict(target=task, artifact_revision="A", values=values, evidence="trace")
+                    payload["readback"] = dict(operation_id=task, status="completed", observed_effect=observation)
+                    with patch("sys.stdin", io.StringIO(json.dumps(payload))), \
+                            patch.object(store, "transaction", side_effect=AssertionError("journal write")):
+                        if values is checks:
+                            result = cli.invoke(store, SimpleNamespace(action="report"))
+                            self.assertIn(task, result["markdown"])
+                        else:
+                            with self.assertRaisesRegex(ValueError, "report delivery failed"):
+                                cli.invoke(store, SimpleNamespace(action="report"))
+
     def test_lookup_permission_and_partial_markdown_recovery(self):
         self.control("/eng_sk_skills disable knowledge-search")
         complete = request(measurement(), view="result", visibility=[HIDE_OPEN, HIDE_UNDEFINED])

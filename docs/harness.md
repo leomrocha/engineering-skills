@@ -219,6 +219,35 @@ printf '%s\n' '{"request_id":"compare-1","input":{"measurement":{"object":"fixtu
 
 A `stage_findings` report section accepts a stage with `required_findings`, source records, and separate `draft` and `report` artifacts. Each finding cites its source kind, ID, revision and locator. Each artifact supplies its ID, text and structured findings with text quotes. The tool records the exact supplied artifacts and reports omissions, contradictory values and attribution errors independently.
 
+### Verify the requested effect
+
+Declare the affected occurrence, artifact revision and required properties before the operation. For example, an insertion at revision `R1` must preserve the mounting face and produce no collision.
+
+```json
+{
+  "target": "bracket-4",
+  "artifact_revision": "R1",
+  "checks": {"inserted": true, "collision": false, "mount.face": "A"}
+}
+```
+
+Include this object as `expected_effect` in the authorized CAD effect. Supply the original effect ID, target and payload digest with the stage result. Set `result_digest` to the digest of the following `observed_effect` object using `harness.state.digest`.
+
+```json
+{
+  "target": "bracket-4",
+  "artifact_revision": "R1",
+  "values": {"inserted": true, "collision": false, "mount": {"face": "A"}},
+  "evidence": "Editor readback 17, bracket-4"
+}
+```
+
+Check `effect_check` on the receipt. The journal records a failed job if the observation differs or lacks evidence, even when the editor reports success. Inspect the failed property before authorizing a correction. For a lost receipt, reconcile the original handoff and read the actual target before requesting another write. A prior stage without a declared effect check records only its existing software checks.
+
+For direct project work, supply the same `expected_effect` in the worklist item and the same `observed_effect` inside the report envelope’s `readback`. The report command compares them without writing to the journal. The owning operation can call `harness.operations.record_direct_result(store, item, observed, elapsed_s=seconds)` with its `request_id`, `operation` and unique `attempt_id`. Keep that attempt identity for a replay. On a new attempt pass the earlier failure event ID as `retry_of`. This function records the observation under the project capture policy. It grants no authority and starts no work.
+
+For a managed goal use `kind: "effect"` on consequential completion checks. Supply an exact request ID, registered check ID and typed expected value. Declare units and protected properties in additional checks when applicable. Data delivery can continue to use a field presence check. When several active goals claim one request, identify the governing goal before execution.
+
 ## Compare engineering procedures
 
 Send a version 1 [planning request](../contracts/engineering-plan.json) to `eng_sk plan` on standard input. Pass a project-relative JSON file as a positional argument to read an existing case. Use `/eng_sk_plan CASE.json` or `/eng_sk_plan JSON` in the project prompt hook. The installed wrapper accepts `eng_sk /eng_sk_plan` on standard input and `eng_sk /eng_sk_plan CASE.json`.

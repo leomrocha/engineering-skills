@@ -520,6 +520,10 @@ def invoke(store, args):
             require(type(payload.get("remaining")) is list and not payload["remaining"],
                     "report delivery has remaining targets")
             require(not payload.get("blocker"), "report delivery has a blocker")
+            if "expected_effect" in payload:
+                check = operations.check_effect(payload["expected_effect"], readback.get("observed_effect"))
+                if check["status"] != "VERIFIED":
+                    raise ValueError(f"report delivery failed at {check['field']}: {check['reason']}")
             payload = report_request
         return report(payload, settings=read_settings(store), store=store)
     if action == "route":

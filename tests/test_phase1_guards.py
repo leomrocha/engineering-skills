@@ -528,6 +528,34 @@ class GuardTests(unittest.TestCase):
                 operations.run(self.store, "goal-guarded", goal_guard=("guarded-goal", saved["revision"]))
             worker.assert_not_called()
 
+    def test_explicit_goal_effect_fields_and_ambiguous_authority(self):
+        for task, path, expected in (("layout", "inserted", True), ("test", "failures", 0),
+                                     ("volume", "volume.unit", "mm3")):
+            with self.subTest(task=task):
+                effect = dict(id=task, request_id=task, kind="effect", check_id=path, expected=expected)
+                goal = dict(goal_id=task, project=self.store.key, route_revision="plan", artifact_revision="A",
+                            owner_instruction_ref="trial", targets=[dict(id=task)], completion_criterion=path,
+                            completion_checks=[effect], exceptions=[], permitted_operations=["measure"],
+                            request_refs=[dict(request_id=task, operation="measure", path="fixture.json",
+                                               input_digest="0"*64, request_digest="1"*64)])
+                operations.validate_goal(goal)
+                for key in ("expected", "check_id", "request_id"):
+                    invalid = {k: v for k, v in effect.items() if k != key}
+                    with self.assertRaisesRegex(ValueError, "effect checks require"):
+                        operations.validate_goal(dict(goal, completion_checks=[invalid]))
+                with self.assertRaisesRegex(ValueError, "outside the goal"):
+                    operations.validate_goal(dict(goal, completion_checks=[dict(effect, request_id="other")]))
+                with self.store.transaction() as state:
+                    for suffix in ("-primary", "-other"):
+                        name = task + suffix
+                        state["decision_goals"][name] = dict(goal, goal_id=name, status="ACTIVE",
+                                                            session=self.store.session)
+                with patch.object(operations, "run", side_effect=AssertionError("ambiguous goal launched")):
+                    for via_mcp in (True, False):
+                        result = operations.continue_goal(self.store, task, via_mcp=via_mcp)
+                        self.assertEqual(result["status"], "BLOCKED")
+                        self.assertEqual(result["goal_ids"], [task+"-other", task+"-primary"])
+
     def test_goal_decision_eligibility_keeps_item_exception(self):
         request = dict(request_id="entrance-job", input={"value": 2}, conditions=self.conditions)
         goal = dict(goal_id="layout-goal", project=self.store.key,

@@ -106,6 +106,40 @@ class LocalExecutionIncidentTests(TestCase):
                              operation_events[1]["event_id"])
 
 
+    def test_direct_worklist_captures_effect_and_repair_without_a_managed_goal(self):
+        cases = [
+            ("inspect", "provision", "rev-7", {"locator": "section 4"}, dict(values={})),
+            ("regression", "build", "build-92", {"tests.failed": 0}, dict(values={"tests": {"failed": 1}})),
+            ("calibration", "edge", "sheet-3", {"length": 45, "unit": "mm"}, dict(target="other edge")),
+            ("insert", "component", "rev-11", {"inserted": True}, dict(values={"inserted": False})),
+            ("export", "attachment", "rev-9", {"linked": True}, dict(artifact_revision="rev-8")),
+            ("read", "source", "edition-2", {"read": True}, dict(evidence="")),
+        ]
+        for operation, target, revision, checks, fault in cases:
+            with self.subTest(operation=operation):
+                expected = dict(target=target, artifact_revision=revision, checks=checks)
+                req = dict(request_id=operation, operation=operation, attempt_id="first", expected_effect=expected)
+                values = {"tests": {"failed": 0}} if operation == "regression" else checks
+                ok = dict(target=target, artifact_revision=revision, values=values, evidence="local receipt")
+                bad = operations.record_direct_result(self.store, req, dict(ok, **fault), elapsed_s=1)
+                self.assertIn(bad["status"], ("UNKNOWN", "NO_EFFECT"))
+                other = dict(req, request_id="other-" + operation, operation="inspect-other")
+                independent = operations.record_direct_result(self.store, other, ok, elapsed_s=0)
+                self.assertEqual(independent["status"], "VERIFIED")
+                for _ in range(2):
+                    repaired = operations.record_direct_result(
+                        self.store, dict(req, attempt_id="retry"), ok, retry_of=bad["event_id"], elapsed_s=2)
+                    self.assertEqual(repaired["status"], "VERIFIED")
+                summary = workflow_usage.report(self.store, self.store.snapshot(), request_id=operation)
+                self.assertEqual(summary["operations"]["recoveries"], 1)
+                self.assertEqual(summary["operations"]["by_caller"], {"direct": 2})
+                self.assertEqual(summary["operations"]["elapsed_s"], 3)
+                self.assertEqual(summary["diagnostic_coverage"]["interventions"], "UNKNOWN")
+                self.assertEqual(summary["event_links"][0]["target"], target)
+                self.assertEqual(summary["event_links"][0]["work_revision"], revision)
+                self.assertFalse(self.store.snapshot().get("decision_goals"))
+                self.assertFalse(self.store.snapshot()["jobs"])
+
 class StageResultIncidentTests(TestCase):
     def setUp(self):
         self.fixture = test_stage_decisions.StageDecisions("test_result_binding_matches_original_batch_and_editor_effect")
@@ -144,6 +178,56 @@ class StageResultIncidentTests(TestCase):
         self.assertEqual(operation_events[1]["actual"], "NO_EFFECT")
         self.assertEqual(operation_events[1]["failure_code"], "stage_result_no_effect")
 
+
+    def test_stage_effect_requires_readback_even_after_software_success(self):
+        f = self.fixture
+        for ident, expected, actual, status in (
+            ("door", {"inserted": True}, {"inserted": False}, "NO_EFFECT"),
+            ("sweep", {"collision": False}, {"collision": False}, "VERIFIED"),
+            ("face", {"face.gap": 0, "unit": "mm"}, {"face": {"gap": 0}, "unit": "mm"}, "VERIFIED"),
+            ("datum", {"origin": "base"}, {"origin": "base"}, "VERIFIED"),
+            ("stock", {"width": 12, "unit": "mm"}, {"width": 12, "unit": "in"}, "NO_EFFECT"),
+            ("guard", {"protected": True}, {"protected": False}, "NO_EFFECT"),
+            ("path", {"interference": False}, {"interference": 0}, "NO_EFFECT"),
+            ("mark", {"feature": "A"}, {}, "UNKNOWN"),
+            ("base", {"fixed": True}, None, "UNKNOWN"),
+        ):
+            with self.subTest(case=ident):
+                effect = f.effect(ident)
+                requirement = dict(target=ident, artifact_revision="R1", checks=expected)
+                ref = f.authorize("fixing", "cad-fixing", ident, [dict(effect, expected_effect=requirement)])
+                f.prepared("cad-fixing", ident, ref)
+                handoff = operations.stage_check(f.store, f.handoff("cad-fixing", ident, ref, effect))
+                observed = dict(target=ident, artifact_revision="R1", values=actual, evidence="view 4")
+                request = f.bound_cad_receipt(ident, handoff["handoff_id"], effect, observed)
+                if actual is not None:
+                    request["observed_effect"] = observed
+                    with self.assertRaisesRegex(ValueError, "digest differs"):
+                        operations.stage_result(f.store, dict(request, result_digest="0"*64))
+                with patch.object(operations.incidents, "emit", return_value="result") as emit:
+                    first = operations.stage_result(f.store, request)
+                    replay = operations.stage_result(f.store, request)
+                    self.assertEqual(first, replay)
+                    self.assertEqual(emit.call_count, 1)
+                    self.assertEqual(emit.call_args.kwargs["status"], status)
+                self.assertEqual(first["effect_check"]["status"], status)
+                self.assertEqual(f.store.snapshot()["jobs"][ident]["status"],
+                                 "VERIFIED" if status == "VERIFIED" else "FAILED")
+                if ident != "door":
+                    self.assertEqual(f.store.snapshot()["jobs"]["door"]["status"], "FAILED")
+
+    def test_stale_effect_does_not_authorize_a_handoff(self):
+        f = self.fixture
+        for i, contract in enumerate((
+            dict(target="pump", artifact_revision="R0", checks={"clear": True}),
+            dict(target="panel", artifact_revision="R1", checks={}),
+            dict(target="pipe", artifact_revision="R1", checks={"flow": None}),
+        )):
+            job = f"invalid-{i}"
+            with self.subTest(contract=contract), self.assertRaises(ValueError):
+                f.authorize("fixing", "cad-fixing", job, [dict(f.effect(job), expected_effect=contract)])
+        self.assertFalse(f.store.snapshot()["stage_handoffs"])
+        f.start_cad("fixing", "cad-fixing", "independent")
 
 if __name__ == "__main__":
     import unittest
