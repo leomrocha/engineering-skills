@@ -1632,8 +1632,12 @@ class RecordLoader:
         self.sources = folder_source_languages(db) if sources is None else sources
         create(db, self.sources)
         self.order = _MeaningLanguages(db, self.sources, meanings_of)
-        self.corrections = _literal_correction_index(db)
-        self.mark_terms = {case: marks.term_of(db, case) for case in marks.CASES}
+        self.refresh()
+
+    def refresh(self):
+        """Read the stored values that the loads share. Call it after a change of the database by another process."""
+        self.corrections = _literal_correction_index(self.db)
+        self.mark_terms = {case: marks.term_of(self.db, case) for case in marks.CASES}
 
     # One record
     def _stored(self, table, key, ident):
