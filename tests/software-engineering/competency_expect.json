@@ -1,0 +1,586 @@
+[
+  {
+    "id": "CQ-SE-01",
+    "question": "How does Principles of Data Engineering define data?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Data is a fragment of reality captured by process."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data.html",
+        "line": 329
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-02",
+    "question": "What is the aim of data engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "first sight, then insight"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 326
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-03",
+    "question": "Which three characteristics make the fluid nature of data engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "availability of easy substitutes",
+      "open-endedness of the search",
+      "ambiguity of aim"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 352
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 354
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 355
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 356
+      },
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 358
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-04",
+    "question": "What is the enemy of data engineering?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "shallow curation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--what-is-data-engineering.html",
+        "line": 364
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-05",
+    "question": "Which principles of data engineering does the book state?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "expressive entities",
+      "meaningful fragments",
+      "affordance",
+      "anticipate errors",
+      "proportionate change",
+      "illuminate ambiguity",
+      "root cause"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 348
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 349
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 350
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 351
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 352
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 353
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 354
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 375
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-06",
+    "question": "Which principle does the part Quality & reliability of the book develop, and how does the book state that principle?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "anticipate errors",
+      "Instead of stopping with what works now, anticipate errors that may occur.",
+      "This is a principle of data engineering: Instead of stopping with what works now, anticipate errors that may occur."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 364
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 351
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-07",
+    "question": "What is a meaningful fragment?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "a narrow table with a specific informational purpose"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--creating-information--meaningful-fragments.html",
+        "line": 1050
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-08",
+    "question": "Which three passes does entity processing apply?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "filter",
+      "map",
+      "reduce"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--creating-information--entity-processing.html",
+        "line": 709
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-09",
+    "question": "Which passes apply to an immutable business entity?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "filter",
+      "map",
+      "reduce"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--creating-information--mapping-the-data-world.html",
+        "line": 416
+      },
+      {
+        "file": "{source_dir}/docs--creating-information--entity-processing.html",
+        "line": 707
+      },
+      {
+        "file": "{source_dir}/docs--creating-information--entity-processing.html",
+        "line": 709
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-10",
+    "question": "What is affordance?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "the idea that a well-designed object shows how it should be used. Its opposite is a technical manual, and it is always contextual to the user."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--presenting-insights--affordance.html",
+        "line": 368
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-11",
+    "question": "Which three planning artefacts does the chapter Anticipating questions name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "linear process diagram",
+      "cumulative information diagram",
+      "chronological bus"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--presenting-insights--anticipating-questions.html",
+        "line": 1034
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-12",
+    "question": "Which three kinds of fault does the chapter Fault tolerance name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "uniqueness fault",
+      "existence fault",
+      "stability fault"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--quality-reliability--fault-tolerance.html",
+        "line": 773
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--fault-tolerance.html",
+        "line": 774
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--fault-tolerance.html",
+        "line": 775
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-13",
+    "question": "What does a test detect, and what does a monitored assumption detect?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "failures in implemented logic",
+      "changes that make the logic unsafe"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--quality-reliability--tests-and-assumptions.html",
+        "line": 1115
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--tests-and-assumptions.html",
+        "line": 1116
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-14",
+    "question": "Which steps make the standard load pattern?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "stage",
+      "check",
+      "apply"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--efficient-stable-pipeline--load-mechanics.html",
+        "line": 1200
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-15",
+    "question": "Which principle does the part Efficient & stable pipeline of the book develop, and how does the essay Towards a theory of data engineering state it?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "proportionate change",
+      "When little changes in business reality, little should change in the data pipeline."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 365
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 87
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-16",
+    "question": "Which four steps of troubleshooting does the chapter When things go wrong name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "canvass the symptoms",
+      "identify the trigger",
+      "diagnose the root cause",
+      "check the final effect"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--when-things-go-wrong.html",
+        "line": 553
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-17",
+    "question": "Which seven engagement principles does the chapter Working with stakeholders name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Focus on trust",
+      "Lead by listening",
+      "Own the business intent",
+      "Anchor a vision",
+      "Gather around the solution",
+      "Design for workflows",
+      "Spot the 20%"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 930
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 932
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 933
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 934
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 935
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 936
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 937
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--working-with-stakeholders.html",
+        "line": 938
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-18",
+    "question": "Which aspect of quality of the closing essay Hallmarks of quality holds anticipating errors, and which part of the book develops the principle anticipate errors?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "error handling",
+      "Quality & reliability"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--closing-essay-hallmarks-of-quality.html",
+        "line": 403
+      },
+      {
+        "file": "{source_dir}/docs--judgement-under-ambiguity--closing-essay-hallmarks-of-quality.html",
+        "line": 404
+      },
+      {
+        "file": "{source_dir}/docs--foundations--the-principles-of-data-engineering.html",
+        "line": 364
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-19",
+    "question": "In which four sheets does the data engineering contract set out its specification?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Tables",
+      "Files",
+      "Pipelines",
+      "Tests and assumptions"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 249
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-20",
+    "question": "Which expectation of the data engineering contract does no tool of the survey provide?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Abort when changed rows exceed a threshold"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 218
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 219
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 220
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 221
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-21",
+    "question": "Which three statements does the essay Towards a theory of data engineering give as statements about data engineering, not about a technology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "A primary key holds the relationship between a data record and business reality.",
+      "When little changes in business reality, little should change in the data pipeline.",
+      "Development is a shadow of production."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 83
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 87
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 91
+      },
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 94
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-22",
+    "question": "Which Kimball subsystem does the data engineering contract name as the source of the expectation \"Write only the rows that changed\", and which tool of the survey provides that expectation in full?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "change data capture",
+      "Oracle"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 205
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 230
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 231
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-23",
+    "question": "Which sources in Kimball does the data engineering contract give for the expectations that dbt provides in full?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "job scheduler",
+      "lineage and dependency",
+      "problem escalation",
+      "quality screen"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 225
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 261
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 267
+      },
+      {
+        "file": "{source_dir}/contract--survey.html",
+        "line": 279
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 204
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 210
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 211
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 213
+      },
+      {
+        "file": "{source_dir}/contract.html",
+        "line": 215
+      }
+    ]
+  },
+  {
+    "id": "CQ-SE-24",
+    "question": "Which statement of the essay Towards a theory of data engineering does the chapter CI/CD name as the principle of CI/CD in data engineering, and over which three items does the chapter state it?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "fidelity of environments",
+      "fidelity of code",
+      "fidelity of data",
+      "fidelity of infrastructure"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/theory.html",
+        "line": 91
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--ci-cd.html",
+        "line": 417
+      },
+      {
+        "file": "{source_dir}/docs--quality-reliability--ci-cd.html",
+        "line": 419
+      }
+    ]
+  }
+]

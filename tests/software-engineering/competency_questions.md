@@ -65,7 +65,7 @@ The source IDs are the IDs of the candidate source list of the software engineer
 
 | ID | Level | Question | Expected answer | Source |
 |---|---|---|---|---|
-| CQ-SE-12 | L1 | Which three kinds of fault does the chapter Fault tolerance name? | uniqueness faults, existence faults, stability faults | SE-PDE-DOCS--QUALITY-RELIABILITY--FAULT-TOLERANCE, `docs--quality-reliability--fault-tolerance.html` section "Key ideas", lines 773, 774 and 775 |
+| CQ-SE-12 | L1 | Which three kinds of fault does the chapter Fault tolerance name? | uniqueness fault, existence fault, stability fault | SE-PDE-DOCS--QUALITY-RELIABILITY--FAULT-TOLERANCE, `docs--quality-reliability--fault-tolerance.html` section "Key ideas", lines 773, 774 and 775 |
 | CQ-SE-13 | L1 | What does a test detect, and what does a monitored assumption detect? | Tests detect failures in implemented logic. Monitored assumptions detect changes that make the logic unsafe. | SE-PDE-DOCS--QUALITY-RELIABILITY--TESTS-AND-ASSUMPTIONS, `docs--quality-reliability--tests-and-assumptions.html` section "Key ideas", lines 1115 and 1116 |
 
 ## Efficient and stable pipeline
