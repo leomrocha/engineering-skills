@@ -1,4 +1,5 @@
 """Check the installed Knowledge Curation entry point with code-only delivery."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -30,7 +31,8 @@ class PackagedMergeTest(unittest.TestCase):
             bind.mkdir()
             (bind/'run.py').write_bytes((release/'installers/multiclient/adapter/run.py').read_bytes())
             version = json.loads((release/'engineering-package.json').read_text())['version']
-            (bind/'binding.json').write_text(json.dumps(dict(code_binding_version=1, package_version=version,
+            (bind/'binding.json').write_text(json.dumps(dict(code_binding_version=1, scope='project', runtime_helper_sha256=sha256((bind/'run.py').read_bytes()).hexdigest(),
+                                                              package_version=version,
                                                               runtime_path='release')))
             manifest = project/'compare.json'
             manifest.write_text(json.dumps(dict(version=1, inputs=[], tables={})))
@@ -85,7 +87,8 @@ class PackagedMergeTest(unittest.TestCase):
             bind.mkdir()
             (bind/'run.py').write_bytes((release/'installers/multiclient/adapter/run.py').read_bytes())
             version = json.loads((release/'engineering-package.json').read_text())['version']
-            (bind/'binding.json').write_text(json.dumps(dict(code_binding_version=1,package_version=version,
+            (bind/'binding.json').write_text(json.dumps(dict(code_binding_version=1,scope='project',runtime_helper_sha256=sha256((bind/'run.py').read_bytes()).hexdigest(),
+                                                              package_version=version,
                                                               runtime_path='release')))
             checkout = project/'official-fixture'
             folder = checkout/'kb/engineering'

@@ -31,7 +31,7 @@ class ExternalSources(unittest.TestCase):
                 '<revision><id>3</id><text deleted="deleted" /></revision></page></mediawiki>'
             )
             with patch.dict(os.environ, XDG_CONFIG_HOME=str(project / 'config')), client(
-                    'mcp', '--data-root', project) as send:
+                    'mcp', '--data-root', project, cwd=project) as send:
                 def call(name, **arguments):
                     reply = send('tools/call', dict(name=name, arguments=arguments))
                     self.assertFalse(reply['isError'], reply)

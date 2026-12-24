@@ -46,6 +46,8 @@ class LauncherFixtureTest(unittest.TestCase):
         for path in (ROOT / 'kb').iterdir():
             if path.is_file() and path.suffix in {'.py', '.sql', '.json', '.md'}:
                 shutil.copyfile(path, self.repo / 'kb' / path.name)
+        (self.repo / 'harness').mkdir()
+        shutil.copyfile(ROOT / 'harness/worker.py', self.repo / 'harness/worker.py')
         for name in ('AGENTS.md', 'CLAUDE.md'):
             shutil.copyfile(ROOT / name, self.repo / name)
         skill = Path('skills/knowledge-curation/SKILL.md')
