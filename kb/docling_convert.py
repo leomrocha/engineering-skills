@@ -8,6 +8,9 @@ Markdown and text. Output for each source:
   OUT/docling/ID.run.json   source digest, output digest, versions, model snapshots, options, device, state of each page.
   OUT/logs/docling-convert.jsonl   one line for each load of the models, each conversion and each error.
 
+A source without a language tag has the tag `und`. Its run file has the note `source language unknown` when a page took the
+OCR route, and the reply counts these sources in `language_unknown`.
+
 The script writes the run file last. A run file whose digests agree with the files marks a finished result.
 
 Routes of a page: `text` reads the PDF text layer. `ocr` reads a page with a picture and fewer than 30 characters.
@@ -41,6 +44,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ocr_pages  # noqa: E402
 
 METHOD_VERSION = '1'
+UNDETERMINED = 'und'  # BCP 47 tag of a text without a known language
+LANGUAGE_UNKNOWN = 'source language unknown'
 RANGE_PAGES = 50
 DPI = 300
 IMAGE_PIXELS = 3508  # long side of an image for Tesseract: an A4 page at 300 dots per inch
@@ -99,13 +104,19 @@ def traineddata_sha256(folder, code):
     return file_sha256(path) if path.is_file() else None
 
 
+def is_unknown(tag):
+    """True when the source states no language: no tag, or the tag `und`."""
+    return not tag or tag.split('-')[0].lower() == UNDETERMINED
+
+
 def ocr_languages(tag):
-    """(codes, absent) for a language tag. `absent` names the language data that the computer lacks."""
-    found = tesseract()
+    """(codes, absent) for a language tag. `absent` names the language data that the computer lacks. A source without a
+    tag has the tag `und`: no language is known, and `absent` is None."""
+    found, tag = tesseract(), tag or UNDETERMINED
     if found is None:
         return [], None
-    wanted = ocr_pages.TESSERACT_LANGUAGES.get((tag or 'en').split('-')[0].lower())
-    absent = (wanted or tag) if wanted not in found['languages'] else None
+    wanted = ocr_pages.TESSERACT_LANGUAGES.get(tag.split('-')[0].lower())
+    absent = None if is_unknown(tag) or wanted in found['languages'] else wanted or tag
     code = ocr_pages.tesseract_language(tag, set(found['languages']))
     return [code] if code in found['languages'] else [], absent
 
@@ -453,8 +464,8 @@ def convert_file(path, source_id, out, language=None, registered=None, device='a
             raise ConversionError('the source holds no page')
         if absent and scans:
             notes.append(f'OCR language data absent: {absent}; used: {"+".join(codes) or "none"}')
-        if scans and not language:
-            notes.append(f'source language unknown; OCR language used: {"+".join(codes) or "none"}')
+        if scans and is_unknown(language):
+            notes.append(f'{LANGUAGE_UNKNOWN}; OCR language used: {"+".join(codes) or "none"}')
         documents, pages, lines = convert_pages(path, sizes, scans, codes, device,
                                                 suffix in IMAGE_SUFFIXES)
         document = join_ranges(documents, source_id, DocumentOrigin(
@@ -502,7 +513,7 @@ def _work(job):
 
 def run_jobs(jobs, workers, log, work=_work):
     """Run the jobs in worker processes. A job whose process stops runs one more time. Return the counts."""
-    counts, waiting = dict(converted=0, skipped=0, partial=0, failed=0, pages=0), list(jobs)
+    counts, waiting = dict(converted=0, skipped=0, partial=0, failed=0, pages=0, language_unknown=0), list(jobs)
     again = []
 
     def finish(source_id, record, error):
@@ -515,6 +526,7 @@ def run_jobs(jobs, workers, log, work=_work):
         counts[record['event']] += 1
         counts['partial'] += record['status'] == 'partial'
         counts['pages'] += record['pages']
+        counts['language_unknown'] += any(note.startswith(LANGUAGE_UNKNOWN) for note in record.get('notes') or ())
         log(dict(source_id=source_id, **record))
 
     def pool(width):

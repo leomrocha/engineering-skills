@@ -17,6 +17,7 @@ Work directory --work (the worker files and the state):
   entities.jsonl             input and output: entity IDs for the workers. The file can list entities that the database
                              does not hold yet. The loop appends each stored entity that the file does not list
   checked/ID.*.json          output: the accepted, waiting and rejected records (kb/check_records.py)
+  checked/ID.loading.json    state: the records of a load that did not reach the end of its correction
   checked/ID.earlier.json    state: the records of an earlier file that the database holds and the accepted records lack
   loaded/ID.json             output and state: the counts and the digest of each loaded input file
   loaded/unidentified/       receipts of an earlier version that name no database and have no proof of this one
@@ -34,15 +35,20 @@ references, the items, the links and the proposed forms. The loop takes sources 
 Each part goes in the order of the source IDs, so that equal files give equal rows: the first source ID keeps a record
 ID that two files share. This rule does not cover files that arrive during a run.
 A file loads again only when its digest changes: a corrected records file or a pages file with new scan text.
-A corrected records file replaces its earlier records. The loop compares the file with checked/ID.accepted.json and
-checked/ID.earlier.json. After the load of a corrected record, the earlier one ends:
+A corrected records file replaces its earlier records. The loop compares the file with checked/ID.accepted.json,
+checked/ID.earlier.json and checked/ID.loading.json. After the load of a corrected record, the earlier one ends:
   rule      another text for the rule: the corrected rule gets the next free version, and each earlier version of this source
             that the file lacks gets the status withdrawn and valid_until.
   fact      a new fact with the subject, the predicate and the passage of a fact that the file lacks: the earlier fact gets
-            valid_until, and its row goes to hist_record_withdrawal. A fact that the file of another source holds stays and
-            takes the passage of that source. A later file that holds an ended fact makes it current again.
-  meaning   another definition for the same meaning, entity and passage: the earlier row goes to hist_record_withdrawal, and
-            the meaning takes the corrected definition.
+            valid_until, and its row goes to hist_record_withdrawal. With another passage, the new fact is the corrected one
+            when the file lacks one fact and has one new fact for the subject and the predicate. A fact that the file of
+            another source of this work folder holds stays and takes the passage of that source. The database names no
+            second source of a fact, so a source that another command loaded does not count. A later file that holds an
+            ended fact makes it current again.
+  meaning   another definition or passage for the same meaning and entity: the earlier row goes to hist_record_withdrawal,
+            and the meaning takes the corrected definition and passage.
+  form      a new written form with the meaning, the language and the form type of a form that the file lacks: the earlier
+            row of kb_meaning_form goes to hist_record_withdrawal.
 A record without a corrected one stays, and the log names it (note). A corrected record that does not load ends nothing. The
 loop changes no derived fact: the log names the need for a new run of `kb/ontology.py reason`.
 Each rule loads as kind case: its condition and its action, without a pattern (check_records.py --rules-as-case).
@@ -155,6 +161,22 @@ def is_scan(line):
 PARTS = ('records', 'pages', 'media', 'items', 'docling_items', 'links', 'entity_links', 'abbreviation_links', 'forms')
 LINK_BATCH = 1000
 CAN_CHANGE = "(length(content)<:n OR evidence_json LIKE '%\"reading_sha256\"%')"
+
+
+class Known(dict):
+    """The records of the earlier loads of a source: list name -> records. pages: the passages whose rules belong to the
+    source. rules_of: rule ID without the end --SOURCE -> the rules."""
+    def __init__(self, source_id, parts, pages):
+        super().__init__()
+        self.end, self.pages, self.rules_of = '--' + source_id.lower(), pages, {}
+        for part in parts:
+            for name, rows in part.items():
+                self.setdefault(name, []).extend(rows)
+        for rule in self.get('rules', ()):
+            self.rules_of.setdefault(self.base(rule['rule_id']), []).append(rule)
+
+    def base(self, rule_id):
+        return rule_id.removesuffix(self.end)
 
 
 class Loop:
@@ -689,12 +711,14 @@ class Loop:
         if error:
             raise ValueError(error)
         before = self.state[source_id].get('records') or {}
-        known = self.known_records(source_id) if before else None
         pages = self.read_pages(source_id, page_file)
-        result = self.load_data(source_id, path, data, pages, before.get('renamed'), known)
+        known, begun = self.known_records(source_id, pages, bool(before))
+        result = self.load_data(source_id, path, data, pages, before.get('renamed'), known, begun)
         waiting, rejected = result['waiting'], result['rejected']
-        replaced = self.replace_corrected(source_id, path, result['accepted'], known, pages, waiting + rejected)
+        known = self.known_after(source_id, known, begun, result['accepted'])
+        replaced = self.replace_corrected(source_id, path, result['accepted'], known, waiting + rejected)
         check_records.write_results(self.work / 'checked', source_id, result['accepted'], waiting, rejected)
+        self.loading_file(source_id).unlink(missing_ok=True)
         self.log_entries(source_id, path, waiting + rejected)
         self.waiting.pop(source_id, None)
         self.keep_waiting(source_id, waiting + rejected)
@@ -715,9 +739,10 @@ class Loop:
         kinds = self.index.kinds
         return {**{new: old for new, old in self.merged.items() if new not in kinds and old in kinds}, **self.replaced}
 
-    def load_data(self, source_id, file, data, pages, renamed=None, known=None):
-        """Check, merge and load records. known: known_records of the source, or None for a first load. Return the accepted
-        data, the entries that did not load and the counts."""
+    def load_data(self, source_id, file, data, pages, renamed=None, known=None, begun=None):
+        """Check, merge and load records. known, begun: known_records of the source; known is None for a first load, and
+        begun is None for records without a correction. Return the accepted data, the entries that did not load and the
+        counts."""
         kinds, aliases = self.index.kinds, self.aliases()
         if aliases and isinstance(data, dict):
             data = {name: [merge_labels.rewrite(name, row, aliases) for row in rows if not (
@@ -727,7 +752,9 @@ class Loop:
             data, pages, kinds, source_id=source_id, meanings=self.entity_of, domains=self.domains, expected=self.listed,
             rules_as_case=True)
         accepted, mapping, unclear = merge_labels.merge(accepted, self.index, source_id)
-        meanings, rules = self.new_keys(source_id, accepted, renamed or {}, pages if known is not None else None, known)
+        if begun:
+            known = Known(source_id, [known or {}, begun], known.pages if known is not None else {})
+        meanings, rules, moved = self.new_keys(source_id, accepted, renamed or {}, known)
         if meanings or rules:
             accepted = {name: rows if name == 'namespaces' else
                         [merge_labels.rewrite(name, row, (), meanings, rules) for row in rows]
@@ -735,6 +762,11 @@ class Loop:
         for entry in waiting + rejected:
             entry['record'] = merge_labels.rewrite(entry['list'], entry['record'], mapping, meanings, rules)
             entry['waiting_for'] = [meanings.get(i, mapping.get(i, i)) for i in entry['waiting_for']]
+        if begun is not None:
+            # A run that stops after this load names its records here: the next run can end them.
+            check_records.write_json(self.loading_file(source_id), {
+                name: [*begun.get(name, ()), *accepted.get(name, ())] for name in ('meanings', 'forms', 'facts', 'rules')})
+        self.move_meanings(moved)
         result = self.loader.load(accepted, None, source_id, file)
         lines = result['refused'] + result['waiting']
         for line in lines:
@@ -749,18 +781,30 @@ class Loop:
         return dict(accepted=accepted, waiting=waiting, rejected=rejected, new_ids=new_ids, loaded=result['loaded'],
                     stored=result['stored'], merged=mapping, renamed=dict(meanings, **rules), unclear=len(unclear))
 
-    def new_keys(self, source_id, data, renamed, pages=None, known=None):
+    def new_keys(self, source_id, data, renamed, known=None):
         """Give a new ID to a meaning or a rule whose ID is the key of another stored record: two curators can use one
-        ID for two records. Return both mappings old ID -> new ID. With the known records of an earlier load, a rule gets
-        its key from rule_keys."""
-        meanings, rules, end = {}, {}, '--' + source_id.lower()
+        ID for two records. Return both mappings old ID -> new ID, and the pairs (meaning ID, passage) of the meanings of an
+        earlier load whose passage the file corrects: they keep their ID. With the known records of an earlier load, a rule
+        gets its key from rule_keys."""
+        meanings, rules, moved, end = {}, {}, [], '--' + source_id.lower()
+        own = {(m['meaning_id'], m['entity_id'], m.get('passage_id')) for m in (known or {}).get('meanings', ())}
+
+        def stored_meaning(ident):
+            return self.db.execute('SELECT entity_id,passage_id FROM kb_meaning WHERE meaning_id=?', (ident,)).fetchone()
         for m in data.get('meanings', ()):
-            ident = m['meaning_id']
-            stored = self.db.execute('SELECT entity_id,passage_id FROM kb_meaning WHERE meaning_id=?', (ident,)).fetchone()
-            if not ident.endswith(end) and (ident in renamed or stored and stored != (m['entity_id'], m.get('passage_id'))):
-                meanings[ident] = ident + end
+            ident, place = m['meaning_id'], (m['entity_id'], m.get('passage_id'))
+
+            def is_moved(name, stored):
+                return bool(stored and stored != place and stored[0] == place[0] and (name, *stored) in own and self.db.execute(
+                    'SELECT 1 FROM src_source_passage WHERE passage_id=?', place[1:]).fetchone())
+            stored = stored_meaning(ident)
+            if not ident.endswith(end) and (ident in renamed or stored and stored != place and not is_moved(ident, stored)):
+                meanings[ident] = ident = ident + end
+                stored = stored_meaning(ident)
+            if is_moved(ident, stored):
+                moved.append((ident, place[1]))
         if known is not None:
-            return meanings, self.rule_keys(source_id, data, pages, known)
+            return meanings, self.rule_keys(data, known), moved
         for r in data.get('rules', ()):
             ident = r['rule_id']
             stored = self.db.execute('SELECT condition,action,passage_id FROM kb_inference_rule WHERE rule_id=? AND '
@@ -768,55 +812,84 @@ class Loop:
             if not ident.endswith(end) and (ident in renamed or stored and stored != (
                     r['condition'], r['action'], r['passage_id'])):
                 rules[ident] = ident + end
-        return meanings, rules
+        return meanings, rules, moved
+
+    def move_meanings(self, moved):
+        """Write the corrected passage into the stored meanings: the loader then finds each meaning under its ID."""
+        if moved:
+            with self.db:
+                for ident, passage in moved:
+                    self.keep_history('kb_meaning', self.stored_row('kb_meaning', 'meaning_id=?', (ident,)), self.last_day())
+                    write(self.db, 'kb_meaning', changes=dict(passage_id=passage), where='meaning_id=?', params=(ident,))
 
     # Corrected records
-    def known_records(self, source_id):
-        """The records of the earlier loads of a source: list name -> records, with the entity IDs of the database. None
-        without the accepted records of a load: the loop then compares nothing and ends nothing."""
-        if not (self.work / 'checked' / f'{source_id}.accepted.json').is_file():
-            return None
-        known, aliases = {}, self.aliases()
-        for part in ('accepted', 'earlier'):
-            for name, rows in (self.read_checked(source_id, part) or {}).items():
-                if isinstance(rows, list):
-                    known.setdefault(name, []).extend(merge_labels.rewrite(name, row, aliases) for row in rows)
-        return known
+    def loading_file(self, source_id):
+        return self.work / 'checked' / f'{source_id}.loading.json'
 
-    def own_rules(self, source_id, ident, pages, known):
+    def known_records(self, source_id, pages, loaded):
+        """(known, begun) with the entity IDs of the database. known: the records of the earlier loads of a source, or None
+        without the accepted records of a load: the loop then ends no record of these loads. begun: the stored records of a
+        load that stopped before the end of its correction. loaded: False without a receipt of the records file."""
+        aliases = self.aliases()
+
+        def read(part):
+            return {name: [merge_labels.rewrite(name, row, aliases) for row in rows]
+                    for name, rows in (self.read_checked(source_id, part) or {}).items() if isinstance(rows, list)}
+        known = None
+        if loaded and (self.work / 'checked' / f'{source_id}.accepted.json').is_file():
+            known = Known(source_id, [read('accepted'), read('earlier')], pages)
+        begun = {name: [row for row in rows if self.is_stored(name, row)] for name, rows in read('loading').items()}
+        return known, {name: rows for name, rows in begun.items() if rows}
+
+    def known_after(self, source_id, known, begun, accepted):
+        """The known records with those records of a stopped load that the accepted records lack. A record that both hold is a
+        new record of this load."""
+        def content(name, record):
+            if name == 'rules':
+                return record['rule_id'], record['version'], rule_text(record)
+            return record_key(name, record), record.get('passage_id')
+        rest = {}
+        for name, rows in begun.items():
+            held = {content(name, row) for row in accepted.get(name, ())} if name != 'meanings' else ()
+            rest[name] = [row for row in rows if content(name, row) not in held]
+        if known is None and not any(rest.values()):
+            return None
+        return Known(source_id, [known or {}, rest], known.pages if known is not None else {})
+
+    def own_rules(self, ident, known):
         """The stored versions of a rule: (rows of this source, rule ID for a new version). A row has rule_id, version, text
         and current. An ID with the end --SOURCE belongs to the same rule. When another source holds a version of the ID,
         a new version takes the ID with that end."""
-        end = '--' + source_id.lower()
-        base = ident.removesuffix(end)
-        keys = {(r['rule_id'], r['version']) for r in known.get('rules', ())}
-        rows = [dict(rule_id=i, version=v, text=(c, a, p), current=s == 'active' and until is None, own=(i, v) in keys or p in pages)
+        base, end = known.base(ident), known.end
+        keys = {(r['rule_id'], r['version']) for r in known.rules_of.get(base, ())}
+        rows = [dict(rule_id=i, version=v, text=(c, a, p), current=s == 'active' and until is None,
+                     own=(i, v) in keys or p in known.pages)
                 for i, v, c, a, p, s, until in self.db.execute(
                     'SELECT rule_id,version,condition,action,passage_id,status,valid_until FROM kb_inference_rule '
                     'WHERE rule_id IN (?,?) ORDER BY rule_id,version', (base, base + end))]
         foreign = any(row['rule_id'] == base and not row['own'] for row in rows)
         return [row for row in rows if row['own']], base + end if foreign or ident != base else ident
 
-    def rule_keys(self, source_id, data, pages, known):
+    def rule_keys(self, data, known):
         """Write the rule ID and the version of the database into each rule of a file that loads again. A rule with the text
         of an earlier load keeps its key. A corrected rule takes the next free version. Return the mapping of the IDs."""
-        end, names, used, rules = '--' + source_id.lower(), {}, set(), []
+        names, used, highest, rules = {}, set(), {}, []
         for r in data.get('rules', ()):
             ident = r['rule_id']
-            family = {ident.removesuffix(end), ident.removesuffix(end) + end}
-            rows, new_id = self.own_rules(source_id, ident, pages, known)
-            same = [(k['rule_id'], k['version']) for k in known.get('rules', ()) if k['rule_id'] in family
-                    and rule_text(k) == rule_text(r)]
+            rows, new_id = self.own_rules(ident, known)
+            same = [(k['rule_id'], k['version']) for k in known.rules_of.get(known.base(ident), ()) if rule_text(k) == rule_text(r)]
             # A run that stopped before the end of the correction stored the corrected version already.
             same = same or [(row['rule_id'], row['version']) for row in rows if row['current'] and row['text'] == rule_text(r)]
             same = [key for key in same if key not in used]
             if same:
                 key = max(same, key=lambda k: (k[1] == r['version'], k[1]))
             else:
-                last = max([v for v, in self.db.execute('SELECT version FROM kb_inference_rule WHERE rule_id=?', (new_id,))]
-                           + [v for i, v in used if i == new_id], default=None)
+                last = max((v for v in (highest.get(new_id), self.db.execute(
+                    'SELECT max(version) FROM kb_inference_rule WHERE rule_id=?', (new_id,)).fetchone()[0]) if v is not None),
+                    default=None)
                 key = new_id, r['version'] if last is None or r['version'] > last else last + 1
             used.add(key)
+            highest[key[0]] = max(key[1], highest.get(key[0], key[1]))
             if key[0] != ident:
                 names[ident] = key[0]
             rules.append(dict(r, rule_id=key[0], version=key[1]))
@@ -847,7 +920,7 @@ class Loop:
                 record['meaning_id'], ontology.form_id(record['written_form'], record['language']), record['form_type'])
         ).fetchone() is not None
 
-    def replace_corrected(self, source_id, path, accepted, known, pages, open_entries, held=()):
+    def replace_corrected(self, source_id, path, accepted, known, open_entries, held=()):
         """End the earlier records that a corrected record of this load replaces. Write checked/ID.earlier.json: the known
         records that the database still holds and the accepted records lack. held: further records of the current file (a
         retry loads a part of the file). Return the count of the replaced records."""
@@ -862,10 +935,13 @@ class Loop:
                 listed.setdefault(name, {})[record_key(name, record)] = record
             except (KeyError, TypeError, AttributeError):    # a refused record without the fields of its key
                 continue
-        steps = [*self.rule_steps(source_id, accepted, known, pages, listed), *self.fact_steps(source_id, accepted, known, listed),
-                 *self.meaning_steps(accepted, known)]
+        steps = [*self.rule_steps(accepted, known, listed), *self.fact_steps(source_id, accepted, known, listed),
+                 *self.meaning_steps(accepted, known), *self.form_steps(accepted, known, listed)]
         lines, failed = [], []
         if steps:
+            # No index holds these columns: one read serves every step.
+            self.used_rules = set(self.db.execute('SELECT DISTINCT rule_id,version FROM kb_fact_trace'))
+            self.used_facts = {ident for ident, in self.db.execute('SELECT DISTINCT premise_fact_id FROM kb_fact_premise')}
             with self.db:
                 self.db.execute('BEGIN IMMEDIATE')
                 for table, ident, step in steps:
@@ -894,7 +970,7 @@ class Loop:
                     self.log_error(source_id, path, 'the records file no longer holds this record; the stored record stays',
                                    ontology.RECORD_LISTS[name], check_records.record_id(name, record), record=record, status='note')
         check_records.write_json(self.work / 'checked' / f'{source_id}.earlier.json', earlier)
-        return sum(line[2] == 'replaced' for line in lines)
+        return len({line[:2] for line in lines if line[2] == 'replaced'})
 
     def last_day(self):
         """The date for valid_until: a record that ends on this date is not current at the as-of date of the database."""
@@ -908,21 +984,23 @@ class Loop:
         text = json.dumps(row, sort_keys=True, ensure_ascii=False)
         ontology.insert(self.db, 'hist_record_withdrawal', (ontology.identity('wd', table, text, day), table, text, CORRECTED, day))
 
-    def stored_row(self, table, key, ident):
-        cursor = self.db.execute(f'SELECT * FROM {table} WHERE {key}=?', (ident,))
+    def stored_row(self, table, where, params):
+        cursor = self.db.execute(f'SELECT * FROM {table} WHERE {where}', params)
         names = [column[0] for column in cursor.description]
         return {k: v for k, v in zip(names, cursor.fetchone()) if k not in ('_created_at', '_last_updated_at')}
 
-    def rule_steps(self, source_id, accepted, known, pages, listed):
-        end, texts = '--' + source_id.lower(), {}
+    def rule_steps(self, accepted, known, listed):
+        texts = {}
         before = {(r['rule_id'], r['version']) for r in known.get('rules', ())}
         for r in listed.get('rules', {}).values():
-            texts.setdefault(r['rule_id'].removesuffix(end), set()).add(rule_text(r))
+            # A refused rule can lack each field. Without its ID and its text it protects no stored rule.
+            if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in ('rule_id', 'condition', 'action', 'passage_id')):
+                texts.setdefault(known.base(r['rule_id']), set()).add(rule_text(r))
         for r in accepted.get('rules', ()):
             if (r['rule_id'], r['version']) in before or not self.is_stored('rules', r):
                 continue
-            for row in self.own_rules(source_id, r['rule_id'], pages, known)[0]:
-                if row['current'] and row['text'] not in texts[r['rule_id'].removesuffix(end)]:
+            for row in self.own_rules(r['rule_id'], known)[0]:
+                if row['current'] and row['text'] not in texts[known.base(r['rule_id'])]:
                     yield 'kb_inference_rule', f"{row['rule_id']} v{row['version']}", (
                         lambda row=row, r=r: self.end_rule(row, r))
 
@@ -932,21 +1010,36 @@ class Loop:
                      where="rule_id=? AND version=? AND status='active'", params=key).rowcount:
             return
         yield 'replaced', f"the corrected rule {new['rule_id']} v{new['version']} takes the place of this rule"
-        if self.db.execute('SELECT 1 FROM kb_fact_trace WHERE rule_id=? AND version=? LIMIT 1', key).fetchone():
+        if key in self.used_rules:
             yield 'note', 'derived facts used the replaced rule: run kb/ontology.py reason again'
 
     def fact_steps(self, source_id, accepted, known, listed):
         before = {fact_terms(f): f for f in known.get('facts', ())}
-        now_listed, new = listed.get('facts', {}), {}
+        now_listed, new, unpaired = listed.get('facts', {}), {}, {}
         for f in accepted.get('facts', ()):
             old, place = before.get(fact_terms(f)), (*f['triple'][:2], f['passage_id'])
-            if old is None and self.is_stored('facts', f):
+            stored = self.stored_fact(f) if old is None else None
+            if stored and stored[2] is None:    # another source can hold the corrected fact with its own passage
                 new[place] = f
+                unpaired.setdefault(place[:2], {})[fact_terms(f)] = f
             elif old and old['passage_id'] != f['passage_id'] and self.is_stored('facts', old):
                 yield 'kb_fact', check_records.record_id('facts', f), (
                     lambda f=f: self.move_fact(f, f['passage_id'], 'the corrected passage takes the place of the earlier one', 'replaced'))
-        ended = [(f, new[place]) for terms, f in before.items() if terms not in now_listed
-                 for place in [(*f['triple'][:2], f['passage_id'])] if place in new and self.is_stored('facts', f)]
+        ended, left = [], {}
+        for terms, f in before.items():
+            place = *f['triple'][:2], f['passage_id']
+            if terms in now_listed or place[:2] not in unpaired or not self.is_stored('facts', f):
+                continue
+            if place in new:
+                ended.append((f, new[place]))
+            else:
+                left.setdefault(place[:2], []).append(f)
+        paired = {(*f['triple'][:2], f['passage_id']) for _, f in ended}
+        for name, facts in left.items():
+            # A corrected passage with a corrected value: one fact went away and one fact came.
+            came = [f for f in unpaired[name].values() if (*name, f['passage_id']) not in paired]
+            if len(facts) == len(came) == 1:
+                ended.append((facts[0], came[0]))
         others = self.other_holders(source_id, [f for f, _ in ended]) if ended else {}
         for f, corrected in ended:
             yield 'kb_fact', check_records.record_id('facts', f), (
@@ -955,7 +1048,7 @@ class Loop:
     def move_fact(self, fact, passage, text, status):
         """Write another passage into a stored fact."""
         ident = self.stored_fact(fact)[0]
-        self.keep_history('kb_fact', self.stored_row('kb_fact', 'fact_id', ident), self.last_day())
+        self.keep_history('kb_fact', self.stored_row('kb_fact', 'fact_id=?', (ident,)), self.last_day())
         write(self.db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(ident,))
         yield status, text
 
@@ -965,10 +1058,10 @@ class Loop:
                                       f'passage {other[1]}', 'note')
             return
         ident, day = self.stored_fact(fact)[0], self.last_day()
-        self.keep_history('kb_fact', self.stored_row('kb_fact', 'fact_id', ident), day)
+        self.keep_history('kb_fact', self.stored_row('kb_fact', 'fact_id=?', (ident,)), day)
         write(self.db, 'kb_fact', changes=dict(valid_until=day), where='fact_id=?', params=(ident,))
         yield 'replaced', f"the corrected fact {check_records.record_id('facts', corrected)} takes the place of this fact"
-        if self.db.execute('SELECT 1 FROM kb_fact_premise WHERE premise_fact_id=? LIMIT 1', (ident,)).fetchone():
+        if ident in self.used_facts:
             yield 'note', 'derived facts used the replaced fact: run kb/ontology.py reason again'
 
     def other_holders(self, source_id, facts):
@@ -1004,19 +1097,45 @@ class Loop:
                           params=(ident,))
 
     def meaning_steps(self, accepted, known):
-        before = {m['meaning_id']: m for m in known.get('meanings', ())}
+        before = {}
+        for m in known.get('meanings', ()):
+            before.setdefault((m['meaning_id'], m['entity_id']), []).append(m)
         for m in accepted.get('meanings', ()):
-            old = before.get(m['meaning_id'])
-            if old and (old['entity_id'], old.get('passage_id')) == (m['entity_id'], m.get('passage_id')):
-                given = json.loads(ontology.meaning_definitions(m)[1])
-                gone = {v['@value'] for v in json.loads(ontology.meaning_definitions(old)[1])} - {v['@value'] for v in given}
-                if given and gone:
-                    yield 'kb_meaning', m['meaning_id'], (lambda m=m, given=given, gone=gone: self.redefine(m, given, gone))
+            old = before.get((m['meaning_id'], m['entity_id']), ())
+            given = json.loads(ontology.meaning_definitions(m)[1])
+            gone = {v['@value'] for o in old for v in json.loads(ontology.meaning_definitions(o)[1])} - {v['@value'] for v in given}
+            if old and any(o.get('passage_id') != m.get('passage_id') for o in old) and self.is_stored('meanings', m):
+                yield 'kb_meaning', m['meaning_id'], lambda: [
+                    ('replaced', 'the corrected passage takes the place of the earlier passage')]
+            if given and gone:
+                yield 'kb_meaning', m['meaning_id'], (lambda m=m, given=given, gone=gone: self.redefine(m, given, gone))
+
+    def form_steps(self, accepted, known, listed):
+        before, new = {record_key('forms', f): f for f in known.get('forms', ())}, {}
+        for f in accepted.get('forms', ()):
+            if record_key('forms', f) not in before and self.is_stored('forms', f):
+                new[f['meaning_id'], f['language'], f['form_type']] = f
+        for key, f in before.items():
+            corrected = new.get((f['meaning_id'], f['language'], f['form_type']))
+            if corrected and key not in listed.get('forms', {}) and self.is_stored('forms', f):
+                yield 'kb_meaning_form', key, (lambda f=f, corrected=corrected: self.end_form(f, corrected))
+
+    def end_form(self, form, corrected):
+        where = 'meaning_id=? AND form_id=? AND form_type=?'
+        params = form['meaning_id'], ontology.form_id(form['written_form'], form['language']), form['form_type']
+        row = dict(self.stored_row('kb_meaning_form', where, params), written_form=form['written_form'], language=form['language'])
+        self.keep_history('kb_meaning_form', row, self.last_day())
+        write(self.db, 'kb_meaning_form', delete=True, where=where, params=params)
+        entity = self.entity_of.get(form['meaning_id'])
+        if not self.db.execute('SELECT 1 FROM kb_meaning_form JOIN kb_meaning USING(meaning_id) WHERE entity_id=? AND form_id=? '
+                               'AND valid_until IS NULL', (entity, params[1])).fetchone():
+            self.index.labels.get((merge_labels.normalize(form['written_form']), form['language'].lower()), set()).discard(entity)
+        yield 'replaced', f"the corrected form {corrected['written_form']} takes the place of this form"
 
     def redefine(self, meaning, given, gone):
         """Write the corrected definitions of a meaning. gone: the definition texts of the earlier file that the file lacks."""
         ident = meaning['meaning_id']
-        row = self.stored_row('kb_meaning', 'meaning_id', ident)
+        row = self.stored_row('kb_meaning', 'meaning_id=?', (ident,))
         stored = json.loads(row['definitions'])
         if row['valid_until'] is not None or row['definition'] not in gone and not any(v['@value'] in gone for v in stored):
             return
@@ -1113,8 +1232,10 @@ class Loop:
         path, data = self.path('records', source_id), {}
         for entry in entries:
             data.setdefault(entry['list'], []).append(entry['record'])
-        pages, known = self.read_pages(source_id, self.path('pages', source_id)), self.known_records(source_id)
-        result = self.load_data(source_id, path, data, pages, None, known)
+        pages = self.read_pages(source_id, self.path('pages', source_id))
+        known, begun = self.known_records(source_id, pages, True)
+        result = self.load_data(source_id, path, data, pages, None, known, begun)
+        known = self.known_after(source_id, known, begun, result['accepted'])
 
         def key(entry):
             return entry['table'], entry['record_id']
@@ -1130,13 +1251,13 @@ class Loop:
                            if not (e['waiting_for'] and e['status'] in OPEN and key(e) in retried)] + result[part]
         # The accepted records of a retry belong to the current file: a later correction compares with them.
         accepted = self.read_checked(source_id, 'accepted') or {}
-        replaced = self.replace_corrected(source_id, path, result['accepted'], known, pages, parts['waiting'] + parts['rejected'],
-                                          (accepted,))
+        replaced = self.replace_corrected(source_id, path, result['accepted'], known, parts['waiting'] + parts['rejected'], (accepted,))
         for name, rows in result['accepted'].items():
             if isinstance(rows, list):
                 keys = {record_key(name, row) for row in rows}
                 accepted[name] = [row for row in accepted.get(name, ()) if record_key(name, row) not in keys] + rows
         check_records.write_results(self.work / 'checked', source_id, accepted, parts['waiting'], parts['rejected'])
+        self.loading_file(source_id).unlink(missing_ok=True)
         self.keep_waiting(source_id, result['waiting'] + result['rejected'])
         state = (self.state.get(source_id) or {}).get('records')
         if state:

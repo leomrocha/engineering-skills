@@ -467,7 +467,8 @@ def main(argv=None):
     with ProcessPoolExecutor(args.jobs) as pool, log.open('a', encoding='utf-8') as stream:
         runs, errors = convert_sources(rows, args.database, args.out, converted, args.force, pool, languages, args.workers,
                                        args.device)
-        counts.update(converted=runs['converted'], conversions_partial=runs['partial'], conversions_failed=runs['failed'])
+        counts.update(converted=runs['converted'], conversions_partial=runs['partial'], conversions_failed=runs['failed'],
+                      language_unknown=runs.get('language_unknown', 0))
         jobs = [pool.submit(build_source, dict(row, conversion_error=errors.get(row['id'])), args.database, args.out,
                             args.force, converted) for row in rows]
         for job in as_completed(jobs):

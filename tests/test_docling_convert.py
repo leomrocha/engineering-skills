@@ -1,4 +1,5 @@
 """kb/docling_convert.py. The classes with models need the local model files; they do not run without them."""
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
 import json
@@ -151,10 +152,24 @@ class WithoutModels(unittest.TestCase):
             self.assertEqual(convert.ocr_languages('fr'), (['fra'], None))
             self.assertEqual(convert.ocr_languages(None), (['eng'], None))
             self.assertEqual(convert.ocr_languages('uk'), (['eng'], 'uk'))
+        with mock.patch.object(convert, 'tesseract', return_value=dict(version='5', languages=['fra'], folder='')):
+            self.assertEqual(convert.ocr_languages('en'), ([], 'eng'))
+            for tag in (None, '', 'und', 'und-Latn'):       # no language is known: no language data is absent
+                self.assertEqual(convert.ocr_languages(tag), ([], None))
         with mock.patch.object(convert, 'tesseract', return_value=dict(version='5', languages=[], folder='')):
             self.assertEqual(convert.ocr_languages('fr'), ([], 'fra'))
         with mock.patch.object(convert, 'tesseract', return_value=None):
             self.assertEqual(convert.ocr_languages('fr'), ([], None))
+
+    def test_the_reply_counts_the_sources_without_a_known_language(self):
+        def work(job):
+            return job['source_id'], dict(event='converted', status='complete', pages=1, load_seconds=None, notes=job['notes']), None
+        jobs = [dict(source_id=name, notes=notes) for name, notes in (
+            ('a', [f'{convert.LANGUAGE_UNKNOWN}; OCR language used: eng']), ('b', []),
+            ('c', ['OCR language data absent: jpn; used: eng']))]
+        with mock.patch.object(convert, 'ProcessPoolExecutor', lambda width, mp_context: ThreadPoolExecutor(width)):
+            counts = convert.run_jobs(jobs, 1, lambda record: None, work=work)
+        self.assertEqual((counts['converted'], counts['language_unknown']), (3, 1))
 
     def test_a_process_that_stops_leaves_the_other_sources(self):
         records = []
