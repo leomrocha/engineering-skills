@@ -284,9 +284,27 @@ class ExceptionTests(unittest.TestCase):
         self.assertEqual(trace['steps'][0]['rule']['id'], 'kb:class-needs-definition')
         self.assertIn('psg:TEST-OD101-S4', trace['source_passages'])
 
-    def test_negation_in_the_same_stratum_as_a_producer_is_refused(self):
+    def test_run_order_follows_the_producers_of_each_negated_predicate(self):
+        # Two sources store their rules in one stratum. The rule with the exception runs after its producer.
         db = new_db()
-        ontology.load(db, dict(rules=[dict(FLAG_RULE, rule_id='kb:unstratified', stratum=0)]))
+        define = dict(rule_id='kb:definition-from-note', version=1, kind='kb', stratum=1, condition='x has a note.',
+                      action='The note defines x.', passage_id='psg:TEST-OD101-S4',
+                      body=[['?x', 'skos:note', '?n']], head=['?x', 'skos:definition', '?n'])
+        ontology.load(db, dict(rules=[dict(FLAG_RULE, stratum=0), define], facts=facts(
+            ('ex:Step', 'rdf:type', 'owl:Class'), ('ex:Task', 'rdf:type', 'owl:Class'),
+            ('ex:Task', 'skos:note', 'A unit of work.', 'literal'))))
+        reasoning.reason(db, AS_OF)
+        flagged = {r[0] for r in db.execute("SELECT subject FROM kb_fact WHERE predicate='kb:needsDefinition'")}
+        self.assertEqual(flagged, {'ex:Step'})
+
+    def test_two_rules_that_negate_each_other_have_no_order(self):
+        db = new_db()
+        rules = [dict(rule_id=f'kb:{a}', version=1, kind='kb', stratum=1, condition=f'x is a class without {b}.',
+                      action=f'x has {a}.', passage_id='psg:TEST-OD101-S4', body=[['?x', 'rdf:type', 'owl:Class']],
+                      head=['?x', f'ex:{a}', 'true', 'literal'], negated=[[['?x', f'ex:{b}', '?v']]],
+                      exceptions=[dict(negated_predicate=f'ex:{b}', description='The other value exists.')])
+                 for a, b in (('left', 'right'), ('right', 'left'))]
+        ontology.load(db, dict(rules=rules, facts=facts(('ex:Step', 'rdf:type', 'owl:Class'))))
         with self.assertRaisesRegex(ValueError, 'not stratified'):
             reasoning.reason(db, AS_OF)
 

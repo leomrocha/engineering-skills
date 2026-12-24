@@ -247,10 +247,56 @@ def active_rules(db, as_of, kinds=('owl2rl', 'kb')):
     valid = "status='active' AND (valid_from IS NULL OR valid_from<=:d) AND (valid_until IS NULL OR valid_until>:d)"
     names = {f'k{i}': kind for i, kind in enumerate(kinds)}
     marks = ','.join(':' + k for k in names)
-    return db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql FROM kb_inference_rule r
+    rules = db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql FROM kb_inference_rule r
         WHERE kind IN ({marks}) AND {valid}
           AND version=(SELECT max(version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id AND {valid.replace('status', 'v.status')})
         ORDER BY stratum,priority,rule_id""", dict(names, d=as_of)).fetchall()
+    strata = run_order(db, rules)
+    return sorted(((*rule[:3], strata[rule[0]], *rule[4:]) for rule in rules), key=lambda rule: (rule[3], rule[4], rule[0]))
+
+
+def run_order(db, rules):
+    """The stratum of each rule of kind kb, raised until each negated predicate has all its producers in a lower stratum.
+
+    The stored stratum is the smallest value. The author of one rule does not know the rules of the other sources. A
+    rule that negates its own conclusion, directly or through other rules, has no order: it keeps its stored stratum,
+    and stratification_problems names it. Result: {rule ID: stratum}.
+    """
+    stored = {rule[0]: rule[3] for rule in rules}
+    negated = {rule[0]: set(exceptions(db, rule[0], rule[1])) for rule in rules if rule[2] == 'kb'}
+    movable = {rule_id for rule_id, predicates in negated.items() if predicates}
+    while True:
+        strata, limit, circular = dict(stored), max(stored.values(), default=0) + len(movable) + 1, None
+        changed = True
+        while changed and circular is None:
+            changed = False
+            for rule_id in sorted(movable):
+                needed = 1 + max((strata[rule[0]] for rule in rules if rule[5] is None or rule[5] in negated[rule_id]), default=-1)
+                if needed > strata[rule_id]:
+                    strata[rule_id], changed = needed, True
+                    if needed > limit:
+                        circular = _circular(movable, negated, rules)
+                        break
+        if circular is None:
+            return strata
+        movable -= circular
+
+
+def _circular(movable, negated, rules):
+    """The rules of movable that reach themselves through the rules that produce their negated predicates."""
+    head = {rule[0]: rule[5] for rule in rules}
+    uses = {a: {b for b in movable if head[b] is None or head[b] in negated[a]} for a in movable}
+    result = set()
+    for start in movable:
+        seen, todo = set(), list(uses[start])
+        while todo:
+            item = todo.pop()
+            if item not in seen:
+                seen.add(item)
+                todo += uses[item]
+        if start in seen:
+            result.add(start)
+    return result
 
 
 def exceptions(db, rule_id, version):

@@ -91,8 +91,10 @@ def _add(db, fid, terms, origin):
                'VALUES(?,?,?,?,?,?,?,?)', (fid, *terms, origin))
 
 
-def _questions(db, rules, patterns, touched, known):
-    """The absent facts of each rule whose body holds a fact of the case. Rows: rule_id, version, missing, met, would_conclude."""
+def _questions(db, rules, patterns, touched, known, things):
+    """The absent facts of each rule whose body holds a fact of the case. Rows: rule_id, version, missing, met, would_conclude.
+
+    things holds the terms of the task itself. A question asks about them, never about the stored vocabulary."""
     marks = ','.join('?' * len(touched))
     facts = db.execute(f'SELECT fact_id,subject,predicate,object FROM active_fact WHERE fact_id IN ({marks})', sorted(touched)).fetchall()
     rows = []
@@ -111,12 +113,11 @@ def _questions(db, rules, patterns, touched, known):
         if best is None or not best[0]:
             continue
         missing, met, bound = best
-        # A rule of which only a relation without a class is met has no link to the case yet.
-        ground = lambda triple: [bound.get(term, term) for term in triple[:3]]  # noqa: E731
-        head = ground(pattern['head'])
-        if len(missing) >= len(pattern['body']) or tuple(head) in known:
+        missing = [reasoning.ground(triple, bound)[:3] for triple in missing]
+        head = reasoning.ground(pattern['head'], bound)[:3]
+        if tuple(head) in known or any(not _is_var(triple[0]) and triple[0] not in things for triple in missing):
             continue
-        rows.append(dict(rule_id=rule_id, version=version, missing=[ground(triple) for triple in missing],
+        rows.append(dict(rule_id=rule_id, version=version, missing=missing,
                          met=sorted(set(met)), would_conclude=head))
     return sorted(rows, key=lambda row: (len(row['missing']), -len(row['met']), row['rule_id']))
 
@@ -135,8 +136,7 @@ def consult(db, observations, as_of=None):
     texts = {(row[0], row[1]): row[2:] for row in db.execute(
         "SELECT rule_id,version,condition,action,passage_id FROM kb_inference_rule WHERE kind IN ('kb','owl2rl')")}
     proof, terms_of = {}, {}
-    for name in ('active_fact',):
-        db.execute(f'DROP VIEW IF EXISTS temp.{name}')
+    db.execute('DROP VIEW IF EXISTS temp.active_fact')
     try:
         fresh, again = _open(db, as_of, every)
         own = {}
@@ -197,7 +197,9 @@ def consult(db, observations, as_of=None):
         # Rows of the vocabulary itself (a class, a property) carry no information on the case.
         touched = {fid for fid in support if terms_of[fid][1] != VIOLATES}
         known = {tuple(terms_of[fid][:3]) for fid in support}
-        questions = _questions(db, rules, patterns, touched, known) if touched else []
+        named = [term for terms, _ in case.values() for term in (terms[0], *(terms[2:3] if terms[3] == 'entity' else ()))]
+        things = {term for term in named if not db.execute('SELECT 1 FROM main.kb_entity WHERE entity_id=?', (term,)).fetchone()}
+        questions = _questions(db, rules, patterns, touched, known, things) if touched else []
         withdrawn = [dict(fact_id=fid, triple=list(db.execute(
             'SELECT subject,predicate,object FROM main.kb_fact WHERE fact_id=?', (fid,)).fetchone())) for fid in sorted(again)
             if not db.execute('SELECT 1 FROM active_fact WHERE fact_id=?', (fid,)).fetchone()]

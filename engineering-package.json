@@ -197,6 +197,7 @@
     "kb/project.sql",
     "kb/promote.py",
     "kb/rdfimport.py",
+    "kb/consult.py",
     "kb/gaps.py",
     "kb/reasoning.py",
     "kb/relational.py",

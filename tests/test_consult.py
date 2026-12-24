@@ -1,0 +1,148 @@
+"""Apply invented rules to the observations of one task. Every database is new and holds invented rows."""
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
+import consult
+import ontology
+import reasoning
+from test_ontology import AS_OF, facts, new_db
+
+P = 'psg:TEST-OD101-S4'
+
+
+def rule(name, body, head, negated=(), **fields):
+    predicates = {triple[1] for group in negated for triple in group}
+    return dict(dict(rule_id='kb:' + name, version=1, kind='kb', stratum=1 if negated else 0, condition=name + ' condition',
+                     action=name + ' action', passage_id=P, body=body, head=head, negated=list(negated),
+                     exceptions=[dict(negated_predicate=p, description='exception') for p in sorted(predicates)]), **fields)
+
+
+RULES = [
+    rule('mitigate', [['?i', 'rdf:type', 'ex:Incident']], ['?i', 'ex:needs', 'ex:Mitigation']),
+    rule('second-team', [['?i', 'rdf:type', 'ex:Incident'], ['?i', 'ex:visibleTo', 'ex:Customer']], ['?i', 'ex:needs', 'ex:Commander']),
+    rule('review', [['?i', 'ex:needs', 'ex:Commander']], ['?i', 'ex:needs', 'ex:Review']),
+    rule('plan', [['?i', 'rdf:type', 'ex:Incident']], ['?i', 'kb:violates', 'kb:plan', 'literal'], [[['?i', 'ex:hasPlan', '?p']]]),
+    rule('idle', [['?s', 'rdf:type', 'ex:Service']], ['?s', 'ex:state', 'ex:Idle'], [[['?r', 'ex:uses', '?s']]]),
+    rule('mitigation-part', [['?i', 'ex:needs', '?m'], ['?m', 'ex:partOf', 'ex:Recovery']], ['?i', 'ex:needs', 'ex:Recovery']),
+]
+
+
+def base(reasoned=True):
+    db = new_db()
+    ontology.load(db, dict(
+        entities=[dict(entity_id=e, kind='class') for e in ('ex:Incident', 'ex:Mitigation', 'ex:Service', 'ex:Customer')], rules=RULES,
+        facts=facts(('ex:Outage', 'rdfs:subClassOf', 'ex:Incident'), ('ex:Queue', 'rdf:type', 'ex:Service'),
+                    ('ex:part', 'rdf:type', 'owl:FunctionalProperty'))))
+    if reasoned:
+        reasoning.reason(db, AS_OF)
+    db.commit()
+    return db
+
+
+def seen(ident, *triple, **fields):
+    return dict(dict(id=ident, triple=list(triple), origin='log', evidence_id='log-1'), **fields)
+
+
+OUTAGE = seen('o1', 'my:outage', 'rdf:type', 'ex:Outage')
+VISIBLE = seen('o2', 'my:outage', 'ex:visibleTo', 'ex:Customer')
+
+
+def triples(rows):
+    return {tuple(row['triple']) for row in rows}
+
+
+class ConsultTests(unittest.TestCase):
+    def test_conclusion_names_its_rules_observations_and_source(self):
+        result = consult.consult(base(), [OUTAGE, VISIBLE], AS_OF)
+        self.assertTrue(result['stored_conclusions_used'])
+        row = next(r for r in result['conclusions'] if r['triple'] == ['my:outage', 'ex:needs', 'ex:Review'])
+        self.assertEqual((row['rule_id'], row['passage_id'], row['observations'], row['assumptions']), ('kb:review', P, ['o1', 'o2'], []))
+        self.assertEqual(row['chain'][-1], 'kb:review')
+        self.assertIn('kb:second-team', row['chain'])
+        self.assertEqual(result['final_decision'], 'owner')
+
+    def test_stored_conclusions_without_the_case_stay_out(self):
+        result = consult.consult(base(), [OUTAGE], AS_OF)
+        self.assertFalse([t for t in triples(result['conclusions'] + result['checks']) if t[0] == 'ex:Queue'])
+
+    def test_assumption_marks_every_conclusion_that_needs_it(self):
+        guess = seen('o2', *VISIBLE['triple'], origin='assumption', evidence_id=None)
+        rows = {tuple(r['triple']): r['assumptions'] for r in consult.consult(base(), [OUTAGE, guess], AS_OF)['conclusions']}
+        self.assertEqual(rows['my:outage', 'ex:needs', 'ex:Review'], ['o2'])
+        self.assertEqual(rows['my:outage', 'ex:needs', 'ex:Mitigation'], [])
+
+    def test_absent_record_gives_a_check_and_a_record_closes_it(self):
+        result = consult.consult(base(), [OUTAGE], AS_OF)
+        self.assertNotIn('kb:violates', {t[1] for t in triples(result['conclusions'])})
+        self.assertEqual([(r['rule_id'], r['unless']) for r in result['checks']], [('kb:plan', [[['my:outage', 'ex:hasPlan', '?p']]])])
+        closed = consult.consult(base(), [OUTAGE, seen('o3', 'my:outage', 'ex:hasPlan', 'my:plan')], AS_OF)
+        self.assertEqual(closed['checks'], [])
+
+    def test_question_names_the_missing_fact_of_the_task_only(self):
+        result = consult.consult(base(), [OUTAGE], AS_OF)
+        self.assertEqual([(q['rule_id'], q['missing'], q['would_conclude']) for q in result['questions']],
+                         [('kb:second-team', [['my:outage', 'ex:visibleTo', 'ex:Customer']], ['my:outage', 'ex:needs', 'ex:Commander'])])
+
+    def test_observation_withdraws_a_stored_conclusion(self):
+        result = consult.consult(base(), [seen('o1', 'my:report', 'ex:uses', 'ex:Queue')], AS_OF)
+        self.assertEqual(triples(result['withdrawn']), {('ex:Queue', 'ex:state', 'ex:Idle')})
+
+    def test_two_values_stay_a_contradiction(self):
+        rows = [seen('o1', 'my:shaft', 'ex:part', '7', kind='literal', datatype='xsd:integer'),
+                seen('o2', 'my:shaft', 'ex:part', '9', kind='literal', datatype='xsd:integer', evidence_id='log-2')]
+        conflict, = consult.consult(base(), rows, AS_OF)['contradictions']
+        self.assertEqual((conflict['status'], {v['value']: v['observations'] for v in conflict['values']}),
+                         ('conflict', {'7': ['o1'], '9': ['o2']}))
+
+    def test_start_from_stored_conclusions_equals_a_full_run(self):
+        cases = [[OUTAGE], [OUTAGE, VISIBLE], [seen('o1', 'my:report', 'ex:uses', 'ex:Queue')],
+                 [seen('o1', 'ex:Queue', 'rdf:type', 'ex:Outage'), seen('o2', 'my:s', 'rdf:type', 'ex:Service')],
+                 [OUTAGE, seen('o2', 'my:outage', 'ex:hasPlan', 'my:plan'), seen('o3', 'my:report', 'ex:uses', 'my:s'),
+                  seen('o4', 'my:s', 'rdf:type', 'ex:Service')]]
+        for rows in cases:
+            with self.subTest(rows=[row['triple'] for row in rows]):
+                stored, full = consult.consult(base(), rows, AS_OF), consult.consult(base(reasoned=False), rows, AS_OF)
+                self.assertEqual((stored['stored_conclusions_used'], full['stored_conclusions_used']), (True, False))
+                for key in ('conclusions', 'checks'):
+                    self.assertEqual(triples(stored[key]), triples(full[key]))
+                self.assertEqual(stored['questions'], full['questions'])
+                # Independent result: the same observations as asserted facts and the normal reasoner.
+                db = base(reasoned=False)
+                ontology.load(db, dict(facts=facts(*[tuple(row['triple']) for row in rows])))
+                reasoning.reason(db, AS_OF)
+                every = {tuple(row) for row in db.execute("SELECT subject,predicate,object FROM kb_fact WHERE origin='derived'")}
+                self.assertLessEqual(triples(stored['conclusions'] + stored['checks']), every)
+
+    def test_faulty_observation_is_refused(self):
+        for change, text in ((dict(evidence_id=None), 'evidence_id'), (dict(triple=['a', 'b']), 'triple'),
+                             (dict(triple=['?x', 'b', 'c']), 'variable'), (dict(kind='number'), 'kind')):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, text):
+                consult.consult(base(), [dict(OUTAGE, **change)], AS_OF)
+        with self.assertRaisesRegex(ValueError, 'unique'):
+            consult.consult(base(), [OUTAGE, OUTAGE], AS_OF)
+
+    def test_command_leaves_the_file_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path, case = Path(folder).resolve() / 'base.sqlite3', Path(folder).resolve() / 'case.json'
+            with sqlite3.connect(path) as target:
+                base().backup(target)
+            target.close()
+            case.write_text(json.dumps(dict(observations=[OUTAGE])))
+            before = hashlib.sha256(path.read_bytes()).hexdigest()
+            done = subprocess.run([sys.executable, '-B', ROOT / 'kb/consult.py', path, case, '--as-of', AS_OF],
+                                  capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn(('my:outage', 'ex:needs', 'ex:Mitigation'), triples(json.loads(done.stdout)['conclusions']))
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
+
+
+if __name__ == '__main__':
+    unittest.main()
