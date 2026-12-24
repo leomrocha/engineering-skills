@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import action_mcp, cli, operations, planning, registry
+from harness import state as state_module
 from harness.state import digest, encode
 import test_stage_decisions as stage_fixtures
 
@@ -1028,6 +1029,50 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(recovered["fingerprint"], interrupted["fingerprint"])
             self.assertEqual(recovered["claim"], interrupted["claim"])
             self.assertEqual(digest(path.read_bytes()), recovered["output_digest"])
+
+    def test_failed_publication_registration_discards_only_its_candidate(self):
+        path = self.project / "registered.json"
+        path.write_bytes(b'{"preserve": 1}')
+        previous = path.read_bytes()
+        unrelated = self.project / ".eng-sk-other.pending"
+        unrelated.write_text("keep", encoding="utf-8")
+        self.prepare_write("unregistered", path.name, digest(previous))
+        save = state_module.save
+        failed = []
+
+        def fail_registration(target, data):
+            if not failed and b'"PREPARED"' in data:
+                failed.append(target)
+                raise OSError("synthetic journal failure")
+            save(target, data)
+
+        with patch.object(state_module, "save", side_effect=fail_registration):
+            result = self.run_job("unregistered")
+        self.assertEqual(result["status"], "QUARANTINED")
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertEqual(list(self.project.glob("*.pending")), [unrelated])
+        self.assertEqual(self.store.snapshot()["quarantine"][-1]["result"], {"result": 2})
+
+    def test_registered_candidate_survives_a_failure_after_the_journal_write(self):
+        self.prepare_write("registered", "kept.json")
+        save = state_module.save
+        failed = []
+
+        def fail_after_write(target, data):
+            save(target, data)
+            if not failed and b'"PREPARED"' in data:
+                failed.append(target)
+                raise OSError("synthetic directory sync failure")
+
+        with patch.object(state_module, "save", side_effect=fail_after_write):
+            interrupted = self.run_job("registered")
+        self.assertEqual(interrupted["status"], "INTERRUPTED")
+        self.assertEqual([item.name for item in self.project.glob("*.pending")],
+                         [interrupted["publication"]["candidate"]])
+        with patch.object(registry, "invoke") as worker:
+            self.assertEqual(self.run_job("registered")["status"], "VERIFIED")
+            worker.assert_not_called()
+        self.assertEqual(list(self.project.glob("*.pending")), [])
 
     def test_two_ids_interleave_and_only_first_publisher_updates_target(self):
         path = self.project / "race.json"

@@ -5779,6 +5779,7 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
     # Recheck filesystem and journal observations after the worker boundary.
     observations = {}
     worker_started = False
+    staged = None
     try:
         revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:
@@ -5845,8 +5846,9 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                 )
                 finish_local(store, state, active, snapshot, output, checks)
                 return active
+            staged = stage_publication(path, encoded)
             active["publication"] = dict(
-                stage_publication(path, encoded), status="PREPARED", output=output, checks=checks,
+                staged, status="PREPARED", output=output, checks=checks,
                 request_fingerprint=active["fingerprint"], claim=active["claim"],
                 target=request["output_path"], previous_digest=request.get("previous_digest"),
                 reference=reference,
@@ -5862,6 +5864,14 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
     except Exception as exc:
         with store.transaction() as state:
             active = state["jobs"][ident]
+            if staged and active.get("publication", {}).get("candidate") != staged["candidate"]:
+                # The journal names no receipt for this candidate, so no recovery can use it.
+                candidate_path = path.with_name(staged["candidate"])
+                try:
+                    if publication_matches(candidate_path, staged):
+                        candidate_path.unlink()
+                except OSError:
+                    pass  # The job failure below stays the reported error.
             if active["status"] == "CLAIMED" and active["claim"] == job["claim"]:
                 if active.get("publication", {}).get("status") == "PREPARED" and isinstance(exc, OSError):
                     active.update(status="INTERRUPTED", gap=str(exc))
