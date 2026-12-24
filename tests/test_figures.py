@@ -300,5 +300,33 @@ class CaptionTests(unittest.TestCase):
         self.assertEqual(normalize(row)['canonical_uri'], 'https://example.org/t.pdf')
 
 
+class WholeBorder(unittest.TestCase):
+    """The border of a figure cuts no line of text. The box of the drawing is 100 to 200 in both directions."""
+
+    def border(self, *lines, outside=()):
+        return figures.whole_border((100, 100, 200, 200), [(line, 'text') for line in lines], set(outside), 600, 800)
+
+    def test_without_text_the_border_is_the_margin(self):
+        self.assertEqual(self.border(), (95, 95, 205, 205))
+
+    def test_a_label_below_the_axis_comes_in_whole(self):
+        self.assertEqual(self.border((120, 202, 140, 230)), (95, 95, 205, 235))
+
+    def test_a_label_that_crosses_the_side_comes_in_whole(self):
+        self.assertEqual(self.border((80, 140, 120, 150)), (75, 95, 205, 205))
+
+    def test_a_caption_and_body_text_stay_outside(self):
+        self.assertEqual(self.border((100, 203, 200, 215), (100, 85, 200, 97), outside=(0, 1)), (95, 97, 205, 203))
+
+    def test_a_headline_wider_than_the_figure_stays_outside(self):
+        self.assertEqual(self.border((20, 80, 400, 98)), (95, 98, 205, 205))
+
+    def test_a_paragraph_does_not_come_in_line_by_line(self):
+        self.assertEqual(self.border(*[(100, y, 200, y + 10) for y in range(202, 400, 12)]), (95, 95, 205, 214))
+
+    def test_the_border_stays_on_the_page(self):
+        self.assertEqual(figures.whole_border((0, 0, 600, 800), [((10, 795, 90, 810), 'text')], set(), 600, 800), (0, 0, 600, 800))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -573,6 +573,39 @@ def caption_regions(captions, groups, lines, body, column, scan, width, height):
     return results
 
 
+def whole_border(box, lines, outside, width, height):
+    """The box with its margin, moved so that the border cuts no line of text.
+
+    A label that touches the box or its margin moves the border out when it lies in the width or in the height of the
+    box, or when a third of it is in the box. A headline that is wider than the figure does not. This happens one time,
+    so that a paragraph below the figure does not come in line by line. Each other line moves the border back: body text, a caption (outside), and
+    a line that only the new margin touches. A line that already crosses the drawing itself stays as it is."""
+    def margin(core):
+        return clamp((core[0] - PAD, core[1] - PAD, core[2] + PAD, core[3] + PAD), width, height)
+
+    def belongs(line):
+        return (common(line, touched) > 0
+                and (line[0] >= touched[0] and line[2] <= touched[2] or line[1] >= touched[1] and line[3] <= touched[3]
+                     or common(line, core) >= area(line) / 3))
+
+    core = clamp(box, width, height)
+    touched = margin(core)
+    core = clamp(union([core] + [line for i, (line, _) in enumerate(lines) if i not in outside and belongs(line)]),
+                 width, height)
+    frame = list(margin(core))
+    for line, _ in lines:
+        if common(line, frame) > 0 and not inside(line, frame, 0) and common(line, core) <= 0:
+            if line[3] <= core[1]:
+                frame[1] = max(frame[1], line[3])
+            elif line[1] >= core[3]:
+                frame[3] = min(frame[3], line[1])
+            elif line[2] <= core[0]:
+                frame[0] = max(frame[0], line[2])
+            elif line[0] >= core[2]:
+                frame[2] = min(frame[2], line[0])
+    return tuple(frame)
+
+
 def page_figures(content, repeated, counts):
     """Figures of one page and the full-page image, if there is one: ([figure], scan)."""
     width, height, lines = content['width'], content['height'], content['lines']
@@ -624,6 +657,9 @@ def page_figures(content, repeated, counts):
         figures.append({'box': union([box] + near), 'region_method': method, 'figure_label': '', 'number': None,
                         'caption': ''})
     figures.sort(key=lambda f: (round(f['box'][1] / 10), f['box'][0]))
+    outside = set(body) | content['caption_lines']
+    for figure in figures:                         # after the sort, so that a border never changes a figure ID
+        figure['box'] = whole_border(figure['box'], lines, outside, width, height)
     return figures, scan
 
 
@@ -673,7 +709,7 @@ def find_source(entry):
             scans.append(number)
         for position, figure in enumerate(found, 1):
             name = f'p{number:06d}-f{position:02d}'
-            region = region_of(figure.pop('box'), content['width'], content['height'])
+            region = region_of(figure.pop('box'), content['width'], content['height'], pad=0)
             figure = {'figure_id': f'fig:{entry["id"]}:{name}', 'name': name, 'page_number': number,
                       'region': region, **figure, 'mentioned_on_pages': []}
             figures.append(figure)
