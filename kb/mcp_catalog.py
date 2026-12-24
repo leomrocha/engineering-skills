@@ -136,9 +136,15 @@ FIELD_TYPES.setdefault('depth', ('integer', int))
 FIELD_TYPES.setdefault('aliases', ('array', list))
 FIELD_TYPES.setdefault('revision', ('integer', int))
 ARGUMENTS.update({
-    'detail': 'Output detail: full or references. Default full preserves the existing response.',
-    'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection.',
-    'source_revision': 'Current catalog source SHA-256 pin returned with a compact reference.',
+    'detail': 'Output detail: full or references. Default full preserves the existing response. '
+              'Example: "references".',
+    'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection. '
+               'Example: ["engineering"].',
+    'source_revision': 'Current catalog source SHA-256 pin returned with a compact reference. '
+                       'Example: "c606f9db31175aedbe82e3e6e443a11c69f937e5d15e5a840129de545a2a9596".',
+    'record_id': 'Discovery record ID from a search_kbs discovery match, exact match. '
+                 'Example: "disc:000077ee7021dc3bb3a6a8f31f9a044e385f9999fecc0fb292d8441c757e58e9".',
+    'revision': 'Revision number of a private record. Example: 1.',
     'kb': 'KB alias from list_kbs. Example: "engineering".',
     'sources': 'KB aliases to search; an empty or missing list selects every alias. Example: ["engineering"].',
     'access': 'Provider access: local, external or live. Example: "local".',
