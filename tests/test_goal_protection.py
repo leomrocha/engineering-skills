@@ -42,6 +42,14 @@ class GoalProtectionTests(unittest.TestCase):
             "path": "config/result.json", "sha256": "a" * 64}}])
         self.assertEqual(write_conflicts(self.store, self.state(goal), self.job), [])
 
+    def test_authorization_event_digest_allows_same_known_digest(self):
+        self.job["stage_ref"] = {"authorization_event_id": "authorize-B"}
+        state = self.state(dict(self.goal, decision_choices=[{"preserve_artifact": {
+            "path": "config/result.json", "sha256": "a" * 64}}]))
+        state["decision_events"] = {"authorize-B": {"record": {
+            "write": {"path": "config/result.json", "output_digest": "a" * 64}}}}
+        self.assertEqual(write_conflicts(self.store, state, self.job), [])
+
     def test_exact_target_digest_blocks_different_digest(self):
         self.job["stage_ref"]["write"]["output_digest"] = "b" * 64
         goal = dict(self.goal, targets=[{"id": "config", "artifact_path": "config/result.json",
