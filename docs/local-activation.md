@@ -24,3 +24,21 @@ Run the same apply command to complete an interrupted operation. To disable the 
 ```sh
 uv run --offline --no-sync --no-cache python -B "$tool" --stage "$STAGE" rollback --approval "$APPROVAL"
 ```
+
+## Install spaCy with uv
+
+Run this command from the checkout to install the locked `nlp` extra in the shared environment. Keep `--inexact` to preserve other installed tools.
+
+```sh
+uv sync --locked --inexact --extra nlp
+```
+
+The extra installs spaCy 3.8.21, the English pipeline `en_core_web_md` 3.8.0 (MIT) and the French pipeline `fr_core_news_md` 3.8.0 (LGPL-LR). Both pipelines include word vectors. The first sync needs access to any packages missing from the uv cache. The skill archive excludes model files.
+
+Check both pipelines offline without changing the environment.
+
+```sh
+uv run --offline --no-sync python -B -c 'import spacy; print(spacy.__version__, spacy.load("en_core_web_md").lang, spacy.load("fr_core_news_md").lang)'
+```
+
+The expected output is `3.8.21 en fr`. Include `--extra nlp` in later exact syncs to retain these packages.
