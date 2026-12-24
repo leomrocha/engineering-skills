@@ -164,6 +164,37 @@ class Selection(unittest.TestCase):
             with self.subTest(state):
                 self.assertEqual(self.state(self.find(SPACER, data=data), "shim-sizing"), state)
 
+    def test_two_conditions_with_the_same_text(self):
+        case = dict(input=dict(current=amount(4, "mA"), scope="a"), expected=dict(drop=20))
+        self.ready("cable", conditions={"input scope": "a"}, require_input={"scope": "a"}, cases=[case])
+        goal, same = "voltage loss of a supply cable", {"input scope": "a"}
+        for conditions, data, state in ((same, dict(scope="a"), "applies"), ({"input scope": "b"}, dict(scope="a"), "excluded"),
+                                        (same, dict(scope="b"), "excluded"), ({"input scope": "b"}, {}, "excluded"),
+                                        ({}, dict(scope="b"), "excluded"), (same, {}, "open"), ({}, dict(scope="a"), "open")):
+            with self.subTest(conditions=conditions, data=data):
+                reply = self.find(goal, conditions=conditions, data=data)
+                self.assertEqual((self.state(reply, "cable-drop"), len(reply["usable"])), (state, int(state == "applies")))
+                if state != "applies":
+                    self.refuses("input scope = a", procedure.choose, self.store, reply["search"], "cable-drop", reason="it fits")
+
+    def test_damaged_operation_of_one_revision_stays_in_its_own_record(self):
+        revision, _ = self.ready("cable")
+        self.ready("shim")
+        search = self.find(SPACER)["search"]
+        for number, value in enumerate((7, None, ["cable-drop"], {"name": "cable-drop"})):
+            with self.subTest(value):
+                with self.store.transaction() as state:
+                    stored = state["stages"][revision]
+                    state["stages"][f"damaged-{number}"] = dict(stored, contract=dict(stored["contract"], operation=value))
+                rows = [row for row in self.cli("catalogue")["procedures"] if row["revision"] == f"damaged-{number}"]
+                self.assertIn("changed procedure manifest", rows[0]["availability"]["reason"])
+                self.assertFalse(rows[0]["availability"]["executable"])
+                reply = self.cli("find", SPACER)
+                damaged = next(row for row in reply["candidates"] if row["revision"] == f"damaged-{number}")
+                self.assertFalse(damaged["availability"]["available"])
+                self.assertEqual(reply["candidates"][0]["id"], "shim-sizing")
+                self.assertEqual(self.cli("searches", search)["total"], 1)
+
     def test_text_and_number_with_the_same_spelling_stay_apart(self):
         self.assertNotEqual(procedure.equality("step", "3"), procedure.equality("step", 3))
         self.ready("cable", conditions={"offset": -1})
@@ -265,6 +296,35 @@ class Selection(unittest.TestCase):
         self.assertEqual((row["status"], row["matched"], [old["matched"] for old in row["history"]]), ("CURRENT", 1, [0]))
         self.assertEqual(self.find(SPACER)["search"], miss["search"])
         self.assertEqual(len(procedure.searches(self.store)["searches"][0]["history"]), 1)
+
+    def test_goal_that_starts_with_a_restriction_or_a_stop_word(self):
+        goals = ("Avoid cavitation at a pump inlet", "Stop a leak at a flange", "Do not exceed the current of a cable",
+                 "Never start two pumps at the same time", "Without a crane, lift a motor",
+                 "Do not remove the bolts, give the spacer thickness that closes a measured opening",
+                 "Stop a leak at a flange and continue")
+        searches = {goal: self.find(goal)["search"] for goal in goals}
+        self.assertEqual(self.find(goals[0])["status"], "NO_MATCH")
+        for number, goal in enumerate(goals):
+            with self.subTest(goal):
+                spec = contract("cable", operation=f"procedure-{number}", definition=dict(goal=goal))
+                staged = self.cli("stage", data=spec, script="eng_sk")
+                self.assertIn(searches[goal], [row["search"] for row in staged["affected_searches"]])
+                receipt = self.cli("activate", spec["operation"], staged["revision"], "--reviewer", "reviewer", script="eng_sk")
+                row = next(row for row in receipt["affected_searches"] if row["search"] == searches[goal])
+                again = self.follow(row["repeat"])
+                self.assertEqual((again["status"], again["candidates"][0]["id"]), ("FOUND", spec["operation"]))
+                self.assertIn(spec["operation"], [row["id"] for row in again["usable"]])
+
+    def test_restriction_beside_another_clause_names_no_subject(self):
+        self.ready("shim")
+        self.ready("cable")
+        for goal in ("Do not touch the supply cable. Give the spacer thickness", "Give the spacer thickness, do not touch the supply cable",
+                     "Give the spacer thickness without changing the supply cable"):
+            with self.subTest(goal):
+                reply = self.find(goal)
+                self.assertIsNotNone(self.row(reply, "shim-sizing")["match"])
+                self.assertIsNone(self.row(reply, "cable-drop")["match"])
+        self.assertEqual(self.find("Stop")["status"], "NO_MATCH")
 
     def test_choice_stays_beside_a_new_candidate_and_after_a_rollback(self):
         first, _ = self.ready("shim")

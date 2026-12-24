@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import operations, registry
 from .policy import resolve
-from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, object_terms, require, text
+from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, require, text
 
 # The isolated worker imports only the frozen evaluator. All resource content is data.
 RUNNER = b"""import json
@@ -908,7 +908,8 @@ def equality(name, value):
 def stated_conditions(row, request):
     """Return {condition: (verdict, evidence)} of one described procedure or capability, and its missing inputs.
 
-    The verdict is None when the request does not decide the condition.
+    The verdict is None when the request does not decide the condition. Two conditions can have the same text. Then a
+    false verdict stands before an open one, and an open one before a true one.
     """
     result, missing = {}, []
     inputs = row.get("inputs") or []
@@ -919,9 +920,14 @@ def stated_conditions(row, request):
     given = {name: value for name, value in request.get("conditions", {}).items() if value is not None}
     data = request.get("input", {})
 
+    def record(condition, verdict, evidence):
+        earlier = result.get(condition, (True, None))[0]
+        if condition not in result or verdict is False or verdict is None and earlier:
+            result[condition] = verdict, evidence
+
     def compare(label, expected, present, value):
         same = encode(value) == encode(expected) if present else None
-        result[equality(label, expected)] = same, f"the request gives {equality(label, value)}" if present else None
+        record(equality(label, expected), same, f"the request gives {equality(label, value)}" if present else None)
 
     own = row["conditions"] if type(row["conditions"]) is dict else {}
     for name, expected in own.items():
@@ -933,7 +939,7 @@ def stated_conditions(row, request):
         compare(f"input {path}", expected, value is not None, value)
     for name in given if own else ():
         if name not in own:
-            result[f"{row['id']} holds for {equality(name, given[name])}"] = None, None
+            record(f"{row['id']} holds for {equality(name, given[name])}", None, None)
     limits = row.get("limits")
     for item in [*(row.get("prerequisites") or ()), *(row.get("selection") or ()),
                  *(limits if type(limits) is list else [] if limits is None else [limits])]:
@@ -950,7 +956,7 @@ def stated_conditions(row, request):
         if problem and problem[1] == "missing":
             missing.append(item["name"])
         elif problem:
-            result[f"input {item['name']}"] = False, problem[0]
+            record(f"input {item['name']}", False, problem[0])
     return result, missing
 
 
@@ -988,9 +994,14 @@ def read_answers(answers, known):
 
 
 def goal_matcher(goal):
-    """Return a function that gives the match of a goal with one described row, or None. A smaller rank stands first."""
+    """Return a function that gives the match of a goal with one described row, or None. A smaller rank stands first.
+
+    A restriction beside another clause names no subject. A goal that holds only a restriction or a stop order, such
+    as "Avoid cavitation at a pump inlet", is its own subject.
+    """
     clauses, _, subjects = operations.request_names(goal)
-    ask = PassageMatch(clauses if subjects is None else subjects)
+    clauses = clauses if subjects is None else subjects
+    ask = PassageMatch(clauses if names_object(clauses, FUNCTION_WORDS | GENERIC_WORDS) else [goal])
 
     def agrees(term):
         words, close = ask.request.agree(term)
@@ -1000,7 +1011,7 @@ def goal_matcher(goal):
 
     def match(row, names):
         ident = str(row["id"])
-        exact = {ident, row["operation"], f"{ident}@{row['revision']}"}
+        exact = ident, row["operation"], f"{ident}@{row['revision']}"
         if goal in exact or row["kind"] == "procedure" and goal == row["revision"]:
             return dict(rank=-1, reason="exact reference", terms=[goal])
         found = min(filter(None, map(ask, names)), key=lambda found: found["rank"], default=None)
@@ -1039,7 +1050,7 @@ def candidate_base(store, state):
             try:
                 contract = state["stages"][row["revision"]]["contract"]
                 term, needed = contract.get("term"), capabilities.procedure_skills(contract)
-            except (KeyError, TypeError, AttributeError):
+            except (ValueError, KeyError, TypeError, AttributeError):
                 needed = capabilities.ROUTED_COMPONENTS, ()
             if needed not in gaps:
                 gaps[needed] = components.skill_gaps(store, state, needed[0], trusted=needed[1])

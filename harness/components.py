@@ -182,6 +182,7 @@ def reader_skills(operation):
     """Return the components that a CAD reader operation needs. Another operation needs none of them."""
     from .procedure import CAD_OPERATIONS
 
+    require(isinstance(operation, str), "operation: expected text")
     name = operation.removeprefix("cad-")
     if operation == name or name not in CAD_OPERATIONS:
         return ()
