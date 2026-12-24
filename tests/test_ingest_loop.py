@@ -418,6 +418,178 @@ class Loop(LoopCase):
         self.assertIn('another ingest loop', done.stderr)
 
 
+class Correction(LoopCase):
+    """A corrected records file takes the place of the earlier records."""
+    def data(self, source='S0', value=None, action=None, version=1, rule='r', definition='a wheel with teeth', number=1, **more):
+        entities = [dict(entity_id='ex:Gear', kind='class'), dict(entity_id='ex:teeth', kind='datatype_property')]
+        facts = [dict(triple=['ex:Gear', 'ex:teeth', v], object_kind='literal', passage_id=pid(source, number))
+                 for v in ([value] if isinstance(value, str) else value or ())]
+        rules = [dict(rule_id=rule, version=version, kind='kb', condition='the gear turns', action=action,
+                      passage_id=pid(source, number))] if action else []
+        return dict(records(source, definition=definition), entities=entities, facts=facts, rules=rules, **more)
+
+    def load(self, data, source='S0'):
+        self.give(source, data)
+        return self.run_loop()
+
+    def facts(self):
+        return self.rows('SELECT object,valid_until IS NULL FROM kb_fact ORDER BY object')
+
+    def rules(self):
+        return self.rows('SELECT rule_id,version,action,status,valid_until IS NULL FROM kb_inference_rule ORDER BY 1,2')
+
+    def statuses(self, status):
+        return [(line['table'], line['record_id']) for line in self.error_lines() if line.get('status') == status]
+
+    def test_corrected_fact_ends_the_earlier_fact(self):
+        self.load(self.data(value='60'))
+        self.load(self.data(value='6'))
+        self.assertEqual(self.facts(), [('6', 1), ('60', 0)])
+        self.assertEqual(self.statuses('replaced'), [('kb_fact', 'ex:Gear | ex:teeth | 60 | literal')])
+        self.assertEqual(self.loaded('S0')['records']['replaced'], 1)
+        (table, record, reason), = self.rows('SELECT table_name,record,reason FROM hist_record_withdrawal')
+        self.assertEqual((table, json.loads(record)['object'], reason), ('kb_fact', '60', ingest_loop.CORRECTED))
+        with closing(ontology.open_db(self.db_path, 'load')) as db:
+            ontology.use_as_of(db, ingest_loop.datetime.now(ingest_loop.timezone.utc).date().isoformat())
+            self.assertEqual([row[0] for row in db.execute('SELECT object FROM current_fact')], ['6'])
+
+    def test_corrected_rule_gets_the_next_version_and_ends_the_earlier_rule(self):
+        self.load(self.data(action='stop the gear'))
+        self.load(self.data(action='oil the gear'))
+        self.load(self.data(action='clean the gear', version=2))
+        self.assertEqual(self.rules(), [('r', 1, 'stop the gear', 'withdrawn', 0), ('r', 2, 'oil the gear', 'withdrawn', 0),
+                                        ('r', 3, 'clean the gear', 'active', 1)])
+
+    def test_corrected_definition_takes_the_place_of_the_earlier_definition(self):
+        self.load(self.data(definition='a wheel'))
+        self.load(self.data(definition='a wheel with teeth'))
+        self.assertEqual(self.rows("SELECT definition,json_extract(definitions,'$[0].\"@value\"'),json_array_length(definitions) "
+                                   'FROM kb_meaning'), [('a wheel with teeth', 'a wheel with teeth', 1)])
+        self.assertEqual(self.rows("SELECT json_extract(record,'$.definition') FROM hist_record_withdrawal"), [('a wheel',)])
+
+    def test_equal_file_and_restart_change_nothing(self):
+        for value, action in (('60', 'stop'), ('6', 'oil')):
+            self.load(self.data(value=value, action=action))
+        before = self.facts(), self.rules(), self.rows('SELECT count(*) FROM hist_record_withdrawal'), len(self.error_lines())
+        self.run_loop()
+        self.load(self.data(value='6', action='oil', passages=[]))
+        self.assertEqual((self.facts(), self.rules(), self.rows('SELECT count(*) FROM hist_record_withdrawal'),
+                          len(self.error_lines())), before)
+
+    def test_held_record_loads_one_time_after_its_correction(self):
+        self.load(self.data(value='6', action='oil', number=9))
+        self.assertEqual((self.facts(), self.rules()), ([], []))
+        for _ in range(2):
+            self.load(self.data(value='6', action='oil'))
+        self.assertEqual((self.facts(), self.rules()), ([('6', 1)], [('r', 1, 'oil', 'active', 1)]))
+        self.assertEqual(self.statuses('replaced'), [])
+
+    def test_a_return_to_the_first_value_makes_the_fact_current_again(self):
+        for value in ('60', '6', '60'):
+            self.load(self.data(value=value, action=f'use {value} teeth'))
+        self.assertEqual(self.facts(), [('6', 0), ('60', 1)])
+        self.assertEqual([row[1:] for row in self.rules()], [
+            (1, 'use 60 teeth', 'withdrawn', 0), (2, 'use 6 teeth', 'withdrawn', 0), (3, 'use 60 teeth', 'active', 1)])
+
+    def test_a_correction_that_does_not_load_ends_nothing(self):
+        self.load(self.data(value='60', action='stop'))
+        self.load(self.data(value='6', action='oil', number=9))
+        self.assertEqual((self.facts(), self.rules()), ([('60', 1)], [('r', 1, 'stop', 'active', 1)]))
+        self.assertEqual(self.statuses('replaced'), [])
+        self.load(self.data(value='6', action='oil'))        # the repair of the held correction ends the first records
+        self.assertEqual(self.facts(), [('6', 1), ('60', 0)])
+        self.assertEqual([row[1:4] for row in self.rules()], [(1, 'stop', 'withdrawn'), (2, 'oil', 'active')])
+
+    def test_a_record_without_a_corrected_one_stays_with_one_note(self):
+        self.load(self.data(value='60', action='stop'))
+        for note in ('a wheel', 'a wheel with teeth'):
+            self.load(self.data(definition=note))
+        self.assertEqual((self.facts(), [row[3] for row in self.rules()]), ([('60', 1)], ['active']))
+        self.assertEqual(self.statuses('note'), [('kb_fact', 'ex:Gear | ex:teeth | 60 | literal'), ('kb_inference_rule', 'r v1')])
+
+    def test_a_fact_of_another_source_stays_with_the_passage_of_that_source(self):
+        self.load(self.data(value='60'))
+        self.load(self.data('S1', value='60'), 'S1')
+        self.load(self.data(value='6'))
+        self.assertEqual(self.rows('SELECT object,passage_id,valid_until FROM kb_fact ORDER BY object'),
+                         [('6', pid('S0'), None), ('60', pid('S1'), None)])
+
+    def test_a_rule_id_of_two_sources_ends_the_rule_of_its_source_only(self):
+        self.load(self.data(action='stop'))
+        self.load(self.data('S1', action='wait'), 'S1')
+        self.load(self.data('S1', action='oil'), 'S1')
+        self.assertEqual([(row[2], row[3]) for row in self.rules()],
+                         [('stop', 'active'), ('wait', 'withdrawn'), ('oil', 'active')])
+
+    def test_a_property_with_two_values_keeps_the_value_that_the_file_holds(self):
+        self.load(self.data(value=['12', '60']))
+        self.load(self.data(value=['12', '6']))
+        self.assertEqual(self.facts(), [('12', 1), ('6', 1), ('60', 0)])
+
+    def test_a_stop_after_the_load_ends_the_earlier_records_in_the_next_run(self):
+        self.load(self.data(value='60', action='stop'))
+        self.give('S0', self.data(value='6', action='oil'))
+        with mock.patch.object(ingest_loop.Loop, 'replace_corrected', side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_loop()
+        self.assertEqual(self.facts(), [('6', 1), ('60', 1)])
+        self.run_loop()
+        self.assertEqual(self.facts(), [('6', 1), ('60', 0)])
+        self.assertEqual([row[1:4] for row in self.rules()], [(1, 'stop', 'withdrawn'), (2, 'oil', 'active')])
+
+    def test_a_correction_that_waits_for_an_id_ends_the_earlier_fact_after_the_retry(self):
+        def data(target):
+            entities = [dict(entity_id=e, kind=k) for e, k in (('ex:Gear', 'class'), ('ex:Pin', 'class'), ('ex:fits', 'object_property'))]
+            return dict(records('S0', facts=[('ex:Gear', 'ex:fits', target)]), entities=entities)
+        self.load(data('ex:Pin'))
+        self.load(data('ex:Shaft'))
+        self.assertEqual(self.facts(), [('ex:Pin', 1)])
+        self.load(records('S1', entity='ex:Shaft', label='shaft', definition='a gear'), 'S1')
+        self.run_loop()
+        self.assertEqual(self.facts(), [('ex:Pin', 0), ('ex:Shaft', 1)])
+        self.load(data('ex:Pin'))
+        self.assertEqual(self.facts(), [('ex:Pin', 1), ('ex:Shaft', 0)])
+
+    def test_without_the_accepted_records_of_the_earlier_load_nothing_ends(self):
+        self.load(self.data(value='60', action='stop'))
+        (self.work / 'checked/S0.accepted.json').unlink()
+        self.load(self.data(value='6', action='oil'))
+        self.assertEqual(self.facts(), [('6', 1), ('60', 1)])
+        self.assertEqual({row[3] for row in self.rules()}, {'active'})
+        self.assertEqual(self.statuses('replaced'), [])
+
+    def test_a_failed_step_leaves_the_other_corrections(self):
+        self.load(self.data(value='60', action='stop'))
+        self.give('S0', self.data(value='6', action='oil'))
+        with mock.patch.object(ingest_loop.Loop, 'end_rule', side_effect=ValueError('no rule')):
+            self.run_loop()
+        self.assertEqual(self.facts(), [('6', 1), ('60', 0)])
+        self.assertIn('no rule', ' '.join(line['error'] for line in self.error_lines()))
+
+    def test_a_derived_fact_of_a_replaced_record_gives_a_note(self):
+        self.load(self.data(value='60', action='stop'))
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            columns = [row[1:4] for row in db.execute('PRAGMA table_info(kb_reasoning_run)')]
+            needed = {name: 0 if kind == 'INTEGER' else 'run' for name, kind, required in columns if required or name == 'run_id'}
+            db.execute(f"INSERT INTO kb_reasoning_run({','.join(needed)}) VALUES({','.join('?' * len(needed))})", list(needed.values()))
+            (fact,), = db.execute('SELECT fact_id FROM kb_fact').fetchall()
+            db.execute("INSERT INTO kb_fact_trace(fact_id,rule_id,version,run_id,round) VALUES(?,'r',1,'run',1)", (fact,))
+            db.execute('INSERT INTO kb_fact_premise(fact_id,position,premise_fact_id) VALUES(?,1,?)', (fact, fact))
+        self.load(self.data(value='6', action='oil'))
+        notes = [line['error'] for line in self.error_lines() if line.get('status') == 'note']
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(all('ontology.py reason' in note for note in notes))
+
+    def test_a_page_keeps_its_state_in_the_evidence(self):
+        fields = dict(method='docling', docling_sha256='d' * 64, text_state='incomplete', word_share=.9, missing_words=['40'],
+                      unit_candidates=[dict(printed='I/min', candidate='l/min', start=3)])
+        self.pages('S0', page('S0', **fields), page('S0', 2, method='docling', text_state='complete', word_share=1.0))
+        self.run_loop()
+        evidence = [json.loads(row[0]) for row in self.rows('SELECT evidence_json FROM discovery_record ORDER BY page_number')]
+        self.assertEqual({k: evidence[0].get(k) for k in fields}, fields)
+        self.assertEqual((evidence[1]['text_state'], 'missing_words' in evidence[1]), ('complete', False))
+
+
 class MergeLabels(unittest.TestCase):
     index = merge_labels.EntityIndex(
         [dict(entity_id='ex:A', kind='class', iri='http://a', labels=[['Gear', 'en', 'canonical']]),

@@ -1,6 +1,9 @@
 """kb/docling_convert.py. The classes with models need the local model files; they do not run without them."""
+import contextlib
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,9 +14,13 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
+import acquire
+import build
 import docling_convert as convert
 import extract
+import load_sources
 from test_extract import make_pdf
+from test_pdf_page_scripts import write_conversion
 
 
 def models_present():
@@ -180,6 +187,114 @@ class WithoutModels(unittest.TestCase):
         self.assertIn('model absent', (self.out / 'errors.jsonl').read_text())
         with self.assertRaisesRegex(ValueError, 'PDF route'):
             extract.main(self.tmp / 'sources.jsonl', self.out, pdf_route='other')
+
+
+class BatchRoute(unittest.TestCase):
+    """prepare-batch of a PDF with a conversion that the test writes."""
+    TEXTS = ['The pump delivers 40 litres per minute.', 'The operator closes the inlet valve.', 'The seal needs a check.']
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name).resolve()
+        self.listing = self.tmp / 'sources.jsonl'
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(extract.PDF_ROUTE_VARIABLE, None)
+
+    def prepare(self, *more, pages=None, texts=None, status='complete', error=None, name='batch', row=None, ocr=None):
+        texts = self.TEXTS if texts is None else texts
+        make_pdf(self.tmp / 'paper.pdf', [(612, 792, text) for text in texts])
+        acquire.write_source_list(self.listing, [dict(id='paper', path='paper.pdf', **(row or {}))])
+
+        def convert_file(path, source_id, out, language=None, registered=None, **options):
+            if error:
+                raise error
+            write_conversion(Path(out), source_id, registered, [[text] for text in texts] if pages is None else pages,
+                             status=status, ocr=ocr)
+            return convert.finished(out, source_id, digest=registered)
+        with mock.patch.object(convert, 'convert_file', side_effect=convert_file) as self.conversion:
+            return self.command('prepare-batch', '--source-list', self.listing, '--source-id', 'paper', '--out',
+                                self.tmp / name, '--kb-revision', 'test', *more)
+
+    def command(self, *arguments):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(build.main(list(map(str, arguments))), 0)
+        return json.loads(out.getvalue())
+
+    def review(self, name='batch'):
+        return json.loads((self.tmp / name / 'review.json').read_text())
+
+    def test_whole_pdf_is_prepared_without_a_window(self):
+        for count in (1, 2, 3):
+            with self.subTest(pages=count):
+                name = f'batch{count}'
+                state = self.prepare(texts=self.TEXTS[:count], name=name)
+                self.assertEqual((state['status'], state['next_action'], state['extraction_errors']), ('prepared', 'mark-batch-ready', []))
+                self.assertGreater(state['span_count'], 0)
+                self.assertEqual(state['pdf_windows'], [])
+                self.assertEqual((state['pdf_coverage']['status'], state['pdf_coverage']['inspected']), ('COMPLETE', [[1, count]]))
+                spans = json.loads((self.tmp / name / 'out/spans/paper.json.spans.json').read_text())['spans']
+                self.assertEqual({page for span in spans for page in span['physical_pages']}, set(range(1, count + 1)))
+                self.assertEqual([sorted(gap) for gap in self.review(name)['evidence_gaps']], [['pdf_gaps', 'source_id']])
+                self.assertEqual(self.command('mark-batch-ready', '--batch', self.tmp / name)['status'], 'ready')
+
+    def test_page_selection_and_the_variable_give_windows(self):
+        state = self.prepare('--pdf-pages', '2-3', name='selected')
+        self.assertEqual((state['status'], len(state['pdf_windows']), state['pdf_coverage']['deferred']), ('awaiting-pdf', 1, [[1, 1]]))
+        self.conversion.assert_not_called()
+        os.environ[extract.PDF_ROUTE_VARIABLE] = 'windows'
+        self.assertEqual(self.prepare(name='variable')['next_action'], 'advance-batch-pdf')
+        self.conversion.assert_not_called()
+
+    def test_failed_and_partial_conversions_give_windows(self):
+        failed = [[self.TEXTS[0]], dict(route='failed', error='ValueError: no page'), [self.TEXTS[2]]]
+        for name, options in (('error', dict(error=RuntimeError('model absent'))), ('memory', dict(error=MemoryError('x'))),
+                              ('partial', dict(pages=failed, status='partial'))):
+            with self.subTest(name):
+                state = self.prepare(name=name, **options)
+                self.assertEqual((state['status'], state['next_action']), ('awaiting-pdf', 'advance-batch-pdf'))
+                self.assertTrue(state['pdf_windows'])
+                entry = json.loads((self.tmp / name / 'out/manifest.json').read_text())['files'][0]
+                self.assertEqual(entry['conversion']['status'], 'partial' if name == 'partial' else 'failed')
+
+    def test_a_document_without_text_names_the_cause_and_the_next_batch(self):
+        pages = [dict(route='ocr', ocr_state='short', ocr_confidence=10.0, texts=[]) for _ in self.TEXTS]
+        state = self.prepare(pages=pages)
+        self.assertEqual((state['status'], state['pdf_coverage']['status'], state['extraction_status'], state['next_action']),
+                         ('prepared', 'COMPLETE', 'unavailable', 'prepare-batch'))
+        self.assertIn('--pdf-pages 1-3', state['extraction_errors'][-1]['reason'])
+        with self.assertRaisesRegex(ValueError, 'gave no text'):
+            load_sources.mark_batch_ready(self.tmp / 'batch')
+        self.assertEqual(self.prepare('--pdf-pages', '1-3', name='second')['next_action'], 'advance-batch-pdf')
+
+    def test_a_page_with_lost_text_goes_to_the_review(self):
+        state = self.prepare(pages=[['The pump delivers litres per minute.'], [self.TEXTS[1]], [self.TEXTS[2]]])
+        self.assertEqual(state['status'], 'prepared')
+        (gap,), = [self.review()['evidence_gaps']]
+        (page,), = [gap['pdf_gaps']['page_review']]
+        self.assertEqual((page['page'], page['text_state'], page['missing_words']), (1, 'incomplete', ['40']))
+        self.assertEqual(self.command('mark-batch-ready', '--batch', self.tmp / 'batch')['status'], 'ready')
+
+    def test_a_blank_page_is_named(self):
+        state = self.prepare(texts=[self.TEXTS[0], ' ', self.TEXTS[2]], pages=[[self.TEXTS[0]], [], [self.TEXTS[2]]])
+        self.assertEqual((state['status'], state['pdf_coverage']['status']), ('prepared', 'COMPLETE'))
+        self.assertIn([2, 2], [r for stage in state['page_stages'].values() for r in stage['pages']])
+
+    def test_an_equal_command_gives_an_equal_state(self):
+        first = self.prepare()
+        self.assertEqual(self.prepare(), first)
+        self.assertEqual(len(self.review()['evidence_gaps']), 1)
+
+    def test_a_registered_document_of_a_pdf_is_prepared(self):
+        self.prepare(name='first')
+        shutil.copyfile(self.tmp / 'first/out/docling/paper.json', self.tmp / 'paper.docling.json')
+        state = self.prepare(name='registered', row=dict(extraction='paper.docling.json'))
+        self.conversion.assert_not_called()
+        self.assertEqual((state['status'], state['pdf_coverage']['status']), ('prepared', 'COMPLETE'))
+        self.assertEqual(self.command('mark-batch-ready', '--batch', self.tmp / 'registered')['status'], 'ready')
 
 
 @unittest.skipUnless(models_present() and convert.tesseract(), 'needs the local layout and table models and Tesseract')

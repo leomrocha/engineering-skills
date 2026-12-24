@@ -24,7 +24,9 @@ Commands (the first argument; the default is extract):
       .pdf: with --pdf-route docling (the default of the command), kb/docling_convert.py converts the PDF with local
         models. The files of that script lie in OUT/converted/. The manifest entry holds the key "conversion": status
         (complete, partial or failed), run, failed_pages, ocr_pages and notes. A PDF with the status complete gets
-        its DoclingDocument file, pdf_gaps and pdf_content in this command and needs no window file. A PDF with the
+        its DoclingDocument file, pdf_gaps and pdf_content in this command and needs no window file. The key
+        page_review of pdf_gaps names each page with an incomplete text, an OCR state other than read or a unit with a
+        second reading. A PDF with the
         status partial or failed keeps docling null and goes to the window files. With --pdf-route windows, and in a
         call of the function main without pdf_route, each PDF goes to the window files. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
         absolute path of the PDF file), bytes, pages, page_sizes ([width, height] in points per page, page 1
@@ -1958,9 +1960,26 @@ def _publish_conversion(out, run, temporary, target):
     return digest
 
 
+def default_pdf_route():
+    """The PDF route of the commands: the environment variable ENG_SK_PDF_ROUTE, else docling."""
+    return os.environ.get(PDF_ROUTE_VARIABLE) or PDF_ROUTES[0]
+
+
 def converted_pdf(entry):
     """True when kb/docling_convert.py wrote the DoclingDocument of this PDF entry. The PDF then needs no window."""
     return bool(entry and entry.get("docling") and (entry.get("conversion") or {}).get("status") == "complete")
+
+
+def _page_review(folder, source_id, src, digest):
+    """The pages of a conversion that need a review: a list of {page, text_state, word_share, missing_words, ocr_state,
+    ocr_confidence, unit_candidates}, each key only with a value. A page needs a review when its text is incomplete, when
+    its OCR state is not `read` or when a unit of its OCR text has a second reading (kb/document_items.py page_lines)."""
+    import document_items
+    return [dict(page=page, **{name: line[name] for name in ("text_state", "word_share", "missing_words", "ocr_state",
+                                                            "ocr_confidence", "unit_candidates")
+                               if line.get(name) not in (None, [])})
+            for page, line in document_items.page_lines(folder, source_id, src, digest).items()
+            if line["text_state"] == "incomplete" or line.get("ocr_state", "read") != "read" or line.get("unit_candidates")]
 
 
 def _convert_with_models(src, source_id, out_dir, entry, language, run):
@@ -1979,7 +1998,7 @@ def _convert_with_models(src, source_id, out_dir, entry, language, run):
                            "failed_pages": [{"page": page["page"], "error": page["error"]}
                                             for page in record["pages"] if page["error"]],
                            "ocr_pages": [page["page"] for page in record["pages"] if page["route"].startswith("ocr")],
-                           "notes": record["notes"]}
+                           "notes": list(record["notes"])}
     if record["status"] != "complete":
         if not pdf:
             raise ValueError(entry["conversion"]["failed_pages"][0]["error"])
@@ -1996,6 +2015,14 @@ def _convert_with_models(src, source_id, out_dir, entry, language, run):
                                      **_review_document(out_dir, source_id, entry, read_json(target)))
     except Exception as error:
         raise OutputFailure(f"document output failed for {source_id} at {target}: {error}") from error
+    if pdf:
+        try:
+            pages = _page_review(folder, source_id, src, entry["source_sha256"])
+        except Exception as error:  # a review that fails keeps the document
+            entry["conversion"]["notes"].append(f"page review failed: {type(error).__name__}: {error_text(error)}")
+        else:
+            if pages:
+                entry["pdf_gaps"]["page_review"] = pages
     entry["docling"] = str(target.relative_to(out_dir))
     return target
 
@@ -3458,7 +3485,7 @@ if __name__ == "__main__":
                              "each DoclingDocument file there and writes its location into the source list; "
                              "default: the key extractions of kb.json in the folder of --source-list, else "
                              "$PWD/_local/sources/NAME with NAME the name of that folder")
-    parser.add_argument("--pdf-route", choices=PDF_ROUTES, default=os.environ.get(PDF_ROUTE_VARIABLE) or PDF_ROUTES[0],
+    parser.add_argument("--pdf-route", choices=PDF_ROUTES, default=default_pdf_route(),
                         help="extract: docling converts each PDF with the local models (kb/docling_convert.py); "
                              "windows cuts window files for an extraction agent. Default: the environment variable "
                              f"{PDF_ROUTE_VARIABLE}, else docling. A PDF with a failed page goes to the windows")

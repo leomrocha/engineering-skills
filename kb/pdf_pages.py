@@ -1,16 +1,25 @@
 """Write the text of each PDF page as JSON Lines files. The script writes no database.
 
 For each PDF source of the source lists the script writes ``OUT/pages/SOURCE_ID.jsonl`` with one line per physical
-page. A page that ``discovery_record`` holds keeps the stored text and gets the method ``discovery_record``. The script reads each other page from the PDF
-file with the method of ``kb/discovery.py`` (``pdftotext -layout``), so that the text of all pages is uniform. When
-that command fails on a page, the script reads the PDF text layer with ``pypdfium2`` and logs the page. The field
-``method`` of a line names the reader. A page that no reader can read has an empty text and the field ``error``.
+page. A page that ``discovery_record`` holds keeps the stored text and gets the method ``discovery_record``. Each other page
+gets its text from the DoclingDocument of the source (``kb/document_items.py`` page_lines): the text in reading order, with
+the rows of the tables. Its line has the method ``docling`` and the fields ``docling_sha256``, ``text_state``,
+``word_share``, ``missing_words`` and, when present, ``second_text``, ``added_lines``, ``unit_candidates``, ``error`` and the
+fields of an OCR page.
+
+The script converts each PDF source that needs a page and has no finished conversion of its digest, with
+``kb/docling_convert.py`` and into the folder ``--converted`` (default ``OUT/converted``). One conversion runs at a time.
+A PDF without a usable conversion, and a page that the document lacks, get the method of ``kb/discovery.py``
+(``pdftotext -layout``), and the log names the cause. When that command fails on a page, the script reads the PDF text layer
+with ``pypdfium2`` and logs the page. The field ``method`` of a line names the reader. A page that no reader can read has an
+empty text and the field ``error``.
 
 Page kinds: ``body``, ``contents``, ``index``, ``blank`` and ``no_text``. A ``no_text`` page has fewer than 30
-characters and shows an image or a drawing. A ``blank`` page shows nothing except a page number or a blank notice.
+characters and shows an image or a drawing, or an OCR text with the state ``low_confidence``, ``short`` or ``failed``. A ``blank`` page shows nothing except a page number or a blank notice.
 
 After the page file, the script writes ``OUT/pages/SOURCE_ID.meta.json``: ``source_id``, ``source_sha256``,
-``page_count``, ``pages_sha256``, ``tools`` (name to version) and ``options``. A page file without a meta file gets one
+``page_count``, ``pages_sha256``, ``tools`` (name to version) and ``options`` (with ``methods``: the count of the pages of
+each reader, and ``docling_sha256``). A page file without a meta file gets one
 with ``method`` ``unknown``.
 
 A restart reads the PDF again only for the pages without a verified line. A line is verified when its ``source_sha256``
@@ -268,44 +277,120 @@ def write_meta(target, source_id, digest, total, tools, options):
         tools=tools, options=options), ensure_ascii=False, indent=1) + '\n')
 
 
-def build_source(row, database, out, force=False):
-    """Write the page file of one source. Return its counts and its log lines."""
+def read_state(row, database, target, force):
+    """The state of one source before the reading: digest, kept lines by page (None for the page file of another PDF),
+    meta, page count, stored texts by page and the pages without a text."""
     import pypdfium2
+    digest = discovery._digest(row['file'])
+    if row.get('sha256') and digest != row['sha256']:
+        raise ValueError('the file digest differs from the source list')
+    kept, meta = {}, None
+    if target.exists() and not force:
+        kept = verified_lines(target, digest)
+        meta = json.loads(meta_path(target).read_text(encoding='utf-8')) if meta_path(target).exists() else None
+        if meta and meta['source_sha256'] != digest:
+            kept, meta = None, None
+    with pypdfium2.PdfDocument(row['file']) as document:
+        total = len(document)
+    pages = set(range(1, total + 1))
+    if kept is not None and kept.keys() == pages:
+        return digest, kept, meta, total, {}, []
+    if kept and (kept.keys() - pages or not any('source_sha256' in line for line in kept.values())):
+        kept = None
+    stored = stored_pages(database, row['id'], digest)
+    return digest, kept, meta, total, stored, sorted(pages - stored.keys() - (kept or {}).keys())
+
+
+def conversion_digest(row, database, out, converted, force):
+    """The digest of a source that needs a page and has no finished conversion, else None. A source that no reader opens
+    needs no conversion: build_source reports it."""
+    import docling_convert
+    try:
+        digest, *_, missing = read_state(row, database, Path(out) / 'pages' / f"{row['id']}.jsonl", force)
+    except Exception:
+        return None
+    return digest if missing and docling_convert.finished(converted, row['id'], digest=digest) is None else None
+
+
+def convert_sources(rows, database, out, converted, force, pool, languages=None, workers=1, device='auto'):
+    """Convert the sources that need it with the local models. Return the counts of the runs and {source ID: error}."""
+    import docling_convert
+    digests = pool.map(conversion_digest, rows, *([value] * len(rows) for value in (database, out, converted, force)))
+    jobs, errors = [], {}
+    for row, digest in zip(rows, digests):
+        if digest:
+            language = row.get('language') or (languages or {}).get(row['id'])
+            jobs.append(dict(path=row['file'], source_id=row['id'], out=str(converted), registered=digest, device=device,
+                             language=(language[0] if isinstance(language, list) and language else language) or None))
+    if not jobs:
+        return dict(converted=0, partial=0, failed=0), errors
+    path = Path(converted) / 'logs' / 'docling-convert.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as stream:
+        def log(record):
+            stream.write(json.dumps(dict(time=utc_now(), **record), ensure_ascii=False) + '\n')
+            stream.flush()
+            if record['event'] == 'error':
+                errors[record['source_id']] = record['error']
+        return docling_convert.run_jobs(jobs, workers, log), errors
+
+
+def docling_lines(row, converted, digest, total):
+    """({page: line}, run record, {page: layout text}) of the finished conversion of a source, or empty values. A page that
+    failed without a text gives no line: the other readers get it."""
+    import docling_convert
+    import document_items
+    record = docling_convert.finished(converted, row['id'], digest=digest)
+    if record is None:
+        return {}, None, {}
+    lines = document_items.page_lines(converted, row['id'], row['file'], digest)
+    lines = {page: line for page, line in lines.items() if line['text'].strip() or line.get('read_by') or not line.get('error')}
+    return lines, record, document_items.pdf_texts(row['file'], total)
+
+
+def build_source(row, database, out, force=False, converted=None):
+    """Write the page file of one source. Return its counts and its log lines. converted: the output folder of
+    kb/docling_convert.py (default: OUT/converted). The function reads a finished conversion and starts none; the key
+    conversion_error of row names the cause of an absent one."""
+    import pypdfium2
+    from document_items import NO_TEXT_STATES
+    converted = Path(converted or Path(out) / 'converted')
     source_id, target = row['id'], Path(out) / 'pages' / f"{row['id']}.jsonl"
-    result = {'source_id': source_id, 'pages': 0, 'added': 0, 'skipped': False, 'failed': False, 'log': []}
+    result = {'source_id': source_id, 'pages': 0, 'added': 0, 'incomplete': 0, 'skipped': False, 'failed': False, 'log': []}
 
     def log(page, stage, error, action):
         result['log'].append({'time': utc_now(), 'script': 'pdf_pages.py', 'source_id': source_id, 'page_number': page,
                               'stage': stage, 'error': f'{type(error).__name__}: {error}'[:500], 'action': action})
     try:
-        digest = discovery._digest(row['file'])
-        if row.get('sha256') and digest != row['sha256']:
-            raise ValueError('the file digest differs from the source list')
-        kept, meta = {}, None
-        if target.exists() and not force:
-            kept = verified_lines(target, digest)
-            meta = json.loads(meta_path(target).read_text(encoding='utf-8')) if meta_path(target).exists() else None
-            if meta and meta['source_sha256'] != digest:
-                kept, meta = None, None
+        digest, kept, meta, total, stored, missing = read_state(row, database, target, force)
+        if kept is not None and len(kept) == total:
+            if not meta or meta.get('pages_sha256') != discovery._digest(target):
+                write_meta(target, source_id, digest, total, (meta or {}).get('tools', {}),
+                           (meta or {}).get('options', {'method': 'unknown'}))
+            return {**result, 'skipped': True}
         with pypdfium2.PdfDocument(row['file']) as document:
-            total = len(document)
-            whole = kept is not None and kept.keys() == set(range(1, total + 1))
-            if whole:
-                if not meta or meta.get('pages_sha256') != discovery._digest(target):
-                    write_meta(target, source_id, digest, total, (meta or {}).get('tools', {}),
-                               (meta or {}).get('options', {'method': 'unknown'}))
-                return {**result, 'skipped': True}
-            unrecorded = kept and not any('source_sha256' in line for line in kept.values())
-            if kept is None or unrecorded or kept.keys() - set(range(1, total + 1)):
+            if kept is None:
                 earlier = target.parent / 'earlier' / f'{source_id}.{discovery._digest(target)[:12]}.jsonl'
                 earlier.parent.mkdir(exist_ok=True)
                 shutil.copyfile(target, earlier)
                 log(None, 'source', ValueError('the page file belongs to another PDF file or page count'),
                     f'all pages read again, earlier file kept as earlier/{earlier.name}')
                 kept = {}
-            stored = stored_pages(database, source_id, digest)
-            missing = [page for page in range(1, total + 1) if page not in stored and page not in kept]
-            read, methods, errors = read_missing(row['file'], missing, shutil.which('pdftotext'), log)
+            found, run, layout = {}, None, {}
+            if missing:
+                try:
+                    found, run, layout = docling_lines(row, converted, digest, total)
+                except Exception as error:
+                    log(None, 'conversion', error, 'the document is not readable, the pages read from the PDF file')
+                else:
+                    absent = [page for page in missing if page not in found]
+                    if absent:
+                        log(None if run is None else absent[0], 'conversion', ValueError(
+                            row.get('conversion_error') or 'no finished conversion of this file digest' if run is None
+                            else f'the document lacks the pages {absent}'), 'the pages read from the PDF file')
+            missing_layout = [page for page in missing if page not in found]
+            read, methods, errors = read_missing(row['file'], missing_layout, shutil.which('pdftotext'), log)
+            read.update({page: found[page]['text'] for page in missing if page in found})
             texts = stored | read
             lines = []
             for page in range(1, total + 1):
@@ -313,8 +398,12 @@ def build_source(row, database, out, force=False):
                     lines.append(kept[page])
                     continue
                 text = texts.get(page, '')
-                kind = classify_text(text, page, total)
-                if len(text) < SHORT_TEXT:
+                line = found[page] if page in found and page not in stored else {}
+                # The layout text keeps the leaders and the gaps of a contents page or an index page.
+                kind = classify_text(text if line.get('read_by') else layout.get(page) or text if line else text, page, total)
+                if line.get('ocr_state') in NO_TEXT_STATES:
+                    kind = 'no_text'
+                elif len(text) < SHORT_TEXT:
                     try:
                         picture = shows_picture(document, page)
                     except Exception as error:
@@ -324,12 +413,16 @@ def build_source(row, database, out, force=False):
                 lines.append({'passage_id': f'psg:{source_id}:page-{page:06d}', 'section_id': f'sec:{source_id}',
                               'ordinal': page, 'locator': f'PDF physical page {page}', 'page_number': page, 'text': text,
                               'source_sha256': digest, 'sha256': text_sha256(text), 'in_discovery': page in stored, 'page_kind': kind,
-                              'method': methods.get(page, STORED), **({'error': errors[page]} if page in errors else {})})
+                              'method': methods.get(page, STORED), **({'error': errors[page]} if page in errors else {}),
+                              **line})
         if discovery._digest(row['file']) != digest:
             raise ValueError('source changed during extraction')
         write_atomic(target, ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines))
-        write_meta(target, source_id, digest, total, tool_versions(), {'method': LAYOUT, 'short_text': SHORT_TEXT})
-        result.update(pages=total, added=len(missing))
+        methods = Counter(line.get('method', 'unknown') for line in lines)
+        write_meta(target, source_id, digest, total, {**tool_versions(), **(run['tools'] if methods['docling'] and run else {})},
+                   {'method': 'docling' if methods['docling'] else LAYOUT, 'methods': dict(sorted(methods.items())),
+                    'short_text': SHORT_TEXT, **({'docling_sha256': run['docling_sha256']} if methods['docling'] and run else {})})
+        result.update(pages=total, added=len(missing), incomplete=sum(line.get('text_state') == 'incomplete' for line in lines))
     except Exception as error:
         log(None, 'source', error, 'no page file written')
         result['failed'] = True
@@ -356,15 +449,27 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--log', type=Path, help='default: OUT/logs/pdf-pages.jsonl')
     parser.add_argument('--scan-pages', type=Path, help='write the pages with a picture and almost no text')
-    parser.add_argument('--jobs', type=int, default=os.cpu_count())
+    parser.add_argument('--converted', type=Path, help='folder --out of kb/docling_convert.py (default: OUT/converted)')
+    parser.add_argument('--languages', type=Path, help='output of kb/detect_languages.py: OCR language of a source without one')
+    parser.add_argument('--workers', type=int, choices=(1, 2, 3), default=1, help='processes that hold the conversion models')
+    parser.add_argument('--device', choices=('auto', 'cpu', 'mps', 'cuda'), default='auto', help='device of the models')
+    parser.add_argument('--jobs', type=int, default=os.cpu_count(), help='processes that write page files, without a model')
     parser.add_argument('--force', action='store_true', help='write each page file again')
     args = parser.parse_args(argv)
     rows = [row for row in read_sources(args.sources) if is_pdf(row)]
     log = args.log or args.out / 'logs/pdf-pages.jsonl'
     log.parent.mkdir(parents=True, exist_ok=True)
-    counts = dict(sources=len(rows), written=0, skipped=0, failed=0, pages=0, pages_added=0, log_lines=0)
+    converted = args.converted or args.out / 'converted'
+    languages = {row['source_id']: row.get('language') for row in
+                 (json.loads(args.languages.read_text(encoding='utf-8')) if args.languages else [])}
+    counts = dict(sources=len(rows), written=0, skipped=0, failed=0, pages=0, pages_added=0, pages_incomplete=0,
+                  log_lines=0)
     with ProcessPoolExecutor(args.jobs) as pool, log.open('a', encoding='utf-8') as stream:
-        jobs = [pool.submit(build_source, row, args.database, args.out, args.force) for row in rows]
+        runs, errors = convert_sources(rows, args.database, args.out, converted, args.force, pool, languages, args.workers,
+                                       args.device)
+        counts.update(converted=runs['converted'], conversions_partial=runs['partial'], conversions_failed=runs['failed'])
+        jobs = [pool.submit(build_source, dict(row, conversion_error=errors.get(row['id'])), args.database, args.out,
+                            args.force, converted) for row in rows]
         for job in as_completed(jobs):
             result = job.result()
             for line in result['log']:
@@ -373,6 +478,7 @@ def main(argv=None):
             counts['log_lines'] += len(result['log'])
             counts['pages'] += result['pages']
             counts['pages_added'] += result['added']
+            counts['pages_incomplete'] += result['incomplete']
             counts['skipped' if result['skipped'] else 'failed' if result['failed'] else 'written'] += 1
     if args.scan_pages:
         found = scan_pages(args.out, [row['id'] for row in rows])

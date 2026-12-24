@@ -4,7 +4,8 @@ Input: the files of kb/docling_convert.py in the folder --converted. The script 
 
   OUT/docling-pages/ID.jsonl          one line for each physical page, with the fields of kb/pdf_pages.py and with
                                       docling_sha256, word_share, missing_words, text_state and, for a page with the state
-                                      `incomplete`, second_text.
+                                      `incomplete`, second_text. unit_candidates names a unit that the OCR program can have
+                                      read wrong.
   OUT/items/ID.docling.items.jsonl    a header line, then one row for each item with the columns of src_document_item.
 
 Text of a page: the items in reading order. Tabs separate the cells of a table row. An item that continues on the next page
@@ -59,6 +60,11 @@ REFERENCES = re.compile(r'(?:references?|bibliograph(?:y|ie)|r[ée]f[ée]rences|
 ENTRY = re.compile(r'\s*\[(?P<number>[^\[\]\s]{1,20})\]\s*(?P<title>\S.*)', re.S)
 
 
+# `I` is no unit symbol: between a number and a unit of time, the printed letter can be the symbol of the litre.
+LITRE = re.compile(r'(?<=\d)\s*(?P<printed>I/(?P<time>min|h|s))(?!\w)')
+NO_TEXT_STATES = ('low_confidence', 'short', 'failed')   # values of ocr_state that give the page kind no_text
+
+
 def words(text):
     return WORD.findall(unicodedata.normalize('NFKC', text).casefold())
 
@@ -105,6 +111,12 @@ def absent_lines(second, absent):
             left -= both
             out.append(' '.join(line.split()))
     return out
+
+
+def unit_candidates(text):
+    """The units of an OCR text that have a second reading: a list of {printed, candidate, start}. The text stays."""
+    return [dict(printed=match['printed'], candidate='l/' + match['time'], start=match.start('printed'))
+            for match in LITRE.finditer(text)]
 
 
 # Reading order
@@ -217,7 +229,7 @@ def page_lines(converted, source_id, path=None, source_sha256=None):
 
     A line has the fields text, sha256, method, docling_sha256, word_share, missing_words and text_state. An OCR page also
     has read_by `ocr`, ocr_state and ocr_confidence. A page with the state `incomplete` has second_text. A page with absent
-    lines has added_lines, and its text ends with them. A page that the conversion could not read has the lines of the
+    lines has added_lines, and its text ends with them. An OCR page has unit_candidates when a unit has a second reading. A page that the conversion could not read has the lines of the
     second reading, `error` and the state `incomplete`.
     `path` is the PDF file for the second reading.
     """
@@ -256,6 +268,9 @@ def lines_of(record, document, ocr, path=None):
         if added:
             line['added_lines'] = added
             text = '\n'.join([text, *added]).strip('\n')
+        units = unit_candidates(text) if route.startswith('ocr') else []
+        if units:
+            line['unit_candidates'] = units
         lines[page] = dict(line, text=text, sha256=hashlib.sha256(text.encode()).hexdigest())
     return lines
 
@@ -559,7 +574,7 @@ def write_source(converted, source_id, path, out, pages=None, edition_id=None):
     for page, line in lines.items():
         rows.append(dict(passage_id=f'psg:{source_id}:page-{page:06d}', section_id=f'sec:{source_id}', ordinal=page,
                          locator=f'PDF physical page {page}' if str(path).lower().endswith('.pdf') else f'page {page}',
-                         source_sha256=digest, page_kind='no_text' if line.get('ocr_state') in ('low_confidence', 'short', 'failed')
+                         source_sha256=digest, page_kind='no_text' if line.get('ocr_state') in NO_TEXT_STATES
                          else pdf_pages.classify_text(line['text'], page, total), **line))
     header = dict(header=True, source_id=source_id, method=METHOD, method_version=VERSION, docling_sha256=record['docling_sha256'],
                   pages={row['passage_id']: stored.get(row['page_number'], row['sha256']) for row in rows})

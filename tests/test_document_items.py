@@ -61,6 +61,22 @@ class Words(unittest.TestCase):
         self.assertEqual(items.absent_lines(second, ['x']), [])
 
 
+class Units(unittest.TestCase):
+    def test_number_before_the_unit(self):
+        for value, start in (('Flow 40 I/min now', 8), ('40I/h', 2), ('Flow\t2,5\tI/s', 9)):
+            unit = value[start:].split()[0]
+            self.assertEqual(items.unit_candidates(value), [dict(printed=unit, candidate='l' + unit[1:], start=start)])
+        self.assertEqual(len(items.unit_candidates('40 I/min and 6 I/min')), 2)
+
+    def test_other_text_gives_no_candidate(self):
+        for value in ('40 l/min', 'the I/O port 3 I/O', 'class I/II', '3 I/hour', 'type I/s', '40 I/min2', ''):
+            self.assertEqual(items.unit_candidates(value), [], value)
+
+    def test_a_page_with_a_text_layer_gives_no_candidate(self):
+        lines = items.lines_of(record(), document([text('Flow 40 I/min')]), {})
+        self.assertNotIn('unit_candidates', lines[1])
+
+
 class Pages(unittest.TestCase):
     def test_an_item_on_two_pages_gives_each_page_its_part(self):
         item = text('First part. Second part.')

@@ -9,7 +9,8 @@ Each page keeps its OCR text, ocr_confidence (0 to 100), ocr_state, docling_sha2
   low_confidence    the confidence is below the limit. The page keeps its page kind.
   short             the text has fewer than 30 characters. The page keeps its page kind.
   failed            the page keeps its text and receives ocr_error.
-The script writes no database.
+A page with the OCR text also has text_state, word_share, missing_words and, when present, added_lines and unit_candidates
+(kb/document_items.py). The script writes no database.
 """
 import argparse
 import hashlib
@@ -21,6 +22,8 @@ from pathlib import Path
 TESSERACT_LANGUAGES = {'en': 'eng', 'fr': 'fra', 'de': 'deu', 'es': 'spa', 'it': 'ita', 'pt': 'por', 'nl': 'nld',
                        'ja': 'jpn', 'ru': 'rus', 'zh': 'chi_sim'}
 
+# Fields of a page line that describe its text. A row takes them with the text.
+TEXT_FIELDS = ('text_state', 'word_share', 'missing_words', 'added_lines', 'unit_candidates')
 MIN_CONFIDENCE = 70.0
 MIN_CHARACTERS = 30
 
@@ -54,14 +57,15 @@ def update_rows(rows, results, min_confidence=MIN_CONFIDENCE, min_characters=MIN
     Each page keeps its OCR text, its confidence and its `ocr_state`. Only a page with the state `read` receives the page
     kind `body`. A page with the state `low_confidence` or `short` keeps its page kind. When such a page holds a text, the
     OCR text goes to `ocr_text`. A text that the OCR text replaces goes to `replaced_text`. A failed page keeps its text
-    and receives the error.
+    and receives the error. A result can hold a fourth value: the TEXT_FIELDS of the OCR text. The row takes them when it
+    holds that text.
     """
     states = {'read': [], 'low_confidence': [], 'no_text': [], 'failed': []}
     for row in rows:
         result = results.get(row.get('page_number'))
         if result is None:
             continue
-        text, confidence, error = result
+        text, confidence, error, *fields = result
         if error:
             states['failed'].append(row['page_number'])
             row.update(ocr_state='failed', ocr_error=error)
@@ -81,11 +85,15 @@ def update_rows(rows, results, min_confidence=MIN_CONFIDENCE, min_characters=MIN
             if prior.strip():
                 row['replaced_text'] = prior
             row.update(text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), text_changed=True)
+        if fields and row.get('text', '') == text:
+            for name in TEXT_FIELDS:
+                row.pop(name, None)
+            row.update(fields[0])
     return states
 
 
 def page_results(converted, source_id, path, digest, pages):
-    """({page: (text, confidence, error)}, SHA-256 of the DoclingDocument) from the finished conversion of a source."""
+    """({page: (text, confidence, error, TEXT_FIELDS of the line)}, SHA-256 of the DoclingDocument) from the finished conversion of a source."""
     import document_items
     lines = document_items.page_lines(converted, source_id, path, digest)
     if not lines:
@@ -96,7 +104,8 @@ def page_results(converted, source_id, path, digest, pages):
         if line is None:
             results[page] = '', 0.0, 'the document has no such page'
         else:
-            results[page] = line['text'], line.get('ocr_confidence') or 0.0, line.get('error')
+            results[page] = (line['text'], line.get('ocr_confidence') or 0.0, line.get('error'),
+                             {name: line[name] for name in TEXT_FIELDS if name in line})
     return results, next(iter(lines.values()))['docling_sha256']
 
 
