@@ -40,6 +40,12 @@ def verify_document(receipt):
         return False
 
 
+def _layout(record):
+    # Apply only bounded presentation choices. A retrieved example supplies no executable instructions.
+    return {key: deepcopy(record[key]) for key in ("section_order", "overview_image", "overview_caption")
+            if key in record}
+
+
 def select_report_choice(use, decisions=(), lookup=None):
     """Match the caller's reader and task before either writer sees the evidence."""
     scope = {k: text(use[k]) for k in ("project", "reader", "purpose", "medium")}
@@ -47,7 +53,7 @@ def select_report_choice(use, decisions=(), lookup=None):
                                            "source_revision", "domain", "report_id") if k in use})
     result = dict(scope=scope, basis="request", rejected=[], discovery="not needed")
     if "instruction" in use:
-        return dict(result, choice=text(use["instruction"]))
+        return dict(result, choice=text(use["instruction"]), **_layout(use))
     matches = []
     for decision in decisions:
         if decision.get("scope") != scope:
@@ -59,7 +65,8 @@ def select_report_choice(use, decisions=(), lookup=None):
     if len(matches) == 1:
         selected = matches[0]
         return dict(result, basis="project", choice=text(selected["id"]),
-                    rationale=text(selected["rationale"]), sources=deepcopy(selected.get("sources", [])))
+                    rationale=text(selected["rationale"]), sources=deepcopy(selected.get("sources", [])),
+                    **_layout(selected))
     if matches:
         return dict(result, basis="conflict", alternatives=[d["id"] for d in matches])
     result.update(basis="request only", discovery="no authorized lookup")
@@ -76,13 +83,15 @@ def select_report_choice(use, decisions=(), lookup=None):
                                                         "requires", "limitations", "cost"))):
                 result["rejected"].append(dict(reason="missing rights, source pin or applicability"))
                 continue
-            ideas.append({k: deepcopy(example[k]) for k in ("id", "source", "revision", "locator",
-                                                            "benefit", "requires", "limitations", "cost")})
+            ideas.append({**{k: deepcopy(example[k]) for k in ("id", "source", "revision", "locator",
+                                                              "benefit", "requires", "limitations", "cost")},
+                          **_layout(example)})
         result["ideas"] = ideas
         if use.get("delegated") is True and response.get("status") == "complete":
             candidates = [i for i in ideas if i["id"] == response.get("preferred")]
             if len(candidates) == 1 and response.get("rationale"):
-                result.update(basis="trial", choice=candidates[0]["id"], rationale=text(response["rationale"]))
+                result.update(basis="trial", choice=candidates[0]["id"], rationale=text(response["rationale"]),
+                              **_layout(candidates[0]))
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         result["discovery"] = "lookup failed"
     return result
@@ -116,11 +125,44 @@ def _check_scope(expected, findings, revision):
             row = rows[0]
             if row.get("revision") != revision or row.get("target") != criterion.get("target"):
                 reason = "check applies to a different target or revision"
+            elif "criterion" in row and row["criterion"] != criterion["criterion"]:
+                reason = "check applies to a different criterion"
+            elif "evidence_revision" in criterion and row.get("evidence_revision") != criterion["evidence_revision"]:
+                reason = "check uses different evidence"
             elif row.get("status") not in {"PASS", "FAIL"} or not row.get("evidence"):
                 reason = "check lacks a result or supporting evidence"
         if reason:
             gaps.append(dict(id=ident, missing=reason, criterion=text(criterion["criterion"])))
     return gaps
+
+
+def _publication_checks(path, expected):
+    """Check only explicit literal and local illustration obligations in the saved document."""
+    import re
+    issues = []
+    if not expected:
+        return issues
+    body = path.read_text(encoding="utf-8") if path.suffix == ".md" else None
+    if body is not None:
+        body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.S)
+        body = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)", "", body)
+    for criterion in expected:
+        ident = criterion["id"]
+        require(type(criterion.get("required_literals", [])) is list, "required_literals must be a list")
+        for value in criterion.get("required_literals", []):
+            if body is None or text(value) not in body:
+                issues.append(dict(id=ident, missing="required text or value", value=value))
+        for name, fingerprint in criterion.get("required_images", {}).items():
+            defect = None
+            if not reporting._figure(name, {name: fingerprint}):
+                defect = "unsupported image reference"
+            elif body is None or not re.search(r"(?<![\\`])!\[[^\]\n]+\]\(" + re.escape(name) + r"\)", body):
+                defect = "required illustration absent"
+            elif not verify_document(dict(path=path.parent / name, sha256=fingerprint)):
+                defect = "missing or changed illustration"
+            if defect:
+                issues.append(dict(id=ident, missing=defect, image=name))
+    return issues
 
 
 def _convert(record):
@@ -133,7 +175,7 @@ def _convert(record):
 
 
 def compare_reports(request, current_path, write_current, *, revision, store=None,
-                    settings=None, on_ready=None, **draft_options):
+                    settings=None, on_ready=None, publication_checks=(), review_document=None, **draft_options):
     """Run the caller and the pipeline independently. Keep the saved work record private."""
     started = perf_counter()
     revision = text(revision)
@@ -211,7 +253,22 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
                     receipts[name]["notification_error"] = type(error).__name__
     overlap = max(0.0, min(r["finish_s"] for r in receipts.values())
                   - max(r["start_s"] for r in receipts.values()))
-    comparable = all("error" not in r and verify_document(r) for r in receipts.values())
+    for branch in receipts.values():
+        if "error" in branch:
+            continue
+        path = Path(branch["path"])
+        try:
+            issues = _publication_checks(path, publication_checks)
+            if review_document is not None:
+                review = review_document(path, revision, deepcopy(scope))
+                require(type(review) is list, "document review must return a list of issues")
+                issues.extend(review)
+            branch["publication_gaps"] = issues
+        except Exception as error:
+            branch["publication_gaps"] = [dict(missing="document review unavailable", error=type(error).__name__)]
+    comparable = (not (isinstance(context, dict) and context.get("basis") == "conflict")
+                  and all("error" not in r and not r["publication_gaps"] and verify_document(r)
+                          for r in receipts.values()))
     if comparable:
         comparable = verify_document(dict(path=source, sha256=receipts["pipeline"]["source_sha256"]))
     return dict(revision=revision, elapsed_s=perf_counter()-started, overlap_s=overlap,
@@ -228,6 +285,13 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
     require(isinstance(withheld, list) and all(isinstance(k, str) and k for k in withheld),
             "supply a list of restricted field names")
     expected = deepcopy(task.get("expected_checks", []))
+    require(isinstance(expected, list) and all(isinstance(item, dict) for item in expected),
+            "expected checks must be a list of criteria")
+    require(len({text(c["id"]) for c in expected}) == len(expected), "duplicate expected check identity")
+    protected = {"request_id", "work_revision", "coverage_gaps", "report_choice", "check_results",
+                 "criterion", "status", "target", "evidence", "verdict", "requirement", "consequence",
+                 "missing_facts", "conflict", "uncertainty", "unit", "units", "conditions", "action", "check"}
+    require(not protected.intersection(withheld), "disclosure policy excludes required work identity or scope")
     if "report_use" in task:
         task["report_choice"] = select_report_choice(task["report_use"], decisions, lookup)
     prepared = perf_counter()
@@ -254,7 +318,8 @@ def investigate_and_compare(request, current_path, investigate, write_current, *
     def ordinary(path, rev):
         return write_current(path, rev, deepcopy(findings))
 
-    receipt = compare_reports(findings, current_path, ordinary, revision=revision, **options)
+    receipt = compare_reports(findings, current_path, ordinary, revision=revision,
+                              publication_checks=expected, **options)
     checks = list(findings["coverage_gaps"])
     rows = findings.get("delivery")
     rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)] if isinstance(rows, list) else []

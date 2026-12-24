@@ -109,7 +109,7 @@ flowchart TD
     E --> F[Pipeline renderer]
     D --> H[Notify ordinary result]
     F --> I[Notify pipeline result]
-    H --> G[Check matching scope, revision and artifacts]
+    H --> G[Check both documents against task criteria, required values and image digests]
     I --> G
     G --> J[Check remaining consumers and evidence references]
     J --> K[Preview owned temporary outputs]

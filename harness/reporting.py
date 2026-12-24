@@ -1698,7 +1698,7 @@ def _figure(name, images):
 
 
 def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
-                      intention=None, survey=None, requested=()):
+                      intention=None, survey=None, requested=(), presentation=None):
     """Lead with the result, then explain each distinct finding at its evidence."""
     from .drafting import draft_sections
 
@@ -1711,6 +1711,11 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
     images = survey.get("images", {})
     shown = set()
     blocks = [f"## {intention}" if intention else "## Findings", _overview(delivery["occurrences"])]
+    presentation = presentation or {}
+    overview = _figure(presentation.get("overview_image"), images)
+    if overview and presentation.get("overview_caption"):
+        blocks.append(f"![{text(presentation['overview_caption'])}]({overview})")
+        shown.add(overview)
     common = {key: rows[0][key] for key in ("scope", "conditions") if rows and rows[0].get(key)
               and all(r.get(key) == rows[0][key] for r in rows)}
     if common:
@@ -1797,7 +1802,7 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
         blocks.extend(["### Scope and measurement conditions", *context])
     assigned = {r["figure"] for r in delivery["occurrences"] if isinstance(r.get("figure"), str)}
     for name in images if isinstance(images, dict) else ():
-        if name not in assigned and _figure(name, images):
+        if name not in assigned and name not in shown and _figure(name, images):
             blocks.append(f"[{name}]({name})")
     return "\n\n".join(filter(None, blocks)), receipt
 
@@ -1842,6 +1847,13 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     raw_sections = request.get("sections", [])
     require(type(raw_sections) is list, "sections: expected a list")
     sections = list(entries(raw_sections)) if raw_sections else []
+    presentation = request.get("report_choice") or {}
+    if "section_order" in presentation:
+        order = unique(presentation["section_order"])
+        indexed = {text(row.get("id")): row for row in sections}
+        require(len(indexed) == len(sections) and set(order) == set(indexed),
+                "selected section order must cover each supplied section exactly once")
+        sections = [indexed[key] for key in order]
     question_results = []
     investigation_result = request.get("investigation")
     questions = request.get("questions")
@@ -1945,7 +1957,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
                                       layers, set(), set())
         rendered, writing = delivery_markdown(
             delivery, writer=writer, cache=cache, terminology=terminology,
-            intention=intention, survey=selected, requested=requested)
+            intention=intention, survey=selected, requested=requested, presentation=use)
         markdown = "\n\n".join(filter(None, (rendered, markdown)))
     if investigation_result is not None:
         try:
