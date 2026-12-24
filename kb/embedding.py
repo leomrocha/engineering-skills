@@ -52,9 +52,9 @@ def cut(vectors, size):
 def split_text(text, limit=PART_CHARACTERS):
     """Split a text into parts of at most limit characters, at an empty line, a line end, a sentence end or a space."""
     text = text.strip()
-    parts = []
-    while len(text) > limit:
-        window = text[:limit]
+    parts, start = [], 0
+    while len(text) - start > limit:        # positions, no copy of the rest: a text can have millions of characters
+        window = text[start:start + limit]
         for mark in ('\n\n', '\n', '. ', ' '):
             place = window.rfind(mark, limit // 2)
             if place > 0:
@@ -62,10 +62,11 @@ def split_text(text, limit=PART_CHARACTERS):
                 break
         else:
             place = limit
-        parts.append(text[:place].strip())
-        text = text[place:].strip()
-    if text:
-        parts.append(text)
+        parts.append(window[:place].strip())
+        start += place
+        while start < len(text) and text[start].isspace():
+            start += 1
+    parts.append(text[start:])
     return [part for part in parts if part]
 
 
