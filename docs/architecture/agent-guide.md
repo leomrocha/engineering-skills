@@ -111,8 +111,11 @@ flowchart TD
     F --> I[Notify pipeline result]
     H --> G[Check matching scope, revision and artifacts]
     I --> G
+    G --> J[Check remaining consumers and evidence references]
+    J --> K[Preview owned temporary outputs]
+    K -->|Exact cleanup authority and verified identity| L[Retire approved intermediates]
 ```
 
 For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
 
-For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment names a travel claim, method claim, name, direction (reduce or increase), required application values in requires, and explicit one_to_one and compatible flags. Verify these flags against engineering evidence. Compare independent observations and limits in their own investigations before combining transfers. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.
+For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment needs a travel claim, an applicable method-only claim, a name, direction (reduce or increase), required application values in `requires`, explicit `one_to_one` and `compatible` flags and supporting `constraint_claim_ids`. Check the datum and any asymmetric uncertainty against the observation. Keep a point verdict separate when the interval crosses the limit. Compare independent observations and limits in their own investigations before combining transfers. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.

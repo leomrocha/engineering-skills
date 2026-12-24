@@ -194,7 +194,8 @@ def events(store):
             continue
         event_id = event["event_id"]
         invalid_ids = [key for key in ("project", "session", "request_id", "goal_id", "goal_revision", "stage_id",
-                                             "operation", "input_digest", "status", "kind", "attempt_id", "retry_of")
+                                             "operation", "input_digest", "status", "kind", "attempt_id", "retry_of",
+                                             "target", "caller", "work_revision")
                        if key in event and event[key] is not None
                        and type(event[key]) not in (str, int, float, bool)]
         if invalid_ids:

@@ -2364,6 +2364,69 @@ def publication_reference(job, request, size_bytes, authorization, *, role=None)
     )
 
 
+def retire_intermediates(store, lifetimes, *, authorized=()):
+    """Review caller-identified scratch outputs. Only exact, separately approved pins can retire."""
+    from contextlib import nullcontext
+    rows = []
+    grants = list(authorized)
+    with (store.transaction() if grants else nullcontext(store.snapshot())) as state:
+        if grants:
+            require(resolve(store, state)["harness"], "harness disabled")
+        for ident, lifetime in lifetimes.items():
+            job = state["jobs"].get(ident, {})
+            pub = job.get("publication", {})
+            ref = pub.get("reference", {})
+            owner = ref.get("owner", {})
+            name = pub.get("target")
+            if (owner.get("project") != store.key or owner.get("actor") != store.actor
+                    or job.get("session") != store.session or job.get("request_id") != ident):
+                continue
+            if pub.get("status") == "RETIRED":
+                continue
+            row = dict(request_id=ident, path=name, purpose=ref.get("purpose"),
+                       size_bytes=ref.get("size_bytes"), disposition="retained")
+            rows.append(row)
+            if (ref.get("retention") != "temporary" or not row["purpose"]
+                    or job.get("status") != "VERIFIED" or pub.get("status") != "PUBLISHED"
+                    or pub.get("previous_digest") is not None or pub.get("disposition")
+                    or pub.get("digest") != job.get("output_digest")
+                    or name != job.get("request", {}).get("output_path")
+                    or not isinstance(name, str) or not name.startswith("tmp/")
+                    or not isinstance(lifetime, dict) or lifetime.get("kind") != "intermediate"
+                    or lifetime.get("last_use_complete") is not True or lifetime.get("references") != []):
+                continue
+            pin = dict(request_id=ident, path=name, sha256=pub["digest"], revision=ref.get("revision"))
+            if not pin["revision"] or ref["revision"] != job.get("revision"):
+                continue
+            try:
+                path = target(store, name)
+                info = path.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or info.st_size != row["size_bytes"] or not publication_matches(path, pub)):
+                    continue
+                row.update(disposition="eligible", pin=pin)
+                if pin in grants:
+                    current = path.lstat()
+                    if (path.resolve(strict=True) != path or current.st_ctime_ns != info.st_ctime_ns
+                            or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)):
+                        row.update(disposition="retained", reason="file changed")
+                        continue
+                    path.unlink()
+                    pub.update(status="RETIRED", retired=pin)
+                    row["disposition"] = "removed"
+            except (OSError, ValueError, KeyError) as error:
+                row.update(disposition="retained", reason=type(error).__name__)
+    totals = {}
+    for row in rows:
+        key = row["disposition"]
+        totals.setdefault(key, 0)
+        if type(row["size_bytes"]) is int and totals[key] is not None:
+            totals[key] += row["size_bytes"]
+        else:
+            totals[key] = None
+    return dict(outputs=rows, bytes=totals, eligible=[r["pin"] for r in rows if r["disposition"] == "eligible"])
+
+
 def rejected_result(job, state=None):
     output = job.get("result")
     finding = job.get("engineering_verdict")

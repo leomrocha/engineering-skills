@@ -51,6 +51,67 @@ class Work(unittest.TestCase):
         self.assertEqual(context.count("Routing decision: "), 1)
         return json.loads(context.rsplit("Routing decision: ", 1)[1])
 
+    def test_retire_verified_scratch_after_last_use(self):
+        from harness import state as journal
+        (self.project / "tmp").mkdir()
+        (self.project / "_local").mkdir()
+        lifetimes = {}
+        def output(ident, purpose, directory="tmp", **changes):
+            path = f"{directory}/{ident}.json"
+            request = dict(output_path=path, input=dict(purpose=purpose))
+            data = journal.encode(dict(result=ident))
+            file = self.project / path
+            receipt = journal.stage_publication(file, data)
+            journal.publish_candidate(file, receipt)
+            job = dict(project=self.store.key, actor=self.store.actor, session=self.store.session,
+                       revision="r1", request_id=ident, request=request, status="VERIFIED",
+                       output_digest=receipt["digest"])
+            job["publication"] = dict(receipt, status="PUBLISHED", target=path,
+                reference=operations.publication_reference(job, request, len(data), {}))
+            with self.store.transaction() as state:
+                state["jobs"][ident] = job
+            lifetimes[ident] = dict(kind="intermediate", last_use_complete=True, references=[], **changes)
+            return file
+
+        scratch = [output("contours", "segmentation"), output("index", "lookup"), output("draft", "composition")]
+        stable = [output("report", "delivery", "_local"), output("input", "source"),
+                  output("evidence", "audit"), output("active", "render"), output("missing", "unknown")]
+        lifetimes["input"]["kind"] = "original"
+        lifetimes["evidence"]["references"] = ["open incident"]
+        lifetimes["active"]["last_use_complete"] = False
+        del lifetimes["missing"]["references"]
+        outsider = self.project / "tmp/other.json"
+        outsider.write_text("unrelated")
+        stable.append(outsider)
+        preview = operations.retire_intermediates(self.store, lifetimes)
+        self.assertEqual(preview["bytes"]["eligible"], sum(f.stat().st_size for f in scratch))
+        grants = preview["eligible"]
+        self.assertEqual([x["request_id"] for x in grants], ["contours", "index", "draft"])
+        for field in ("revision", "path", "sha256", "request_id"):
+            result = operations.retire_intermediates(self.store, lifetimes,
+                authorized=[dict(pin, **{field:"different"}) for pin in grants])
+            self.assertEqual(result["eligible"], grants)
+        self.assertTrue(all(f.exists() for f in stable + scratch))
+        removed = operations.retire_intermediates(self.store, lifetimes, authorized=grants)
+        self.assertEqual(removed["bytes"]["removed"], preview["bytes"]["eligible"])
+        self.assertFalse(any(f.exists() for f in scratch))
+        self.assertTrue(all(f.exists() for f in stable))
+        self.assertFalse(operations.retire_intermediates(self.store, lifetimes, authorized=grants)["eligible"])
+        changed = output("changed", "calculation")
+        linked = output("linked", "assembly")
+        redirected = output("redirected", "analysis")
+        pins = operations.retire_intermediates(self.store, lifetimes)["eligible"]
+        self.assertEqual(len(pins), 3)
+        changed.write_text("another task")
+        os.link(linked, self.project / "other.json")
+        redirected.unlink()
+        redirected.symlink_to(outsider)
+        after = operations.retire_intermediates(self.store, lifetimes, authorized=pins)
+        self.assertNotIn("removed", after["bytes"])
+        self.assertEqual(changed.read_text(), "another task")
+        self.assertTrue(linked.exists() and redirected.is_symlink())
+        self.assertEqual(outsider.read_text(), "unrelated")
+
     def test_plan_input_paths_and_no_effects(self):
         from test_planning import pump
 

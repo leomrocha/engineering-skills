@@ -4,7 +4,6 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 import math
-import re
 import runpy
 
 from . import dispatch, incidents
@@ -20,8 +19,10 @@ def _time(value):
 
 def report(store, state, *, request_id=None, goal_id=None):
     rows, diagnostics = incidents.events(store)
-    conflicted_ids = {match.group(1) for item in diagnostics
-                      if (match := re.search(r"event ID ([A-Za-z0-9._:-]+) has conflicting entries", item))}
+    # events() already collapses exact duplicates within a project and session.
+    counts = Counter(row["event_id"] for row in rows
+                     if row.get("project") == store.key and row.get("session") == store.session)
+    conflicted_ids = {ident for ident, count in counts.items() if count > 1}
     goal_refs = {ref.get("request_id") for goal in state.get("decision_goals", {}).values()
                  if type(goal) is dict and goal.get("goal_id") == goal_id
                  and goal.get("session") == store.session
@@ -76,8 +77,9 @@ def report(store, state, *, request_id=None, goal_id=None):
     intervals = {}
     disputed = set()
     for row in operations:
-        attempt = (row.get("request_id"), row.get("operation"), row.get("stage_id"),
-                   row.get("attempt_id") or row["event_id"])
+        attempt = tuple(row.get(k) for k in ("request_id", "operation", "stage_id", "goal_id",
+                                              "goal_revision", "work_revision", "caller", "target")) + (
+            row.get("attempt_id") or row["event_id"],)
         value = row.get("elapsed_s")
         if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
             intervals.setdefault(attempt, None)
@@ -99,7 +101,8 @@ def report(store, state, *, request_id=None, goal_id=None):
             failed = failures.get(link)
             if (not failed or not row.get("request_id") or
                     any(row.get(field) != failed.get(field) for field in
-                        ("request_id", "operation", "goal_id", "goal_revision", "stage_id", "work_revision"))):
+                        ("request_id", "operation", "goal_id", "goal_revision", "stage_id", "work_revision",
+                         "target", "caller"))):
                 invalid_links.append(row["event_id"])
             else:
                 retries.append(row)
@@ -153,7 +156,7 @@ def report(store, state, *, request_id=None, goal_id=None):
                   "request_id": request_id, "goal_id": goal_id},
         "observed_window": ({"start": min(times).isoformat(), "end": max(times).isoformat(),
                              "meaning": "incident capture interval; not delivery time"} if times else "UNKNOWN"),
-        "operations": {"attempts": len(operations), "statuses": dict(statuses),
+        "operations": {"attempts": len(intervals), "transitions": len(operations), "statuses": dict(statuses),
                        "retries": len(retries), "recoveries": len(recoveries),
                        "elapsed_s": sum(elapsed_values) if intervals and len(elapsed_values) == len(intervals) else "UNKNOWN",
                        "observed_s": sum(elapsed_values) if elapsed_values else "UNKNOWN",

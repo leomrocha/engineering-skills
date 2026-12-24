@@ -249,6 +249,8 @@ class WorkflowUsageTests(unittest.TestCase):
                 ("survey", dict(operation="read", stage_id="survey"), dict(stage_id="control")),
                 ("sizing", dict(operation="calculate", goal_revision=1), dict(goal_revision=2)),
                 ("import", dict(operation="parse", work_revision="A"), dict(work_revision="B")),
+                ("scope", dict(operation="inspect", target="left"), dict(target="right")),
+                ("owner", dict(operation="record", caller="direct"), dict(caller="managed")),
                 ("build", dict(operation="compile"), dict(operation="run"))):
             with self.subTest(task=task):
                 job = dict(origin, request_id=task)
@@ -270,7 +272,21 @@ class WorkflowUsageTests(unittest.TestCase):
                 result = self.run_cli("--request-id", key)
                 self.assertEqual(result["operations"]["elapsed_s"], expected)
                 self.assertEqual(result["operations"]["observed_s"], expected)
+                self.assertEqual(result["operations"]["attempts"], 1)
+                self.assertEqual(result["operations"]["transitions"], len(times))
                 self.assertEqual(result["operations"]["by_caller"], {"direct": len(times)})
+
+    def test_conflicting_entries_in_another_scope_do_not_suppress_local_evidence(self):
+        for i, (project, session) in enumerate([("other", "session-a"), ("project-a", "other"),
+                                                ("foreign", "foreign")]):
+            ident = f"result-{i}"
+            incidents.emit(self.store, "operation", event_id=ident, request_id=ident, elapsed_s=2)
+            other = SimpleNamespace(project=self.root, key=project, session=session)
+            for value in (8, 9):
+                incidents.emit(other, "operation", event_id=ident, request_id=ident, elapsed_s=value)
+            result = self.run_cli("--request-id", ident)
+            self.assertEqual(result["conflicts"], [])
+            self.assertEqual(result["operations"]["elapsed_s"], 2)
 
     def test_other_project_with_same_request_and_event_does_not_change_cost(self):
         incidents.emit(self.store, "operation", event_id="read:1", request_id="catalog", elapsed_s=2)

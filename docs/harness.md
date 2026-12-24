@@ -219,6 +219,14 @@ printf '%s\n' '{"request_id":"compare-1","input":{"measurement":{"object":"fixtu
 
 A `stage_findings` report section accepts a stage with `required_findings`, source records, and separate `draft` and `report` artifacts. Each finding cites its source kind, ID, revision and locator. Each artifact supplies its ID, text and structured findings with text quotes. The tool records the exact supplied artifacts and reports omissions, contradictory values and attribution errors independently.
 
+### Review temporary outputs
+
+The project caller can preview `operations.retire_intermediates(store, lifetimes)` on its known publications. For each request ID supply the artifact kind, whether its last use has finished and the complete list of remaining references. For example, `{"crop":{"kind":"intermediate","last_use_complete":true,"references":[]}}` declares a finished scratch output. Include open incidents, recovery inputs, citations, other jobs and deliverables among the references. Leave the lifetime unknown when coverage is incomplete.
+
+Read the eligible paths, byte counts and exact approval records. Only pass specific records in `authorized` when project cleanup authority covers those exact outputs. This separate call removes only verified, newly created, singly linked temporary JSON outputs for the same project, actor and session after checking their target, method revision, file identity and digest. A changed output requires a new review. Ordinary execution and preview preserve the files.
+
+Workflow usage counts unique timed attempts separately from recorded transitions. Status and caller counts describe transitions. A verified retry must match the failed target, caller, request, operation and revisions.
+
 ### Verify the requested effect
 
 Declare the affected occurrence, artifact revision and required properties before the operation. For example, an insertion at revision `R1` must preserve the mounting face and produce no collision.
