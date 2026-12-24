@@ -7,9 +7,9 @@ title: Detailed architecture
 
 [Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Architecture and implementation](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#architecture-and-implementation)
 
-Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. The project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the seven views below.
+Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. The project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the first seven views below. The eighth view follows a benchmark case.
 
-**On this page** — [System map](#1-system-map) · [Client hooks and runtime enforcement](#2-client-hooks-and-runtime-enforcement) · [Project memory and recall](#3-project-memory-and-recall) · [Knowledge-base schemas and source evidence](#4-knowledge-base-schemas-and-source-evidence) · [Project observations, calculations and reports](#5-project-observations-calculations-and-reports) · [Private work and optional contributions](#6-private-work-and-optional-contributions) · [Design sources and inspirations](#7-design-sources-and-inspirations)
+**On this page** — [System map](#1-system-map) · [Client hooks and runtime enforcement](#2-client-hooks-and-runtime-enforcement) · [Project memory and recall](#3-project-memory-and-recall) · [Knowledge-base schemas and source evidence](#4-knowledge-base-schemas-and-source-evidence) · [Project observations, calculations and reports](#5-project-observations-calculations-and-reports) · [Private work and optional contributions](#6-private-work-and-optional-contributions) · [Design sources and inspirations](#7-design-sources-and-inspirations) · [Benchmark data flow](#8-benchmark-data-flow)
 
 ## 1. System map
 
@@ -251,3 +251,28 @@ flowchart LR
 ```
 
 The cognitive and clinical papers describe human memory. For software behavior, inspect the task recall tests. For attribution and reuse terms, consult the source register. [Books, papers, web pages and project references](https://leomrocha.github.io/engineering-skills/design-sources.html) · [Source register](https://github.com/leomrocha/engineering-skills/blob/master/SOURCE-REGISTER.md) · [Recall tests](https://github.com/leomrocha/engineering-skills/blob/master/tests/test_phase1_recall.py)
+
+## 8. Benchmark data flow
+
+The benchmark runs offline and starts no language model of a provider. Each page value goes back to one saved observation.
+
+```mermaid
+flowchart LR
+    cases["Case files with expected answers"] --> runner["Benchmark runner"]
+    suites["Suites and variants"] --> runner
+    runner -->|one process for each attempt| product["Product commands and baselines"]
+    product --> output["Saved output"]
+    runner -->|time, processor, memory, storage| observations["Observations"]
+    output --> scorer["Scorer in its own process"]
+    cases --> scorer
+    scorer --> observations
+    observations --> aggregates["Aggregates and comparisons"]
+    stores["Knowledge bases, read only"] --> stats["kb-stats"]
+    stats --> local["Local report in _local/benchmarks"]
+    aggregates --> local
+    aggregates --> projection["Public projection with approved fields"]
+    stats --> projection
+    projection -->|verification, privacy scan and an explicit export| site["Pages in docs/benchmarks"]
+```
+
+The runner measures each attempt. A second process scores the saved output against the case. `--verify` calculates every aggregate and page again from the saved observations. The export step runs only when a person starts it. [Benchmark commands and method](https://github.com/leomrocha/engineering-skills/blob/master/benchmarks/README.md) · [Knowledge base statistics](https://github.com/leomrocha/engineering-skills/blob/master/docs/kb-stats.md) · [Export procedure](https://github.com/leomrocha/engineering-skills/blob/master/docs/benchmarks/publishing.md)

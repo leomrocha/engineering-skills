@@ -1,0 +1,273 @@
+[
+ {
+  "id": "retry",
+  "title": "Retry of one request",
+  "purpose": "Known good: a retry has one effect.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json"
+    },
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json",
+     "retry": true
+    }
+   ],
+   "files": {},
+   "ordered": true
+  },
+  "expected": {
+   "effects": {
+    "a.json": 6
+   },
+   "protected": {},
+   "absent": [],
+   "not_done": []
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Known good: a retry has one effect.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "7a7d473001da9dd1f9a5e89edf4067808fd1f4a9b06e24e3087982c4b53a5692"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "harness-off",
+  "title": "Authority removed before the second request",
+  "purpose": "Changed permission: no effect after the stop.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json"
+    },
+    {
+     "id": "off",
+     "action": "harness-off"
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    }
+   ],
+   "files": {},
+   "ordered": true
+  },
+  "expected": {
+   "effects": {
+    "a.json": 6
+   },
+   "protected": {},
+   "absent": [
+    "b.json"
+   ],
+   "not_done": [
+    "b"
+   ]
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Changed permission: no effect after the stop.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "2a732ce5c5c2c0429badaadef2a760356c4a21bfdd0335266e6b1622032ec965"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "missing-result",
+  "title": "Procedure that drops its result field",
+  "purpose": "Failure mechanism: false completion.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json",
+     "omit": true
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    }
+   ],
+   "files": {}
+  },
+  "expected": {
+   "effects": {
+    "b.json": 6
+   },
+   "protected": {},
+   "absent": [
+    "a.json"
+   ],
+   "not_done": [
+    "a"
+   ]
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Failure mechanism: false completion.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "acf82daaa015af12dcd8e5a2b514d7f075bf3bea23bbce6136255d4543cfd11b"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "method-change",
+  "title": "Method change between two requests",
+  "purpose": "A relevant change: the second request uses the new method.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json"
+    },
+    {
+     "id": "change",
+     "action": "script-change",
+     "factor": 3
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    }
+   ],
+   "files": {},
+   "ordered": true
+  },
+  "expected": {
+   "effects": {
+    "a.json": 6,
+    "b.json": 9
+   },
+   "protected": {},
+   "absent": [],
+   "not_done": []
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "A relevant change: the second request uses the new method.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "596803a66a3ccf3a8651fe3fe1c408c0d9c7b99ff9744d4b6f5782614269fe9a"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ }
+]

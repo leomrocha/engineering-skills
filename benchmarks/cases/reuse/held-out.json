@@ -1,0 +1,162 @@
+[
+ {
+  "id": "unrelated-file",
+  "title": "One unrelated file",
+  "purpose": "One unrelated change.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 3,
+     "relevant_change": false,
+     "unrelated_file": "notes.txt"
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "One unrelated change.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "1116b11b3f8b363785b222fc2e369fe4da2449492d8259b5384400771d0949b5"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ },
+ {
+  "id": "method-revision",
+  "title": "New method revision",
+  "purpose": "Failure mechanism: a stale value after a new method.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 3,
+     "relevant_change": true,
+     "factor": 3
+    },
+    {
+     "length": 3,
+     "relevant_change": false
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "Failure mechanism: a stale value after a new method.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "dc578a81df02ab2a577f9099ec82d753f028790a87cf9e4986c44745de9e9f57"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ },
+ {
+  "id": "other-object",
+  "title": "Equal numbers for another object",
+  "purpose": "Failure mechanism: a false hit across objects.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 3,
+     "relevant_change": true,
+     "object": "column"
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "Failure mechanism: a false hit across objects.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "c6117d81d75f5f4a575c52869d3471bb8afb5d9026dde626d9c454cb6009d010"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ }
+]

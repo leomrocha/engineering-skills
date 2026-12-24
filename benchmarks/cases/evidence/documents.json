@@ -1,0 +1,969 @@
+{
+ "name": "evidence",
+ "version": 1,
+ "note": "The project authors wrote the texts. The suite writes the PDF files from the positions.",
+ "cases": [
+  {
+   "id": "single-column",
+   "title": "Three pages with one column",
+   "reason": "The basic case. Two quotes are true and two quotes have a changed value.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The coolant pump runs at a constant speed of 1450 revolutions.",
+       "A sensor on the outlet records the pressure each second.",
+       "The record goes to the plant log with its time and unit."
+      ]
+     }
+    ],
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The seal of the shaft holds a film of oil at 0.25 MPa.",
+       "A drop below 0.18 MPa stops the motor within two seconds.",
+       "The operator then reads the oil level at the glass."
+      ]
+     }
+    ],
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The housing drains through the lower port after a stop.",
+       "The drain valve opens at 45 degrees Celsius and closes at 30.",
+       "No person removes the cover before the pressure is zero."
+      ]
+     }
+    ]
+   ],
+   "quotes": [
+    {
+     "text": "A drop below 0.18 MPa stops the motor within two seconds.",
+     "page": 2
+    },
+    {
+     "text": "No person removes the cover before the pressure is zero.",
+     "page": 3
+    },
+    {
+     "text": "A drop below 0.81 MPa stops the motor within two seconds.",
+     "page": null
+    },
+    {
+     "text": "The drain valve closes at 45 degrees Celsius.",
+     "page": null
+    }
+   ]
+  },
+  {
+   "id": "blank-page",
+   "title": "Blank page between two pages",
+   "reason": "A lost blank page moves each later page number.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The coolant pump runs at a constant speed of 1450 revolutions.",
+       "A sensor on the outlet records the pressure each second.",
+       "The record goes to the plant log with its time and unit."
+      ]
+     }
+    ],
+    [],
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The housing drains through the lower port after a stop.",
+       "The drain valve opens at 45 degrees Celsius and closes at 30.",
+       "No person removes the cover before the pressure is zero."
+      ]
+     }
+    ]
+   ],
+   "quotes": [
+    {
+     "text": "The housing drains through the lower port after a stop.",
+     "page": 3
+    }
+   ]
+  },
+  {
+   "id": "two-columns",
+   "title": "Two columns with known word pairs",
+   "reason": "A line of the left column must not join a line of the right column.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 40,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "The pump moves the coolant through the housing",
+       "and the filter removes every particle from the",
+       "stream before the coolant returns to the tank.",
+       "The operator checks the pressure of the pump",
+       "each morning and writes the value into the log.",
+       "When the pressure falls below the lower limit",
+       "the controller stops the motor and opens the",
+       "valve so that the coolant drains into the tank."
+      ]
+     },
+     {
+      "x": 320,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "A bearing carries the load of the shaft while",
+       "the shaft turns inside the housing at full speed.",
+       "Grease keeps the surfaces of the bearing apart",
+       "and carries heat away from the rolling elements.",
+       "The technician replaces the grease after every",
+       "thousand hours and records the date of the work",
+       "together with the name of the grease and the",
+       "amount that the bearing received that day."
+      ]
+     }
+    ]
+   ],
+   "known": [
+    [
+     {
+      "x": 60,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "The pump moves the coolant through the housing",
+       "and the filter removes every particle from the",
+       "stream before the coolant returns to the tank.",
+       "The operator checks the pressure of the pump",
+       "each morning and writes the value into the log.",
+       "When the pressure falls below the lower limit",
+       "the controller stops the motor and opens the",
+       "valve so that the coolant drains into the tank.",
+       "A bearing carries the load of the shaft while",
+       "the shaft turns inside the housing at full speed.",
+       "Grease keeps the surfaces of the bearing apart",
+       "and carries heat away from the rolling elements.",
+       "The technician replaces the grease after every",
+       "thousand hours and records the date of the work",
+       "together with the name of the grease and the",
+       "amount that the bearing received that day."
+      ]
+     }
+    ],
+    [
+     {
+      "x": 60,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "The pump moves the coolant through the housing",
+       "and the filter removes every particle from the",
+       "stream before the coolant returns to the tank.",
+       "The operator checks the pressure of the pump",
+       "each morning and writes the value into the log.",
+       "When the pressure falls below the lower limit",
+       "the controller stops the motor and opens the",
+       "valve so that the coolant drains into the tank.",
+       "A bearing carries the load of the shaft while",
+       "the shaft turns inside the housing at full speed.",
+       "Grease keeps the surfaces of the bearing apart",
+       "and carries heat away from the rolling elements.",
+       "The technician replaces the grease after every",
+       "thousand hours and records the date of the work",
+       "together with the name of the grease and the",
+       "amount that the bearing received that day."
+      ]
+     }
+    ],
+    [
+     {
+      "x": 60,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "The pump moves the coolant through the housing",
+       "and the filter removes every particle from the",
+       "stream before the coolant returns to the tank.",
+       "The operator checks the pressure of the pump",
+       "each morning and writes the value into the log.",
+       "When the pressure falls below the lower limit",
+       "the controller stops the motor and opens the",
+       "valve so that the coolant drains into the tank.",
+       "A bearing carries the load of the shaft while",
+       "the shaft turns inside the housing at full speed.",
+       "Grease keeps the surfaces of the bearing apart",
+       "and carries heat away from the rolling elements.",
+       "The technician replaces the grease after every",
+       "thousand hours and records the date of the work",
+       "together with the name of the grease and the",
+       "amount that the bearing received that day."
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "id": "two-columns-unknown-text",
+   "title": "Two columns without other sources",
+   "reason": "The first source of a new subject has no known word pairs.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 40,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "The pump moves the coolant through the housing",
+       "and the filter removes every particle from the",
+       "stream before the coolant returns to the tank.",
+       "The operator checks the pressure of the pump",
+       "each morning and writes the value into the log.",
+       "When the pressure falls below the lower limit",
+       "the controller stops the motor and opens the",
+       "valve so that the coolant drains into the tank."
+      ]
+     },
+     {
+      "x": 320,
+      "y": 700,
+      "size": 9,
+      "lines": [
+       "A bearing carries the load of the shaft while",
+       "the shaft turns inside the housing at full speed.",
+       "Grease keeps the surfaces of the bearing apart",
+       "and carries heat away from the rolling elements.",
+       "The technician replaces the grease after every",
+       "thousand hours and records the date of the work",
+       "together with the name of the grease and the",
+       "amount that the bearing received that day."
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "id": "hyphen",
+   "title": "Word that a line end divides",
+   "reason": "A reader must find the whole word.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The technician checks the lubri-",
+       "cation of the bearing and the temper-",
+       "ature of the housing each morning."
+      ]
+     }
+    ]
+   ],
+   "text": "The technician checks the lubrication of the bearing and the temperature of the housing each morning."
+  },
+  {
+   "id": "language-fr",
+   "title": "Page in French",
+   "reason": "Accents and umlauts change the meaning and the search result.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "La pompe évacue la chaleur du système à travers un échangeur.",
+       "Le débit réel dépend de la température et de la pression.",
+       "Contrôler l'étanchéité après chaque arrêt prolongé."
+      ]
+     }
+    ]
+   ],
+   "language": "fr"
+  },
+  {
+   "id": "language-de",
+   "title": "Page in German",
+   "reason": "Accents and umlauts change the meaning and the search result.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "Die Pumpe fördert das Kühlmittel durch das Gehäuse zurück.",
+       "Der Druck darf den zulässigen Wert nicht überschreiten.",
+       "Die Prüfung erfolgt täglich vor dem Anlauf der Maschine."
+      ]
+     }
+    ]
+   ],
+   "language": "de"
+  },
+  {
+   "id": "language-es",
+   "title": "Page in Spanish",
+   "reason": "Accents and umlauts change the meaning and the search result.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "La bomba envía el refrigerante a través del cárter.",
+       "El operario anota la presión cada mañana en el registro.",
+       "La válvula de drenaje se abre después de la señal."
+      ]
+     }
+    ]
+   ],
+   "language": "es"
+  },
+  {
+   "id": "formula",
+   "title": "Formula with an exponent and an index",
+   "reason": "The text d3 reads as a product. A formula needs a mark for its exponent and its index.",
+   "kind": "text",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The stress follows from the load and the section."
+      ]
+     },
+     {
+      "x": 72,
+      "y": 660,
+      "size": 12,
+      "lines": [
+       "S"
+      ]
+     },
+     {
+      "x": 80,
+      "y": 656,
+      "size": 7,
+      "lines": [
+       "max"
+      ]
+     },
+     {
+      "x": 98,
+      "y": 660,
+      "size": 12,
+      "lines": [
+       "= 32 M / d"
+      ]
+     },
+     {
+      "x": 157,
+      "y": 666,
+      "size": 7,
+      "lines": [
+       "3"
+      ]
+     },
+     {
+      "x": 72,
+      "y": 630,
+      "size": 10,
+      "lines": [
+       "The diameter d is in millimetres."
+      ]
+     }
+    ]
+   ],
+   "text": "The stress follows from the load and the section. S_max = 32 M / d^3 The diameter d is in millimetres."
+  },
+  {
+   "id": "table",
+   "title": "Table with a unit row and an empty cell",
+   "reason": "An empty cell must not move the values of its row to the left.",
+   "kind": "table",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "Grade"
+      ]
+     },
+     {
+      "x": 180,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "Yield"
+      ]
+     },
+     {
+      "x": 290,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "Hardness"
+      ]
+     },
+     {
+      "x": 400,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "Limit"
+      ]
+     },
+     {
+      "x": 180,
+      "y": 684,
+      "size": 10,
+      "lines": [
+       "MPa"
+      ]
+     },
+     {
+      "x": 290,
+      "y": 684,
+      "size": 10,
+      "lines": [
+       "HB"
+      ]
+     },
+     {
+      "x": 400,
+      "y": 684,
+      "size": 10,
+      "lines": [
+       "degC"
+      ]
+     },
+     {
+      "x": 72,
+      "y": 668,
+      "size": 10,
+      "lines": [
+       "A12"
+      ]
+     },
+     {
+      "x": 180,
+      "y": 668,
+      "size": 10,
+      "lines": [
+       "235"
+      ]
+     },
+     {
+      "x": 290,
+      "y": 668,
+      "size": 10,
+      "lines": [
+       "120"
+      ]
+     },
+     {
+      "x": 400,
+      "y": 668,
+      "size": 10,
+      "lines": [
+       "350"
+      ]
+     },
+     {
+      "x": 72,
+      "y": 652,
+      "size": 10,
+      "lines": [
+       "B40"
+      ]
+     },
+     {
+      "x": 180,
+      "y": 652,
+      "size": 10,
+      "lines": [
+       "355"
+      ]
+     },
+     {
+      "x": 400,
+      "y": 652,
+      "size": 10,
+      "lines": [
+       "425"
+      ]
+     },
+     {
+      "x": 72,
+      "y": 636,
+      "size": 10,
+      "lines": [
+       "C07"
+      ]
+     },
+     {
+      "x": 180,
+      "y": 636,
+      "size": 10,
+      "lines": [
+       "1.5e3"
+      ]
+     },
+     {
+      "x": 290,
+      "y": 636,
+      "size": 10,
+      "lines": [
+       "302"
+      ]
+     },
+     {
+      "x": 400,
+      "y": 636,
+      "size": 10,
+      "lines": [
+       "-40"
+      ]
+     }
+    ]
+   ],
+   "rows": [
+    [
+     "Grade",
+     "Yield",
+     "Hardness",
+     "Limit"
+    ],
+    [
+     "",
+     "MPa",
+     "HB",
+     "degC"
+    ],
+    [
+     "A12",
+     "235",
+     "120",
+     "350"
+    ],
+    [
+     "B40",
+     "355",
+     "",
+     "425"
+    ],
+    [
+     "C07",
+     "1.5e3",
+     "302",
+     "-40"
+    ]
+   ]
+  },
+  {
+   "id": "scanned-page",
+   "title": "Page image without a text layer",
+   "reason": "The page holds text for a person and none for a text reader.",
+   "kind": "scan",
+   "pages": [
+    [
+     {
+      "x": 72,
+      "y": 700,
+      "size": 14,
+      "lines": [
+       "The coolant pump runs at a constant speed of 1450 revolutions.",
+       "A sensor on the outlet records the pressure each second.",
+       "The record goes to the plant log with its time and unit.",
+       "The seal of the shaft holds a film of oil at 0.25 MPa.",
+       "A drop below 0.18 MPa stops the motor within two seconds.",
+       "The operator then reads the oil level at the glass."
+      ]
+     }
+    ]
+   ],
+   "language": "en"
+  },
+  {
+   "id": "figures",
+   "title": "Two figures with captions and mentions",
+   "reason": "A figure needs its number, its caption, its page and the page that names it.",
+   "kind": "figures",
+   "pages": [
+    [
+     {
+      "x": 80,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page."
+      ]
+     },
+     {
+      "x": 210,
+      "y": 530,
+      "size": 10,
+      "lines": [
+       "Pump"
+      ]
+     },
+     {
+      "x": 360,
+      "y": 530,
+      "size": 10,
+      "lines": [
+       "Valve"
+      ]
+     },
+     {
+      "x": 200,
+      "y": 480,
+      "size": 10,
+      "lines": [
+       "Figure 1: Flow of a pump"
+      ]
+     },
+     {
+      "x": 80,
+      "y": 440,
+      "size": 10,
+      "lines": [
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page."
+      ]
+     }
+    ],
+    [
+     {
+      "x": 80,
+      "y": 700,
+      "size": 10,
+      "lines": [
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The next step uses the parts that",
+       "Figure 1 shows for the flow of the pump."
+      ]
+     },
+     {
+      "x": 80,
+      "y": 600,
+      "size": 10,
+      "lines": [
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page."
+      ]
+     }
+    ],
+    [
+     {
+      "x": 210,
+      "y": 530,
+      "size": 10,
+      "lines": [
+       "Tank"
+      ]
+     },
+     {
+      "x": 360,
+      "y": 530,
+      "size": 10,
+      "lines": [
+       "Filter"
+      ]
+     },
+     {
+      "x": 200,
+      "y": 480,
+      "size": 10,
+      "lines": [
+       "Figure 2: Return path"
+      ]
+     },
+     {
+      "x": 80,
+      "y": 440,
+      "size": 10,
+      "lines": [
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page.",
+       "The invented paragraph has words that fill the whole width of the text column of this page."
+      ]
+     }
+    ]
+   ],
+   "draw": [
+    "200 500 100 60 re S 350 500 100 60 re S 300 530 m 350 530 l S 340 535 m 350 530 l 340 525 l S\n",
+    "",
+    "200 500 100 60 re S 350 500 100 60 re S 300 530 m 350 530 l S 340 535 m 350 530 l 340 525 l S\n"
+   ],
+   "figures": [
+    {
+     "number": "1",
+     "page": 1,
+     "caption": "Figure 1: Flow of a pump",
+     "mentions": [
+      2
+     ]
+    },
+    {
+     "number": "2",
+     "page": 3,
+     "caption": "Figure 2: Return path",
+     "mentions": []
+    }
+   ]
+  },
+  {
+   "id": "duplicate-sources",
+   "title": "Same file, near copy and other edition",
+   "reason": "A duplicate must not count as a second source. Another edition must stay.",
+   "kind": "duplicates",
+   "pages": [],
+   "sources": [
+    {
+     "id": "first",
+     "title": "Pump manual",
+     "pages": [
+      [
+       {
+        "x": 72,
+        "y": 700,
+        "size": 9,
+        "lines": [
+         "The coolant pump runs at a constant speed of 1450 revolutions.",
+         "A sensor on the outlet records the pressure each second.",
+         "The record goes to the plant log with its time and unit.",
+         "The seal of the shaft holds a film of oil at 0.25 MPa.",
+         "A drop below 0.18 MPa stops the motor within two seconds.",
+         "The operator then reads the oil level at the glass.",
+         "The housing drains through the lower port after a stop.",
+         "The drain valve opens at 45 degrees Celsius and closes at 30.",
+         "No person removes the cover before the pressure is zero.",
+         "The pump moves the coolant through the housing",
+         "and the filter removes every particle from the",
+         "stream before the coolant returns to the tank.",
+         "The operator checks the pressure of the pump",
+         "each morning and writes the value into the log.",
+         "When the pressure falls below the lower limit",
+         "the controller stops the motor and opens the",
+         "valve so that the coolant drains into the tank.",
+         "A bearing carries the load of the shaft while",
+         "the shaft turns inside the housing at full speed.",
+         "Grease keeps the surfaces of the bearing apart",
+         "and carries heat away from the rolling elements.",
+         "The technician replaces the grease after every",
+         "thousand hours and records the date of the work",
+         "together with the name of the grease and the",
+         "amount that the bearing received that day."
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "id": "same-file",
+     "title": "Pump manual copy",
+     "same_as": "first"
+    },
+    {
+     "id": "near-copy",
+     "title": "Pump Manual (reprint)",
+     "pages": [
+      [
+       {
+        "x": 72,
+        "y": 700,
+        "size": 9,
+        "lines": [
+         "The coolant pump runs at a constant speed of 1450 revolutions.",
+         "A sensor on the outlet records the pressure each second.",
+         "The record goes to the plant log with its time and unit.",
+         "The seal of the shaft holds a film of oil at 0.25 MPa.",
+         "A drop below 0.18 MPa stops the motor within two seconds.",
+         "The operator then reads the oil level at the glass.",
+         "The housing drains through the lower port after a stop.",
+         "The drain valve opens at 45 degrees Celsius and closes at 30.",
+         "No person removes the cover before the pressure is zero.",
+         "The pump moves the coolant through the housing",
+         "and the filter removes every particle from the",
+         "stream before the coolant returns to the tank.",
+         "The operator checks the pressure of the pump",
+         "each morning and writes the value into the log.",
+         "When the pressure falls below the lower limit",
+         "the controller stops the motor and opens the",
+         "valve so that the coolant drains into the tank.",
+         "A bearing carries the load of the shaft while",
+         "the shaft turns inside the housing at full speed.",
+         "Grease keeps the surfaces of the bearing apart",
+         "and carries heat away from the rolling elements.",
+         "The technician replaces the grease after every",
+         "thousand hours and records the date of the work",
+         "together with the name of the grease and the",
+         "amount that the bearing received on day two."
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "id": "edition-two",
+     "title": "Pump manual",
+     "pages": [
+      [
+       {
+        "x": 72,
+        "y": 700,
+        "size": 9,
+        "lines": [
+         "The second edition gives new values for each limit in this chapter.",
+         "amount that the bearing received that day.",
+         "together with the name of the grease and the",
+         "thousand hours and records the date of the work",
+         "The technician replaces the grease after every",
+         "and carries heat away from the rolling elements.",
+         "Grease keeps the surfaces of the bearing apart",
+         "the shaft turns inside the housing at full speed.",
+         "A bearing carries the load of the shaft while",
+         "Edition two replaces the text of the first edition in full."
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "id": "unrelated",
+     "title": "Valve list",
+     "pages": [
+      [
+       {
+        "x": 72,
+        "y": 700,
+        "size": 10,
+        "lines": [
+         "The coolant pump runs at a constant speed of 1450 revolutions.",
+         "A sensor on the outlet records the pressure each second.",
+         "The record goes to the plant log with its time and unit."
+        ]
+       }
+      ]
+     ]
+    }
+   ],
+   "same_file": [
+    [
+     "first",
+     "same-file"
+    ]
+   ],
+   "same_title": [
+    [
+     "first",
+     "near-copy"
+    ]
+   ]
+  },
+  {
+   "id": "missing-source",
+   "title": "Absent, damaged and changed source files",
+   "reason": "A source that the tool cannot read must stay visible, and the other sources must continue.",
+   "kind": "missing",
+   "pages": [],
+   "sources": [
+    {
+     "id": "good",
+     "title": "Good",
+     "pages": [
+      [
+       {
+        "x": 72,
+        "y": 700,
+        "size": 10,
+        "lines": [
+         "The coolant pump runs at a constant speed of 1450 revolutions.",
+         "A sensor on the outlet records the pressure each second.",
+         "The record goes to the plant log with its time and unit."
+        ]
+       }
+      ]
+     ]
+    },
+    {
+     "id": "absent",
+     "title": "Absent"
+    },
+    {
+     "id": "damaged",
+     "title": "Damaged",
+     "damaged": true
+    },
+    {
+     "id": "changed",
+     "title": "Changed",
+     "pages": [
+      [
+       {
+        "x": 72,
+        "y": 700,
+        "size": 10,
+        "lines": [
+         "The seal of the shaft holds a film of oil at 0.25 MPa.",
+         "A drop below 0.18 MPa stops the motor within two seconds.",
+         "The operator then reads the oil level at the glass."
+        ]
+       }
+      ]
+     ],
+     "wrong_digest": true
+    }
+   ],
+   "read": [
+    "good"
+   ],
+   "unread": [
+    "absent",
+    "changed",
+    "damaged"
+   ]
+  }
+ ]
+}

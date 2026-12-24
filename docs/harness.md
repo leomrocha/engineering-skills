@@ -72,6 +72,8 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | `/eng_sk_mcp list` | List and inspect MCP servers, or change permissions. |
 | `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
 
+Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark](../benchmarks/README.md) offline and writes its report below `_local/benchmarks/`. `eng_sk kb-stats` reads the knowledge bases and writes their [statistics](kb-stats.md). Both have their own `--help` and start no model request.
+
 Use `eng_sk --session ID /eng_sk_harness status` for an explicit session. Project changes clear matching session overrides. Mandatory skill, hook and MCP rules can be stored in project `.engineering-skills/component-policy.json` or the system component policy. For example, `{"components":{"mcp":{"engineering-knowledge":false}}}` blocks the knowledge transport. Local evidence retrieval uses its own skill permissions.
 
 The prompt hook previews writes, including exact submitted lines. Use the trusted terminal for effects. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.

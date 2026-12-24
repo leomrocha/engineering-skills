@@ -1,0 +1,1218 @@
+{
+  "name": "ranked_retrieval",
+  "version": 1,
+  "source_ids": [
+    "trec-eval",
+    "score-ties-paper"
+  ],
+  "verification": {
+    "status": "verified_source",
+    "reason": "The scorer code of trec_eval was read at the commit below (tag 10.0-rc4) and at tag v9.0.8. The order and each formula agree with this file. A separate evaluator with these definitions gives all 162 compared values of the published test outputs of trec_eval.",
+    "scorer_commit": "5a3423cf19024371c2ca8c666ac70d83b4a36b71",
+    "permalinks": {
+      "order": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/form_res_rels.c#L293-L302",
+      "recall_at_k": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_recall.c#L42-L77",
+      "P_at_k": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_P.c#L50-L80",
+      "recip_rank": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_recip_rank.c#L33-L51",
+      "map": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_map.c#L43-L68",
+      "ndcg": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/m_ndcg.c#L69-L159",
+      "averages": "https://github.com/usnistgov/trec_eval/blob/5a3423cf19024371c2ca8c666ac70d83b4a36b71/trec_eval.c#L389-L478"
+    },
+    "differences": [
+      "trec_eval gives a query with R = 0 the value 0 and counts it in the mean. This file gives null and keeps the query out of the mean.",
+      "trec_eval leaves out a judged query that the run does not hold. Its option -c counts it with 0.",
+      "Version 9.0.8 reads scores as float. Version 10 reads them as double. Two scores that differ only beyond float precision tie in 9.0.8 and not in 10.",
+      "ndcg uses each judged level above 0, also when the option -l raises the relevance level."
+    ]
+  },
+  "definition": {
+    "order": "Sort by score, highest first. For equal scores sort by docno in reverse lexicographic order. The input order and a rank column have no effect.",
+    "relevant": "A document is relevant when its judged level is 1 or more. A document without a judgment is not relevant.",
+    "recall_at_k": "relevant documents in the first k / R, R = relevant documents in the judgments",
+    "P_at_k": "relevant documents in the first k / k, also when fewer than k documents exist",
+    "recip_rank": "1 / rank of the first relevant document, 0 when none is retrieved",
+    "map": "average over queries of AP; AP = sum of P_at_rank over the ranks of retrieved relevant documents / R",
+    "ndcg": "DCG / IDCG; DCG = sum of level / log2(rank + 1); IDCG uses all judged relevant documents in descending level",
+    "no_relevant_query": "A query with R = 0 has no defined value here: null, with the reason, and it stays in the case count.",
+    "cutoff": "The full retrieved list counts. A cutoff applies only to a metric whose name carries it."
+  },
+  "tolerance": 1e-09,
+  "cases": [
+    {
+      "case_id": "tie-and-graded",
+      "run": [
+        {
+          "docno": "d1",
+          "score": 3.0
+        },
+        {
+          "docno": "d2",
+          "score": 2.0
+        },
+        {
+          "docno": "d3",
+          "score": 2.0
+        },
+        {
+          "docno": "d4",
+          "score": 1.0
+        },
+        {
+          "docno": "d5",
+          "score": 0.5
+        }
+      ],
+      "qrels": {
+        "d1": 1,
+        "d2": 0,
+        "d3": 2,
+        "d4": 0,
+        "d6": 1
+      },
+      "expected_order": [
+        "d1",
+        "d3",
+        "d2",
+        "d4",
+        "d5"
+      ],
+      "expected": {
+        "recall_at_1": 0.3333333333333333,
+        "recall_at_5": 0.6666666666666666,
+        "P_at_5": 0.4,
+        "P_at_10": 0.2,
+        "recip_rank": 1.0,
+        "AP": 0.6666666666666666,
+        "ndcg": 0.7224242270408039
+      },
+      "hand_calculation": "R=3 (d1, d3, d6). Tie d2/d3 gives d3 first. AP=(1/1+2/2)/3. DCG=1/log2(2)+2/log2(3). IDCG=2/log2(2)+1/log2(3)+1/log2(4). Input order for the tie would give AP=(1/1+2/3)/3."
+    },
+    {
+      "case_id": "first-relevant-at-rank-3",
+      "run": [
+        {
+          "docno": "a",
+          "score": 9.0
+        },
+        {
+          "docno": "b",
+          "score": 8.0
+        },
+        {
+          "docno": "c",
+          "score": 7.0
+        }
+      ],
+      "qrels": {
+        "c": 1
+      },
+      "expected_order": [
+        "a",
+        "b",
+        "c"
+      ],
+      "expected": {
+        "recall_at_1": 0.0,
+        "recall_at_5": 1.0,
+        "P_at_5": 0.2,
+        "P_at_10": 0.1,
+        "recip_rank": 0.3333333333333333,
+        "AP": 0.3333333333333333,
+        "ndcg": 0.5
+      },
+      "hand_calculation": "R=1. AP=(1/3)/1. DCG=1/log2(4)=0.5. IDCG=1."
+    },
+    {
+      "case_id": "relevant-not-retrieved",
+      "run": [
+        {
+          "docno": "x",
+          "score": 1.0
+        },
+        {
+          "docno": "y",
+          "score": 0.9
+        }
+      ],
+      "qrels": {
+        "z": 2
+      },
+      "expected_order": [
+        "x",
+        "y"
+      ],
+      "expected": {
+        "recall_at_1": 0.0,
+        "recall_at_5": 0.0,
+        "P_at_5": 0.0,
+        "P_at_10": 0.0,
+        "recip_rank": 0.0,
+        "AP": 0.0,
+        "ndcg": 0.0
+      },
+      "hand_calculation": "R=1 and the run does not hold z. Every value is 0, an observed 0."
+    },
+    {
+      "case_id": "relevant-after-position-200",
+      "run": [
+        {
+          "docno": "n001",
+          "score": 999.0
+        },
+        {
+          "docno": "n002",
+          "score": 998.0
+        },
+        {
+          "docno": "n003",
+          "score": 997.0
+        },
+        {
+          "docno": "n004",
+          "score": 996.0
+        },
+        {
+          "docno": "n005",
+          "score": 995.0
+        },
+        {
+          "docno": "n006",
+          "score": 994.0
+        },
+        {
+          "docno": "n007",
+          "score": 993.0
+        },
+        {
+          "docno": "n008",
+          "score": 992.0
+        },
+        {
+          "docno": "n009",
+          "score": 991.0
+        },
+        {
+          "docno": "n010",
+          "score": 990.0
+        },
+        {
+          "docno": "n011",
+          "score": 989.0
+        },
+        {
+          "docno": "n012",
+          "score": 988.0
+        },
+        {
+          "docno": "n013",
+          "score": 987.0
+        },
+        {
+          "docno": "n014",
+          "score": 986.0
+        },
+        {
+          "docno": "n015",
+          "score": 985.0
+        },
+        {
+          "docno": "n016",
+          "score": 984.0
+        },
+        {
+          "docno": "n017",
+          "score": 983.0
+        },
+        {
+          "docno": "n018",
+          "score": 982.0
+        },
+        {
+          "docno": "n019",
+          "score": 981.0
+        },
+        {
+          "docno": "n020",
+          "score": 980.0
+        },
+        {
+          "docno": "n021",
+          "score": 979.0
+        },
+        {
+          "docno": "n022",
+          "score": 978.0
+        },
+        {
+          "docno": "n023",
+          "score": 977.0
+        },
+        {
+          "docno": "n024",
+          "score": 976.0
+        },
+        {
+          "docno": "n025",
+          "score": 975.0
+        },
+        {
+          "docno": "n026",
+          "score": 974.0
+        },
+        {
+          "docno": "n027",
+          "score": 973.0
+        },
+        {
+          "docno": "n028",
+          "score": 972.0
+        },
+        {
+          "docno": "n029",
+          "score": 971.0
+        },
+        {
+          "docno": "n030",
+          "score": 970.0
+        },
+        {
+          "docno": "n031",
+          "score": 969.0
+        },
+        {
+          "docno": "n032",
+          "score": 968.0
+        },
+        {
+          "docno": "n033",
+          "score": 967.0
+        },
+        {
+          "docno": "n034",
+          "score": 966.0
+        },
+        {
+          "docno": "n035",
+          "score": 965.0
+        },
+        {
+          "docno": "n036",
+          "score": 964.0
+        },
+        {
+          "docno": "n037",
+          "score": 963.0
+        },
+        {
+          "docno": "n038",
+          "score": 962.0
+        },
+        {
+          "docno": "n039",
+          "score": 961.0
+        },
+        {
+          "docno": "n040",
+          "score": 960.0
+        },
+        {
+          "docno": "n041",
+          "score": 959.0
+        },
+        {
+          "docno": "n042",
+          "score": 958.0
+        },
+        {
+          "docno": "n043",
+          "score": 957.0
+        },
+        {
+          "docno": "n044",
+          "score": 956.0
+        },
+        {
+          "docno": "n045",
+          "score": 955.0
+        },
+        {
+          "docno": "n046",
+          "score": 954.0
+        },
+        {
+          "docno": "n047",
+          "score": 953.0
+        },
+        {
+          "docno": "n048",
+          "score": 952.0
+        },
+        {
+          "docno": "n049",
+          "score": 951.0
+        },
+        {
+          "docno": "n050",
+          "score": 950.0
+        },
+        {
+          "docno": "n051",
+          "score": 949.0
+        },
+        {
+          "docno": "n052",
+          "score": 948.0
+        },
+        {
+          "docno": "n053",
+          "score": 947.0
+        },
+        {
+          "docno": "n054",
+          "score": 946.0
+        },
+        {
+          "docno": "n055",
+          "score": 945.0
+        },
+        {
+          "docno": "n056",
+          "score": 944.0
+        },
+        {
+          "docno": "n057",
+          "score": 943.0
+        },
+        {
+          "docno": "n058",
+          "score": 942.0
+        },
+        {
+          "docno": "n059",
+          "score": 941.0
+        },
+        {
+          "docno": "n060",
+          "score": 940.0
+        },
+        {
+          "docno": "n061",
+          "score": 939.0
+        },
+        {
+          "docno": "n062",
+          "score": 938.0
+        },
+        {
+          "docno": "n063",
+          "score": 937.0
+        },
+        {
+          "docno": "n064",
+          "score": 936.0
+        },
+        {
+          "docno": "n065",
+          "score": 935.0
+        },
+        {
+          "docno": "n066",
+          "score": 934.0
+        },
+        {
+          "docno": "n067",
+          "score": 933.0
+        },
+        {
+          "docno": "n068",
+          "score": 932.0
+        },
+        {
+          "docno": "n069",
+          "score": 931.0
+        },
+        {
+          "docno": "n070",
+          "score": 930.0
+        },
+        {
+          "docno": "n071",
+          "score": 929.0
+        },
+        {
+          "docno": "n072",
+          "score": 928.0
+        },
+        {
+          "docno": "n073",
+          "score": 927.0
+        },
+        {
+          "docno": "n074",
+          "score": 926.0
+        },
+        {
+          "docno": "n075",
+          "score": 925.0
+        },
+        {
+          "docno": "n076",
+          "score": 924.0
+        },
+        {
+          "docno": "n077",
+          "score": 923.0
+        },
+        {
+          "docno": "n078",
+          "score": 922.0
+        },
+        {
+          "docno": "n079",
+          "score": 921.0
+        },
+        {
+          "docno": "n080",
+          "score": 920.0
+        },
+        {
+          "docno": "n081",
+          "score": 919.0
+        },
+        {
+          "docno": "n082",
+          "score": 918.0
+        },
+        {
+          "docno": "n083",
+          "score": 917.0
+        },
+        {
+          "docno": "n084",
+          "score": 916.0
+        },
+        {
+          "docno": "n085",
+          "score": 915.0
+        },
+        {
+          "docno": "n086",
+          "score": 914.0
+        },
+        {
+          "docno": "n087",
+          "score": 913.0
+        },
+        {
+          "docno": "n088",
+          "score": 912.0
+        },
+        {
+          "docno": "n089",
+          "score": 911.0
+        },
+        {
+          "docno": "n090",
+          "score": 910.0
+        },
+        {
+          "docno": "n091",
+          "score": 909.0
+        },
+        {
+          "docno": "n092",
+          "score": 908.0
+        },
+        {
+          "docno": "n093",
+          "score": 907.0
+        },
+        {
+          "docno": "n094",
+          "score": 906.0
+        },
+        {
+          "docno": "n095",
+          "score": 905.0
+        },
+        {
+          "docno": "n096",
+          "score": 904.0
+        },
+        {
+          "docno": "n097",
+          "score": 903.0
+        },
+        {
+          "docno": "n098",
+          "score": 902.0
+        },
+        {
+          "docno": "n099",
+          "score": 901.0
+        },
+        {
+          "docno": "n100",
+          "score": 900.0
+        },
+        {
+          "docno": "n101",
+          "score": 899.0
+        },
+        {
+          "docno": "n102",
+          "score": 898.0
+        },
+        {
+          "docno": "n103",
+          "score": 897.0
+        },
+        {
+          "docno": "n104",
+          "score": 896.0
+        },
+        {
+          "docno": "n105",
+          "score": 895.0
+        },
+        {
+          "docno": "n106",
+          "score": 894.0
+        },
+        {
+          "docno": "n107",
+          "score": 893.0
+        },
+        {
+          "docno": "n108",
+          "score": 892.0
+        },
+        {
+          "docno": "n109",
+          "score": 891.0
+        },
+        {
+          "docno": "n110",
+          "score": 890.0
+        },
+        {
+          "docno": "n111",
+          "score": 889.0
+        },
+        {
+          "docno": "n112",
+          "score": 888.0
+        },
+        {
+          "docno": "n113",
+          "score": 887.0
+        },
+        {
+          "docno": "n114",
+          "score": 886.0
+        },
+        {
+          "docno": "n115",
+          "score": 885.0
+        },
+        {
+          "docno": "n116",
+          "score": 884.0
+        },
+        {
+          "docno": "n117",
+          "score": 883.0
+        },
+        {
+          "docno": "n118",
+          "score": 882.0
+        },
+        {
+          "docno": "n119",
+          "score": 881.0
+        },
+        {
+          "docno": "n120",
+          "score": 880.0
+        },
+        {
+          "docno": "n121",
+          "score": 879.0
+        },
+        {
+          "docno": "n122",
+          "score": 878.0
+        },
+        {
+          "docno": "n123",
+          "score": 877.0
+        },
+        {
+          "docno": "n124",
+          "score": 876.0
+        },
+        {
+          "docno": "n125",
+          "score": 875.0
+        },
+        {
+          "docno": "n126",
+          "score": 874.0
+        },
+        {
+          "docno": "n127",
+          "score": 873.0
+        },
+        {
+          "docno": "n128",
+          "score": 872.0
+        },
+        {
+          "docno": "n129",
+          "score": 871.0
+        },
+        {
+          "docno": "n130",
+          "score": 870.0
+        },
+        {
+          "docno": "n131",
+          "score": 869.0
+        },
+        {
+          "docno": "n132",
+          "score": 868.0
+        },
+        {
+          "docno": "n133",
+          "score": 867.0
+        },
+        {
+          "docno": "n134",
+          "score": 866.0
+        },
+        {
+          "docno": "n135",
+          "score": 865.0
+        },
+        {
+          "docno": "n136",
+          "score": 864.0
+        },
+        {
+          "docno": "n137",
+          "score": 863.0
+        },
+        {
+          "docno": "n138",
+          "score": 862.0
+        },
+        {
+          "docno": "n139",
+          "score": 861.0
+        },
+        {
+          "docno": "n140",
+          "score": 860.0
+        },
+        {
+          "docno": "n141",
+          "score": 859.0
+        },
+        {
+          "docno": "n142",
+          "score": 858.0
+        },
+        {
+          "docno": "n143",
+          "score": 857.0
+        },
+        {
+          "docno": "n144",
+          "score": 856.0
+        },
+        {
+          "docno": "n145",
+          "score": 855.0
+        },
+        {
+          "docno": "n146",
+          "score": 854.0
+        },
+        {
+          "docno": "n147",
+          "score": 853.0
+        },
+        {
+          "docno": "n148",
+          "score": 852.0
+        },
+        {
+          "docno": "n149",
+          "score": 851.0
+        },
+        {
+          "docno": "n150",
+          "score": 850.0
+        },
+        {
+          "docno": "n151",
+          "score": 849.0
+        },
+        {
+          "docno": "n152",
+          "score": 848.0
+        },
+        {
+          "docno": "n153",
+          "score": 847.0
+        },
+        {
+          "docno": "n154",
+          "score": 846.0
+        },
+        {
+          "docno": "n155",
+          "score": 845.0
+        },
+        {
+          "docno": "n156",
+          "score": 844.0
+        },
+        {
+          "docno": "n157",
+          "score": 843.0
+        },
+        {
+          "docno": "n158",
+          "score": 842.0
+        },
+        {
+          "docno": "n159",
+          "score": 841.0
+        },
+        {
+          "docno": "n160",
+          "score": 840.0
+        },
+        {
+          "docno": "n161",
+          "score": 839.0
+        },
+        {
+          "docno": "n162",
+          "score": 838.0
+        },
+        {
+          "docno": "n163",
+          "score": 837.0
+        },
+        {
+          "docno": "n164",
+          "score": 836.0
+        },
+        {
+          "docno": "n165",
+          "score": 835.0
+        },
+        {
+          "docno": "n166",
+          "score": 834.0
+        },
+        {
+          "docno": "n167",
+          "score": 833.0
+        },
+        {
+          "docno": "n168",
+          "score": 832.0
+        },
+        {
+          "docno": "n169",
+          "score": 831.0
+        },
+        {
+          "docno": "n170",
+          "score": 830.0
+        },
+        {
+          "docno": "n171",
+          "score": 829.0
+        },
+        {
+          "docno": "n172",
+          "score": 828.0
+        },
+        {
+          "docno": "n173",
+          "score": 827.0
+        },
+        {
+          "docno": "n174",
+          "score": 826.0
+        },
+        {
+          "docno": "n175",
+          "score": 825.0
+        },
+        {
+          "docno": "n176",
+          "score": 824.0
+        },
+        {
+          "docno": "n177",
+          "score": 823.0
+        },
+        {
+          "docno": "n178",
+          "score": 822.0
+        },
+        {
+          "docno": "n179",
+          "score": 821.0
+        },
+        {
+          "docno": "n180",
+          "score": 820.0
+        },
+        {
+          "docno": "n181",
+          "score": 819.0
+        },
+        {
+          "docno": "n182",
+          "score": 818.0
+        },
+        {
+          "docno": "n183",
+          "score": 817.0
+        },
+        {
+          "docno": "n184",
+          "score": 816.0
+        },
+        {
+          "docno": "n185",
+          "score": 815.0
+        },
+        {
+          "docno": "n186",
+          "score": 814.0
+        },
+        {
+          "docno": "n187",
+          "score": 813.0
+        },
+        {
+          "docno": "n188",
+          "score": 812.0
+        },
+        {
+          "docno": "n189",
+          "score": 811.0
+        },
+        {
+          "docno": "n190",
+          "score": 810.0
+        },
+        {
+          "docno": "n191",
+          "score": 809.0
+        },
+        {
+          "docno": "n192",
+          "score": 808.0
+        },
+        {
+          "docno": "n193",
+          "score": 807.0
+        },
+        {
+          "docno": "n194",
+          "score": 806.0
+        },
+        {
+          "docno": "n195",
+          "score": 805.0
+        },
+        {
+          "docno": "n196",
+          "score": 804.0
+        },
+        {
+          "docno": "n197",
+          "score": 803.0
+        },
+        {
+          "docno": "n198",
+          "score": 802.0
+        },
+        {
+          "docno": "n199",
+          "score": 801.0
+        },
+        {
+          "docno": "n200",
+          "score": 800.0
+        },
+        {
+          "docno": "late",
+          "score": 1.0
+        }
+      ],
+      "qrels": {
+        "late": 1
+      },
+      "expected_order": [
+        "n001",
+        "n002",
+        "n003",
+        "n004",
+        "n005",
+        "n006",
+        "n007",
+        "n008",
+        "n009",
+        "n010",
+        "n011",
+        "n012",
+        "n013",
+        "n014",
+        "n015",
+        "n016",
+        "n017",
+        "n018",
+        "n019",
+        "n020",
+        "n021",
+        "n022",
+        "n023",
+        "n024",
+        "n025",
+        "n026",
+        "n027",
+        "n028",
+        "n029",
+        "n030",
+        "n031",
+        "n032",
+        "n033",
+        "n034",
+        "n035",
+        "n036",
+        "n037",
+        "n038",
+        "n039",
+        "n040",
+        "n041",
+        "n042",
+        "n043",
+        "n044",
+        "n045",
+        "n046",
+        "n047",
+        "n048",
+        "n049",
+        "n050",
+        "n051",
+        "n052",
+        "n053",
+        "n054",
+        "n055",
+        "n056",
+        "n057",
+        "n058",
+        "n059",
+        "n060",
+        "n061",
+        "n062",
+        "n063",
+        "n064",
+        "n065",
+        "n066",
+        "n067",
+        "n068",
+        "n069",
+        "n070",
+        "n071",
+        "n072",
+        "n073",
+        "n074",
+        "n075",
+        "n076",
+        "n077",
+        "n078",
+        "n079",
+        "n080",
+        "n081",
+        "n082",
+        "n083",
+        "n084",
+        "n085",
+        "n086",
+        "n087",
+        "n088",
+        "n089",
+        "n090",
+        "n091",
+        "n092",
+        "n093",
+        "n094",
+        "n095",
+        "n096",
+        "n097",
+        "n098",
+        "n099",
+        "n100",
+        "n101",
+        "n102",
+        "n103",
+        "n104",
+        "n105",
+        "n106",
+        "n107",
+        "n108",
+        "n109",
+        "n110",
+        "n111",
+        "n112",
+        "n113",
+        "n114",
+        "n115",
+        "n116",
+        "n117",
+        "n118",
+        "n119",
+        "n120",
+        "n121",
+        "n122",
+        "n123",
+        "n124",
+        "n125",
+        "n126",
+        "n127",
+        "n128",
+        "n129",
+        "n130",
+        "n131",
+        "n132",
+        "n133",
+        "n134",
+        "n135",
+        "n136",
+        "n137",
+        "n138",
+        "n139",
+        "n140",
+        "n141",
+        "n142",
+        "n143",
+        "n144",
+        "n145",
+        "n146",
+        "n147",
+        "n148",
+        "n149",
+        "n150",
+        "n151",
+        "n152",
+        "n153",
+        "n154",
+        "n155",
+        "n156",
+        "n157",
+        "n158",
+        "n159",
+        "n160",
+        "n161",
+        "n162",
+        "n163",
+        "n164",
+        "n165",
+        "n166",
+        "n167",
+        "n168",
+        "n169",
+        "n170",
+        "n171",
+        "n172",
+        "n173",
+        "n174",
+        "n175",
+        "n176",
+        "n177",
+        "n178",
+        "n179",
+        "n180",
+        "n181",
+        "n182",
+        "n183",
+        "n184",
+        "n185",
+        "n186",
+        "n187",
+        "n188",
+        "n189",
+        "n190",
+        "n191",
+        "n192",
+        "n193",
+        "n194",
+        "n195",
+        "n196",
+        "n197",
+        "n198",
+        "n199",
+        "n200",
+        "late"
+      ],
+      "expected": {
+        "recall_at_1": 0.0,
+        "recall_at_5": 0.0,
+        "P_at_5": 0.0,
+        "P_at_10": 0.0,
+        "recip_rank": 0.004975124378109453,
+        "AP": 0.004975124378109453,
+        "ndcg": 0.13057879143873863
+      },
+      "hand_calculation": "R=1 at rank 201. AP=1/201. DCG=1/log2(202). A scorer or a product that cuts at 200 gives 0."
+    },
+    {
+      "case_id": "no-relevant-judgment",
+      "run": [
+        {
+          "docno": "a",
+          "score": 1.0
+        }
+      ],
+      "qrels": {
+        "a": 0
+      },
+      "expected_order": [
+        "a"
+      ],
+      "expected": {
+        "recall_at_1": null,
+        "recall_at_5": null,
+        "recip_rank": null,
+        "AP": null,
+        "ndcg": null
+      },
+      "hand_calculation": "R=0. Null with the reason no_relevant_judgment."
+    }
+  ],
+  "aggregate": {
+    "over": [
+      "tie-and-graded",
+      "first-relevant-at-rank-3",
+      "relevant-not-retrieved"
+    ],
+    "expected": {
+      "MRR": 0.4444444444444444,
+      "MAP": 0.3333333333333333,
+      "ndcg": 0.40747474234693465
+    },
+    "hand_calculation": "MRR=(1+1/3+0)/3=4/9. MAP=(2/3+1/3+0)/3=1/3."
+  },
+  "published_check": "trec_eval_published.json"
+}
