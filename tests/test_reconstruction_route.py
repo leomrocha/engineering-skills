@@ -15,7 +15,7 @@ class ReconstructionRouteTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(temporary.name).resolve()
         env = patch.dict(os.environ, XDG_STATE_HOME=str(root / "state"), HOME=str(root))
         env.start()
         self.addCleanup(env.stop)

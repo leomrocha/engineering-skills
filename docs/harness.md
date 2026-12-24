@@ -89,6 +89,14 @@ The plan lists added command skills and any conflicting names. Reload the client
 
 `/eng_sk_hook session status` reports the configured owner, effective permission, registration, host trust, expected router digest and recovery instruction. `/eng_sk_hook session on` and `off` control router injection for either the plugin-owned or project-owned SessionStart hook. `/eng_sk_hook session attach` and `detach` preview changes only to the project-owned hook; confirm the displayed plan in the trusted project terminal. The project-owned hook is the preferred route for the current Engineering Skills installation.
 
+### Suggestions for other requests
+
+The prompt hook reads English and French words of a request that no route pattern matches (`harness/requests.py`). It can add one sentence with the question type (`cause`, `design` or `value`) and at most two possible disciplines. The suggestion selects no profile and no mode, grants no permission and blocks nothing. A request without technical words gets no suggestion. `/eng_sk_hook off` removes the suggestions.
+
+Measured once on 260 prompts that the author of the words had not read: 75 of 84 suggested disciplines fit, 78 of 120 requests with a discipline got it, 75 of 80 stated question types fit, and 63 of 68 ordinary prompts got no suggestion. The prompts are invented.
+
+The hook recognizes common stop orders in both languages, for example `stop everything` and `Arrête la migration`. It recognized 6 of 60 stop orders in free wording and gave 0 false stops on 60 other prompts. The hook is no stop control: the engineer who reads the request follows each stop order.
+
 ### Follow compact prompt routes
 
 For example, “EXECUTE the IFC reconstruction correction” requests an authority check and the applicable procedure sections. Check the actual permission before editing. Carry the procedure's exclusions into the model inputs. A source may establish a profile while leaving its dimensions unknown. Use current project evidence to resolve the missing values and continue independent work. The hook supplies guidance and scoped references. Direct modeling scripts still own their input checks and failure records.

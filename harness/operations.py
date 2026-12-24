@@ -1643,10 +1643,38 @@ CLAUSE_BREAK = re.compile(
     r"[!?;]+|\.(?=\s|$)|\n+"
     r"|(?:,\s*|\s+)\b(?:but|and)\s+(?=(?:please\s+)?(?:do\s+not|don['’]t|never|avoid|stop|halt|pause)\b)"
     r"|,\s*(?=(?:please\s+)?(?:use|assign|select|review|audit|check)\b)"
+    r"|(?:(?<=\bstop)|(?<=\bpause)|(?<=\bhalt)|(?<=\barrête)|(?<=\barrete)|(?<=\bcancel that)|(?<=\bcancel it))(?:,\s*|\s+)(?=(?:do\s+not|don['’]?t|never|ne\s|n['’]))"
+    r"|,\s*(?=(?:please\s+)?(?:stop|halt|pause|arr[êe]te[rz]?|on s['’]arr[êe]te(?: l[àa])?)\s*(?:$|[.!?,;\n]))"
     r"|\s+(?=without\s+(?:search|read|look|quer|retriev|us(?:e|ing))\w*\b)",
     re.I,
 )
-NEGATED = re.compile(r"^(?:please\s+)?(?:do\s+not|don['’]t|never|avoid|no|without)\b", re.I)
+NEGATED = re.compile(
+    r"^(?:please\s+)?(?:(?:do\s+not|don['’]?t|never|avoid|no|without)\b"
+    r"|(?:s['’]il (?:te|vous) pla[îi]t,?\s+)?(?:ne\s+|n['’])(?=[^\n]*?\b(?:pas|rien|jamais|plus|aucune?)\b)|sans\b|[ée]vite[rz]?\b)", re.I
+)
+WORK_NOUN = (r"(?:tasks?|jobs?|runs?|operations?|work|scripts?|process(?:es)?|builds?|migrations?|exports?|imports?|uploads?|downloads?|agents?|tests?|deployments?|refactor(?:ing)?|generation|reports?|edits?|changes|d[ée]ploiements?|g[ée]n[ée]ration|rapports?|modifications?|piste|path|approach|"
+             r"analys[ie]s|t[âa]ches?|op[ée]rations?|travail|ex[ée]cution|processus|calculs?|analyses?)")
+STOP_WORDS = (r"(?:stop|halt|pause|cease|abort|arr[êe]te[rz]?|stoppe[rz]?|cesse[rsz]?|interromp(?:s|ez|re|es)|suspend(?:s|ez|re|es)?|hold(?:ing)? off|discontinue|terminate|interrupt|met[sz]? fin (?:[àa]|au)|(?<=mind )(?:stopping|pausing)|quit(?=\s+\w+ing\b)"
+              r"|(?:cancel|drop|kill|end|annule[rz]?|laisse[rz]? tomber|abandonne[rz]?|coupe[rz]?|termine[rz]?)(?=\s+(?:(?:this|that|the|cette?|la|le|les|l['’]|ta|votre)\s*(?:\w+\s+)?"
+              + WORK_NOUN + r"\b|what you|ce que (?:tu|vous)|everything|all of|tout(?:$|[ .!?]))))")
+STOP_LEAD = (r"(?:(?:please|pls|plz|stp|svp|s['’]il (?:te|vous) pla[îi]t|surtout|kindly|veuillez|ok(?:ay)?|no|non|wait|hey|now|oh|alright|well|attends|attendez|bon|allez|hop|euh|merci|c['’]est bon"
+             r"|(?:could|can|would|will) you(?: please)?(?: mind)?|you can|i(?:['’]d| would) (?:like|prefer|rather) you(?: to)?|i (?:want|need) you to|let['’]?s"
+             r"|(?:peux|pourrais|pouvez|pourriez)[- ](?:tu|vous)|tu peux|vous pouvez|il faut (?:que tu|que vous)?|j['’]aimerais que (?:tu|vous)|je (?:veux|voudrais) que (?:tu|vous))[,. ]+)*(?:t['’]|vous )?")
+ENOUGH = (r"(?:that['’]?s enough|enough(?: already)?|(?:leave|end|stop) it (?:here|there)|knock it off|freeze|halte|wait(?: wait)+|hands off(?: [\w ]{1,30})?"
+          r"|l[âa]che[rsz]? l['’]affaire|attends(?: une (?:seconde|minute))?|(?:do\s+not|don['’]?t|didn['’]?t) (?:continue(?: with (?:this|that|it))?|touch anything(?: else)?|run (?:it|this|that))"
+          r"|ne (?:touche[rz]?|fai[st](?:es)?|change[rz]?|modifie[rz]?) plus (?:[àa] )?rien|n['’]ex[ée]cute[rz]? plus (?:rien|de commandes?)|stop that|(?:cancel|abort|drop|forget|leave) (?:it|that|this)|hold (?:on|it)|never ?mind"
+          r"|[çc]a suffit|assez|on (?:s['’]arr[êe]te|arr[êe]te)(?: (?:tout|l[àa]))?|(?:laisse[rz]?|annule[rz]?) (?:tomber|tout|[çc]a)|laisse[rz]? tomber)")
+STOP_TIME = r"(?:(?:right\s+)?now|immediately|at once|here|there|maintenant|tout de suite|imm[ée]diatement|ici|l[àa])"
+EVERYTHING = re.compile(
+    r"(?:all(?: (?:of )?(?:the |your )?(?:work|tasks|operations|jobs))?|everything|all of it"
+    r"|tout(?: (?:le travail|ce que tu fais|ce que vous faites|[çc]a))?|tou(?:te)?s (?:les|tes|vos) (?:travaux|t[âa]ches|op[ée]rations))"
+    r"(?:,?\s+" + STOP_TIME + r")?", re.I
+)
+STOP_ALONE = re.compile(
+    STOP_LEAD + r"(?:" + STOP_WORDS + r"(?:[ -](?:toi|vous))?|" + ENOUGH + r")(?:,?\s+" + STOP_TIME + r")?"
+    r"(?:,?\s+(?:please|thanks|merci|s['’]il (?:te|vous) pla[îi]t|what you['’]?re doing|generating|for (?:now|today)|pour (?:aujourd['’]hui|l['’]instant|le moment)))*[.!?]*", re.I
+)
+UNNAMED = re.compile(r"(?:it|this|that|these|those|[çc]a|cela|ceci)(?:,?\s+" + STOP_TIME + r")?", re.I)
 ROLE_CONSTRAINT = re.compile(
     r"^(?:use|using|assign|assigning|select|selecting)\s+(?P<role>.+?)(?:\s+(?:as|for|to)\b.*)?$", re.I
 )
@@ -1656,7 +1684,7 @@ RETRIEVAL_CONSTRAINT = re.compile(
     re.I,
 )
 STOP_REQUEST = re.compile(
-    r"^(?:please\s+)?(?:stop|halt|pause)\s+(?P<target>(?!(?:button|command|condition|criteria|criterion|state)\b).+)$", re.I
+    r"^" + STOP_LEAD + STOP_WORDS + r"\s+(?P<target>(?!(?:button|command|condition|criteria|criterion|state)\b).+)$", re.I
 )
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 ROLE_ORDER = re.compile(
@@ -1709,7 +1737,18 @@ def active_clauses(prompt):
         end = boundary.start() if boundary else len(masked)
         active = masked[start:end].strip()
         raw = prompt[start:end].strip()
-        if NEGATED.match(active):
+        # "stop, REASON" and "REQUEST, stop": the stop order is a clause of its own.
+        head, comma, tail = active.partition(",")
+        body, last, edge = active.rpartition(",")
+        if comma and STOP_ALONE.fullmatch(head.strip()) and tail.strip():
+            clauses.append(head.strip())
+            original.append(raw.partition(",")[0].strip())
+            active, raw = tail.strip(), raw.partition(",")[2].strip()
+        elif last and STOP_ALONE.fullmatch(edge.strip()) and body.strip():
+            clauses.append(edge.strip())
+            original.append(raw.rpartition(",")[2].strip())
+            active, raw = body.strip(), raw.rpartition(",")[0].strip()
+        if NEGATED.match(active) and not (STOP_ALONE.fullmatch(active) and not RETRIEVAL_CONSTRAINT.match(active)):
             constraints.append(raw)
         elif active.strip("\ufff0 "):
             clauses.append(active)
@@ -1806,12 +1845,15 @@ def classify_prompt(prompt, context=None):
             retained_clauses.append(part[:coordinated.start()].strip())
             target = part[coordinated.end():].strip()
             directive = STOP_REQUEST.fullmatch(target)
-            if directive and re.fullmatch(r"all (?:work|tasks|operations)", directive["target"].strip(" .!?"), re.I):
+            if directive and EVERYTHING.fullmatch(directive["target"].strip(" .!?")):
                 return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
                                 "Stop all work immediately.", subject="all work")
             stop_clauses.append(target)
             continue
-        match = STOP_REQUEST.fullmatch(part)
+        alone = STOP_ALONE.fullmatch(part)
+        match = None if alone else STOP_REQUEST.fullmatch(part)
+        if match and UNNAMED.fullmatch(match["target"].strip(" .!?")):
+            alone, match = part, None
         if match:
             target = match["target"].strip(" .!?")
             continuation = re.search(
@@ -1821,11 +1863,11 @@ def classify_prompt(prompt, context=None):
             if continuation:
                 retained_clauses.append(target[continuation.end():].strip())
                 target = target[:continuation.start()].strip()
-            if re.fullmatch(r"all (?:work|tasks|operations)", target, re.I):
+            if EVERYTHING.fullmatch(target):
                 return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
                                 "Stop all work immediately.", subject="all work")
             stop_clauses.append(f"Stop {target}")
-        elif re.fullmatch(r"(?:please\s+)?(?:stop|halt|pause)[.!?]*", part, re.I):
+        elif alone:
             # Resolve a bare directive only from a named task in this prompt.
             target = next((re.sub(r"^(?:please\s+)?do not continue\s+", "", item, flags=re.I).strip(" .!?")
                            for item in constraints
@@ -1840,8 +1882,11 @@ def classify_prompt(prompt, context=None):
         else:
             retained_clauses.append(part)
 
-    if stop_clauses and not retained_clauses:
-        match = STOP_REQUEST.fullmatch(stop_clauses[0])
+    # A stop order with a reason or a comment stays a stop order. Only another request that has a route keeps the rest.
+    if stop_clauses and (not retained_clauses or classify_prompt(". ".join(retained_clauses), context) is None):
+        match = None if STOP_ALONE.fullmatch(stop_clauses[0]) else STOP_REQUEST.fullmatch(stop_clauses[0])
+        if match and UNNAMED.fullmatch(match["target"].strip(" .!?")):
+            match = None
         target = match["target"].strip(" .!?") if match else ""
         if target:
             return decision("stop", "stop affected work", "stop", "none",
@@ -2113,7 +2158,31 @@ _UNCLASSIFIED = object()
 def prompt_route(store, prompt, context=None, *, state=None, _selection=_UNCLASSIFIED):
     """Public prompt route; the hook may pass its fresh classifier result internally."""
     selected = classify_prompt(prompt, context) if _selection is _UNCLASSIFIED else _selection
+    if selected is None:
+        return suggestion_route(store, prompt)
     return render_prompt_route(store, selected, context, state=state)
+
+
+def suggestion_route(store, prompt):
+    """Give the hook a question type and disciplines for a request that no pattern routes. It selects nothing."""
+    from .requests import suggest
+
+    clauses, _, _ = active_clauses(prompt)
+    suggestion = suggest(". ".join(clauses)) if clauses else None
+    if suggestion is None:
+        return {}
+    state = store.snapshot()
+    if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
+        return {}
+    kind = suggestion["question_type"]
+    names = ", ".join(row["id"] for row in suggestion["disciplines"])
+    parts = ["Suggestion from words of the request. It selects no profile and grants no permission. Ignore it when it does not fit."]
+    if names:
+        parts.append(f"Possible disciplines: {names}.")
+    if kind:
+        parts.append(f"Question type: {kind}. For two or more possible answers, use the section 'Weigh options, values and causes' "
+                     "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")
+    return hook_context(" ".join(parts))
 
 
 def render_prompt_route(store, selected, context=None, *, state=None):
