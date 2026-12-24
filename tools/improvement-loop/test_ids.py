@@ -2,7 +2,7 @@
 
 Usage: uv run python -B TOOLS/test_ids.py IDS_FOLDER OUT_FILE
 Each file IDS_FOLDER/*.txt holds one test ID per line (MODULE.CLASS.METHOD). OUT_FILE gets the IDs, the output of
-unittest and the line EXIT=N."""
+unittest and the line EXIT=N. exit_code 5 states that no test ran; the key reason then names the cause."""
 import json
 import os
 from pathlib import Path
@@ -41,7 +41,7 @@ for path in sorted(folder.glob('*.txt')):
             ids.append(line)
 counts = {}
 ran = []
-code = 0
+code = 5
 text = 'no test ID\n'
 sandbox_error = None
 if ids:
@@ -60,12 +60,18 @@ if ids:
     ran = re.findall(r'^Ran ([0-9]+) tests? in ', text, re.M)
     summary = re.findall(r'^(?:OK|FAILED)(?: \(([^)]*)\))?$', text, re.M)
     counts = dict(re.findall(r'([a-z]+)=([0-9]+)', summary[-1] or '')) if summary else {}
+tests, skips = int(ran[-1]) if ran else 0, int(counts.get('skipped', 0))
+reason = sandbox_error
+if not ids:
+    reason = f'no test identifier in {sys.argv[1]}'
+elif code in (0, 5) and tests <= skips:
+    code, reason = 5, f'no test ran: {tests} tests, {skips} skipped'
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text('\n'.join(ids) + '\n\n' + text + '\nEXIT=' + str(code) + '\n', encoding='utf-8')
 if reviewed is not None and reviewed != reviewed_digest(ROOT, *record.groups(), sys.argv[4]):
     raise SystemExit('candidate changed during secured tests')
-print(json.dumps(dict(ids=len(ids), exit_code=code, tests=int(ran[-1]) if ran else 0,
+print(json.dumps(dict(ids=len(ids), exit_code=code, tests=tests,
                       failures=int(counts.get('failures', 0)), errors=int(counts.get('errors', 0)),
-                      skips=int(counts.get('skipped', 0)), **({'candidate_sha256': reviewed} if reviewed else {}),
-                      **({'sandbox_unavailable': True, 'reason': sandbox_error}
-                      if sandbox_error else {}))))
+                      skips=skips, **({'candidate_sha256': reviewed} if reviewed else {}),
+                      **({'sandbox_unavailable': True} if sandbox_error else {}),
+                      **({'reason': reason} if reason else {}))))

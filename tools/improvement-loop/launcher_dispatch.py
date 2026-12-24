@@ -34,7 +34,7 @@ class Waiting(DispatchError):
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}\Z")
 TYPES = {t.__name__: t for t in (bool, int, str, list, dict, float)}
 # workflow.js defaults, including failure writers and generalization checks.
-ROLE_LIMIT = {"level-1": 20, "level-2": 136, "level-3": 644, "level-4": 1}
+ROLE_LIMIT = {"level-1": 20, "level-2": 139, "level-3": 644, "level-4": 1}
 MAX_BYTES = 1024 * 1024
 TOOLS = 'tools/improvement-loop/'
 TARGETS = TOOLS + 'targets.json'

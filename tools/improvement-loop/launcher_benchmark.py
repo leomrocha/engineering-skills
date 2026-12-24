@@ -245,7 +245,9 @@ def generalize(ctx, folder, number, probes):
         errors.append(str(error))
     result = verdict(outcomes,errors,suites)
     report = {'scoring_mode':'agent-enabled benchmark, matching workflow.js; the round-check command scores with agents disabled',
-              'comparisons':outcomes,'suites':suites,'result':result}
+              'comparisons':outcomes,'suites':suites,'result':result,
+              'coverage':probes.get('coverage'),
+              'coverage_text':probes.get('coverage_text') or 'coverage of the source types not recorded'}
     store(confined(ctx.root,area(ctx.round,number)/'comparison.json'),report)
     return result
 
@@ -345,17 +347,36 @@ def prepare_pair(ctx, folder, check, probes):
             errors.append(f'{side}/suite: {error}')
     return dict(revisions=revisions,builds=builds,suites=suites,errors=errors)
 
+def probe_runtime_error(root):
+    """The cause that no probe build can run on this host, or None. A probe build needs Linux, the test sandbox, a Python
+    base runtime under /usr or /opt, and packages in that runtime or in the .venv folder of the checkout."""
+    import loop_sandbox
+    if not sys.platform.startswith('linux'):
+        return f'the probe builds run on Linux only, and this host is {sys.platform}'
+    base = Path(sys.base_prefix).resolve()
+    if not base.is_relative_to('/usr') and not base.is_relative_to('/opt'):
+        return f'the Python base runtime {base} lies outside /usr and /opt'
+    packages = Path(sysconfig.get_path('purelib')).resolve()
+    if (not Path(sys._base_executable).resolve().is_relative_to(base)
+            or not (packages.is_relative_to(base) or packages.is_relative_to(root/'.venv'))):
+        return f'the Python packages {packages} lie outside the project environment'
+    try:
+        loop_sandbox.available()
+    except loop_sandbox.SandboxUnavailable as error:
+        return str(error)
+    return None
+
+
 def sandbox_command(root, tree, args, writable, sources):
     """Execute revision-specific code with a private network, explicit mounts and no host environment."""
     import loop_sandbox
+    refusal = probe_runtime_error(root)
+    if refusal:
+        raise ValueError(refusal)
     ns = loop_sandbox.available()
     base = Path(sys.base_prefix).resolve()
     exe = Path(sys._base_executable).resolve()
     packages = Path(sysconfig.get_path('purelib')).resolve()
-    if not base.is_relative_to('/usr') and not base.is_relative_to('/opt'):
-        raise ValueError('unrecognized sandbox runtime prefix')
-    if not exe.is_relative_to(base) or not (packages.is_relative_to(base) or packages.is_relative_to(root/'.venv')):
-        raise ValueError('missing authorized project Python environment for probe')
     for p in (base/'bin',base/'lib'):
         if not p.is_relative_to('/usr/bin') and not p.is_relative_to('/usr/lib'):
             ns += ['--ro-bind',str(p),str(p)]
