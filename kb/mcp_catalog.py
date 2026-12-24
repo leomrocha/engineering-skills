@@ -1,6 +1,7 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -208,6 +209,7 @@ TOOL_ARGUMENTS.update({
 
 # File path -> stamp, layers and tools of the last file that passed capabilities in this process.
 CHECKED_FILES = {}
+FILE_CHECK_VERSION = 1      # a change of check_file gets a new number
 
 
 def table_names(db):
@@ -225,7 +227,17 @@ def public_fact_annotations(value):
     return public_annotations(value)
 
 
-def capabilities(db):
+def check_file(db, *, foreign_keys=True):
+    """Read the whole file: the foreign keys and the SQLite integrity."""
+    db.execute('PRAGMA mmap_size=4294967296')      # the check reads each page once: a mapped file saves the copies
+    if foreign_keys and db.execute('PRAGMA foreign_key_check').fetchone():
+        raise ValueError('broken source or KB reference')
+    if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
+        raise ValueError('SQLite integrity check failed')
+
+
+def capabilities(db, *, file_checked=False):
+    """Return the layers and the tools of a database. file_checked: this file already passed check_file."""
     tables = table_names(db)
     if not set(BASE_TABLES) <= tables:
         raise ValueError('unsupported schema: missing common statement tables')
@@ -268,10 +280,8 @@ def capabilities(db):
         db.execute('SELECT discovery_id,source_id,edition_id,locator,page_number FROM discovery_record LIMIT 0')
         ops.append('discovery_record')
         layers.append('discovery')
-    if 'resources' not in layers and db.execute('PRAGMA foreign_key_check').fetchone():
-        raise ValueError('broken source or KB reference')
-    if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
-        raise ValueError('SQLite integrity check failed')
+    if not file_checked:
+        check_file(db, foreign_keys='resources' not in layers)
     return layers, ops
 
 
@@ -549,16 +559,53 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     return canonical, paths, extensions, discoveries, settings_record
 
 
+def passed_check_file(path):
+    """The file of the user cache that keeps the stamp of the last passed check_file of one database file."""
+    root = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'engineering-skills' / 'kb-checks'
+    return root / (hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:24] + '.json')
+
+
+def read_passed_check(path):
+    try:
+        return json.loads(passed_check_file(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+def passed_check(stamp):
+    # JSON keeps the tuples of a stamp as lists.
+    return dict(version=FILE_CHECK_VERSION, stamp=json.loads(json.dumps(stamp)))
+
+
+def store_file_check(path):
+    """Run check_file and keep the passed check for each later server process. Return True when the file stayed unchanged.
+
+    kb/search_index.py build calls this function. A server only reads the result: an answer writes no file.
+    """
+    stamp = catalog_file_stamp(path)
+    with closing(dbopen(path)) as db:
+        check_file(db)
+    if catalog_file_stamp(path) != stamp:
+        return False
+    target = passed_check_file(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f'{target.name}.{os.getpid()}.part')
+    part.write_text(json.dumps(passed_check(stamp)), encoding='utf-8')
+    os.replace(part, target)
+    return True
+
+
 def checked_capabilities(db, path):
     """Return capabilities(db), and keep the result of one file until its stamp changes.
 
-    capabilities reads the whole file for its integrity check. A compact call opens its catalog again each time.
+    check_file reads the whole file: on a file of 1 GB outside the memory cache it takes up to one minute. A file with
+    a passed check of store_file_check skips check_file. The schema checks run in each process.
     """
     stamp = catalog_file_stamp(path)
     known = CHECKED_FILES.get(str(path))
     if known is not None and known[0] == stamp:
         return list(known[1]), list(known[2])
-    layers, ops = capabilities(db)
+    layers, ops = capabilities(db, file_checked=read_passed_check(path) == passed_check(stamp))
     if catalog_file_stamp(path) == stamp:
         CHECKED_FILES[str(path)] = stamp, tuple(layers), tuple(ops)
     return layers, ops

@@ -1,6 +1,7 @@
 """Page search: ranking, added forms, contents pages, equal files and result fields. Every row is invented."""
 from contextlib import closing
 from pathlib import Path
+import os
 import sqlite3
 import sys
 import tempfile
@@ -203,8 +204,8 @@ class PageSearch(unittest.TestCase):
         self.assertEqual(compact['matches'][2]['match_explanation']['added_forms'][0]['entity_id'], 'x:Audit')
 
     def test_file_check_repeats_only_after_a_change(self):
-        with closing(sqlite3.connect(self.path)) as reader, \
-                patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
+        with closing(sqlite3.connect(self.path)) as reader, tempfile.TemporaryDirectory() as cache, \
+                patch.dict(os.environ, XDG_CACHE_HOME=cache), patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
                 patch.object(mcp_catalog, 'capabilities', return_value=(['statements'], ['statements'])) as check:
             for _ in range(2):
                 self.assertEqual(mcp_catalog.checked_capabilities(reader, self.path),
@@ -213,6 +214,31 @@ class PageSearch(unittest.TestCase):
             self.source('A', {1: 'A changed file.'})
             mcp_catalog.checked_capabilities(reader, self.path)
             self.assertEqual(check.call_count, 2)
+
+    def test_new_process_skips_the_check_of_a_file_that_the_index_build_checked(self):
+        with closing(mcp_catalog.dbopen(self.path)) as reader, tempfile.TemporaryDirectory() as cache, \
+                patch.dict(os.environ, XDG_CACHE_HOME=cache), \
+                patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check:
+            def checks_of_a_new_process():
+                check.reset_mock()
+                with patch.object(mcp_catalog, 'CHECKED_FILES', {}):
+                    mcp_catalog.checked_capabilities(reader, self.path)
+                return check.call_count
+            self.assertEqual(checks_of_a_new_process(), 1)
+            self.assertFalse(mcp_catalog.passed_check_file(self.path).exists())      # a server writes no file
+            self.assertTrue(mcp_catalog.store_file_check(self.path))
+            self.assertEqual(checks_of_a_new_process(), 0)
+            self.source('A', {1: 'A changed file.'})
+            self.assertEqual(checks_of_a_new_process(), 1)
+            mcp_catalog.passed_check_file(self.path).write_text('no JSON', encoding='utf-8')
+            self.assertEqual(checks_of_a_new_process(), 1)
+
+    def test_failed_file_check_stays_out_of_the_cache(self):
+        with tempfile.TemporaryDirectory() as cache, patch.dict(os.environ, XDG_CACHE_HOME=cache), \
+                patch.object(mcp_catalog, 'check_file', side_effect=ValueError('SQLite integrity check failed')):
+            with self.assertRaisesRegex(ValueError, 'integrity check failed'):
+                mcp_catalog.store_file_check(self.path)
+            self.assertFalse(mcp_catalog.passed_check_file(self.path).exists())
 
 
 if __name__ == '__main__':

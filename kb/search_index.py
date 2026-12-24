@@ -888,7 +888,10 @@ def main(argv=None):
     build.add_argument('--db',required=True)
     build.add_argument('--index')
     args=parser.parse_args(argv)
-    print(build_index(args.db,args.index))
+    result=build_index(args.db,args.index)
+    # A knowledge server skips the check of the whole file when this command already ran it on the unchanged file.
+    from mcp_catalog import store_file_check
+    print({**result,'file_checked':store_file_check(args.db)})
 
 
 if __name__=='__main__':
