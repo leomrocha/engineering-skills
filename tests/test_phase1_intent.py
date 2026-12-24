@@ -400,7 +400,8 @@ class Phase1Intent(unittest.TestCase):
                 selected = operations.classify_prompt(prompt)
                 self.assertEqual(selected["owner_profile"], "software-engineer")
                 self.assertNotEqual(selected["operation"], "inspect STEP")
-        for prompt in ("Review the file bracket.step.", "Check SHAFT.STP, please."):
+        for prompt in ("Review the file bracket.step.", "Check SHAFT.STP, please.",
+                       "Inspect bracket.step.gz", "Check part.stp.bak"):
             with self.subTest(prompt=prompt):
                 selected = operations.classify_prompt(prompt)
                 self.assertEqual((selected["owner_profile"], selected["operation"]), ("cad-expert", "inspect STEP"))

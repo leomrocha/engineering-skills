@@ -1331,6 +1331,7 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
         result["relevance"]["records"].extend(
             dict(source="project", **doc) for doc in docs if doc["passages"]
         )
+    contract_order = None
     if isinstance(functional_context, dict):
         priorities = [row.get("evidence_requirement") for row in functional_context.get("questions", ())
                       if isinstance(row, dict) and isinstance(row.get("evidence_requirement"), str)]
@@ -1340,6 +1341,7 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
             ordered = {key: dict(specifications[key], discovery_leads=True)
                        for key in dict.fromkeys(priorities) if isinstance(specifications.get(key), dict)}
             ordered.update((key, value) for key, value in specifications.items() if key not in ordered)
+            contract_order = list(specifications)
             contract = dict(contract, evidence_requirements=ordered)
     try:
         with coordinator(None, query, project=project) as (call, _):
@@ -1351,6 +1353,9 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
             raise
         result["search"].setdefault("outcome", "incomplete")
         result["catalog_gaps"].append(str(exc))
+    if contract_order:
+        # The question priority sets the lookup order only. required_pins digests the rows in contract order.
+        result.get("required_evidence", []).sort(key=lambda row: contract_order.index(row["id"]))
     if retrieval:
         result["coverage_complete"] = bool(
             result["coverage"]
@@ -1559,7 +1564,7 @@ SOFTWARE_SUBJECT = re.compile(
 )
 MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
 STEP_FORMAT = (
-    r"\.(?:stp|step)\b(?!\.\w)|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
+    r"\.(?:stp|step)\b(?!\.(?:[cm]?[jt]sx?|py|rb|java|kt|go|rs|cs)\b)|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
     r"|\b(?:export|import|convert|save)(?:\s+(?:to|as|from))?\s+step\b"
 )
 
