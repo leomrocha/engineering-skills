@@ -172,6 +172,7 @@ REFERENCE_FIELDS = (
     'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
     'statement_id', 'passage_id', 'status', 'valid_from', 'valid_until', 'span_sha256',
     'missing_definitions', 'language', 'source_revision', 'publication_date', 'page_number', 'source_kind',
+    'other_source_ids', 'page_role',
 )
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
@@ -572,34 +573,16 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     index_states.append('unsupported-mode');more_flags.append(False);index_outcomes.append('incomplete')
                 else:
                     query_args.update(query=discovery_query,mode='auto' if mode=='hybrid' else mode)
-                    discovery_rows=[];discovery_offset=0;discovery_states=[]
-                    while discovery_offset < per_source and not stopped():
-                        chunk_size=min(100,per_source-discovery_offset)
-                        try:
-                            chunk,chunk_state=search_discoveries(db,{**query_args,'page_size':chunk_size,
-                                'offset':discovery_offset},deadline,catalog_order=True)
-                        except ValueError as error:
-                            chunk=[]
-                            chunk_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
+                    try:
+                        discovery_rows,discovery_state=search_discoveries(db,{**query_args,'page_size':per_source},
+                                                                          deadline,catalog_order=True)
+                    except ValueError as error:
+                        discovery_rows=[]
+                        discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
                                              reason=str(error))
-                        discovery_states.append(chunk_state)
-                        discovery_rows.extend(chunk)
-                        if chunk_state.get('index') != 'ready' or len(chunk)<chunk_size:
-                            break
-                        discovery_offset+=len(chunk)
-                    discovery_state=(discovery_states[-1] if discovery_states else
-                        dict(index='deadline-exceeded',outcome='incomplete',count=0,has_more=False,
-                             reason='search deadline reached'))
-                    if discovery_states:
-                        discovery_state=dict(discovery_states[0],
-                        has_more=(len(discovery_rows)<discovery_states[0].get('count',0)),
-                            outcome='incomplete' if any(s.get('outcome')=='incomplete' for s in discovery_states)
-                                   else discovery_states[0].get('outcome','complete'))
-                        failed=next((s for s in discovery_states if s.get('index')!='ready'),None)
-                        if failed:
-                            discovery_state.update(index=failed['index'],reason=failed.get('reason'))
                     if cancel_event is not None and cancel_event.is_set():
                         discovery_state.update(index='cancelled',outcome='incomplete',reason='search cancelled')
+                    # Relevance rises with the rank of search_discoveries, so the candidate score keeps that order.
                     for hit in discovery_rows:
                         hit['relevance']=hit.pop('score',0.0)
                         fields=hit.get('matches',{}).get('fields',[])
@@ -754,6 +737,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                  'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
                                                  'bounded read-only fallback'),
                                        'source_rank':candidate['_local_rank']}
+            if key[1]=='discovery' and record.get('added_forms'):
+                item['match_explanation']['added_forms']=record['added_forms']
             matches.append(item);known[key]=record
         except ERRORS as exc:
             for connection in locals().get('connections',[]):

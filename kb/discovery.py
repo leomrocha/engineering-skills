@@ -35,6 +35,8 @@ TEXT_STATES = {'metadata_only', 'extracted_text', 'native_text_candidate', 'nati
 OCR_STATES = {'not_applicable', 'pending', 'complete', 'failed'}
 DISCOVERY_STATES = {'ready', 'partial', 'failed', 'excluded'}
 SEARCH_LIMIT = 100
+# A catalog search reads the rows of its page and of the pages before it in one call.
+CATALOG_LIMIT = 500
 EXCERPT_LIMIT = 600
 
 
@@ -1702,31 +1704,243 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
             'items': results}
 
 
+# Scripts that write words without spaces. The unicode61 tokenizer keeps such a run as one token, so a word inside the
+# run matches only through ngram_text.
+UNSPACED_SCRIPT = re.compile('[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]')
+WORD_COLUMNS = '{title metadata_text content}'
+BM25 = 'bm25(discovery_fts,8.0,2.0,1.0,0.2,0.0,0.0)'
+# Limits of the synonym expansion of one query.
+ADDED_FORMS = 40
+UPPERCASE_FORM_ROWS = 5000
+# Result tiers. A tier number divided by 4 is the lower bound of the score of its rows.
+# A contents or index page has a quarter of that score, so it follows each other row.
+EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER = 4, 3, 2, 1
+EXCERPT_WINDOW = 400
+
+LEADER = re.compile(r'(?:[.\u2024\uff0e\u30fb\u00b7_][ \u00a0]?){5,}|\u2026{2,}')
+END_NUMBER = re.compile(r'(?<![^\s.\u2026\u00b7])(\d{1,4}|[ivxlc]{1,7})$', re.I)
+GAP_NUMBER = re.compile(r'(?<=\s\s)(?:\d{1,4}|[ivxlc]{1,7})$', re.I)
+INDEX_ENTRY = re.compile(r'(?<=\w),[ ]\d{1,4}(?:[-\u2013]\d{1,4})?(?:,[ ]\d{1,4}(?:[-\u2013]\d{1,4})?)*'
+                         r',?(?=[ ]{2,}|\s*$)', re.M)
+CONTENTS_HEADING = re.compile(
+    r'(?:[\divx.]+\s+)?(?:table of contents|(?:brief |detailed )?contents|list of (?:figures|tables)|figures|tables|sommaire|'
+    r'table des mati[e\u00e8]res|inhalt|inhaltsverzeichnis|inhalts\u00fcbersicht|abbildungsverzeichnis|tabellenverzeichnis|'
+    r'[i\u00ed]ndice(?: (?:general|geral|de contenidos?))?|contenidos?|tabla de contenidos?|sum[a\u00e1]rio|conte[u\u00fa]do|'
+    r'sommario|inhoud|inhoudsopgave|spis tre[s\u015b]ci|obsah|sis[a\u00e4]llys|\u0441\u043e\u0434\u0435\u0440\u0436\u0430\u043d\u0438\u0435|'
+    r'\u043e\u0433\u043b\u0430\u0432\u043b\u0435\u043d\u0438\u0435|\u76ee\s*\u6b21|\u76ee\s*\u5f55)', re.I)
+INDEX_HEADING = re.compile(r'(?:subject |author |general )?index|stichwortverzeichnis|sachregister|'
+                           r'[i\u00ed]ndice (?:remissivo|alfab[e\u00e9]tico|anal[i\u00ed]tico)|\u7d22\s*\u5f15', re.I)
+
+
+def listing_role(content):
+    """Return 'contents' for a contents page, 'index' for an index page and '' for other text.
+
+    Marks of a contents page: lines with dot leaders, lines that end in an ascending page number, and a contents
+    heading above short lines. Mark of an index page: entries that end in page numbers after a comma.
+    """
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    if not lines:
+        return ''
+    heading = next((line for line in lines[:8] if CONTENTS_HEADING.fullmatch(line.rstrip(' :'))), None)
+    index_heading = any(INDEX_HEADING.fullmatch(re.sub(r'^\d+\s+|[\W\d]+$', '', line)) for line in lines[:4])
+    leaders = sum(bool(LEADER.search(line)) for line in lines)
+    if leaders >= 3 and leaders >= 0.3 * len(lines) or heading and leaders and leaders >= 0.2 * len(lines):
+        return 'contents'
+    entries = len(INDEX_ENTRY.findall(content))
+    if entries >= 15 and entries >= 0.5 * len(lines) or index_heading and entries >= 4:
+        return 'index'
+    numbered = [line for line in lines if (END_NUMBER if heading else GAP_NUMBER).search(line)
+                and any(char.isalpha() for char in line[:-4])]
+    values = [int(found.group(1)) for line in numbered if (found := END_NUMBER.search(line)) and found.group(1).isdigit()]
+    ascending = sum(a <= b for a, b in zip(values, values[1:]))
+    if (len(numbered) >= (3 if heading else 8) and len(numbered) >= (0.3 if heading else 0.6) * len(lines)
+            and len(values) > 1 and values[0] < values[-1] and ascending >= 0.85 * (len(values) - 1)):
+        return 'contents'
+    if heading and len(lines) >= 4:
+        long_lines = sum(len(re.sub(r'\s+', ' ', line)) > 90 or line.endswith(('.', ';', '\u3002')) for line in lines)
+        if long_lines <= 0.1 * len(lines):
+            return 'contents'
+    return ''
+
+
+class _Folds(dict):
+    """Cache per character: its casefold form without diacritics."""
+    def __missing__(self, char):
+        # The sound mark of a Japanese character changes the word. A diacritic of another script does not.
+        if UNSPACED_SCRIPT.match(char):
+            value = unicodedata.normalize('NFKC', char).casefold()
+        else:
+            value = ''.join(part for part in unicodedata.normalize('NFKD', char).casefold()
+                            if not unicodedata.combining(part))
+        self[char] = value
+        return value
+
+
+FOLDS = _Folds()
+
+
+def _folded(text):
+    """Return the text in casefold without diacritics, and the position in the text of each returned character."""
+    parts = [FOLDS[char] for char in text]
+    folded = ''.join(parts)
+    if len(folded) == len(text) and '' not in parts:
+        return folded, range(len(text))
+    return folded, [position for position, part in enumerate(parts) for _ in part]
+
+
+def _words(text):
+    """Return the words of a text as the full-text tokenizer compares them, joined by one space."""
+    return ' '.join(re.findall(r'[^\W_]+', _folded(text)[0]))
+
+
+def _word_pattern(text, *, prefix=False, substring=False):
+    """Return a pattern that finds the words of text in folded text, or None for a text without a word."""
+    words = _words(text).split()
+    if not words:
+        return None
+    body = r'[\W_]*'.join(''.join(words)) if substring else r'[\W_]+'.join(words)
+    return re.compile(body if substring else r'(?<![^\W_])' + body + ('' if prefix else r'(?![^\W_])'))
+
+
+def _uppercase_form(form):
+    """A short uppercase form (IT, CI, SOLID) needs a comparison with case: the full-text index ignores case."""
+    return len(form) <= 6 and form.isascii() and form.isupper()
+
+
 def _match_query(query):
+    """Return the word match and the substring match of a query. The substring match is '' for one character."""
     query = str(query or '').strip()
     if not query:
-        return ''
+        return '', ''
     if re.fullmatch(r'disc:[0-9a-f]{64}', query):
-        return '"' + query + '"'
+        return '"' + query + '"', ''
     # Treat ordinary input as a phrase, and allow only an explicit final * for prefix queries.
     prefix = query.endswith('*') and not query.endswith('**')
     body = query[:-1].strip() if prefix else query
     if not body or any(ch in body for ch in '"():{}^'):
         raise ValueError('query must be plain text with an optional final prefix *')
-    quoted = '"' + body.replace('"', '""') + '"' + ('*' if prefix else '')
     ngrams = _ngram_text(body)
-    if ngrams:
-        return f'({quoted}) OR (ngram_text : "{ngrams}")'
-    return quoted
+    return f'{WORD_COLUMNS} : "{body}"' + ('*' if prefix else ''), f'ngram_text : "{ngrams}"' if ngrams else ''
+
+
+def expand_query(db, query, tables, as_of=None):
+    """Return, per entity, the other written forms of the current meanings that have the query as a form.
+
+    The comparison ignores case, diacritics and the characters between words. Each item holds entity_id, label (the
+    canonical form) and forms (form, language, form_type).
+    """
+    wanted = _words(query)
+    if not wanted or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
+        return []
+    from passages import current_filter
+    condition, dates = current_filter(db, as_of or datetime.now(timezone.utc).date().isoformat())
+    current = ' AND ' + condition if condition else ''
+    length = len(query)
+    same = [row[0] for row in db.execute(
+        'SELECT form_id,written_form FROM kb_lexical_form WHERE length(written_form) BETWEEN ? AND ?',
+        (length - 4, length + 4)) if _words(row[1]) == wanted]
+    if not same:
+        return []
+    marks = ','.join('?' for _ in same)
+    entities = [row[0] for row in db.execute(
+        f'SELECT DISTINCT m.entity_id FROM kb_meaning_form mf JOIN kb_meaning m USING(meaning_id) '
+        f'WHERE mf.form_id IN ({marks}){current} ORDER BY m.entity_id', (*same, *dates))]
+    if not entities:
+        return []
+    marks = ','.join('?' for _ in entities)
+    found = {entity: [] for entity in entities}
+    for entity, form, language, form_type in db.execute(
+            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type FROM kb_meaning m
+                JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form f USING(form_id)
+                WHERE m.entity_id IN ({marks}) AND mf.form_type<>'misspelling'{current}
+                ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
+                         WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
+            (*entities, *dates)):
+        found[entity].append({'form': form, 'language': language, 'form_type': form_type})
+    groups = []
+    for entity, forms in found.items():
+        seen, added = {wanted}, []
+        for item in forms:
+            words = _words(item['form'])
+            if words and words not in seen:
+                seen.add(words)
+                added.append(item)
+        if added:
+            groups.append({'entity_id': entity, 'label': forms[0]['form'], 'forms': added})
+    return groups
+
+
+def _form_matches(groups):
+    """Return one full-text match for the forms of the groups, the uppercase forms and the forms over the limit."""
+    distinct = {}
+    # Take one form of each entity in turn, so that the limit leaves no entity without a form.
+    longest = max((len(group['forms']) for group in groups), default=0)
+    for position in range(longest):
+        for group in groups:
+            if position < len(group['forms']):
+                form = group['forms'][position]['form']
+                distinct.setdefault(_words(form), form)
+    forms = list(distinct.values())
+    plain, uppercase = [], []
+    for form in forms[:ADDED_FORMS]:
+        if _uppercase_form(form):
+            uppercase.append(form)
+            continue
+        plain.append(f'{WORD_COLUMNS} : "{_words(form)}"')
+        ngrams = _ngram_text(form) if UNSPACED_SCRIPT.search(form) else ''
+        if ngrams:
+            plain.append(f'ngram_text : "{ngrams}"')
+    return ' OR '.join(f'({match})' for match in plain), uppercase, forms[ADDED_FORMS:]
+
+
+def _form_in(form, text, folded):
+    """True when the text holds the form: with case for an uppercase form, as a substring for an unspaced script."""
+    if _uppercase_form(form):
+        return re.search(r'(?<![^\W_])' + re.escape(form) + r'(?![^\W_])', text) is not None
+    pattern = _word_pattern(form, substring=bool(UNSPACED_SCRIPT.search(form)))
+    return pattern is not None and pattern.search(folded) is not None
+
+
+def _excerpt(content, patterns):
+    """Return the text around the first match of the first pattern that matches, on at most EXCERPT_LIMIT characters."""
+    if len(content) <= EXCERPT_LIMIT:
+        return content
+    content = re.sub(r'\s*\n\s*', '\n', re.sub(r'[^\S\n]{2,}', ' ', content)).strip()
+    folded, positions = _folded(content)
+    found = next((match for pattern in patterns if pattern and (match := pattern.search(folded))), None)
+    if found is None or found.end() == 0:
+        return content[:EXCERPT_LIMIT]
+    first, last = positions[found.start()], positions[found.end() - 1] + 1
+    start = max(0, min(first - EXCERPT_WINDOW // 3, len(content) - EXCERPT_WINDOW))
+    end = min(len(content), max(start + EXCERPT_WINDOW, min(last, start + EXCERPT_LIMIT)))
+    if start:
+        space = re.search(r'\s', content[start:first])
+        start += space.end() if space else 0
+    if end < len(content):
+        space = content.rfind(' ', last, end)
+        end = space if space > last else end
+    return ('\u2026 ' if start else '') + content[start:end].strip() + (' \u2026' if end < len(content) else '')
+
+
+def _score(tier, rank):
+    """Return a score above 0 and below 1. A higher tier wins, then the higher BM25 relevance (the lower rank)."""
+    return 1.0 if tier == EXACT_TIER else (tier + min(0.999999, max(1e-9, abs(rank) / (1.0 + abs(rank))))) / 4
 
 
 def search_discoveries(db, args, deadline=None, *, catalog_order=False):
-    """Search indexed acquisition evidence on the caller's existing SQLite connection."""
+    """Search indexed acquisition evidence on the caller's existing SQLite connection.
+
+    Order of the rows: exact discovery ID or source ID, rows with the typed words, rows with an added form of the same
+    entity, rows with the typed text inside a longer word, contents and index pages. Rows of several sources with one
+    source_sha256 and one locator give one row, and other_source_ids names the other sources.
+    mode: 'auto' (default) adds the other forms; each other mode searches the typed text only.
+    """
     query = str(args.get('query', args.get('term', ''))).strip()
     page_size = args.get('page_size', args.get('limit', 10))
     offset = args.get('offset', 0)
-    if type(page_size) is not int or not 1 <= page_size <= SEARCH_LIMIT:
-        raise ValueError(f'page_size must be an integer from 1 to {SEARCH_LIMIT}')
+    limit = CATALOG_LIMIT if catalog_order else SEARCH_LIMIT
+    if type(page_size) is not int or not 1 <= page_size <= limit:
+        raise ValueError(f'page_size must be an integer from 1 to {limit}')
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
     if not query:
@@ -1738,7 +1952,7 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
         return [], {'index': 'cancelled', 'count': 0, 'has_more': False, 'offset': offset,
                     'outcome': 'incomplete', 'reason': 'search cancelled'}
     try:
-        match = _match_query(query)
+        words, substring = _match_query(query)
     except ValueError as error:
         return [], {'index': 'ready', 'count': 0, 'has_more': False, 'offset': offset,
                     'outcome': 'incomplete', 'reason': str(error)}
@@ -1749,7 +1963,9 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                         'outcome': 'unavailable', 'reason': 'discovery index tables are absent'}
         if deadline is not None or cancel_event is not None:
             db.set_progress_handler(lambda: int(stopped()), 1000)
-        filters, params = ["r.discovery_status <> 'excluded'"], []
+        # The status index answers this filter. The column itself follows the page text in each row.
+        filters = ["r.rowid NOT IN (SELECT rowid FROM discovery_record WHERE discovery_status='excluded')"]
+        params = []
         for key, column in (('source_id', 'r.source_id'), ('edition_id', 'r.edition_id'),
                             ('kind', 'r.kind'), ('source_kind', 'r.source_kind'), ('language', 'r.language'),
                             ('discovery_status', 'r.discovery_status'), ('text_status', 'r.text_status')):
@@ -1758,48 +1974,130 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 filters.append(f'{column}=?')
                 params.append(str(value))
         where = ' AND '.join(filters)
-        fts_params = [match, *params]
-        # The catalog merges this bounded prefix with other record kinds and
-        # ranks discovery candidates by descending relevance, then discovery ID.
-        order = ('score DESC,r.discovery_id' if catalog_order else
-                 'ranked.rank ASC,r.source_id,r.edition_id,r.locator,r.discovery_id')
-        sql = f'''WITH candidates AS (
-            SELECT r.rowid, bm25(discovery_fts,8.0,2.0,1.0,0.2,0.0,0.0) AS rank
-              FROM discovery_fts CROSS JOIN discovery_record r ON r.rowid=discovery_fts.rowid
-             WHERE discovery_fts MATCH ? AND {where}
-            UNION ALL
-            SELECT r.rowid,-100.0 AS rank FROM discovery_record r
-             WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}
-        ), ranked AS (SELECT rowid,MIN(rank) AS rank FROM candidates GROUP BY rowid)
-        SELECT r.*, CASE WHEN ranked.rank <= -100.0 THEN 1.0
-                        ELSE 1.0 / (1.0 + abs(ranked.rank)) END AS score
-          FROM ranked JOIN discovery_record r ON r.rowid=ranked.rowid
-        ORDER BY {order} LIMIT ? OFFSET ?'''
-        rows = [dict(row) for row in db.execute(sql, (*fts_params, query, query, *params, page_size + 1, offset))]
-        has_more = len(rows) > page_size
-        rows = rows[:page_size]
-        count_sql = f'''SELECT count(*) FROM (SELECT r.rowid FROM discovery_fts
-            CROSS JOIN discovery_record r ON r.rowid=discovery_fts.rowid WHERE discovery_fts MATCH ? AND {where}
-            UNION SELECT r.rowid FROM discovery_record r WHERE
-            (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where})'''
-        count = db.execute(count_sql, (*fts_params, query, query, *params)).fetchone()[0]
+        fields = 'r.rowid,r.source_id,r.source_sha256,r.locator,r.discovery_id'
+
+        def matching(match, rank=BM25, condition='', values=()):
+            return db.execute(f"""SELECT {rank},{fields} FROM discovery_fts
+                CROSS JOIN discovery_record r ON r.rowid=discovery_fts.rowid
+                WHERE discovery_fts MATCH ? AND {where}{condition}""", (match, *params, *values))
+
+        found = {}
+
+        def keep(rows, tier):
+            for rank, rowid, *identity in rows:
+                score = _score(tier, rank)
+                if rowid not in found or score > found[rowid][0]:
+                    found[rowid] = (score, *identity)
+
+        for row in db.execute(f"""SELECT {fields} FROM discovery_record r
+                WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}""",
+                              (query, query, *params)):
+            found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
+        keep(matching(words), TYPED_TIER)
+        unspaced = bool(UNSPACED_SCRIPT.search(query))
+        if substring and unspaced:
+            keep(matching(substring), TYPED_TIER)
+        groups = expand_query(db, query, tables) if args.get('mode', 'auto') == 'auto' and not query.endswith('*') else []
+        plain, uppercase, skipped = _form_matches(groups)
+        if plain:
+            keep(matching(plain), FORM_TIER)
+        for form in uppercase:
+            match = f'{WORD_COLUMNS} : "{_words(form)}"'
+            frequency = db.execute('SELECT count(*) FROM (SELECT 1 FROM discovery_fts WHERE discovery_fts MATCH ? '
+                                   'LIMIT ?)', (match, UPPERCASE_FORM_ROWS + 1)).fetchone()[0]
+            if frequency > UPPERCASE_FORM_ROWS:
+                skipped.append(form)
+                continue
+            keep(matching(match, condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)),
+                 FORM_TIER)
+        if substring and not unspaced:
+            # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
+            ranked = len(found) < SEARCH_LIMIT and ' ' not in query
+            keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER)
+
+        # found: row number -> score, source ID, file digest, locator, discovery ID
+        order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
+                 (lambda rowid: (-found[rowid][0], found[rowid][1], found[rowid][3], found[rowid][4])))
+        # One source of each group with the same file digest gives the row of one locator.
+        shared = {row[0] for row in db.execute(
+            'SELECT source_sha256 FROM discovery_source WHERE source_sha256 IS NOT NULL '
+            'GROUP BY source_sha256 HAVING count(DISTINCT source_id)>1')}
+        first_source, unique = {}, []
+        for rowid in sorted(found, key=order):
+            score, source, digest, locator, _ = found[rowid]
+            if (digest not in shared or first_source.setdefault((digest, locator), source) == source
+                    or score == 1.0):
+                unique.append(rowid)
+        count = len(unique)
+        # Read page texts in their order until the requested page is full. Contents and index pages go to the end.
+        selected, listings, position, needed = [], [], 0, offset + page_size
+        db_rows = {}
+        while position < count and len(selected) < needed:
+            if stopped():
+                raise sqlite3.OperationalError('interrupted')
+            batch = unique[position:position + max(10, min(200, needed - len(selected)))]
+            position += len(batch)
+            marks = ','.join('?' for _ in batch)
+            cursor = db.execute(f"""SELECT r.rowid AS search_rowid,r.* FROM discovery_record r
+                                    WHERE r.rowid IN ({marks})""", batch)
+            names = [column[0] for column in cursor.description]
+            db_rows.update((row[0], dict(zip(names, row))) for row in cursor)
+            for rowid in batch:
+                role = '' if found[rowid][0] == 1.0 else listing_role(db_rows[rowid]['content'] or '')
+                (listings if role else selected).append((rowid, role))
+        chosen = (selected + listings)[offset:needed]
+
+        typed = query.rstrip('*').strip()
+        typed_patterns = [_word_pattern(typed, prefix=query.endswith('*'), substring=unspaced)]
         output = []
-        for row in rows:
-            content = row.pop('content') or ''
+        for rowid, role in chosen:
+            row = db_rows[rowid]
+            for name in ('search_rowid', 'rowid', 'ngram_text'):
+                row.pop(name, None)
+            content, metadata_text = row.pop('content') or '', row.pop('metadata_text') or ''
+            row['score'] = found[rowid][0] / 4 if role else found[rowid][0]
             row['matches'] = {'method': 'sqlite-fts5-bm25',
                               'fields': ['title', 'metadata_text', 'content', 'ngram_text']}
-            row['title'] = row.pop('source_title', row.get('title', ''))
-            row['excerpt'] = (content or row.get('title') or row.get('metadata_text', ''))[:EXCERPT_LIMIT]
-            row.pop('rowid', None)
-            row.pop('metadata_text', None)
-            row.pop('ngram_text', None)
+            record_title = row.get('title', '')
+            row['title'] = row.pop('source_title', record_title)
+            text = '\n'.join((record_title, metadata_text, content))
+            folded = _folded(text)[0] if groups else ''
+            added = [{'entity_id': group['entity_id'], 'label': group['label'], 'form': item['form'],
+                      'language': item['language']} for group in groups for item in group['forms']
+                     if _form_in(item['form'], text, folded)]
+            if added:
+                row['added_forms'] = added
+            form_patterns = [_word_pattern(item['form'], substring=bool(UNSPACED_SCRIPT.search(item['form'])))
+                             for item in added]
+            row['excerpt'] = _excerpt(content or row['title'] or metadata_text,
+                                      [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True)])
+            if role:
+                row['page_role'] = role
+            if row['source_sha256'] in shared:
+                others = [other[0] for other in db.execute(
+                    """SELECT DISTINCT s.source_id FROM discovery_source s JOIN discovery_record o
+                       ON o.source_id=s.source_id AND o.edition_id=s.edition_id AND o.locator=? AND o.page_number IS ?
+                       WHERE s.source_sha256=? AND s.source_id<>? AND o.source_sha256=s.source_sha256
+                         AND o.rowid NOT IN (SELECT rowid FROM discovery_record WHERE discovery_status='excluded')
+                       ORDER BY 1""", (row['locator'], row['page_number'], row['source_sha256'], row['source_id']))]
+                if others:
+                    row['other_source_ids'] = others
+            if row['page_number'] is not None and 'src_source_passage' in tables:
+                passage = f"psg:{row['source_id']}:page-{row['page_number']:06d}"
+                if db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', (passage,)).fetchone():
+                    row['passage_id'] = passage
             row['evidence'] = _bounded_json(json.loads(row.pop('evidence_json')))
             output.append(row)
         if cancel_event is not None and cancel_event.is_set():
             return [], {'index': 'cancelled', 'count': 0, 'has_more': False, 'offset': offset,
                         'outcome': 'incomplete', 'reason': 'search cancelled'}
-        return output, {'index': 'ready', 'count': count, 'has_more': offset + len(output) < count,
-                        'offset': offset, 'outcome': 'complete'}
+        state = {'index': 'ready', 'count': count, 'has_more': offset + len(output) < count,
+                 'offset': offset, 'outcome': 'complete'}
+        if groups:
+            state['added_forms'] = groups
+        if skipped:
+            state['skipped_forms'] = skipped
+        return output, state
     except sqlite3.OperationalError as error:
         reason = str(error)
         code = ('cancelled' if cancel_event is not None and cancel_event.is_set() else
