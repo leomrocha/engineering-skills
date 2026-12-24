@@ -301,3 +301,30 @@ class WorkflowUsageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SharedOwnerCoverage(unittest.TestCase):
+    def test_revision_and_host_attribution(self):
+        for i, changed in enumerate(({"first": 2, "second": 1}, {"first": 1}, {"first": 1, "second": 1, "third": 3})):
+            with self.subTest(case=i):
+                fixture = WorkflowUsageTests()
+                fixture.setUp()
+                self.addCleanup(fixture.doCleanups)
+                job = dict(request_id="r", operation=("measure", "read", "write")[i],
+                           goal_revisions={"first": 1, "second": 1}, attempt_id="same", elapsed_s=1)
+                origin = incidents.emit(fixture.store, "operation", status="FAILED", **job)
+                bad = incidents.emit(fixture.store, "operation", status="VERIFIED", retry_of=origin,
+                                     **dict(job, goal_revisions=changed))
+                first = fixture.run_cli()["operations"]
+                self.assertEqual(first["recoveries"], 0)
+                self.assertEqual(first["invalid_retry_events"], [bad])
+                self.assertEqual(first["without_host_request"], [origin, bad])
+                self.assertEqual(first["elapsed_s"], 2)
+                self.assertEqual(first["failures_without_direct_recovery"], [origin])
+                incidents.emit(fixture.store, "submission", request_id="r")
+                incidents.emit(fixture.store, "operation", status="VERIFIED", retry_of=origin,
+                               **dict(job, goal_revisions={"second": 1, "first": 1}, attempt_id="retry"))
+                result = fixture.run_cli()["operations"]
+                self.assertEqual(result["recoveries"], 1)
+                self.assertEqual(result["failures_without_direct_recovery"], [])
+                self.assertEqual(result["without_host_request"], [])

@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.41",
+  "version": "0.5.42",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "f2a30fa019784030f3ffa467185c9cdb0f5f322cb9dcb1a530b465732760df7b"
+    "sha256": "aa51c078a85b040663c39670ebbe1f78fa7692d4df9902fd9424ccf9b53d75ad"
   },
   "files": [
     ".env",
@@ -38,6 +38,10 @@
     "engineering-package.json",
     "docs/harness.md",
     "docs/chatgpt-controls.md",
+    "docs/stage-context.md",
+    "docs/shared-goal-results.md",
+    "docs/decision-evidence.md",
+    "docs/functional-evidence.md",
     "docs/reporting.md",
     "docs/procedure.md",
     "harness/__init__.py",
@@ -71,6 +75,11 @@
     "tests/test_stage_decisions.py",
     "tests/test_stage_integration.py",
     "tests/test_reporting.py",
+    "tests/test_stage_context_reuse.py",
+    "tests/test_goal_receipt_eligibility.py",
+    "tests/test_decision_evidence.py",
+    "tests/test_functional_evidence_paths.py",
+    "tests/test_reporting_project_choices.py",
     "tests/test_report_comparison.py",
     "tests/test_reporting_reader.py",
     "tests/test_characteristic_decisions.py",

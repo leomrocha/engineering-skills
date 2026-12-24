@@ -326,3 +326,31 @@ Include an evidence item's `origin` or `use` to distinguish a quotation, paraphr
 Give each reference a title, author or issuer, edition or revision, date and permitted link where available. Use a top-level `sources` list for additional material such as figure credits. Each entry can supply the same metadata, `locator` and a brief `use`. The renderer also accepts existing text references. Supply only permitted material. The reporter cannot recover missing fields from the original documents. Check each attribution against the original before publication.
 
 When rendering a stored job without explicit questions, the report uses its prepared functional questions and distinct follow-up questions. It checks each against the job's evidence receipts. If a required receipt lacks evidence, inspect the affected question and retrieve the source through the authorized investigation before rendering again.
+
+### Choose navigation, terminology and correction detail
+
+For a project that forbids HTML anchors, set `markdown_only=True` in the selected presentation. The renderer keeps subject names in the result table, links numbered citations to **Sources** and links each calculation reference to **Calculations**. Other presentations retain direct links to individual findings and locators. Review user-supplied Markdown separately. The option controls the anchors the renderer generates.
+
+Give each occurrence its applicable terms and operations. For example, a maintenance report can include the following details.
+
+```python
+row["terms"] = [dict(original="Dichtung", translation="seal", source="Parts list, item 7")]
+row["correction_steps"] = [
+    dict(operation="Inspect the seat", reason="Debris can prevent contact.",
+         check="Check the entire perimeter for debris."),
+    dict(operation="Fit the seal", reason="The seal closes the leak path."),
+]
+```
+
+Include `transliteration` when the reader needs it. Supply the translation reference in `sources` or the finding evidence too. The writer copies the supplied language. It never infers a translation. The renderer shows numbered operations only for a supported proposal within the permitted scope. Missing evidence, a conflicting observation or a restriction on advice prevents the proposal. Each optional list needs printable text in all required fields. For an invalid list, inspect the affected occurrence in `gaps`, repair the input and rerun. The report retains the original records and other findings.
+
+
+### Check evidence where the reader needs it
+
+For a project with an agreed heading, add `required_sections=[dict(heading="Pressure test", literals=["25 kPa", "inlet"])]` to an independent criterion before investigation. The check looks for one exact Markdown heading and the specified text beneath it, including subordinate headings. Another section, a link destination, a fenced code example or a comment cannot supply the evidence. Use the project review callback to evaluate meaning or allow different wording. Inspect each writer's `publication_gaps` and the common `shared_publication_gaps` before trusting agreement. Correct the missing evidence at its source and publish to a new revision directory.
+
+The pipeline records drafting and publication durations separately. The comparison records review time and the overlap between writers in seconds. Use total elapsed time for wall time. These intervals include nested operations.
+
+Pin `subject` on a criterion when the finding must preserve a specific subject. Supply `finding_evidence_digest` from the independent reviewed evidence list using `harness.state.digest` to detect substitution in the finding itself. The check record and the finding can carry different evidence sets. Review each against its own source. A missing finding cannot satisfy either pin.
+
+For repeated observations with an identical procedure, select `shared_method=True` to print the function, requirement, common verification and explicit scope once before the observations. A different condition, scope, permission, source or check restores local descriptions. Each observation keeps its own subject, result and evidence.

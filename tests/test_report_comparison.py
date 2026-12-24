@@ -627,6 +627,7 @@ class IndependentScope(unittest.TestCase):
                 with self.subTest(case=case, variant=variant), TemporaryDirectory() as root:
                     def investigate(task):
                         self.assertEqual(task.pop("expected_checks"), [duty])
+                        task.pop("original_request")
                         row = dict(duty, revision="R7", execution="ran", evidence_status="complete",
                                    verdict="PASS", evidence=[proof])
                         if variant == "blank":
@@ -674,3 +675,43 @@ class IndependentScope(unittest.TestCase):
                 body = comparison._reader_gaps(gaps, expected, rows)
                 for value in (fact, row["action"], row["check"]):
                     self.assertEqual(value in body, rows == [row])
+
+    def test_scoped_evidence_is_local(self):
+        for heading, fact in (("Pressure", "25 kPa"), ("Upgrade", "release B"), ("Support", "0.5 mm")):
+            with TemporaryDirectory() as root:
+                path = Path(root) / "report.md"
+                duty = dict(id="a", required_sections=[dict(heading=heading, literals=[fact])])
+                for content in [fact, "### Detail\n" + fact, "**" + fact + "**"]:
+                    path.write_text("## " + heading + "\n" + content)
+                    self.assertFalse(comparison._publication_checks(path, [duty]))
+                for content in ["## Other\n" + fact, "<!-- " + fact + " -->", "~~~\n" + fact + "\n~~~",
+                                "[link](" + fact + ")", "## " + heading + "\n" + fact]:
+                    path.write_text("## " + heading + "\n" + content)
+                    self.assertTrue(comparison._publication_checks(path, [duty]))
+
+    def test_independent_subject_and_evidence_survive_both_writers(self):
+        for subject in ("Cooling line", "Batch upload", "Cutoff switch"):
+            criterion = dict(id="one", target=subject, subject=subject, criterion="Inspect",
+                             finding_evidence_digest=comparison.digest([subject]))
+            check = dict(criterion, revision="r", verdict="PASS", evidence=[subject])
+            good = dict(id="one", subject=subject, verdict="PASS", evidence=[subject])
+            for rows in ([good], [], [dict(good, subject="other")], [dict(good, evidence=["other"])],
+                         [good,good]):
+                issues, _ = comparison._check_scope([criterion], dict(check_results=[check],delivery=rows), "r")
+                self.assertEqual(bool(issues), rows != [good])
+
+    def test_both_writers_cannot_omit_local_evidence(self):
+        for name in ("line", "upload", "switch"):
+            with TemporaryDirectory() as folder:
+                path = Path(folder)/"readme.md"
+                expected = [dict(id=name, required_sections=[dict(heading=name, literals=["critical value"])])]
+                def ordinary(filename, revision):
+                    filename.write_text("## Overview\ncritical value")
+                    return revision
+                result = comparison.compare_reports(mixed_case(), path, ordinary,
+                                                    revision="R2", publication_checks=expected)
+                self.assertFalse(result["comparable"])
+                self.assertEqual(result["shared_publication_gaps"],
+                                 [dict(id=name, missing="unique required heading", heading=name)])
+                for branch in ("current","pipeline"):
+                    self.assertTrue(comparison.verify_document(result[branch]))

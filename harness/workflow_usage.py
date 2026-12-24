@@ -83,7 +83,7 @@ def report(store, state, *, request_id=None, goal_id=None):
     for row in operations:
         attempt = tuple(row.get(k) for k in ("request_id", "operation", "stage_id", "goal_id",
                                               "goal_revision", "work_revision", "caller", "target")) + (
-            row.get("attempt_id") or row["event_id"],)
+            tuple(sorted(row.get("goal_revisions", {}).items())), row.get("attempt_id") or row["event_id"])
         value = row.get("elapsed_s")
         if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
             intervals.setdefault(attempt, None)
@@ -106,7 +106,7 @@ def report(store, state, *, request_id=None, goal_id=None):
             if (not failed or not row.get("request_id") or
                     any(row.get(field) != failed.get(field) for field in
                         ("request_id", "operation", "goal_id", "goal_revision", "stage_id", "work_revision",
-                         "target", "caller"))):
+                         "target", "caller", "goal_revisions"))):
                 invalid_links.append(row["event_id"])
             else:
                 retries.append(row)
@@ -115,6 +115,9 @@ def report(store, state, *, request_id=None, goal_id=None):
                     del failures[link]
         if row.get("status") in {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}:
             failures[row["event_id"]] = row
+    host_requests = {item.get("request_id") for item in host if item.get("request_id")}
+    unmatched = [row["event_id"] for row in operations
+                 if row.get("request_id") not in host_requests]
     submissions = [row for row in selected if row.get("kind") == "submission"]
     allowed_requests = {request_id} if request_id is not None else set()
     if goal_id is not None:
@@ -167,6 +170,8 @@ def report(store, state, *, request_id=None, goal_id=None):
                        "time_basis": "sum of attempt durations, including any overlap",
                        "shared_transitions": sum(bool(row.get("goal_revisions")) for row in operations),
                        "invalid_retry_events": invalid_links,
+                       "without_host_request": unmatched,
+                       "failures_without_direct_recovery": list(failures),
                        "by_caller": dict(Counter(row.get("caller", "UNKNOWN") for row in operations
                                                  if isinstance(row.get("caller", "UNKNOWN"), str))),
                        "by_request": {key: len(value) for key, value in operations_by_request.items()},

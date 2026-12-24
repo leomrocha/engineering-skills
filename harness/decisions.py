@@ -531,6 +531,8 @@ def _unlinked_references(item, claims):
     if "limit_check" in item:
         spec = item["limit_check"]
         linked.update((spec["observed"], spec["limit"]))
+        if spec.get("whole_range") is True:
+            linked.add(spec.get("coverage_claim_id"))
         for option in spec.get("adjustments", []):
             linked.update((option.get("travel"), option.get("method")))
             if isinstance(option.get("constraint_claim_ids"), list):
@@ -573,6 +575,51 @@ def _compatible_claim(claim, item):
             and claim.get("applicability") == dict(scope=item["scope"], conditions=item["conditions"])
             and claim.get("conditions", item["conditions"]) == item["conditions"]
             and claim.get("compatible", True) is True)
+
+
+def _repeated_basis(ids, claims):
+    """Recognize a renamed claim or repeated original without equating a whole document."""
+    from .state import encode
+    seen = set()
+    for ident in ids:
+        claim = claims.get(ident, {})
+        source = claim.get("source") or {}
+        keys = [("claim", ident)]
+        for field in ("evidence_id", "original_digest"):
+            if claim.get(field):
+                keys.append((field, encode(claim[field])))
+        if _pinned(source):
+            locator = source["locator"].strip()
+            fingerprint = source.get("digest") or source.get("sha256")
+            if fingerprint:
+                keys.append(("content", fingerprint.lower(), locator))
+            if source.get("id") and source.get("revision") is not None:
+                keys.append(("source", encode([source.get("kb"), source["id"], source["revision"], locator])))
+        if seen.intersection(keys):
+            return True
+        seen.update(keys)
+    return False
+
+
+def _exclusion_basis(option, claims, item, usable, primary):
+    """One contrary observation can disprove a necessary condition."""
+    expected = option.get("constraint_checks")
+    rationale = option.get("constraint_rationale")
+    ids = option.get("constraint_claim_ids")
+    if (not isinstance(expected, dict) or not isinstance(ids, list)
+            or not isinstance(rationale, str) or not rationale.strip()):
+        return None
+    for ident, required in expected.items():
+        claim = claims.get(ident, {})
+        if (ident not in ids or ident not in option.get("claim_ids", []) or ident not in usable
+                or required is None or not _compatible_claim(claim, item)
+                or claim.get("use") == "method_only"
+                or claim.get("origin") in ("assumption", "analogy", "precedent")
+                or _repeated_basis([*primary, ident], claims)):
+            continue
+        if not _same_value(claim["value"], required):
+            return dict(claim_id=ident, required=required, observed=claim["value"], rationale=rationale)
+    return None
 
 
 def _constraint_issue(option, claims, constraint_ids):
@@ -713,6 +760,7 @@ def produce_characteristic_delivery(investigation, assessment):
         rejected = []
         undecided = []
         disputed = {claim_id for claim_id, _ in contested}
+        reviewed = []
         for alternative in alternatives:
             if type(alternative) is not dict:
                 continue
@@ -734,12 +782,16 @@ def produce_characteristic_delivery(investigation, assessment):
                 basis_ok = (isinstance(constraints, list) and bool(constraints)
                             and method_claim_id not in constraints and not primary.intersection(constraints)
                             and set(constraints).issubset(supported_ids))
+            repeated = _repeated_basis(dict.fromkeys([*primary, *supported_ids]), claims)
+            if repeated:
+                issue = "Recover independent evidence for the method and constraints."
             supported = (alternative.get("supported") is not False and not issue and basis_ok
                          and method_claim_id in supported_ids and method_claim.get("value")
                          and method_claim.get("use") == "method_only"
                          and all(ident in evidence_claim_ids and ident not in disputed
                                  and _compatible_claim(claims[ident], item)
                                  for ident in supported_ids))
+            reviewed_option = dict(alternative)
             if alternative.get("feasible") is True and supported:
                 detail = alternative.get("calculated_detail") if "limit_check" in item else None
                 method_text = str(method_claim["value"])
@@ -747,11 +799,28 @@ def produce_characteristic_delivery(investigation, assessment):
                     method_text += " " + str(detail)
                 feasible.append({**alternative, "method": method_text})
             else:
-                # Only a statement that the option is infeasible excludes it. An option without an examination or
-                # without evidence stays open.
-                (rejected if alternative.get("feasible") is False else undecided).append(
-                    {"name": alternative.get("name"), "reason": issue or alternative.get("reason"),
-                     "feasible": alternative.get("feasible"), "supported": supported})
+                exclusion = None
+                if alternative.get("feasible") is False:
+                    if "limit_check" in item and supported:
+                        # assess_limit computes the travel shortfall from the verified observations.
+                        exclusion = alternative["reason"]
+                    elif "limit_check" not in item:
+                        exclusion = _exclusion_basis(alternative, claims, item,
+                                                     evidence_claim_ids - disputed, primary)
+                if exclusion:
+                    reviewed_option.update(supported=True, exclusion_basis=exclusion)
+                    rejected.append(reviewed_option)
+                else:
+                    reason = issue or alternative.get("reason")
+                    if alternative.get("feasible") is False:
+                        if alternative.get("reason"):
+                            reviewed_option["reported_reason"] = alternative["reason"]
+                        reason = "Verify the failed constraint and its acceptance basis before exclusion."
+                    reviewed_option.update(feasible=None, supported=False, reason=reason)
+                    undecided.append(reviewed_option)
+            reviewed.append(reviewed_option)
+        if reviewed:
+            record["alternatives"] = reviewed
         if record.get("conflict") or item.get("conflict") or item.get("owner_reserved"):
             record["conflict"] = (record.get("conflict") or item.get("conflict")
                                   or "The owner reserved method selection.")
@@ -869,6 +938,10 @@ def assess_limit(item, investigation):
                           == item["conditions"] for claim in (observed_claim, limit_claim))
     same_quantity = (bool(observed_claim.get("quantity"))
                      and observed_claim.get("quantity") == limit_claim.get("quantity"))
+    if _repeated_basis(row["claim_ids"], claims):
+        gap("independent observation and limit", item["subject"],
+            "The same evidence supplies the observation and its acceptance limit.")
+        return row
     if (None in (observed, limit) or spec["observed"] == spec["limit"] or _unlinked_references(item, claims)
             or not same_quantity or not same_datum or not same_conditions
             or numeric.get("status") != "AVAILABLE"
@@ -911,6 +984,20 @@ def assess_limit(item, investigation):
                    action="Resolve the limit decision using the applicable uncertainty rule.")
         return row
     if worst_delta <= 0:
+        if spec.get("whole_range") is True:
+            coverage_id = spec.get("coverage_claim_id")
+            coverage = claims.get(coverage_id, {})
+            if (coverage_id in blocked or not _compatible_claim(coverage, item)
+                    or coverage.get("use") != "coverage" or coverage.get("value") is not True
+                    or not isinstance(coverage.get("reason"), str) or not coverage["reason"].strip()
+                    or coverage.get("origin") in ("assumption", "analogy", "precedent")
+                    or _reference_issue(item, coverage_id, coverage)
+                    or _repeated_basis([*row["claim_ids"], coverage_id], claims)):
+                gap("coverage of the full operating range", item["subject"],
+                    "Passing samples alone cannot prove compliance throughout the range.")
+                row.update(point_verdict="PASS", action="Verify coverage of the full operating range.")
+                return row
+            row["claim_ids"].append(coverage_id)
         row.update(verdict="PASS", action=f"Retain the measured {item['subject']}.")
         return row
     verb = "Reduce" if sign == 1 else "Increase"
@@ -963,6 +1050,9 @@ def assess_limit(item, investigation):
                      and claims.get(method, {}).get("value") and claims.get(method, {}).get("use") == "method_only"
                      and adjustment.get("direction") == verb.lower() and applicable and constraints_supported
                      and adjustment.get("one_to_one") is True and adjustment.get("compatible") is True)
+        if _repeated_basis([spec["observed"], spec["limit"], *ids], claims):
+            issue = "Recover independent evidence for the method, travel and constraints."
+            supported = False
         if not supported:
             options.append(dict(name=adjustment["name"], feasible=None, supported=False,
                                 reason=issue or "Verify source applicability, direction, travel and interface compatibility."))

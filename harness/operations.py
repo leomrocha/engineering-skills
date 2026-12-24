@@ -519,7 +519,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     # CONFLICT. Revalidate those pins above, then finish the recorded lookup
     # before deciding whether the provisions pass, conflict, or support absence.
     require_bibliography = spec.get("require_bibliography") is True
-    if eligible and not prior_lookup and not require_bibliography:
+    compare_terms = spec.get("compare_related") is True and not spec.get("record_id")
+    if eligible and not prior_lookup and not require_bibliography and not compare_terms:
         receipt.update(provisions=eligible, attempts=[dict(method="verified-prior-exact", read_provisions=len(eligible))])
         return required_result(receipt, spec, "prior exact provision reverified")
     record_id = spec.get("record_id")
@@ -567,6 +568,10 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if phase is None:
                 break
             method, term, exact = phase
+            # A successful term does not settle a procedure's other applicable
+            # terms. Full text remains a fallback when no exact term matched.
+            if compare_terms and eligible and method == "fts" and not require_bibliography:
+                break
             seen_pages = set()
         args = dict(detail="references", sources=[kb], term=term, kind=spec["kind"],
                     mode="phrase" if method == "fts" else "exact", page_size=10)
@@ -732,7 +737,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if not complete:
                 return dict(receipt, reason="applicable source coverage is incomplete",
                             next_lookup=next_lookup)
-            if not require_bibliography:
+            if not require_bibliography and not compare_terms:
                 return required_result(receipt, spec, "exact provision verified")
     if eligible:
         receipt["provisions"] = eligible
@@ -746,7 +751,9 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                         next_lookup=dict(tool="search_kbs", arguments=dict(
                             detail="references", sources=[kb], term=text(missing), kind=spec["kind"],
                             mode="exact", page_size=10)))
-        return required_result(receipt, spec, "all required bibliography provisions verified")
+        reason = ("all required bibliography provisions verified" if require_bibliography
+                  else "applicable provisions checked across registered terms")
+        return required_result(receipt, spec, reason)
     if complete and queried and (not spec.get("require_bibliography") or spec.get("bibliography")):
         if spec.get("discovery_leads") and not record_id and spec["kind"] not in {"discovery", "resource"}:
             return recover_original(call, identity, spec, aliases, shared_call, receipt)
@@ -769,6 +776,15 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
         return row
 
     discovery = lookup("discovery")
+    if (discovery["status"] == "ABSENT" and spec.get("kind") == "statement"
+            and spec.get("matching", {}).get("scope")):
+        # Some catalogues contain original passages without a discovery record.
+        passage = lookup("passage", matching=spec["matching"])
+        if passage["status"] == "PASS":
+            return dict(receipt, leads=passage["provisions"], permitted_use="method_only",
+                        reason="direct passage inspected for method review only")
+        return dict(receipt, status=passage["status"], reason=passage["reason"],
+                    next_lookup=passage.get("next_lookup"))
     if discovery["status"] != "PASS":
         return dict(receipt, status=discovery["status"], reason=discovery["reason"],
                     next_lookup=discovery.get("next_lookup"))
@@ -1483,8 +1499,15 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
         specifications = contract.get("evidence_requirements")
         if (isinstance(specifications, dict) and priorities
                 and (contract.get("investigation") or {}).get("decision_type") != "factual"):
-            ordered = {key: dict(specifications[key], discovery_leads=True)
-                       for key in dict.fromkeys(priorities) if isinstance(specifications.get(key), dict)}
+            ordered = {}
+            for key in dict.fromkeys(priorities):
+                if not isinstance(specifications.get(key), dict):
+                    continue
+                spec = ordered[key] = dict(specifications[key], discovery_leads=True)
+                if (spec.get("claim_field") and spec.get("related_terms")
+                        and isinstance(spec.get("matching"), dict) and spec["matching"].get("scope")
+                        and not spec.get("record_id")):
+                    spec["compare_related"] = True
             ordered.update((key, value) for key, value in specifications.items() if key not in ordered)
             contract_order = list(specifications)
             contract = dict(contract, evidence_requirements=ordered)
@@ -4814,11 +4837,16 @@ def verified_prepare_job(store, state, ident, fingerprint):
 
 def prepare_functional_context(request, active, stage_ref, route_record):
     """Resolve only explicit facts from current applicable pins for this stage path."""
+    from .planning import common_observations
+
     sources = []
     route = route_record.get("route", {}) if isinstance(route_record, dict) else {}
     route_current = (bool(route_record) and stage_ref.get("route_revision") is not None
                      and stage_ref.get("stage_id") is not None
-                     and route.get("revision") == stage_ref.get("route_revision"))
+                     and route.get("revision") == stage_ref.get("route_revision")
+                     and route.get("id") == stage_ref.get("route_id")
+                     and any(isinstance(row, dict) and row.get("id") == stage_ref["stage_id"]
+                             for row in route.get("stages", ())))
     required = dict(active.get("conditions", {})) if isinstance(active.get("conditions"), dict) else {}
     if route_current and isinstance(route.get("conditions"), dict):
         required.update(route["conditions"])
@@ -4832,10 +4860,11 @@ def prepare_functional_context(request, active, stage_ref, route_record):
                 continue
             relevant.add(stage_id)
             pending.extend(stages[stage_id].get("prerequisites", []))
-        linked = set(route.get("source_refs", []))
+        linked = common_observations(route)
         for stage_id in relevant:
             linked.update(stages[stage_id].get("required_observations", []))
         evidence_records = route_record.get("evidence", {})
+        explicit = functional_context(request)["conditions"]
         pin_ids, visited = sorted(linked), set()
         while pin_ids:
             pin_id = pin_ids.pop(0)
@@ -4853,8 +4882,7 @@ def prepare_functional_context(request, active, stage_ref, route_record):
                        and (pin.get("purpose", route.get("purpose")) == route.get("purpose")
                             or route.get("purpose") in pin.get("supported_purposes", [])))
             declared = pin.get("conditions", {}) if isinstance(pin.get("conditions"), dict) else {}
-            explicit = request.get("conditions", {})
-            if not current or any(key in explicit and explicit[key] != value
+            if not current or any(key in explicit and encode(explicit[key]) != encode(value)
                                   for key, value in declared.items()
                                   if key in {"occurrence", "interface"}):
                 continue
@@ -5017,8 +5045,16 @@ def record_functional_question_coverage(functional, evidence_result):
         pins = [item.get("pin") or item.get("provision_pin") for item in observed.get("provisions", ())
                 if isinstance(item, dict) and (item.get("pin") or item.get("provision_pin"))]
         status = observed.get("status", "UNKNOWN")
-        if status == "PASS" and not pins:
+        continuation = observed.get("next_lookup")
+        if status == "PASS" and (not pins or continuation):
             status = "UNKNOWN"
+        if status != "PASS" and continuation:
+            expected["next_lookup"] = continuation
+        if status != "PASS" and observed.get("permitted_use") == "method_only":
+            expected["method_leads"] = [lead["pin"] for lead in observed.get("leads", ())
+                                        if isinstance(lead, dict) and lead.get("pin")]
+        if status != "PASS" and observed.get("status") == "PASS" and continuation:
+            observed = dict(observed, reason="the evidence lookup still has a continuation")
         coverage.append(dict(expected, performed=True, status=status, evidence_pins=pins,
                              **({"gap": observed.get("reason", "PASS evidence row has no pinned provision"
                                                      if observed.get("status") == "PASS"
@@ -5027,7 +5063,8 @@ def record_functional_question_coverage(functional, evidence_result):
     functional["question_coverage"] = coverage
     functional["scoped_gaps"] = [dict(question_id=row["question_id"],
                                        evidence_requirement=row["evidence_requirement"],
-                                       status=row["status"], gap=row["gap"])
+                                       status=row["status"], gap=row["gap"],
+                                       **{k: row[k] for k in ("next_lookup", "method_leads") if k in row})
                                  for row in coverage if row.get("status") != "PASS"]
     evidence_result["functional_question_coverage"] = coverage
     evidence_result["functional_question_gaps"] = functional["scoped_gaps"]
@@ -5146,7 +5183,7 @@ def prepare(store, op, request):
                     effective_conditions[key] = functional["conditions"][key]
         scoped_request = dict(request, conditions=effective_conditions)
         scope = job_recall_scope(dict(request=scoped_request, operation=op, input_digest=digest(data),
-                                      stage_ref=stage_ref))
+                                      functional_context=functional, stage_ref=stage_ref))
         recall = (recall_projection(store, state, scope, excluded=ident, current_request=request,
                                     operation=op)
                   if scope["object"] else dict(references=[], diagnostics=[]))
@@ -6651,6 +6688,66 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
             return active
 
 
+def _goal_receipt(store, state, job):
+    """Apply the same current engineering and artifact checks to shared and single goals."""
+    receipt = reused_result(store, state, job)["receipt"] if job.get("reuse") else job
+    require(receipt.get("status") == "VERIFIED", "verified receipt unavailable")
+    require(not rejected_result(receipt, state), "engineering verdict rejects the result")
+    require(not (receipt.get("provisional_dependencies") or job.get("provisional_dependencies")),
+            "a dependency still needs a decision")
+    projection = current_job_conflict(store, state, job)
+    require(not projection or (not conflict_is_provisional(projection)
+                               and projection.get("permitted_endpoint") == "to_goal"),
+            "the receipt decision does not permit goal completion")
+    check(store, state, receipt)
+    verify_result(store, receipt)
+    return receipt
+
+
+def _goal_target(store, item, job, receipt):
+    key = item.get("request_id", item["id"])
+    matches = bool(job and receipt)
+    if item.get("output_digest") is not None:
+        matches = matches and receipt.get("output_digest") == item["output_digest"]
+    if item.get("artifact_path") is not None:
+        try:
+            path = project_file(store, item["artifact_path"])
+            matches = (matches and path.is_file()
+                       and job.get("request", {}).get("output_path") == item["artifact_path"])
+        except (KeyError, OSError, TypeError, ValueError):
+            matches = False
+    return dict(id=item["id"], request_id=key, status="PASS" if matches else "PENDING")
+
+
+def evaluate_goal_condition(item, receipt):
+    check_id = item.get("check_id", item["id"])
+    actual = None
+    present = False
+    try:
+        actual = registry.field(receipt.get("result", {}), check_id)
+        present = True
+    except (KeyError, TypeError, ValueError):
+        pass
+    recorded = check_id in receipt.get("checks", [])
+    if "expected" not in item:
+        issue = ("field is missing" if not present else
+                 "field is absent from recorded checks" if not recorded else
+                 "field value is null" if actual is None else "")
+        return bool(not issue), actual, "<present>", issue
+    expected = item["expected"]
+    equal = False
+    if present and type(actual) is type(expected):
+        try:
+            equal = encode(actual) == encode(expected)
+        except (TypeError, ValueError):
+            equal = False
+    issue = ("field is missing" if not present else
+             "field is absent from recorded checks" if not recorded else
+             "actual value type differs from expected" if type(actual) is not type(expected) else
+             "actual value differs from expected" if not equal else "")
+    return bool(not issue), actual if present else None, expected, issue
+
+
 def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_reply=None):
     """Continue the active to-goal assignment through its exact request references."""
     state = store.snapshot()
@@ -6682,44 +6779,30 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
         current = store.snapshot()
         goals = _request_goals(store, current, request_id)
         receipt_job = current.get("jobs", {}).get(request_id, result)
-        receipt = None
         try:
-            receipt = reused_result(store, current, receipt_job)["receipt"] if receipt_job.get("reuse") else receipt_job
-            if receipt.get("status") == "VERIFIED":
-                check(store, current, receipt)
-                verify_result(store, receipt)
-            else:
-                receipt = None
-        except (KeyError, OSError, TypeError, ValueError):
+            receipt = _goal_receipt(store, current, receipt_job)
+            receipt_issue = ""
+        except (KeyError, OSError, TypeError, ValueError) as error:
             receipt = None
+            receipt_issue = str(error)
         summaries = []
         for shared_goal in sorted(goals, key=lambda row: row["goal_id"]):
             checks = []
             for item in shared_goal.get("completion_checks", []):
                 if item.get("request_id", item["id"]) != request_id:
                     continue
-                passed, actual, expected, issue = False, None, item.get("expected", "<present>"), "verified receipt unavailable"
+                passed, actual, expected, issue = False, None, item.get("expected", "<present>"), receipt_issue
                 if receipt is not None:
-                    check_id = item.get("check_id", item["id"])
-                    try:
-                        actual = registry.field(receipt.get("result", {}), check_id)
-                        present = True
-                    except (KeyError, TypeError, ValueError):
-                        present = False
-                    recorded = check_id in receipt.get("checks", [])
-                    same_type = "expected" not in item or type(actual) is type(item["expected"])
-                    equal = ("expected" not in item or present and same_type
-                             and encode(actual) == encode(item["expected"]))
-                    issue = ("field is missing" if not present else
-                             "field is absent from recorded checks" if not recorded else
-                             "actual value type differs from expected" if not same_type else
-                             "actual value differs from expected" if not equal else "")
-                    passed = not issue
+                    passed, actual, expected, issue = evaluate_goal_condition(item, receipt)
                 checks.append(dict(id=item["id"], request_id=request_id,
                                    status="PASS" if passed else "PENDING", actual=actual,
                                    expected=expected, reason=issue if not passed else None))
-            summaries.append(dict(goal_id=shared_goal["goal_id"], checks=checks,
-                                  remaining=[item["id"] for item in checks if item["status"] != "PASS"],
+            targets = [_goal_target(store, item, receipt_job, receipt)
+                       for item in shared_goal.get("targets", [])
+                       if item.get("request_id", item["id"]) == request_id]
+            summaries.append(dict(goal_id=shared_goal["goal_id"], goal_revision=shared_goal["revision"],
+                                  status=shared_goal["status"], checks=checks, targets=targets,
+                                  remaining=[item["id"] for item in [*checks, *targets] if item["status"] != "PASS"],
                                   downstream_started=False))
         result = dict(result)
         result["shared_goal_summaries"] = summaries
@@ -6803,33 +6886,6 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
                    for route_key, stage_ids in stage_scope.items()}
     original_order = {row["request_id"]: index for index, row in enumerate(goal["request_refs"])}
     failed_conditions = []
-    def evaluate_goal_condition(item, receipt):
-        check_id = item.get("check_id", item["id"])
-        actual = None
-        present = False
-        try:
-            actual = registry.field(receipt.get("result", {}), check_id)
-            present = True
-        except (KeyError, TypeError, ValueError):
-            pass
-        recorded = check_id in receipt.get("checks", [])
-        if "expected" not in item:
-            issue = ("field is missing" if not present else
-                     "field is absent from recorded checks" if not recorded else
-                     "field value is null" if actual is None else "")
-            return bool(not issue), actual, "<present>", issue
-        expected = item["expected"]
-        equal = False
-        if present and type(actual) is type(expected):
-            try:
-                equal = encode(actual) == encode(expected)
-            except (TypeError, ValueError):
-                equal = False
-        issue = ("field is missing" if not present else
-                 "field is absent from recorded checks" if not recorded else
-                 "actual value type differs from expected" if type(actual) is not type(expected) else
-                 "actual value differs from expected" if not equal else "")
-        return bool(not issue), actual if present else None, expected, issue
     def request_order(row):
         stage_ref = stage_refs_by_request.get(row["request_id"])
         if not stage_ref:
@@ -7218,19 +7274,8 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
         key = job["request_id"]
         if key not in resolved_receipts:
             try:
-                receipt = reused_result(store, final, job)["receipt"] if job.get("reuse") else job
-                valid = bool(receipt.get("status") == "VERIFIED" and not rejected_result(receipt, final)
-                             and not receipt.get("provisional_dependencies")
-                             and not job.get("provisional_dependencies"))
-                projection = current_job_conflict(store, final, job)
-                valid = valid and not (projection and (
-                    conflict_is_provisional(projection)
-                    or projection.get("permitted_endpoint") != "to_goal"))
-                if valid:
-                    check(store, final, receipt)
-                    verify_result(store, receipt)
-                valid_receipts[key] = valid
-                resolved_receipts[key] = receipt
+                resolved_receipts[key] = _goal_receipt(store, final, job)
+                valid_receipts[key] = True
             except (KeyError, OSError, TypeError, ValueError):
                 valid_receipts[key] = False
                 resolved_receipts[key] = None
@@ -7257,17 +7302,7 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
         key = item.get("request_id", item["id"])
         job = jobs.get(key)
         receipt = resolve_goal_receipt(job)
-        matches = bool(job and valid_receipts.get(key, False))
-        if item.get("output_digest") is not None:
-            matches = matches and receipt.get("output_digest") == item["output_digest"]
-        if item.get("artifact_path") is not None:
-            try:
-                path = project_file(store, item["artifact_path"])
-                matches = (matches and path.is_file()
-                           and job.get("request", {}).get("output_path") == item["artifact_path"])
-            except (KeyError, OSError, TypeError, ValueError):
-                matches = False
-        targets.append(dict(id=item["id"], request_id=key, status="PASS" if matches else "PENDING"))
+        targets.append(_goal_target(store, item, job, receipt))
     complete = (not blockers and not choice_blockers and bool(checks)
                 and all(row["status"] == "PASS" for row in checks)
                 and all(row["status"] == "PASS" for row in targets))

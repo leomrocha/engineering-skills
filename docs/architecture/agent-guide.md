@@ -88,11 +88,14 @@ Keep user documentation understandable without a source checkout. Keep implement
 
 ## Derive decisions before parallel report delivery
 
-The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Before investigation, pass independently sourced project duties through `scope_baseline` when available. Check the source revision and compare the resulting scope with the request. Each branch receives the same revision. The ordinary writer remains independent.
+Check [stage context and reuse](../stage-context.md) before relying on prior observations. Verify [decision evidence](../decision-evidence.md) before choosing an alternative. Compare both reports against independent evidence requirements and inspect common omissions.
+
+The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Before investigation, pass independently sourced project duties through `scope_baseline` when available. Check the source revision and compare the resulting scope with the request. For a project that prohibits HTML, select `markdown_only=True` through the report choice. Each branch receives the same revision. The ordinary writer remains independent.
 
 ```mermaid
 flowchart TD
     A[Duty, occurrence, reader and permissions] --> B[Record independent checks before inspection]
+    S[Independent project duties at the work revision] --> B
     B --> T[Select procedure questions by duty and condition]
     T --> U[Match observed evidence with source and reference]
     U --> C
@@ -114,7 +117,8 @@ flowchart TD
     F --> I[Notify pipeline result]
     H --> G[Check both documents against task criteria, required values and image digests]
     I --> G
-    G --> J[Check remaining consumers and evidence references]
+    G --> W[Compare local evidence in each section and identify common omissions]
+    W --> J[Check remaining consumers and evidence references]
     J --> K[Preview owned temporary outputs]
     K -->|Exact cleanup authority and verified identity| L[Retire approved intermediates]
 ```

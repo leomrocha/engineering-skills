@@ -1,5 +1,6 @@
 """Build decision routes from supplied evidence and procedure contracts."""
 
+from collections import deque
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -109,6 +110,12 @@ def dependency_keys(pin):
     return keys
 
 
+def common_observations(route):
+    """The route lists all observations, including those owned by individual stages."""
+    assigned = {key for row in route.get("stages", ()) for key in row.get("required_observations", ())}
+    return set(route.get("source_refs", ())) - assigned
+
+
 def affected_stages(route, evidence, changes, impacts=()):
     """Follow explicit dependency pins and propagate affected coverage through the route."""
     changed = set().union(*(dependency_keys(pin) for pin in changes))
@@ -130,7 +137,7 @@ def affected_stages(route, evidence, changes, impacts=()):
         reached = set().union(*(dependency_keys(pin) for pin in result.get("dependents", ())))
         partial = result.get("outcome") != "complete" or result.get("page", {}).get("has_more")
         for key in root:
-            edges.setdefault(key, []).append((reached, partial))
+            edges.setdefault(key, []).append(reached)
             if partial:
                 incomplete.add(key)
     # Propagate each stable root cause once per dependency. A cycle then reaches
@@ -138,15 +145,13 @@ def affected_stages(route, evidence, changes, impacts=()):
     def cause_id(cause):
         return json.dumps(cause, sort_keys=True, separators=(",", ":"))
 
-    pending = [(key, cause) for key in sorted(causes, key=repr)
-               for cause in sorted(causes[key], key=cause_id)]
+    pending = deque((key, cause) for key in sorted(causes, key=repr)
+                    for cause in sorted(causes[key], key=cause_id))
     propagated = {(key, cause_id(cause)) for key, cause in pending}
     while pending:
-        source, cause = pending.pop(0)
+        source, cause = pending.popleft()
         outgoing = edges.get(source, ())
-        for reached, partial in outgoing:
-            if partial:
-                incomplete.update(reached)
+        for reached in outgoing:
             for dependency in sorted(reached, key=repr):
                 changed.add(dependency)
                 marker = (dependency, cause_id(cause))
@@ -154,15 +159,17 @@ def affected_stages(route, evidence, changes, impacts=()):
                     propagated.add(marker)
                     causes.setdefault(dependency, []).append(cause)
                     pending.append((dependency, cause))
-            if source in incomplete:
-                uncertain = reached - incomplete
-                incomplete.update(uncertain)
-                # The same cause propagation above carries uncertainty to each
-                # newly reached dependency, including when a cycle converges.
+    # A shorter path can reach a consumer before a partial path reaches the
+    # same node. Propagate uncertainty independently of cause deduplication.
+    uncertain = deque(incomplete & changed)
+    while uncertain:
+        for reached in edges.get(uncertain.popleft(), ()):
+            newly_uncertain = reached - incomplete
+            incomplete.update(newly_uncertain)
+            uncertain.extend(newly_uncertain)
     stages = {row["id"]: row for row in route["stages"]}
     ordered = stage_graph(stages, list(stages))
-    assigned = {key for row in stages.values() for key in row["required_observations"]}
-    route_pins = set(route.get("source_refs", ())) - assigned
+    route_pins = common_observations(route)
     assigned_inputs = {name for stage in stages.values() for name in stage.get("input_versions", {})}
     common_inputs = {name: revision for name, revision in route.get("input_versions", {}).items()
                      if name not in assigned_inputs}
