@@ -2171,8 +2171,10 @@ def render_prompt_route(store, selected, context=None, *, state=None):
     if (mode in {"discussion", "local-retrieval"} or (mode == "authority-check" and selected["operation"] == RECONSTRUCTION)) \
             and selected.get("subject"):
         scope, current_request = prompt_recall_scope(store, state, selected, context)
-        projection = recall_projection(store, state, scope, current_request=current_request)
-        kinds = ("case-memory", "decision", "failure", "knowledge", "decision-route", "stage-result", "working-state")
+        current_job = state["jobs"].get(current_request.get("request_id"), {}) if current_request else {}
+        projection = recall_projection(store, state, scope, current_request=current_request,
+                                       operation=current_job.get("operation"))
+        kinds = ("case-memory", "decision", "decision-rule", "failure", "knowledge", "decision-route", "stage-result", "working-state")
         references = [{key: row[key] for key in ("reference", "eligibility", "reason")}
                       for kind in kinds for row in projection["references"] if row["reference"]["kind"] == kind]
         for candidate in references:
@@ -4518,7 +4520,8 @@ def prepare(store, op, request):
         scoped_request = dict(request, conditions=effective_conditions)
         scope = job_recall_scope(dict(request=scoped_request, operation=op, input_digest=digest(data),
                                       stage_ref=stage_ref))
-        recall = (recall_projection(store, state, scope, excluded=ident, current_request=request)
+        recall = (recall_projection(store, state, scope, excluded=ident, current_request=request,
+                                    operation=op)
                   if scope["object"] else dict(references=[], diagnostics=[]))
         if ident in state["jobs"]:
             previous = state["jobs"][ident]
@@ -6879,8 +6882,10 @@ def prior_lookup_receipts(store, state, operation, request, revision, contract_d
 
 
 def recall_projection(store, state, scope, *, bounds=None, excluded=None, current_request=None,
-                      only=None, observations=None):
+                      only=None, observations=None, operation=None):
     """Project typed references from one journal and the caller's session."""
+    from .policy import resolve_decision_rule
+
     found = {}
     derived = {}
     refs, error = recall_namespace(state)
@@ -7041,6 +7046,30 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                      applicable_conditions=declared,
                      **recall_metadata(contract, ("operation", "role", "owner", "entry", "source"))))
 
+    # A project rule governs each session of the project, so the caller's session does not limit it.
+    rules = state.get("decision_rules", {})
+    context = (current_request or {}).get("conditions") or {}
+    resolved = {}
+    for rule_id, revisions in rules.items():
+        for original in revisions:
+            rule = original["rule"]
+            if original.get("actor") != store.actor:
+                continue
+            if rule["field"] not in resolved:
+                resolved[rule["field"]] = resolve_decision_rule(
+                    state, project=store.key, domain=context.get("domain", "engineering"),
+                    operation=operation or scope.get("purpose"), field=rule["field"],
+                    purpose=context.get("purpose", "unspecified"), conditions=context)
+            result = resolved[rule["field"]]
+            if original not in result["matches"]:
+                continue
+            add("decision-rule", rule_id, original["revision"], original, scope, "decision_rules",
+                dict(rule_scope={key: rule[key] for key in (
+                         "domain", "operation", "field", "purpose", "conditions", "exclusions")},
+                     expiry=rule["expiry"]),
+                "ELIGIBLE" if result["rule"] else "UNKNOWN", result["reason"],
+                state.get("decision_events", {}).get(original.get("event_id"), {}).get("time"))
+
     for pointer in refs.values():
         if only is not None:
             ref = pointer.get("reference") if type(pointer) is dict else None
@@ -7113,6 +7142,7 @@ def recall_task(store, state, job, *, since=None, reference=None):
     projection = recall_projection(
         store, state, scope, current_request=job.get("request"),
         only=job["request_id"] if not scope["object"] else None, observations=observations,
+        operation=job.get("operation"),
     )
     rows = projection["references"]
     if reference is not None:
