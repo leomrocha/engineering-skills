@@ -50,6 +50,7 @@
     "harness/drafting.py",
     "harness/components.py",
     "harness/dispatch.py",
+    "harness/goal_protection.py",
     "harness/operations.py",
     "harness/planning.py",
     "harness/policy.py",
