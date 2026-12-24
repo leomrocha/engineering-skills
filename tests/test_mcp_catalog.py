@@ -390,7 +390,7 @@ class Catalog(unittest.TestCase):
             tools = send('tools/list')['tools']
             self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
             listed = {r['kb']: r for r in self.call(send, 'list_kbs')}
-            self.assertEqual(set(listed), {'project', 'engineering', 'ontology-engineering', 'controlled-language'})
+            self.assertEqual(set(listed), {'project', *files})
             self.assertEqual(self.call(send, 'statements', kb='project'), [])
             retired = send('tools/call', dict(name='discover',arguments={'kb':'engineering-resources'}))
             self.assertTrue(retired['isError'])
@@ -539,6 +539,7 @@ TOOL_REQUIRED = {
     'list_kbs': [], 'search_kbs': [], 'search_autocomplete': ['term'], 'discover': ['kb'],
     'select': ['kb', 'kind', 'goal', 'scope'], 'get': ['kb', 'id'], 'evaluate': ['kb', 'id'], 'source': ['kb', 'id'],
     'statements': ['kb'], 'passages': ['kb'], 'facts': ['kb'], 'meanings': ['kb', 'term'], 'private_records': ['kb'],
+    'fact_record': ['kb', 'id'], 'private_record_exact': ['kb', 'id', 'revision'],
     'media_record': ['kb', 'id'], 'discovery_record': ['kb', 'source_id'], 'statement_source': ['kb', 'id'],
     'passage_source': ['kb', 'id'], 'impact': ['kb', 'kind', 'id'],
 }
