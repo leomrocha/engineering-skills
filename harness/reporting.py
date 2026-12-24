@@ -501,7 +501,7 @@ def compare_investigation_claims(claims):
                                **{key: claim[key] for key in ("uncertainty", "grade", "grade_basis", "edition", "issued")
                                   if key in claim}))
 
-    conflicts, gaps = [], []
+    conflicts, gaps, differences = [], [], []
     bases = {}
     for row in normalized:
         basis = (row["quantity"], in_base_unit(row["value"], row["unit"])[0], row["applicability"]["scope"],
@@ -523,6 +523,10 @@ def compare_investigation_claims(claims):
                                           applicability=dict(scope=basis[2], conditions=basis[3]),
                                           sources=[first["source"], other["source"]],
                                           impact="; ".join(dict.fromkeys((first["impact"], other["impact"])))))
+                elif in_base_unit(first["value"], first["unit"])[1] != in_base_unit(other["value"], other["unit"])[1]:
+                    differences.append(dict(claim_ids=[first["id"], other["id"]], values=[first["value"], other["value"]],
+                                            units=[first["unit"], other["unit"]],
+                                            uncertainties=[row.get("uncertainty", 0) for row in (first, other)]))
     independent = set()
     for row in normalized:
         source = row["source"]
@@ -536,6 +540,7 @@ def compare_investigation_claims(claims):
     disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
                        conflicts=conflicts, gaps=gaps,
                        independent_source_count=len(independent),
+                       **({"differences": differences} if differences else {}),
                        action=[dict(claim_id=row["id"], impact=row["impact"]) for row in normalized])
     return dict(typed_values=normalized,
                 applicability=[dict(id=row["id"], **row["applicability"]) for row in normalized],

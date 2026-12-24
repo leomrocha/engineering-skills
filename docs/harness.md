@@ -302,7 +302,7 @@ Financial reconciliation and result verification can use separate receipts in ei
 - the claims that disagree, and the absent evidence
 - for a cause, the next test that separates the open causes
 
-An option without evidence stays open. Two sources that give two values widen the range of the option. The system recommends and the owner decides.
+An option without evidence stays open. Two sources that give two values widen the range of the option, and `conflict_effect` states the recommendation for each value. A claim that `attacks` another claim defeats it only with `confirmed_by: "owner"`. Else both stay. An observation with the origin `assumption` excludes no cause. `without_proposals` states the result without each weight and grade that lacks `set_by: "owner"`. An option leads when it is worse on no permitted weighting and its advantage is above `margin` (default 0.05 on a score from 0 to 1). The system recommends and the owner decides.
 
 `eng_sk decide` records the choice through the confirmation on `/dev/tty`. The record of the action `select_option` holds `event_id`, `question` with an `id`, `option_id`, `reasons`, and optionally `rejected` (option ID to reason), `expected_outcome` and `previous_decision_id` of the current choice for this question. The owner can choose each option. The journal keeps the question, every option and claim, the recommendation and its difference from the choice. A later change of a case file changes none of them.
 

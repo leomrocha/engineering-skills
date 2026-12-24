@@ -412,9 +412,9 @@ def contested_constraint_excludes_nothing():
 
 @case('decision')
 def defeated_claim_stays_visible():
-    """A superseded edition loses its force. The claim stays in the result with the claim that defeats it."""
+    """The owner confirms that an edition is superseded. The old claim stays in the result with the claim that defeats it."""
     result = weigh(options=options('x', 'y'), criteria=[goal('strength')],
-                   claims=[says('x', 'strength', 1, ident='old'), says('x', 'strength', 9, ident='new', attacks=['old']),
+                   claims=[says('x', 'strength', 1, ident='old'), says('x', 'strength', 9, ident='new', attacks=['old'], confirmed_by='owner'),
                            says('y', 'strength', 5)])
     return (result['recommendation']['option_id'] == 'x'
             and result['defeated_claims'] == [dict(claim_id='old', defeated_by=['new'])])
@@ -426,6 +426,61 @@ def two_values_for_one_option_widen_the_range():
     result = weigh(options=options('x', 'y'), criteria=[goal('strength')],
                    claims=[says('x', 'strength', 2), says('x', 'strength', 9), says('y', 'strength', 5)])
     return result['recommendation']['option_id'] is None and len(result['contradictions']) == 1
+
+
+CLASH = dict(options=options('a', 'b'), criteria=[goal('latency', 'lower')],
+             claims=[says('a', 'latency', 8, ident='low'), says('a', 'latency', 35, ident='high'), says('b', 'latency', 20)])
+
+
+@case('decision')
+def proposed_attack_removes_no_evidence():
+    """A claim attacks another value and the owner did not confirm it. The conflict stays open."""
+    claims = [dict(CLASH['claims'][0]), dict(CLASH['claims'][1], attacks=['low']), CLASH['claims'][2]]
+    result = weigh(**dict(CLASH, claims=claims))
+    return (result['recommendation']['option_id'] is None and len(result['contradictions']) == 1
+            and result['defeated_claims'] == [])
+
+
+@case('decision')
+def each_side_of_a_contradiction_shows_its_effect():
+    """With 8 ms option a leads and with 35 ms option b leads. The result shows both effects."""
+    row, = weigh(**CLASH)['conflict_effect']
+    return row['changes_recommendation'] and {s['value']: s['option_id'] for s in row['sides']} == {8: 'a', 35: 'b'}
+
+
+@case('decision')
+def small_loss_is_no_dominance():
+    """Option a has 100 and 96, option b has 50 and 100. No weight exists. Both stay open."""
+    result = weigh(options=options('a', 'b'), criteria=[goal('x'), goal('y')], claims=[
+        says('a', 'x', 100), says('a', 'y', 96), says('b', 'x', 50), says('b', 'y', 100)])
+    return result['recommendation']['option_id'] is None
+
+
+@case('decision')
+def proposed_weight_is_marked():
+    """A weight without the owner as author settles the trade-off. The result shows the open state without it."""
+    def result(author):
+        return weigh(options=options('a', 'b'), criteria=[goal('x', weight=[0.9, 0.9], set_by=author), goal('y', weight=[0.1, 0.1], set_by=author)],
+                     claims=[says('a', 'x', 9), says('a', 'y', 5), says('b', 'x', 3), says('b', 'y', 9)])
+    proposed, owned = result('assistant'), result('owner')
+    return (proposed['without_proposals']['option_id'] is None and 'owner did not set' in proposed['recommendation']['reason']
+            and 'without_proposals' not in owned and owned['recommendation']['option_id'] == 'a')
+
+
+@case('decision')
+def disputed_constraint_gives_no_recommendation():
+    """The best option has a disputed constraint. The result asks for a decision on the claims."""
+    result = weigh(options=options('a', 'b'), criteria=[dict(id='safe', kind='constraint'), goal('x')], claims=[
+        says('a', 'x', 9), says('b', 'x', 3), says('a', 'safe', None, side='against', ident='bad'),
+        says('a', 'safe', None, ident='good')])
+    return result['recommendation']['option_id'] is None and 'bad' in result['recommendation']['reason']
+
+
+@case('decision')
+def difference_inside_the_uncertainty_is_listed():
+    """100 +/- 1 and 101.8 +/- 1 agree. The report still lists both values."""
+    result = compared(claim('a', 100, uncertainty=1), claim('b', 101.8, uncertainty=1))['disposition']
+    return result['status'] == 'PASS' and result['differences'][0]['values'] == [100, 101.8]
 
 
 @case('decision')
@@ -522,6 +577,25 @@ def observation_excludes_a_cause():
                    observations=[dict(test_id='count handles', result='rise', evidence_id='log')])
     return (result['excluded'] == [dict(option_id='lock', excluded_by=['count handles'])]
             and 'other' in result['close_options'])
+
+
+@case('diagnosis')
+def assumption_excludes_no_cause():
+    """An assumed test result is no observation. Both causes stay open and the test stays available."""
+    from harness.decisions import next_test
+    question = dict(question_type='cause', options=options('leak', 'lock'), tests=TESTS, observations=[
+        dict(test_id='count handles', result='rise', evidence_id='note', origin='assumption')])
+    result = weigh(**question)
+    return (result['excluded'] == [] and result['assumed_observations'] == ['count handles']
+            and next_test(question)['test_id'] == 'count handles')
+
+
+@case('diagnosis')
+def opinion_excludes_no_cause():
+    """A claim against a cause is a reason against it. Only an observation excludes a cause."""
+    result = weigh(question_type='cause', options=options('leak', 'lock'), criteria=[dict(id='fits', kind='constraint')],
+                   claims=[says('leak', 'fits', None, side='against')])
+    return result['excluded'] == []
 
 
 @case('diagnosis')
@@ -650,6 +724,23 @@ def open_follow_up_is_recalled():
     with Journal() as journal:
         journal.choose()
         return [r['status'] for r in journal.recalled()] == ['open'] and journal.recalled('other') == []
+
+
+@case('record')
+def owner_sees_the_choice_before_the_confirmation():
+    """The preview names the choice, the recommendation, the reasons and the option that is not chosen."""
+    from harness.decisions import choice_preview
+    text = ' '.join(choice_preview(dict(question=QUESTION, option_id='direct', reasons=['It is simple.'])))
+    return all(word in text for word in ('Your choice: direct', 'Recommendation: queue', 'It is simple.', 'Not chosen: queue'))
+
+
+@case('record')
+def choice_leads_to_the_next_action():
+    """An option with a route leads to that route. Another option leads to a request for a route."""
+    with Journal() as journal:
+        routed = dict(QUESTION, id='q2', options=[dict(QUESTION['options'][0], route_id='r1'), QUESTION['options'][1]])
+        return (journal.choose()['result']['next_action']['kind'] == 'plan_route'
+                and journal.choose(question=routed)['result']['next_action']['route_id'] == 'r1')
 
 
 @case('record')

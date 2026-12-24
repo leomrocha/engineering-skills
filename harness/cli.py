@@ -500,6 +500,10 @@ def invoke(store, args):
                                           "conflict_id": record.get("conflict_id"),
                                           "goal_id": (record.get("goal") or {}).get("goal_id")
                                           if isinstance(record.get("goal"), dict) else None}), file=terminal_out)
+                        if record.get("action") == "select_option":
+                            from .decisions import choice_preview
+
+                            print("\n".join(choice_preview(record)), file=terminal_out)
                         print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
                         require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
                 except OSError as error:

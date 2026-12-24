@@ -6,7 +6,7 @@ decide: each result states final_decision "owner". Claims that disagree stay in 
 from itertools import product
 import math
 
-# Two scores between 0 and 1 count as equal when their difference is not larger.
+# An option leads only when its advantage in the score between 0 and 1 is larger. A question can state its own margin.
 MARGIN = 0.05
 MAX_WEIGHTED_GOALS = 8
 
@@ -25,7 +25,11 @@ def _keyed(rows, name):
 
 
 def _states(claims):
-    """The state of each claim from the attacks: accepted, defeated or undecided (grounded semantics)."""
+    """The state of each claim from the attacks: accepted, defeated or undecided (grounded semantics).
+
+    An attack defeats a claim only when the owner confirmed it (confirmed_by "owner" on the attacking claim). Another
+    attack of an accepted claim leaves its target undecided, so a proposed attack removes no evidence.
+    """
     attackers = {ident: {other for other, row in claims.items() if ident in row.get("attacks", [])} for ident in claims}
     state = {}
     while True:
@@ -36,7 +40,10 @@ def _states(claims):
         state.update(dict.fromkeys(new, "accepted"))
         for ident in new:
             for target in claims[ident].get("attacks", []):
-                state[target] = "defeated"
+                if claims[ident].get("confirmed_by") == "owner":
+                    state[target] = "defeated"
+                else:
+                    state.setdefault(target, "undecided")
 
 
 def _scores(options, goals, claims, state):
@@ -105,8 +112,10 @@ def _weightings(goals):
     return corners
 
 
-def _dominated(options, goals, scores):
-    """The options that another option equals or exceeds for each permitted weighting, with that other option."""
+def _dominated(options, goals, scores, margin):
+    """The options that another option equals or exceeds for each permitted weighting, with that other option.
+
+    One weighting must give an advantage above the margin. A loss of each size keeps the option open."""
     if not goals:
         return {}
     corners = _weightings(goals)
@@ -120,17 +129,19 @@ def _dominated(options, goals, scores):
             if other == option or result.get(other) == option:
                 continue
             gaps = [total(other, corner, 0) - total(option, corner, 1) for corner in corners]
-            if min(gaps) >= -MARGIN and max(gaps) > MARGIN:
+            if min(gaps) >= -1e-9 and max(gaps) > margin:
                 result[option] = other
                 break
     return result if len(result) < len(options) else {}
 
 
 def _excluded_causes(options, tests, observations):
-    """Causes whose prediction differs from each observed result of one test."""
+    """Causes whose prediction differs from each observed result of one test. An assumption excludes no cause."""
     results = {}
     for row in observations:
         _check(row.get("test_id") in tests, f"observation of an unknown test {row.get('test_id')}")
+        if row.get("origin") == "assumption":
+            continue
         results.setdefault(row["test_id"], []).append(row["result"])
     excluded = {}
     for test_id, seen in results.items():
@@ -140,7 +151,53 @@ def _excluded_causes(options, tests, observations):
     return excluded, [dict(test_id=key, values=seen) for key, seen in results.items() if any(v != seen[0] for v in seen)]
 
 
+def _owner_set(row):
+    return row.get("set_by") == "owner"
+
+
+def _without_proposals(question):
+    """The question without each weight and grade that the owner did not set, or None when it holds none."""
+    criteria = [dict(id=row) if isinstance(row, str) else row for row in question.get("criteria", [])]
+    claims = question.get("claims", [])
+    if not any("weight" in row and not _owner_set(row) for row in criteria) and not any(
+            "grade" in row and not _owner_set(row) for row in claims):
+        return None
+    drop = lambda row, name: {k: v for k, v in row.items() if k != name or _owner_set(row)}  # noqa: E731
+    return dict(question, criteria=[drop(row, "weight") for row in criteria], claims=[drop(row, "grade") for row in claims])
+
+
 def weigh(question):
+    """Weigh the options of one question, and add the effect of each contradiction and of each proposed weight.
+
+    conflict_effect gives the recommendation for each side of each contradiction between values.
+    without_proposals gives the recommendation without the weights and grades that lack set_by "owner".
+    """
+    result = _weigh(question)
+    claims = {row["id"]: row for row in question.get("claims", [])}
+    effects = []
+    for row in result["contradictions"]:
+        if "criterion_id" not in row or "values" not in row:
+            continue
+        sides = []
+        for ident in row["claim_ids"]:
+            others = set(row["claim_ids"]) - {ident}
+            kept = [dict(c, attacks=[a for a in c.get("attacks", []) if a not in others])
+                    for c in claims.values() if c["id"] not in others]
+            sides.append(dict(claim_id=ident, value=claims[ident]["value"],
+                              option_id=_weigh(dict(question, claims=kept))["recommendation"]["option_id"]))
+        effects.append(dict(option_id=row["option_id"], criterion_id=row["criterion_id"], sides=sides,
+                            changes_recommendation=len({side["option_id"] for side in sides}) > 1))
+    result["conflict_effect"] = effects
+    reduced = _without_proposals(question)
+    if reduced is not None:
+        other = _weigh(reduced)
+        result["without_proposals"] = dict(option_id=other["recommendation"]["option_id"], close_options=other["close_options"])
+        if other["recommendation"]["option_id"] != result["recommendation"]["option_id"]:
+            result["recommendation"]["reason"] += " This result depends on weights or grades that the owner did not set."
+    return result
+
+
+def _weigh(question):
     """Weigh the options of one question and return a recommendation with its reasons, or the open options.
 
     question holds options (id, statement) and optionally question_type ("design", "value" or "cause"), criteria,
@@ -148,7 +205,9 @@ def weigh(question):
     criteria: a string, or id, kind ("goal" or "constraint"), direction ("higher" or "lower") and weight [low, high].
     claims: id, option_id, side ("for" or "against"), text, evidence_id, and optionally criterion_id, value with unit
     and uncertainty, grade (1 is the strongest) with grade_basis, and attacks (the claim IDs that it refutes).
-    An accepted claim against a constraint excludes the option. A cause question always keeps the option "other".
+    observations: test_id, result, evidence_id, and optionally origin ("assumption" excludes nothing).
+    An accepted claim against a constraint excludes the option. A disputed constraint gives no recommendation for the
+    option. Only an observation excludes a cause, and a cause question always keeps the option "other".
     """
     _check(type(question) is dict, "expected a question object")
     kind = question.get("question_type", "design")
@@ -168,16 +227,22 @@ def weigh(question):
         _check(row.get("evidence_id"), f"claim {ident}: evidence_id is absent")
         _check("grade" not in row or type(row["grade"]) is int and row["grade"] > 0 and row.get("grade_basis"),
                f"claim {ident}: a grade is a positive integer with a grade_basis")
+    margin = question.get("margin", MARGIN)
+    _check(type(margin) in (int, float) and 0 <= margin < 1, "margin is a number from 0 to below 1")
     state, attackers = _states(claims)
     goals = [row for row in criteria.values() if row.get("kind", "goal") == "goal"]
     excluded, contradictions = _excluded_causes(options, tests, question.get("observations", []))
+    disputed = {}
     for row in criteria.values():
-        if row.get("kind", "goal") != "constraint":
+        if row.get("kind", "goal") != "constraint" or kind == "cause":
             continue
         for option in options:
-            sides = {side: [c["id"] for c in claims.values() if c["option_id"] == option and c["side"] == side
-                            and c.get("criterion_id") == row["id"] and state[c["id"]] == "accepted"]
+            stated = [c for c in claims.values() if c["option_id"] == option and c.get("criterion_id") == row["id"]]
+            sides = {side: [c["id"] for c in stated if c["side"] == side and state[c["id"]] == "accepted"]
                      for side in ("for", "against")}
+            unsettled = [c["id"] for c in stated if c["side"] == "against" and state[c["id"]] == "undecided"]
+            if unsettled or sides["for"] and sides["against"]:
+                disputed[option] = unsettled + sides["against"]
             if sides["for"] and sides["against"]:
                 contradictions.append(dict(option_id=option, criterion_id=row["id"],
                                            claim_ids=sides["for"] + sides["against"]))
@@ -186,7 +251,7 @@ def weigh(question):
     viable = [option for option in options if option not in excluded]
     scores, differing, unknown = _scores(viable, goals, claims, state)
     contradictions += differing
-    beaten = _dominated(viable, goals, scores)
+    beaten = _dominated(viable, goals, scores, margin)
     close = [option for option in viable if option not in beaten]
     support = []
     for option in viable:
@@ -203,7 +268,7 @@ def weigh(question):
             reason = f"{selected} has the strongest evidence grade ({best[0]['best_grade']}). The other values stay possible."
     elif kind == "cause":
         confirmed = {row["test_id"] for row in question.get("observations", [])
-                     if len(named) == 1 and tests[row["test_id"]].get("predictions", {}).get(named[0]) == row["result"]}
+                     if row.get("origin") != "assumption" and len(named) == 1 and tests[row["test_id"]].get("predictions", {}).get(named[0]) == row["result"]}
         if len(named) == 1 and (confirmed or next(r for r in support if r["option_id"] == named[0])["independent_sources"]):
             selected = named[0]
             reason = f"{selected} is the one named cause that the evidence supports and does not contradict. Another cause stays possible."
@@ -217,6 +282,8 @@ def weigh(question):
             weighted = any("weight" in goal for goal in goals)
             reason = (f"{selected} equals or exceeds each other option "
                       + ("in the full range of the weights." if weighted else "on each criterion."))
+    if selected in disputed:
+        selected = None
     # A criterion on which another open or beaten option has a higher score is a reason against the selected option.
     leaders = {goal["id"]: max(viable, key=lambda o: sum(scores[o, goal["id"]])) for goal in goals if viable}
     better = [dict(criterion_id=goal["id"], better_option=leaders[goal["id"]]) for goal in goals
@@ -226,16 +293,20 @@ def weigh(question):
         absent = sorted({row["criterion_id"] for row in unknown if row["option_id"] in close})
         if absent:
             needs.append("evidence on " + ", ".join(absent))
-        if contradictions:
+        if contradictions or disputed:
             needs.append("a decision on the claims that disagree")
         if kind == "cause":
             needs.append("a test that separates the open causes")
         elif kind == "design" and len(set(leaders.values())) > 1 and not any("weight" in goal for goal in goals):
             needs.append("the weight of " + ", ".join(leaders))
-        reason = (f"The evidence does not separate {', '.join(close)}. "
+        names = ", ".join(f"{option} ({', '.join(disputed[option])})" for option in close if option in disputed)
+        reason = ((f"A constraint of {names} is disputed. " if names else
+                   f"The evidence does not separate {', '.join(close)}. " if len(close) > 1 else "") +
                   f"The decision needs {' and '.join(needs) or 'a further criterion'}.")
     conditions = [f"the weight of {row['criterion_id']} increases ({row['better_option']} is better on it)" for row in better]
     conditions += [f"evidence on {row['criterion_id']} for {row['option_id']} appears" for row in unknown]
+    conditions += [f"claim {ident}, now defeated, holds" for ident in claims
+                   if state[ident] == "defeated" and claims[ident].get("criterion_id")]
     conditions += [f"claim {ident} is refuted" for option in excluded for ident in excluded[option] if ident in claims]
     mine = [row for row in claims.values() if row["option_id"] == selected and state[row["id"]] != "defeated"]
     return dict(
@@ -253,7 +324,8 @@ def weigh(question):
         undecided_claims=[ident for ident in claims if state[ident] == "undecided"],
         defeated_claims=[dict(claim_id=ident, defeated_by=sorted(a for a in attackers[ident] if state[a] == "accepted"))
                          for ident in claims if state[ident] == "defeated"],
-        margin=MARGIN, final_decision="owner")
+        assumed_observations=[row["test_id"] for row in question.get("observations", []) if row.get("origin") == "assumption"],
+        margin=margin, final_decision="owner")
 
 
 def next_test(question):
@@ -264,7 +336,7 @@ def next_test(question):
     """
     tests = _keyed(question.get("tests", []), "tests")
     open_causes = [option for option in weigh(dict(question, question_type="cause"))["close_options"] if option != "other"]
-    observed = {row["test_id"] for row in question.get("observations", [])}
+    observed = {row["test_id"] for row in question.get("observations", []) if row.get("origin") != "assumption"}
     ranked = []
     for ident, test in tests.items():
         predictions = test.get("predictions", {})
@@ -326,11 +398,31 @@ def record_choice(record):
         _check(expected.get("direction") in DIRECTIONS and isinstance(expected.get("quantity"), str) and expected["quantity"],
                "expected_outcome needs a quantity and the direction at_least, at_most or equal")
     recommended = weighed["recommendation"]["option_id"]
+    route = options[chosen].get("route_id")
     return dict(
+        next_action=(dict(kind="choose_route", route_id=route,
+                          detail="Record the disposition choose for this route. Each stage needs its own authorization.")
+                     if route else
+                     dict(kind="plan_route", intended_result=options[chosen].get("statement", chosen),
+                          detail="Request a route from eng_sk plan. The reasons and the expected outcome of this choice apply.")),
         question_id=question["id"], object=question.get("object"), option_id=chosen, weighing=weighed,
         agrees_with_recommendation=None if recommended is None else recommended == chosen,
         rejected=[dict(option_id=ident, reason=stated.get(ident), excluded_by=excluded.get(ident, []),
                        dominated_by=beaten.get(ident)) for ident in options if ident != chosen])
+
+
+def choice_preview(record):
+    """The lines that the owner reads before the confirmation of a choice."""
+    result = record_choice(record)
+    weighed = result["weighing"]
+    recommended = weighed["recommendation"]
+    lines = [f"Question: {result['question_id']}", f"Your choice: {result['option_id']}",
+             "Your reasons: " + "; ".join(record["reasons"]),
+             f"Recommendation: {recommended['option_id'] or 'none'}. {recommended['reason']}"]
+    lines += [f"Not chosen: {row['option_id']}. {row['reason'] or 'No reason stated.'}" for row in result["rejected"]]
+    lines += [f"Claims that disagree on {row.get('criterion_id', row.get('test_id'))}: {', '.join(map(str, row.get('values', row.get('claim_ids', []))))}"
+              for row in weighed["contradictions"]]
+    return lines
 
 
 def compare_outcome(expected, record):
