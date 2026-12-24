@@ -40,7 +40,7 @@ class Cases(unittest.TestCase):
         kinds = {row['kind'] for row in cases}
         for language in ('en', 'fr', 'es', 'ja', 'uk', 'zh'):
             held = {row['kind'] for row in cases if row['language'] == language and row['split'] == 'heldout'}
-            self.assertLessEqual(kinds - {'command'}, held, language)
+            self.assertLessEqual(kinds, held, language)
 
 
 class Measures(unittest.TestCase):
