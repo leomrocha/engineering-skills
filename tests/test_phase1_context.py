@@ -939,6 +939,23 @@ class ProjectContext(test_phase1_recall.RecallProject):
         self.assertTrue(self.gaps(found, "goal.text"))
         self.assertTrue(self.gaps(found, "goal.operation"))
 
+    def test_a_reminder_asks_for_the_work_and_keeps_a_restriction(self):
+        cases = {
+            "Do not forget to review Bay 04.": (["review Bay 04"], []),
+            "Never fail to record the torque of pump 3.": (["record the torque of pump 3"], []),
+            "N'oubliez pas de contr\u00f4ler la pompe 3.": (["contr\u00f4ler la pompe 3"], []),
+            "Do not forget to review Bay 05, but do not touch Bay 04.": (["review Bay 05"], ["do not touch Bay 04"]),
+            "Do not forget not to touch Bay 04.": ([], ["Do not forget not to touch Bay 04"]),
+            "Do not touch Bay 04.": ([], ["Do not touch Bay 04"]),
+            "Do not fail the build.": ([], ["Do not fail the build"]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(operations.request_parts(text), expected)
+        self.journal_of(("four", "Bay 04", "VERIFIED", {}, {}))
+        found = self.context("Do not forget to review Bay 04.")
+        self.assertEqual((found["goal"]["text"], found["subject"]["objects"], found["exclusions"]["total"]), ("review Bay 04", ["Bay 04"], 0))
+
     def test_an_out_of_scope_statement_keeps_the_goal(self):
         cases = {
             "Audit Bay 04, the roof is out of scope": (["Audit Bay 04"], ["the roof is out of scope"]),

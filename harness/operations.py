@@ -1804,6 +1804,9 @@ CLAUSE_BREAK = re.compile(
     r"|\s+(?=without\s+(?:search|read|look|quer|retriev|us(?:e|ing))\w*\b)",
     re.I,
 )
+REMINDER = re.compile(  # "do not forget to X" asks for X
+    r"^(?:please\s+)?(?:(?:do\s+not|don['’]?t|never)\s+(?:ever\s+)?(?:forget|omit|fail|neglect|hesitate)\s+to\s+(?!not\b)"
+    r"|(?:s['’]il (?:te|vous) pla[îi]t,?\s+)?(?:n['’]|ne\s+)?(?:oublie[rsz]?|h[ée]site[rsz]?|omet(?:s|tez|tre)|manque[rsz]?)\s+(?:surtout\s+)?(?:pas|jamais)\s+(?:de\s+|d['’]|[àa]\s+)(?!(?:ne\s+)?(?:pas|rien|jamais)\b))", re.I)
 NEGATED = re.compile(
     r"^(?:please\s+)?(?:(?:do\s+not|don['’]?t|never|avoid|no|without)\b"
     r"|(?:s['’]il (?:te|vous) pla[îi]t,?\s+)?(?:ne\s+|n['’])(?=[^\n]*?\b(?:pas|rien|jamais|plus|aucune?)\b)|sans\b|[ée]vite[rz]?\b)", re.I
@@ -1893,6 +1896,8 @@ def active_clauses(prompt):
         end = boundary.start() if boundary else len(masked)
         active = masked[start:end].strip()
         raw = prompt[start:end].strip()
+        if reminder := REMINDER.match(active):
+            active, raw = active[reminder.end():], raw[reminder.end():]
         # "stop, REASON" and "REQUEST, stop": the stop order is a clause of its own.
         head, comma, tail = active.partition(",")
         body, last, edge = active.rpartition(",")
