@@ -348,6 +348,26 @@ def verified_candidate(store, state, operation, job, data, conditions, input_ver
     operations.check(store, state, job)
 
 
+def require_procedure_skills(store, state, contract):
+    """Check the components that a stored procedure needs for a run."""
+    components.require_skills(store, state, components.ROUTER, "knowledge-search",
+                              "engineering-writing", "engineering-controlled-language")
+    components.require_reader(store, state, contract["operation"], reviewed=bool(contract.get("cad_reader")))
+    if contract["role"] == "software-engineer":
+        components.require_skills(store, state, "software-engineering")
+
+
+def input_gap(contract, data):
+    """Return the reason of a missing typed input or None. A wrong typed input raises ValueError."""
+    try:
+        registry.check_input(contract, data)
+    except registry.Mismatch as error:
+        if error.missing:
+            return str(error)
+        raise
+    return None
+
+
 def resolve(store, operation, *, input_data=None, conditions=None, input_versions=None,
             evidence=None, input_types=(), links=(), stage=None, owner=None, state=None):
     """Assess current source routes using verified state and explicit interface evidence."""
@@ -401,23 +421,22 @@ def resolve(store, operation, *, input_data=None, conditions=None, input_version
             checked = policy.resolve(store, state)
             require(checked["harness"], "harness off")
             contract = snapshot["contract"]
-            components.require_skills(store, state, components.ROUTER, "knowledge-search",
-                                      "engineering-writing", "engineering-controlled-language")
-            components.require_reader(store, state, operation, reviewed=bool(contract.get("cad_reader")))
-            if contract["role"] == "software-engineer":
-                components.require_skills(store, state, "software-engineering")
+            require_procedure_skills(store, state, contract)
             missing = set(contract["conditions"]) - conditions.keys()
             if missing:
                 candidates.append(dict(kind="parameterized-procedure", id=operation, status="UNKNOWN",
                                        reason="missing procedure conditions: " + ", ".join(sorted(missing))))
             else:
                 require(contract["conditions"] == conditions, "procedure conditions differ")
-                for key, value in contract.get("require_input", {}).items():
-                    require(registry.field(data, key) == value, f"inapplicable input {key}")
+                gap = None if input_data is None else input_gap(contract, data)
+                if gap is None:
+                    for key, value in contract.get("require_input", {}).items():
+                        require(registry.field(data, key) == value, f"inapplicable input {key}")
                 scope = {key: contract[key] for key in ("stage_id", "detail", "stop_condition", "stage_constraints")
                          if key in contract}
-                candidates.append(dict(kind="parameterized-procedure", id=operation, status="PASS",
-                                       revision=revision, reason="verified active procedure for matching conditions", **scope))
+                candidates.append(dict(kind="parameterized-procedure", id=operation,
+                                       status="UNKNOWN" if gap else "PASS", revision=revision,
+                                       reason=gap or "verified active procedure for matching conditions", **scope))
             owner = owner or contract["role"]
         except EXPECTED_ERRORS as error:
             candidates.append(dict(kind="parameterized-procedure", id=operation, status="BLOCKED", reason=str(error)))
