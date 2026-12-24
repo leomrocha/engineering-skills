@@ -7,8 +7,8 @@
 The script reads the page text (--pages, or the pages that --db holds) and the forms of the active entities. It opens the
 knowledge base read-only.
 
-Pair: a parenthesis with 2 to 10 characters, no space and two or more capitals, and the words before it. The method of
-Schwartz and Hearst (2003) matches the characters of the short form from right to left; its first character starts a word.
+Pair: a parenthesis with 2 to 10 characters, no space and two or more capitals, and the words before it. The method
+matches the characters of the short form from right to left; its first character starts a word.
 A long form with a bracket, an operator or a slash gives no pair, and so do a long form that holds the short form, one
 that starts with a conjunction, one that repeats a word of its own start, one word that only continues the short form, and one
 whose last word lacks the last letter of the short form. A long form of several words gives at least half of the letters
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import links  # noqa: E402
 from pdf_pages import write_atomic  # noqa: E402
 
-METHOD, VERSION = 'schwartz_hearst', '1'
+METHOD, VERSION = 'long_form_match', '1'
 PAREN = re.compile(r'\(\s*([^\W_][\w&/.\-+\u2019\']{1,9})\s*[\u00ae\u2122]?\s*\)')
 BEFORE = 300            # characters before the parenthesis: more than the longest long form
 REFUSED = re.compile(r'[(){}\[\]<>=|:;—]|(?<!\w)/|/(?!\w)')
@@ -44,7 +44,7 @@ CONJUNCTION = re.compile(r'(?:and|or|et|ou|und|oder|y|e|o)(?:\s|$)', re.I)
 
 
 def long_form(short, words):
-    """The shortest end of words that holds the characters of the short form in order, or None (Schwartz and Hearst)."""
+    """The shortest end of words that holds the characters of the short form in order, or None."""
     at = len(words)
     for index in range(len(short) - 1, -1, -1):
         char = short[index].lower()
