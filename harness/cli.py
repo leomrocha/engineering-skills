@@ -13,6 +13,14 @@ from . import (action_mcp, commands as catalogue, components, dispatch, local_mo
 from .state import Store, require, text
 
 
+def reference_count(value):
+    """Read the option --limit of recall. `recall_page` checks the range of the number."""
+    try:
+        return value if value == "all" else int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"limit must be a positive number or all, not {value!r}") from None
+
+
 def system_status(store, state):
     effective = policy.resolve(store, state)
     settings = ("harness", "llm", "vpn", "location")
@@ -736,7 +744,7 @@ def main(argv=None):
                         help="source to search; repeat the option for several. The default is tasks")
     recall.add_argument("--operation", help="operation of the request, for the owner rules")
     recall.add_argument("--task", help="request ID of the current task")
-    recall.add_argument("--limit", type=lambda text: text if text == "all" else int(text), default=operations.RECALL_PAGE,
+    recall.add_argument("--limit", type=reference_count, default=operations.RECALL_PAGE,
                         help="number of references of one page, or all. The default is %(default)s")
     recall.add_argument("--after", help="cursor of the previous page")
     for action in ("resume", "recover", "cancel"):

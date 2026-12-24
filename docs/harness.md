@@ -234,9 +234,11 @@ eng_sk recall "Why does the mixer M20 stop?" --source documents --source helpers
 
 `documents`, `helpers`, `procedures` and `preferences` use the name comparison of the tasks. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
 
+The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
+
 `sources` gives one row for each source with `total` and one `outcome`:
 
-- `complete_with_results` and `complete_no_match`: the command read the whole source.
+- `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no line or name agreed by these rules. It does not prove that the object is absent.
 - `incomplete`: the command did not read a part. `reason` names each part, such as a file with a syntax error or a collection without a search index.
 - `unavailable`: the source gave no answer.
 - `not_searched`: the request did not select the source. `search` gives the command that searches it.

@@ -731,7 +731,9 @@ def object_match(recorded, request):
     return RelatedObjects([request], [request])[recorded]
 
 
-PASSAGE_WORD = re.compile(r"[^\W\d_]+|\d+")
+# A letter, or a sign outside ASCII that is no space: the vowel signs of Hindi and the points of Hebrew are no `\w`.
+# A part can hold more than one word. `object_terms` separates them.
+PASSAGE_WORD = re.compile(r"(?:[^\W\d_]|[^\x00-\x7f\w\s])+|\d+")
 
 
 class PassageMatch:
@@ -760,11 +762,11 @@ class PassageMatch:
             if word in self.known:
                 continue
             if word.isdecimal():
-                self.known[word] = word.lstrip("0") in self.numbers
-            elif self.runs and any(word in run or run in word for run in self.runs):
-                self.known[word] = True
+                self.known[word] = "".join(str(unicodedata.decimal(char)) for char in word).lstrip("0") in self.numbers
             else:
-                self.known[word] = any(self.request.agree(term)[0] & self.words for term in object_terms(word))
+                self.known[word] = any(
+                    self.request.agree(term)[0] & self.words or any(term.text in run or run in term.text for run in self.runs)
+                    for term in object_terms(word))
         return any(self.known[word] for word in words)
 
     def __call__(self, passage):

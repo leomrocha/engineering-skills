@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from harness import cli, operations, registry
 from harness.planning import plan
-from harness.state import Store, digest, object_match, reference_identity, store_reference
+from harness.state import PassageMatch, Store, digest, object_match, reference_identity, store_reference
 import test_phase1_retrieval as retrieval
 from test_planning import case, route, stage
 
@@ -1159,6 +1159,46 @@ class SourceRecallTests(RecallProject):
                           "complete_with_results", "not_searched"])
         self.assertEqual(page["total"], 2)
 
+    def test_a_script_with_combining_signs_finds_its_names(self):
+        # Request, line with the object, line with another number, line with another object.
+        cases = dict(
+            hindi=("पंप ७", "“पंप ७” बंद है", "पंप ८ बंद है", "वाल्व ७ बंद है"),
+            hindi_word=("पंप", "पंप बंद है", None, "वाल्व बंद है"),
+            hindi_digit=("पंप 7", "पंप ०७ बंद है", "पंप ७७ बंद है", "वाल्व ७ बंद है"),
+            tamil=("பம்பு 6", "பம்பு 6 நின்றது", "பம்பு 5 நின்றது", "வால்வு 6 நின்றது"),
+            bengali=("পাম্প ৩", "পাম্প ৩ বন্ধ", "পাম্প ৪ বন্ধ", "ভালভ ৩ বন্ধ"),
+            telugu=("జనరేటర్ 2", "జనరేటర్ 2 ఆగింది", "జనరేటర్ 4 ఆగింది", "వాల్వ్ 2 ఆగింది"),
+            pointed_hebrew=("מַשְׁאֵבָה 3", "מַשְׁאֵבָה 3 עצרה", "מַשְׁאֵבָה 4 עצרה", "שַׁסְתּוֹם 3 עצר"),
+        )
+        for name, (request, *lines) in cases.items():
+            with self.subTest(script=name):
+                self.put("notes.md", "".join((line or "") + "\n" for line in lines))
+                self.put("scripts/labels.py", f"LABELS = {{{lines[0]!r}: 1}}\n")
+                page = self.cli("recall", request, "--source", "documents", "--source", "helpers")
+                self.assertEqual([row["reference"]["id"] for row in page["references"]], ["notes.md#L1", "scripts/labels.py"])
+                self.put("notes.md", f"{lines[2]}\n")
+                self.put("scripts/labels.py", f"LABELS = {{{lines[2]!r}: 1}}\n")
+                page = self.cli("recall", request, "--source", "documents", "--source", "helpers")
+                self.assertEqual((page["status"], page["total"]), ("EMPTY", 0))
+        state = self.store.empty()
+        state["stages"]["r1"] = dict(contract=dict(operation="पंप_जाँच", term="पंप ७ की जाँच", conditions={}))
+        self.write(state)
+        page = self.cli("recall", "पंप ७", "--source", "procedures")
+        self.assertEqual([row["reference"]["id"] for row in page["references"]], ["पंप_जाँच"])
+
+    def test_the_filter_of_a_passage_keeps_each_match_of_the_full_comparison(self):
+        class Full(PassageMatch):
+            def candidate(self, passage):
+                return True
+
+        names = ("पंप", "பம்பு", "পাম্প", "జనరేటర్", "מַשְׁאֵבָה", "مِضَخَّة", "ปั๊มน้ำ", "ポンプの停止", "水泵", "펌프", "насос", "kühl", "pumps")
+        for name in names:
+            for request in (name, name + " 3", name + "-3"):
+                fast, full = PassageMatch([request]), Full([request])
+                for other in names:
+                    for line in (f"{other} 3", f"“{other}”", f"x·{other}—3", f"{other}\u200d", f"{other}_3 {name}", f"7 {other}"):
+                        self.assertEqual(fast(line), full(line), (request, line))
+
     def test_the_reply_names_each_source_that_it_did_not_search(self):
         self.put("notes.md", "relay cabinet K-11\n")
         page = self.cli("recall", "Relay cabinet K-11 hums.")
@@ -1266,7 +1306,10 @@ class SourceRecallTests(RecallProject):
                 self.assertEqual(self.cli(*words[1:])["offset"], count)
         for limit in ("0", "-2", "1.5", "every", ""):
             with self.subTest(limit=limit):
-                page("--limit=" + limit, success=False)
+                reply = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "eng_sk.py"), "recall", "pump", "--limit=" + limit],
+                                       cwd=self.project, capture_output=True, text=True, timeout=15, check=False)
+                self.assertNotEqual(reply.returncode, 0)
+                self.assertIn("limit must be a positive number or all", reply.stdout + reply.stderr)
 
     def test_required_rows_reach_a_search_of_another_source(self):
         self.approve("plain")
