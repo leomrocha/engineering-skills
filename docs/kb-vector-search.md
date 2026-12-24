@@ -51,7 +51,7 @@ Complete knowledge base, 197,000 records, `multilingual-small` with 256 and then
 
 In the vector modes every correct page is a match, so each question without its page in the first rows is a ranking error. On 100 questions of the development part, word weights from 0.15 to 1 changed recall@10 of all kinds by at most 0.06, and 0.3 and 1 gave the highest value in English.
 
-Median time of the first page: `auto` 0.7 to 1.2 seconds, `hybrid` 1.0 to 1.4 seconds, the next page 0.02 seconds without the read of stored proofs. The resident process needs 10 to 16 seconds to load and had 2.1 GB of resident memory with this knowledge base.
+Median time of the first page: `auto` 0.7 to 1.2 seconds, `hybrid` 1.0 to 1.4 seconds, the next page 0.02 seconds. For `auto` with French questions, the next page takes 0.85 seconds. The resident process needs 10 to 16 seconds to load and had 2.1 GB of resident memory with this knowledge base.
 
 Six languages, a question against 98 passages in the same language, recall@1 for English, French, Spanish, Japanese, Ukrainian and Chinese:
 
