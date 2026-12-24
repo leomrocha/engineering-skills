@@ -127,6 +127,41 @@ def resolve(store, state):
     return settings
 
 
+def resolve_decision_rule(state, *, project, domain, operation, field, purpose,
+                          conditions=None, now=None):
+    """Return the latest active exact-field owner rule and its source revision."""
+    import time
+
+    conditions = {} if conditions is None else conditions
+    now = time.time() if now is None else now
+    matched = []
+    for revisions in state.get("decision_rules", {}).values():
+        for item in revisions:
+            rule = item.get("rule", {})
+            if not item.get("active"):
+                continue
+            if any(rule.get(key) != value for key, value in
+                   (("project", project), ("domain", domain), ("operation", operation),
+                    ("field", field), ("purpose", purpose))):
+                continue
+            expiry = rule.get("expiry")
+            if isinstance(expiry, (int, float)) and expiry <= now:
+                continue
+            if any(conditions.get(key) != value for key, value in rule.get("conditions", {}).items()):
+                continue
+            if any(all(conditions.get(key) == value for key, value in exclusion.items())
+                   for exclusion in rule.get("exclusions", [])):
+                continue
+            matched.append(item)
+    if not matched:
+        return dict(rule=None, matches=[], reason="no active applicable project rule")
+    if len(matched) != 1:
+        return dict(rule=None, matches=matched,
+                    reason="multiple current rules match; owner decision required")
+    return dict(rule=matched[0]["rule"], matches=matched,
+                reason="one current rule matches the exact typed field and conditions")
+
+
 def change(store, state, name, action):
     if action != "status":
         key = "location" if action in ("local", "host") else name

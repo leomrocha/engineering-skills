@@ -139,6 +139,7 @@ def stage(store, contract, *, bundle=None):
         require(policy["harness"], "harness off")
     for key in ("entry", "owner", "source", "role", "operation", "term"):
         text(contract[key])
+    operations.validate_investigation_contract(contract)
 
     def require_stage_skills(state):
         operations.route(contract["role"], "local-retrieval", store=store, state=state)
@@ -151,6 +152,21 @@ def stage(store, contract, *, bundle=None):
         and contract["cases"],
         "supply conditions, checks and regression cases",
     )
+    calculation = contract.get("calculation")
+    if calculation is not None:
+        require(
+            type(calculation) is dict
+            and calculation.keys() == {
+                "access", "deterministic", "inputs", "assumptions", "formula", "result_reference"
+            }
+            and calculation["access"] == "read-only"
+            and calculation["deterministic"] is True
+            and type(calculation["inputs"]) is list
+            and type(calculation["assumptions"]) in (dict, list)
+            and all(type(calculation[key]) is str and calculation[key].strip()
+                    for key in ("formula", "result_reference")),
+            "calculation reuse requires declared read-only deterministic inputs, assumptions, formula and result reference",
+        )
     require(contract["entry"].endswith(".py"), "expected a Python entry point")
     files = {}
     for name in [contract["entry"], *contract.get("dependencies", [])]:

@@ -33,6 +33,7 @@ def serve(store):
     initialized = ready = False
     for line in sys.stdin:
         ident = None
+        action = request_id = None
         try:
             event = json.loads(line)
             require(
@@ -67,10 +68,8 @@ def serve(store):
                 action = name.removeprefix("eng_sk_")
                 if action == "inspect":
                     require(args == {}, "unexpected arguments")
-                    with store.transaction() as state:
-                        value = dict(
-                            policy=resolve(store, state), active=state["active"]
-                        )
+                    state = store.snapshot()
+                    value = dict(policy=resolve(store, state), active=state["active"])
                 else:
                     allowed = (
                         {"request_id", "response_mode"}
@@ -84,24 +83,32 @@ def serve(store):
                     mode = args.get("response_mode", "full")
                     require(mode in ("compact", "full"), "unknown response mode")
                     key = args["request_id"]
+                    request_id = key
                     if action in ("execute", "resume"):
-                        value = operations.run(store, key, resume=action == "resume")
+                        value = operations.continue_goal(
+                            store, key, resume=action == "resume", via_mcp=True)
                     else:
                         value = operations.job_action(
-                            store, "status" if action == "summary" else action, key
+                            store, "status" if action == "summary" else action, key,
+                            via_mcp=action in {"summary", "status"}
                         )
                     if mode == "compact" or action == "summary":
                         value = operations.compact_job(value)
+                value = operations.expose_conflict_notice(value)
+                notices = ([value["conflict_notice"]] if value.get("conflict_notice") else [])
+                notices.extend(item.get("notice", "") for item in value.get("conflict_notices", [])
+                               if item.get("notice"))
+                text_payload = "\n\n".join(notices + [json.dumps(value)])
                 result = dict(
-                    content=[dict(type="text", text=json.dumps(value))],
+                    content=[dict(type="text", text=text_payload)],
                     structuredContent=value,
-                    isError=value.get("status") in {"FAILED", "BLOCKED", "QUARANTINED"},
+                    isError=value.get("status") in {"FAILED", "BLOCKED", "CONFLICT", "QUARANTINED"},
                 )
             else:
                 raise ValueError("unknown method")
             response = dict(jsonrpc="2.0", id=ident, result=result)
         except (ValueError, KeyError, TypeError, OSError) as exc:
-            response = dict(
-                jsonrpc="2.0", id=ident, error=dict(code=-32602, message=str(exc))
-            )
+            diagnostic = operations.safe_failure(exc, operation=action, request_id=request_id)
+            response = dict(jsonrpc="2.0", id=ident,
+                            error=dict(code=-32602, message=diagnostic["reason"], data=diagnostic))
         print(json.dumps(response), flush=True)

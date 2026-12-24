@@ -15,7 +15,7 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
                                 public_annotations, validate_annotation_fields)
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import ARGUMENTS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, serve
+from resource_mcp import ARGUMENTS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, serve, validate_arguments
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
@@ -79,17 +79,18 @@ SEARCH_DESCRIPTIONS = {
 }
 CATALOG_TOOLS = {
     'list_kbs': ('Return each configured KB alias with its availability, layers, supported tools and error. Call it '
-                 'first and pass one returned alias as kb or in sources. Call search_kbs to search the aliases.', '', ''),
+                 'first and pass one returned alias as kb or in sources. Use detail references for a bounded inventory.',
+                 'detail aliases limit offset snapshot', ''),
     'search_kbs': ('Return ranked matches from the selected local aliases, one state per source in sources before '
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
                    'Add page_size for indexed bounded search; omit it for exhaustive compatibility search. Continue '
                    'bounded searches with page.next_offset and page.snapshot. Read index, reason and action of each '
                    'source state. Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term.',
                             'sources term limit', 'term'),
-    **{name: (description, 'kb '+keys, 'kb '+required)
+    **{name: (description, 'kb '+keys+(' source_revision' if name in {'get','source','evaluate','discover','select'} else ''), 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
@@ -99,20 +100,24 @@ CATALOG_TOOLS = {
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
                  'citations. Supply as_of (YYYY-MM-DD) to filter by validity. Call it to define a term. Call facts for '
                  'the facts about the entity of a meaning.', 'kb term language as_of limit offset', 'kb term'),
+    'fact_record': ('Read one fact by exact ID and optional catalog source revision.',
+                    'kb id source_revision', 'kb id'),
+    'private_record_exact': ('Read one project-authorized private record by exact ID and revision.',
+                             'kb id revision source_revision', 'kb id revision'),
     'private_records': ('Return the project-authorized private records that contain term, with their stored resource '
                         'links. Call it on a private alias of list_kbs. Call get for a linked common resource.',
                         'kb term', 'kb'),
     'media_record': ('Return one reference-only media record with its provenance and text segments. Call it with a '
                      'media ID from search_kbs. Call statement_source or passage_source for a linked source.',
-                     'kb id', 'kb id'),
+                     'kb id source_revision', 'kb id'),
     'discovery_record': ('Return the source discovery metadata and bounded page or row evidence of one source ID. '
                          'Call it with a source_id from a search_kbs discovery match. Call search_kbs with kinds '
                          '["discovery"] to find a source ID.',
-                         'kb source_id edition_id page limit', 'kb source_id'),
+                         'kb source_id edition_id page limit record_id source_revision', 'kb source_id'),
     'statement_source': ('Return one source statement with its section, edition, document and citation by exact ID. '
-                         'Call it to cite a statement ID. Call statements for a substring search.', 'kb id', 'kb id'),
+                         'Call it to cite a statement ID. Call statements for a substring search.', 'kb id source_revision', 'kb id'),
     'passage_source': ('Return one source passage with its section, edition, document, digest and ingestion evidence '
-                       'by exact ID. Call it to cite a passage ID. Call passages for a substring search.', 'kb id', 'kb id'),
+                       'by exact ID. Call it to cite a passage ID. Call passages for a substring search.', 'kb id source_revision', 'kb id'),
     'impact': ('List the records that depend on one record of the selected KB through stored links, level by level, '
                'to 200 records and 500 links. kind is statement, passage, fact, resource or media. relations selects '
                'the link names; the default set is depends_on, uses, verifies, applies_to and the evidence links. '
@@ -120,12 +125,17 @@ CATALOG_TOOLS = {
                'depth limits the levels. Continue with page.next_offset and page.snapshot. Limits can truncate '
                'the graph even on the last page. Call it after a change of a record. Call '
                'search_kbs to find the record ID first.',
-               'kb kind id rev relations depth limit offset snapshot', 'kb kind id'),
+               'kb kind id rev relations depth limit offset snapshot detail as_of', 'kb kind id'),
 }
 # The impact tool takes a list of link names and an integer depth.
 FIELD_TYPES.setdefault('relations', ('array', list))
 FIELD_TYPES.setdefault('depth', ('integer', int))
+FIELD_TYPES.setdefault('aliases', ('array', list))
+FIELD_TYPES.setdefault('revision', ('integer', int))
 ARGUMENTS.update({
+    'detail': 'Output detail: full or references. Default full preserves the existing response.',
+    'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection.',
+    'source_revision': 'Current catalog source SHA-256 pin returned with a compact reference.',
     'kb': 'KB alias from list_kbs. Example: "engineering".',
     'sources': 'KB aliases to search; an empty or missing list selects every alias. Example: ["engineering"].',
     'access': 'Provider access: local, external or live. Example: "local".',
@@ -502,7 +512,7 @@ def read_annotation_extensions(config):
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 
 
-def open_catalog(config, stack, data_root=None, *, project=None, access=None):
+def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     canonical = read_config(CANONICAL_FILE)
     extra = read_config(config) if config else {}
     extensions = read_annotation_extensions(config)
@@ -511,19 +521,29 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
     paths = {name: data_root / rel if data_root else None for name, rel in canonical.items()}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
     discoveries = {}
+    settings_record = {}
     if project is not None:
         settings_record = read_project_data(project_binding(project))
-        for path,group,error in discovery(project,settings_record):
+        for path,group,error in discovery(project,settings_record,inspect_headers=not compact):
             alias = source_name(project,path)
             prior = discoveries.get(alias)
             if prior and prior[0] != path:
                 raise ValueError('ambiguous discovered source identity')
             discoveries[alias] = path,group,error
         paths.update({alias: row[0] for alias,row in discoveries.items()})
+    return canonical, paths, extensions, discoveries, settings_record
+
+
+def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None):
+    if metadata is None:
+        metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None)
+    canonical, paths, extensions, discoveries, _ = metadata
     catalog = {}
     connections = {}
     identities = {}
     for alias, path in paths.items():
+        if selected is not None and alias not in selected:
+            continue
         info = catalog[alias] = {'kb': alias}
         if alias in extensions:
             info['_annotation_extensions'] = extensions[alias]
@@ -555,10 +575,13 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
                 raise ValueError('file is already designated by another alias')
             with ExitStack() as opening:
                 db = opening.enter_context(closing(dbopen(path)))
+                if selected is not None:
+                    info['_opened'] = True
                 db.execute('PRAGMA query_only=ON')
                 db.execute('PRAGMA trusted_schema=OFF')
                 if {'private_record','private_reference'} == {n for n in table_names(db) if not n.startswith('sqlite_')}:
                     if access is None or not authorized_private(project,path):
+                        info['_availability'] = 'denied'
                         raise ValueError('private database requires current project authorization')
                     layers,ops = ['private'],['private_records']
                     access[alias] = (project,path,identity)
@@ -580,6 +603,75 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
         except (ValueError, sqlite3.Error) as exc:
             info.update(error=str(exc), tools=[])
     return catalog, connections
+
+
+
+def catalog_file_stamp(path):
+    """Fingerprint a configured location without opening a reader or following its final symlink."""
+    if path is None:
+        return None
+    stamps = []
+    for location in (path, Path(str(path) + '-wal')):
+        try:
+            row = location.lstat()
+        except OSError:
+            stamps.append(None)
+        else:
+            stamps.append((row.st_dev, row.st_ino, row.st_mode, row.st_size, row.st_mtime_ns, row.st_ctime_ns))
+    return stamps
+
+def compact_inventory_selection(args, names, stamp):
+    from catalog_search import COMPACT_ALIAS_LIMIT, _token
+
+    limit, offset = args.get('limit', COMPACT_ALIAS_LIMIT), args.get('offset', 0)
+    if type(limit) is not int or not 1 <= limit <= COMPACT_ALIAS_LIMIT:
+        raise ValueError(f'compact inventory limit must be from 1 to {COMPACT_ALIAS_LIMIT}')
+    if type(offset) is not int or not 0 <= offset:
+        raise ValueError('compact inventory offset must be a nonnegative integer')
+    aliases = args.get('aliases', [])
+    if (type(aliases) is not list or any(not isinstance(alias, str)
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', alias) for alias in aliases)):
+        raise ValueError('inventory aliases must be exact catalog alias names')
+    selected = sorted(set(aliases) if aliases else names)
+    snapshot = _token(['inventory-references', selected, limit, stamp])
+    if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
+        raise ValueError('inventory snapshot mismatch, restart at offset 0 without snapshot')
+    if offset > len(selected):
+        raise ValueError('inventory offset exceeds the authorized selection')
+    return selected[offset:offset + limit], len(selected), dict(
+        offset=offset, limit=limit, snapshot=snapshot, has_more=offset + limit < len(selected),
+        next_offset=None,
+    )
+
+
+def compact_inventory_result(catalog, databases, aliases, total, page):
+    from catalog_search import INVENTORY_WIRE_LIMIT, TOOLS, catalog_revision, compact_page, impact_kinds
+
+    rows = []
+    for alias in aliases:
+        info = catalog.get(alias)
+        if alias in databases:
+            revision, _ = catalog_revision(databases[alias], info)
+            tools = list(info.get('tools', []))
+            if 'facts' in tools:
+                tools.append('fact_record')
+            if 'private_records' in tools:
+                tools.append('private_record_exact')
+            kinds = [TOOLS[tool] for tool in tools if tool in TOOLS]
+            kinds.extend(kind for tool, kind in (('media_record', 'media'), ('discovery_record', 'discovery'))
+                         if tool in tools)
+            rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
+                             revision=revision, impact_kinds=impact_kinds(info)))
+        else:
+            status = 'absent' if info is None else info.get('_availability', 'unavailable')
+            action = {'absent': 'check the exact alias', 'denied': 'obtain current project authorization',
+                      'unavailable': 'restore the configured local source'}[status]
+            rows.append(dict(kb=alias, availability=status, kinds=[], tools=[], revision=None, action=action))
+    base = dict(detail='references', outcome='complete', page=page, coverage=dict(
+        requested=total, probed=len(aliases), available=sum(row['availability']=='available' for row in rows),
+        opened=sum(bool(catalog.get(alias, {}).get('_opened', alias in databases)) for alias in aliases),
+    ))
+    return compact_page(base, rows, 'aliases', wire_limit=INVENTORY_WIRE_LIMIT, diagnostic_tool='list_kbs')
 
 
 def launch_paths(config, data_root):
@@ -636,12 +728,37 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         return public
 
     def dispatch(databases, name, args):
+        if name == 'list_kbs' and args.get('detail') == 'references':
+            validate_arguments(name, args, CATALOG_TOOLS)
+            stamp = [(alias, str(catalog[alias].get('_identity')), catalog[alias].get('error'),
+                      catalog[alias].get('tools')) for alias in sorted(catalog)]
+            aliases, total, page = compact_inventory_selection(args, catalog, stamp)
+            return compact_inventory_result(catalog, databases, aliases, total, page)
+        if name == 'list_kbs' and set(args) - {'detail'}:
+            raise ValueError('inventory paging requires detail=references')
+        if name == 'list_kbs' and args.get('detail', 'full') != 'full':
+            raise ValueError('unsupported inventory detail')
+        pin = args.get('source_revision')
+        if pin is not None:
+            from catalog_search import catalog_revision
+            alias = args['kb']
+            if (not re.fullmatch(r'[0-9a-f]{64}', pin) or alias not in databases
+                    or catalog_revision(databases[alias], catalog[alias])[0] != pin):
+                raise ValueError('source revision changed, repeat the exact lookup under current access')
+            result = execute(databases, name, {key: value for key, value in args.items() if key != 'source_revision'})
+            if catalog_revision(databases[alias], catalog[alias])[0] != pin:
+                raise ValueError('source revision changed during expansion, repeat the exact lookup')
+            return dict(result, source_revision=pin)
+        return execute(databases, name, args)
+
+    def execute(databases, name, args):
         if name == 'list_kbs':
             return [published(key, info, databases) for key, info in catalog.items()] + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
                                              for name, item in (providers or {}).items()]
         if name == 'search_kbs':
             from catalog_search import search_kbs
-            authorize(args)
+            if args.get('detail') != 'references':
+                authorize(args)
             return search_kbs(databases, catalog, args, dispatch, read_records, providers, observe)
         if name == 'search_autocomplete':
             from search_index import autocomplete
@@ -672,11 +789,20 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             if 'impact' not in published(alias, info, databases).get('tools', ()):
                 raise ValueError(alias + ' does not support impact')
             from catalog_search import impact
-            return {'kb': alias, 'result': impact(databases, catalog, dispatch, read_records, args, observe)}
-        if name not in info['tools'] and not (name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']):
+            wrap = lambda value: {'kb': alias, 'result': value}
+            return wrap(impact(databases, catalog, dispatch, read_records, args, observe, wrap=wrap))
+        exact_fact = name == 'fact_record' and 'facts' in info['tools']
+        if name not in info['tools'] and not exact_fact and not (
+            name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']
+        ):
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}
         db = databases[alias]
+        if exact_fact:
+            found = read_records(db, 'facts', {}, alias=alias, exact_id=params['id'])
+            if len(found) != 1:
+                raise ValueError('exact fact identity unavailable or ambiguous')
+            return {'kb': alias, 'result': found[0]}
         if name == 'meanings':
             return {'kb': alias, 'result': meanings(db, params)}
         if name == 'media_record':
@@ -684,8 +810,14 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             return {'kb':alias,'result':media_record(db,params['id'])}
         if name == 'discovery_record':
             from discovery import get_discovery
-            return {'kb':alias,'result':get_discovery(
-                db, params['source_id'], params.get('edition_id'), params.get('page'), params.get('limit', 100))}
+            result = get_discovery(db, params['source_id'], params.get('edition_id'), params.get('page'),
+                                   params.get('limit', 100))
+            if 'record_id' in params:
+                exact = [row for row in result['records'] if row['discovery_id'] == params['record_id']]
+                if len(exact) != 1:
+                    raise ValueError('exact discovery record unavailable or ambiguous for this source and page')
+                result.update(records=exact, has_more=False)
+            return {'kb': alias, 'result': result}
         if name == 'private_records':
             project,path,identity = access[alias]
             try:
@@ -740,14 +872,25 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
 
 
 @contextmanager
-def coordinator(config, resource_query, data_root=None, *, project=None):
+def coordinator(config, resource_query, data_root=None, *, project=None, session_id=None, enforce_mcp=False):
     """Keep the catalog and its SQLite readers on one owning thread."""
-    initial_config, initial_root = launch_paths(config, data_root)
-    if project is None:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from harness.state import project_root
+    launch_paths(config, data_root)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from harness import components, policy
+    from harness.state import Store, project_root
 
-        project = project_root()
+    project = project_root() if project is None else Path(project).resolve()
+    store = Store(project, session=session_id)
+
+    def compact_permission():
+        state = store.snapshot()
+        effective = policy.resolve(store, state)
+        if 'local' not in effective['locations'] or (
+            enforce_mcp and not components.effective(store, state, 'mcp', components.KNOWLEDGE)
+        ):
+            raise ValueError('local catalog access is disallowed by current policy')
+        return [effective['locations'], effective['rule_files']]
+
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
         def refresh(configured, official):
@@ -756,11 +899,77 @@ def coordinator(config, resource_query, data_root=None, *, project=None):
             active_access = {}
             entries, readers = open_catalog(configured, session, official, project=project, access=active_access)
             return entries, readers, active_access
-        catalog, connections, access = refresh(initial_config, initial_root)
+        catalog, connections, access = None, None, None
+        inventory_snapshots = {}
+
+        def compact_dispatch(name, args, observe):
+            from catalog_search import compact_search_sources, compact_search_scope_gap
+
+            validate_arguments(name, args, CATALOG_TOOLS)
+            permitted = compact_permission()
+            configured, official = launch_paths(config, data_root)
+            if name == 'search_kbs' and compact_search_sources(args) is None:
+                return compact_search_scope_gap(args)
+            metadata = catalog_metadata(configured, official, project=project, compact=True)
+            _, paths, extensions, discoveries, settings_record = metadata
+            if name == 'list_kbs':
+                from catalog_search import _token
+
+                requested = set(args.get('aliases', []))
+                names = sorted(requested or paths)
+                stamp = [
+                    permitted, settings_record,
+                    [(alias, str(paths.get(alias)), extensions.get(alias),
+                      discoveries.get(alias, (None, None, None))[1:]) for alias in names],
+                ]
+                supplied = args.get('snapshot')
+                receipt = inventory_snapshots.get(supplied)
+                if supplied is not None and receipt is None:
+                    raise ValueError('inventory snapshot mismatch, restart at offset 0 without snapshot')
+                checked_args = dict(args, snapshot=receipt['metadata']) if receipt else args
+                selected, total, page = compact_inventory_selection(checked_args, paths, stamp)
+                seen = {} if receipt is None else receipt['observed']
+                if any(catalog_file_stamp(paths.get(alias)) != prior for alias, prior in seen.items()):
+                    raise ValueError('inventory source revision changed, restart at offset 0 without snapshot')
+                opening = {alias: catalog_file_stamp(paths.get(alias)) for alias in selected}
+                metadata_pin = page['snapshot']
+                page['snapshot'] = supplied or _token([metadata_pin, opening])
+            elif name == 'search_kbs':
+                selected = args['sources']
+            else:
+                selected = [args['kb']]
+            with ExitStack() as temporary:
+                scoped_access = {}
+                scoped_catalog, scoped_readers = open_catalog(
+                    configured, temporary, official, project=project, access=scoped_access,
+                    selected=set(selected), metadata=metadata,
+                )
+                if compact_permission() != permitted:
+                    raise ValueError('catalog permissions changed during lookup, restart under current access')
+                if name == 'list_kbs':
+                    if any(catalog_file_stamp(paths.get(alias)) != before for alias, before in opening.items()):
+                        raise ValueError('inventory source revision changed during probe, restart at offset 0')
+                    inventory_snapshots[page['snapshot']] = dict(metadata=metadata_pin, observed={**seen, **opening})
+                    if len(inventory_snapshots) > 16:
+                        del inventory_snapshots[next(iter(inventory_snapshots))]
+                    return compact_inventory_result(scoped_catalog, scoped_readers, selected, total, page)
+                if name == 'search_kbs':
+                    for alias in selected:
+                        if alias not in scoped_catalog:
+                            scoped_catalog[alias] = dict(kb=alias, _availability='absent',
+                                                         error='unknown KB alias', tools=[])
+                operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
+                result = operation(scoped_readers, name, args)
+                if compact_permission() != permitted:
+                    raise ValueError('catalog permissions changed during lookup, restart under current access')
+                return result
 
         def dispatch(_, name, args, observe=None):
             nonlocal catalog, connections, access
-            if name == 'list_kbs':
+            compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
+            if compact or 'source_revision' in args:
+                return compact_dispatch(name, args, observe)
+            if catalog is None or name == 'list_kbs':
                 configured, official = launch_paths(config, data_root)
                 catalog, connections, access = refresh(configured, official)
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
@@ -795,8 +1004,12 @@ def coordinator(config, resource_query, data_root=None, *, project=None):
             return operation(connections, name, args)
 
         def proof(alias, identifier):
+            nonlocal catalog, connections, access
             from reasoning import explain
 
+            if catalog is None:
+                configured, official = launch_paths(config, data_root)
+                catalog, connections, access = refresh(configured, official)
             if 'facts' not in catalog.get(alias, {}).get('tools', ()):
                 raise ValueError('No fact reader for this catalog')
             trace = explain(connections[alias], identifier)
@@ -841,7 +1054,8 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None):
 def serve_catalog(config, resource_query, data_root=None, *, session=None):
     @contextmanager
     def open_dispatch(project):
-        with coordinator(config, resource_query, data_root, project=project) as (dispatch, _):
+        with coordinator(config, resource_query, data_root, project=project, session_id=session,
+                         enforce_mcp=True) as (dispatch, _):
             yield dispatch
 
     serve_knowledge(open_dispatch, schemas=CATALOG_TOOLS, session=session)

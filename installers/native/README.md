@@ -1,8 +1,41 @@
 # Build local Engineering Skills marketplaces
 
-From the existing Engineering Skills checkout, use `uv run --no-sync python -B installers/native/build.py HOST DESTINATION`. Use `codex` or `claude` for `HOST` and an unused directory outside the checkout for `DESTINATION`. The command stages the host’s plugin manifest, the router and shared skill instructions, and its MCP registration. It writes no client configuration. For `claude`, the command also writes `hooks/hooks.json` and `hooks/session_start.py`: at each session start, Claude Code runs the script through the same `uv` launch as the MCP registration, and the script adds the text of `skills/engineering-router/SKILL.md` to the session context. The Codex plugin has no session start hook.
+From the Engineering Skills checkout, build a marketplace for one selected host in a new directory outside the checkout:
+
+```sh
+uv run --locked python -B installers/native/build.py HOST DESTINATION
+```
+
+Set `HOST` to `codex` or `claude`. The builder stages the host manifest, router and shared skill instructions, and MCP registration. It writes no client configuration.
+
+Claude builds include `hooks/hooks.json` and `hooks/session_start.py`. The script reads `skills/engineering-router/SKILL.md` and returns it as `SessionStart` additional context. The build does not provide a host delivery receipt.
+
+Codex builds omit `SessionStart` by default. Add `--session-hook` to include the in-plugin Codex handler and its required runtime files:
+
+```sh
+uv run --locked python -B installers/native/build.py codex DESTINATION --session-hook
+```
+
+Use `--no-session-hook` to explicitly omit the plugin-owned hook when the project-owned handler supplies SessionStart. Select one owner per event.
+
+Codex CLI `0.179.0` injected zero router bodies from untrusted project or plugin hooks. The verification records `UNKNOWN` for trusted host delivery and desktop delivery. The project-owned hook is the preferred route for the current Engineering Skills installation. A direct adapter check does not establish host delivery.
+
+The `--prompt-hook` option adds the separate `UserPromptSubmit` handler to either host. That handler routes direct prompt commands. `SessionStart` supplies router context at session lifecycle events. The options can coexist in one `hooks/hooks.json` file.
 
 The MCP registration launches the existing Python environment through `uv run --no-sync --offline --no-cache`. The launch uses no persistent uv cache or network package resolution. The MCP registration runs the current Engineering Skills checkout in place. Its launcher looks for a project runtime binding in the client’s current directory and its ancestors. A project binding selects the same common runtime for either client. Without a project binding, the launcher uses the official databases from the source checkout. Keep the source checkout accessible. Keep database and private edition permissions at their existing paths.
+
+## Install the project-owned Codex SessionStart hook
+
+The project-owned hook is the preferred route for the current Engineering Skills installation. From the Engineering Skills checkout, stage the hook for the project, inspect the preview and plan, then apply the displayed plan ID:
+
+```sh
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage preview --session-hook-project /path/to/project
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage apply --approval APPROVAL_VALUE
+```
+
+Copy `APPROVAL_VALUE` from the `approval` field in the `preview` output. Use the same stage directory and approval value to roll back. After a runtime upgrade, preview and apply activation again so the hook records the updated router digest. Before rolling back that runtime, roll back activation first. In the project, inspect owner, permission, registration, trust, expected digest and recovery with `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_hook session status'`. Open Codex `/hooks` and review and trust the exact hook definition. Review it again after its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after changing local plugin files. Record delivery only from a model request containing the expected router text and digest. Current trusted host delivery is `UNKNOWN`.
 
 Plugin format references are the [Codex plugin documentation](https://developers.openai.com/codex/plugins) and the [Claude Code plugin reference](https://code.claude.com/docs/en/plugins-reference). Use each host’s own installation scope and plugin controls. Host acceptance requires a successful native installation and observed MCP calls from the installed plugin. A generated marketplace plus a direct MCP stream verifies only its package and shared entry point.
 
@@ -10,6 +43,6 @@ Plugin format references are the [Codex plugin documentation](https://developers
 
 The project layout copies the command entries under `.agents/skills/` through the reviewed project installer. For an existing code-only binding, stage a project upgrade with `--command-skills`. The ordinary native marketplace carries the engineering procedure skills. Use `--command-skills` on the Codex marketplace builder only when selecting the separate plugin layout. Use `--no-command-skills` on the project upgrade to remove its owned command entries before switching layouts. The installer preserves unrelated skills and lock entries.
 
-The marketplace builder adds the prompt hook only with the explicit `--prompt-hook` option. Select one hook owner for the project. Open a new client session or reload and record the actual prefix and picker observations.
+The marketplace builder adds the prompt hook only with the explicit `--prompt-hook` option. Select one owner per event. `--session-hook` adds plugin-owned Codex SessionStart; `--prompt-hook` adds UserPromptSubmit. The harness `/eng_sk_hook session on` and `off` controls router injection for either layout. `attach` and `detach` apply only to the project-owned hook. Open a new client session or reload and record the actual prefix and picker observations.
 
 For the ChatGPT workspace files and local terminal handoff, see [ChatGPT command guidance](../../docs/chatgpt-controls.md).

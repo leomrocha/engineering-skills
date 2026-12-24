@@ -675,6 +675,20 @@ def assess(request, inv):
     return checks
 
 
+def quotation_spans(rendered, quotations):
+    """Pin exact quotation bytes in the rendered artifact for local language review."""
+    raw = rendered.encode("utf-8")
+    spans = {}
+    for quotation in quotations:
+        excerpt = quotation.encode("utf-8")
+        if not excerpt:
+            continue
+        for match in re.finditer(re.escape(excerpt), raw):
+            start, end = match.span()
+            spans[start, end] = dict(start=start, end=end, digest=digest(excerpt), reason="supplied quotation")
+    return [spans[key] for key in sorted(spans)]
+
+
 def review(request):
     needed(
         all(

@@ -44,7 +44,7 @@ def roots(project, data):
         yield project/location, 'explicit', True
 
 
-def paths_under(directory, group):
+def paths_under(directory, group, *, inspect_headers=True):
     def failed(error):
         errors.append((Path(error.filename), str(error.strerror)))
     errors = []
@@ -54,6 +54,13 @@ def paths_under(directory, group):
         for label in sorted(files):
             path = base/label
             if path.is_symlink():
+                continue
+            if not inspect_headers:
+                suffix = path.suffix.casefold()
+                if suffix in SQLITE_SUFFIXES:
+                    yield path, None
+                elif group == 'downloaded' and suffix in EXTERNAL_SUFFIXES:
+                    yield path, 'no installed query adapter for this downloaded file format'
                 continue
             try:
                 if not stat.S_ISREG(path.stat().st_mode):
@@ -71,7 +78,7 @@ def paths_under(directory, group):
     yield from errors
 
 
-def discovery(project, data):
+def discovery(project, data, *, inspect_headers=True):
     """Yield contained direct paths and explicit failures in a deterministic order."""
     for path,group,explicit in roots(project,data):
         path = path.absolute()
@@ -79,7 +86,7 @@ def discovery(project, data):
             if explicit or path.exists():
                 yield path,group,'use a direct file or directory without symbolic links or ..'
         elif path.is_dir():
-            for file,error in paths_under(path,group):
+            for file,error in paths_under(path,group,inspect_headers=inspect_headers):
                 yield file,group,error
         elif path.is_file() and explicit:
             yield path,group,None

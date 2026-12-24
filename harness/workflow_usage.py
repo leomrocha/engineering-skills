@@ -1,0 +1,313 @@
+"""Read-only aggregate workflow evidence from the incident log and journal."""
+
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+import re
+import runpy
+
+from . import dispatch, incidents
+
+
+def _time(value):
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return result if result.tzinfo is not None else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def report(store, state, *, request_id=None, goal_id=None):
+    rows, diagnostics = incidents.events(store)
+    conflicted_ids = {match.group(1) for item in diagnostics
+                      if (match := re.search(r"event ID ([A-Za-z0-9_-]+) has conflicting entries", item))}
+    goal_refs = {ref.get("request_id") for goal in state.get("decision_goals", {}).values()
+                 if type(goal) is dict and goal.get("goal_id") == goal_id
+                 and goal.get("session") == store.session
+                 for ref in goal.get("request_refs", []) if type(ref) is dict}
+    selected = []
+    relevant_conflicts = set()
+    for row in rows:
+        if row.get("project") != store.key or row.get("session") != store.session:
+            continue
+        if request_id is not None and row.get("request_id") != request_id:
+            continue
+        if goal_id is not None:
+            row_goal = row.get("goal_id")
+            linked = (row_goal == goal_id or
+                      (row_goal is None and isinstance(row.get("request_id"), str)
+                       and row.get("request_id") in goal_refs))
+            if not linked:
+                continue
+        if row.get("event_id") in conflicted_ids:
+            relevant_conflicts.add(row["event_id"])
+            continue
+        selected.append(row)
+
+    operations = [row for row in selected if row.get("kind") == "operation"]
+    operations_by_request = defaultdict(list)
+    operations_by_goal = defaultdict(list)
+    for row in operations:
+        if isinstance(row.get("request_id"), str):
+            operations_by_request[row["request_id"]].append(row)
+        if isinstance(row.get("goal_id"), str) and row.get("goal_revision") is not None:
+            operations_by_goal[(row["goal_id"], row["goal_revision"])].append(row)
+
+    host = [row for row in selected if row.get("kind") in {"submission", "interaction.signal", "route"}]
+    linked_requests = {row.get("request_id") for row in operations if isinstance(row.get("request_id"), str)}
+    linked_goal_revs = {(row.get("goal_id"), row.get("goal_revision")) for row in operations
+                        if isinstance(row.get("goal_id"), str) and row.get("goal_revision") is not None}
+    unlinked_host = [row for row in host if row.get("request_id") not in linked_requests
+                     and (row.get("goal_id"), row.get("goal_revision")) not in linked_goal_revs]
+    times = [_time(row.get("captured_at")) for row in selected]
+    times = [value for value in times if value is not None]
+    statuses = Counter(row.get("status") for row in operations if isinstance(row.get("status"), str))
+    interactions = [row for row in selected if row.get("kind") == "interaction.signal"]
+    route_rows = [row for row in selected if row.get("kind") == "route"]
+    event_links = [incidents.event_context(row, state, store) for row in selected
+                   if row.get("kind") in {"operation", "goal", "question", "workflow.question"}]
+    repeated_causes = _repeated_causes(operations, state, store)
+    repeated_checks = _repeated_checks(operations, state, store)
+    completion_findings = _completion_findings(selected)
+    question_findings = _question_findings(selected)
+    resource_reviews = _resource_reviews(selected, state, store)
+    elapsed_values = [row.get("elapsed_s") for row in operations
+                      if type(row.get("elapsed_s")) in (int, float) and row["elapsed_s"] >= 0]
+    route_ms = [row.get("duration_ms") for row in route_rows
+                if type(row.get("duration_ms")) is int and row["duration_ms"] >= 0]
+    response_bytes = [row.get("response_bytes") for row in route_rows
+                      if type(row.get("response_bytes")) is int and row["response_bytes"] >= 0]
+    retries = [row for row in operations if isinstance(row.get("retry_of"), str)]
+    recoveries = [row for row in operations if row.get("status") == "VERIFIED"
+                  and isinstance(row.get("retry_of"), str)]
+    submissions = [row for row in selected if row.get("kind") == "submission"]
+    allowed_requests = {request_id} if request_id is not None else set()
+    if goal_id is not None:
+        allowed_requests.update(goal_refs)
+    if request_id is None and goal_id is None:
+        allowed_requests = None
+    attempt_rows = {key: value for key, value in state.get("attempts", {}).items()
+                    if type(value) is dict and value.get("session") == store.session
+                    and (allowed_requests is None or value.get("request_id") in allowed_requests)}
+    usage = dispatch.usage(dict(state, attempts=attempt_rows))
+    cohorts = []
+    for cohort in usage.get("cohorts", []):
+        cohorts.append({key: cohort.get(key) for key in (
+            "task", "billing", "rate_version", "attempts", "verified", "charge", "reserved",
+            "unknown", "pending", "elapsed_s", "send_handoffs", "confirmed_calls", "uncertain_sends")})
+    if diagnostics and diagnostics[0] == "incident capture is disabled":
+        capture_active, capture_state = False, "disabled"
+    elif any(item.startswith("incident log unavailable:") for item in diagnostics):
+        capture_active, capture_state = False, "unavailable"
+    else:
+        capture_active, capture_state = True, "active"
+    missing = []
+    if not any(row.get("kind") == "operation" for row in selected):
+        missing.append("operation incidents")
+    if not submissions:
+        missing.append("submission events")
+    if not route_rows:
+        missing.append("route events")
+    if not usage.get("attempts"):
+        missing.append("dispatch attempts")
+    if diagnostics:
+        missing.append("incident log diagnostics")
+    route_outcomes = Counter(row.get("outcome") if isinstance(row.get("outcome"), str) else "UNKNOWN"
+                             for row in route_rows)
+    categories = Counter(row.get("signal") if isinstance(row.get("signal"), str) else "UNKNOWN"
+                         for row in interactions)
+    return {
+        "scope": {"project": store.key, "session": store.session,
+                  "request_id": request_id, "goal_id": goal_id},
+        "observed_window": ({"start": min(times).isoformat(), "end": max(times).isoformat(),
+                             "meaning": "incident capture interval; not delivery time"} if times else "UNKNOWN"),
+        "operations": {"attempts": len(operations), "statuses": dict(statuses),
+                       "retries": len(retries), "recoveries": len(recoveries),
+                       "elapsed_s": sum(elapsed_values) if elapsed_values else "UNKNOWN",
+                       "by_request": {key: len(value) for key, value in operations_by_request.items()},
+                       "by_goal_revision": {f"{key[0]}@{key[1]}": len(value)
+                                            for key, value in operations_by_goal.items()}},
+        "interactions": {"count": len(interactions),
+                         "categories": dict(categories),
+                         "peak_severity": max((row["severity"] for row in interactions
+                                                if type(row.get("severity")) is int), default="UNKNOWN")},
+        "submissions": len(submissions),
+        "routes": {"count": len(route_rows), "outcomes": dict(route_outcomes),
+                   "response_bytes": sum(response_bytes) if response_bytes else "UNKNOWN",
+                   "duration_ms": sum(route_ms) if route_ms else "UNKNOWN"},
+        "unlinked_host_events": len(unlinked_host),
+        "dispatch_usage": {"cohorts": cohorts, "actual_tokens": _actual_tokens(attempt_rows.values()),
+                           "token_coverage": _token_coverage(attempt_rows.values())},
+        "capture": {"active": capture_active, "status": capture_state},
+        "goal_outcomes": [{"goal_id": row.get("goal_id"), "revision": row.get("goal_revision"),
+                           "status": row.get("status", "UNKNOWN"),
+                           "remaining_count": row.get("remaining_count", "UNKNOWN")}
+                          for row in selected if row.get("kind") == "goal"],
+        "event_links": event_links,
+        "repeated_causes": repeated_causes,
+        "repeated_checks": repeated_checks,
+        "completion_findings": completion_findings,
+        "question_findings": question_findings,
+        "resource_reviews": resource_reviews,
+        "diagnostic_coverage": {
+            "completion": "observed" if any(
+                row.get("kind") == "goal" or (row.get("kind") == "operation" and row.get("status") == "VERIFIED"
+                and row.get("expected") is not None and row.get("actual") is not None) for row in selected
+            ) else "UNKNOWN",
+            "questions": "observed" if any(row.get("kind") in {"question", "workflow.question"} for row in selected) else "UNKNOWN",
+            "resource_conditions": "observed" if resource_reviews else "UNKNOWN",
+            "duplicate_checks": "observed" if repeated_checks else "UNKNOWN",
+        },
+        "missing_coverage": missing,
+        "conflicts": sorted(relevant_conflicts),
+    }
+
+
+def _repeated_causes(operations, state, store):
+    groups = defaultdict(list)
+    jobs = state.get("jobs", {})
+    for row in operations:
+        cause = row.get("failure_code")
+        candidate = jobs.get(row.get("request_id")) if type(jobs) is dict else None
+        job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                            and candidate.get("actor") == getattr(store, "actor", None)
+                            and candidate.get("session") == store.session) else {}
+        procedure = job.get("revision")
+        if not isinstance(cause, str) or not cause:
+            continue
+        key = (row.get("operation"), row.get("stage_id"), procedure,
+               row.get("input_digest"), cause, row.get("status"))
+        groups[key].append(row)
+    result = []
+    for key, rows in groups.items():
+        if len(rows) < 2:
+            continue
+        result.append({"operation": key[0], "stage_id": key[1], "procedure_revision": key[2],
+                       "input_digest": key[3], "cause": key[4], "outcome": key[5],
+                       "event_ids": [row.get("event_id") for row in rows],
+                       "retry_links": [{"event_id": row.get("event_id"), "retry_of": row.get("retry_of")}
+                                       for row in rows],
+                       "classification": "repeated cause; distinct event IDs retained"})
+    return result
+
+
+def _repeated_checks(operations, state, store):
+    groups = defaultdict(list)
+    jobs = state.get("jobs", {})
+    for row in operations:
+        if row.get("status") != "VERIFIED" or row.get("retry_of") is not None:
+            continue
+        candidate = jobs.get(row.get("request_id")) if type(jobs) is dict else None
+        job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                            and candidate.get("actor") == getattr(store, "actor", None)
+                            and candidate.get("session") == store.session) else {}
+        procedure = job.get("revision")
+        output = row.get("output_digest")
+        if not isinstance(procedure, str) or not isinstance(row.get("input_digest"), str) or not isinstance(output, str):
+            continue
+        key = (row.get("operation"), row.get("stage_id"), procedure, row["input_digest"], output)
+        groups[key].append(row)
+    return [{"operation": key[0], "stage_id": key[1], "procedure_revision": key[2],
+             "input_digest": key[3], "output_digest": key[4],
+             "event_ids": [row.get("event_id") for row in rows],
+             "classification": "suspected redundant check; identical verified inputs and output, no retry link or reason recorded"}
+            for key, rows in groups.items() if len(rows) > 1]
+
+
+def _completion_findings(rows):
+    findings = []
+    for row in rows:
+        if row.get("kind") == "operation" and row.get("status") == "VERIFIED":
+            expected, actual = row.get("expected"), row.get("actual")
+            if expected is not None and actual is not None and expected != actual:
+                findings.append({"event_id": row.get("event_id"), "finding": "unsupported completion",
+                                 "basis": "recorded expected and actual values differ"})
+        if row.get("kind") == "goal" and str(row.get("status", "")).upper() in {"COMPLETE", "COMPLETED", "DONE"}:
+            remaining = row.get("remaining_count")
+            if type(remaining) is int and remaining > 0:
+                findings.append({"event_id": row.get("event_id"), "finding": "premature completion",
+                                 "basis": "recorded remaining_count is positive"})
+            elif remaining == "UNKNOWN" or remaining is None:
+                findings.append({"event_id": row.get("event_id"), "finding": "completion support unknown",
+                                 "basis": "remaining_count unavailable"})
+    return findings
+
+
+def _question_findings(rows):
+    findings = []
+    for row in rows:
+        if row.get("kind") not in {"question", "workflow.question"}:
+            continue
+        if row.get("explicit_answer_available") is True or row.get("answer_available") is True:
+            findings.append({"event_id": row.get("event_id"), "finding": "unnecessary question",
+                             "basis": "event records an explicit available answer"})
+    return findings
+
+
+def _resource_reviews(rows, state, store):
+    records = []
+    jobs = state.get("jobs", {})
+    seen_requests = set()
+    review_case = None
+    for row in rows:
+        request_id = row.get("request_id")
+        if not isinstance(request_id, str) or request_id in seen_requests:
+            continue
+        seen_requests.add(request_id)
+        candidate = jobs.get(request_id) if isinstance(request_id, str) and type(jobs) is dict else None
+        job = candidate if (type(candidate) is dict and candidate.get("project") == store.key
+                            and candidate.get("actor") == getattr(store, "actor", None)
+                            and candidate.get("session") == store.session) else None
+        if type(job) is not dict:
+            continue
+        request = job.get("request") if type(job.get("request")) is dict else {}
+        supplied = request.get("input") if type(request.get("input")) is dict else {}
+        record = supplied.get("review_case") if type(supplied.get("review_case")) is dict else None
+        if record is None and supplied.keys() >= {"case", "stage", "owner", "decision", "inputs", "resources", "prior_decisions"}:
+            record = supplied
+        if type(record) is not dict:
+            continue
+        try:
+            if review_case is None:
+                review_case = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package.py"))["review_case"]
+            reviewed = review_case(record)
+        except (KeyError, TypeError, ValueError, OSError):
+            records.append({"event_id": row.get("event_id"), "request_id": request_id,
+                            "status": "UNKNOWN", "reason": "supplied resource conditions unavailable or invalid"})
+            continue
+        records.append({"event_id": row.get("event_id"), "request_id": request_id,
+                        "status": "reviewed", "resources": reviewed["resources"]})
+    return records
+
+
+def _actual_tokens(attempts):
+    attempts = list(attempts)
+    totals = Counter()
+    total_values = []
+    for attempt in attempts:
+        usage = attempt.get("usage")
+        usage = usage if type(usage) is dict else {}
+        for key, aliases in (("input_tokens", ("input_tokens", "prompt_tokens")),
+                             ("output_tokens", ("output_tokens", "completion_tokens"))):
+            value = next((usage[name] for name in aliases
+                          if type(usage.get(name)) is int and usage[name] >= 0), None)
+            if value is not None:
+                totals[key] += value
+        total = usage.get("total_tokens")
+        total_values.append(total if type(total) is int and total >= 0 else None)
+    if _token_coverage(attempts) != "complete":
+        return "UNKNOWN"
+    if total_values and all(value is not None for value in total_values):
+        totals["total_tokens"] = sum(total_values)
+    return dict(totals) if totals else "UNKNOWN"
+
+
+def _token_coverage(attempts):
+    attempts = list(attempts)
+    if not attempts:
+        return "UNKNOWN"
+    return "complete" if all(type(item.get("usage")) is dict and
+                             any(type(item["usage"].get(key)) is int and item["usage"][key] >= 0
+                                 for key in ("input_tokens", "prompt_tokens")) and
+                             any(type(item["usage"].get(key)) is int and item["usage"][key] >= 0
+                                 for key in ("output_tokens", "completion_tokens")) for item in attempts) else "incomplete"

@@ -5,6 +5,8 @@ No section grants authority or runs a model. Keep draft flags and technical resu
 
 from collections import Counter
 from decimal import Decimal
+import functools
+import math
 import re
 import runpy
 
@@ -54,10 +56,11 @@ def dictionary(data):
     return "\n".join(f"- {text(k)} — {text(v)}" for k, v in definitions.items())
 
 
-def pipeline(data):
+def pipeline(data, *, structured=False, locator="pipeline.data"):
     """Count distinct supported items per stage against the corresponding population."""
     rows = []
-    for step in entries(data["steps"]):
+    outstanding_by_operation = {row["operation"]: row for row in pipeline_outstanding(data)}
+    for index, step in enumerate(entries(data["steps"])):
         operation, location, unit = labels(step, "operation location unit")
         done = set(names(step["done"]))
         ratio = percent = "–"
@@ -75,8 +78,12 @@ def pipeline(data):
             ratio = f"{count(len(done))} / {count(total)}"
             if total:
                 percent = f"{len(done) / total:.1%}"
+        pending = outstanding_by_operation.get(operation)
+        if pending:
+            value += " · Outstanding: " + ", ".join(pending["items"])
+            pending["locator"] = f"{locator}.steps[{index}].population"
         rows.append([operation, location, value, ratio, percent])
-    return table(
+    rendered = table(
         [
             "Operation",
             "Output location",
@@ -86,6 +93,26 @@ def pipeline(data):
         ],
         rows,
     )
+    outstanding = list(outstanding_by_operation.values())
+    result = dict(markdown=rendered, outstanding=outstanding)
+    return result if structured else rendered
+
+
+def pipeline_outstanding(data):
+    """Return exact population differences in supplied order."""
+    outstanding = []
+    for step in entries(data["steps"]):
+        population = step["population"]
+        if population is None:
+            continue
+        completed = set(names(step["done"]))
+        population_ids = list(dict.fromkeys(names(population)))
+        pending = [ident for ident in population_ids if ident not in completed]
+        if pending:
+            outstanding.append(dict(operation=text(step["operation"]), unit=text(step["unit"]),
+                                    count=len(pending), items=pending,
+                                    locator="steps.population"))
+    return outstanding
 
 
 # Keys describe what this report measures. Each output location comes from the current input.
@@ -200,12 +227,179 @@ def answer(data):
     return f"{question} — {text(replies[0])} ({source})"
 
 
+def answers_from_evidence(questions, evidence, *, procedure_revision=None):
+    """Project named source claims to answers and retain unresolved evidence gaps."""
+    require(type(questions) is list, "questions: expected a list")
+    require(type(evidence) is list, "required evidence: expected a list")
+    rows = {}
+    duplicate_requirements = set()
+    for row in evidence:
+        if type(row) is dict and isinstance(row.get("id"), str) and row["id"].strip() and row["id"].isprintable():
+            ident = text(row["id"])
+            if ident in rows:
+                duplicate_requirements.add(ident)
+            else:
+                rows[ident] = row
+    question_counts = Counter(
+        row["id"] for row in questions if type(row) is dict and isinstance(row.get("id"), str)
+        and row["id"].strip() and row["id"].isprintable()
+    )
+    results, sections = [], []
+    for index, question in enumerate(questions):
+        if (type(question) is not dict or question.keys() != {"id", "question", "evidence_requirement"}
+                or not all(isinstance(question.get(key), str) for key in ("id", "question", "evidence_requirement"))):
+            results.append(dict(id=f"question-{index + 1}", status="UNKNOWN",
+                                reason=f"questions[{index}] lacks a valid id, question or evidence requirement"))
+            continue
+        try:
+            ident, wording, requirement = (text(question[key]) for key in ("id", "question", "evidence_requirement"))
+        except ValueError:
+            results.append(dict(id=f"question-{index + 1}", status="UNKNOWN",
+                                reason=f"questions[{index}] contains an empty required value"))
+            continue
+        record = rows.get(requirement)
+        base = dict(id=ident, question=wording, evidence_requirement=requirement,
+                    procedure_revision=procedure_revision)
+        if question_counts[ident] > 1:
+            results.append(dict(base, status="UNKNOWN", reason="duplicate question ID"))
+            continue
+        if requirement in duplicate_requirements:
+            results.append(dict(base, status="UNKNOWN",
+                                reason="duplicate evidence receipts for requirement"))
+            continue
+        if not record or record.get("status") != "PASS":
+            lookup = record.get("next_lookup") if record else None
+            safe_lookup = ({"tool": lookup["tool"]} if type(lookup) is dict
+                           and isinstance(lookup.get("tool"), str)
+                           and re.fullmatch(r"[a-z][a-z0-9_]*", lookup["tool"]) else None)
+            state_reasons = {
+                "DENIED": "source access was denied",
+                "FAIL": "the evidence requirement failed",
+                "PENDING": "the evidence operation is pending",
+                "STALE": "the evidence receipt is stale",
+                "UNKNOWN": "matching evidence receipt unavailable",
+                "BLOCKED": "required evidence is unavailable",
+            }
+            status = record.get("status", "UNKNOWN") if record else "UNKNOWN"
+            if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,32}", status):
+                status = "UNKNOWN"
+            recorded_reason = record.get("reason") if record else None
+            safe_reason = (recorded_reason if isinstance(recorded_reason, str) and recorded_reason.strip()
+                           and recorded_reason.isprintable()
+                           and not re.search(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]|\\\\", recorded_reason, re.I)
+                           else None)
+            results.append(dict(base, status=status,
+                                reason=safe_reason or state_reasons.get(status, "matching evidence receipt unavailable"),
+                                next_lookup=safe_lookup))
+            continue
+        provisions = record.get("provisions", ())
+        if type(provisions) not in (list, tuple) or any(type(row) is not dict for row in provisions):
+            results.append(dict(base, status="UNKNOWN", reason="evidence provisions are malformed"))
+            continue
+        claim_rows = [row for row in provisions if row.get("claim") is not None]
+        if any(not isinstance(row["claim"], str) or type(row.get("pin", {})) is not dict
+               for row in claim_rows):
+            results.append(dict(base, status="UNKNOWN", reason="evidence claim or pin is malformed"))
+            continue
+        claims = {}
+        invalid_claim = False
+        for row in claim_rows:
+            try:
+                claim_value = text(row["claim"])
+            except ValueError:
+                invalid_claim = True
+                continue
+            claims.setdefault(claim_value, []).append(row)
+        if invalid_claim:
+            results.append(dict(base, status="UNKNOWN", reason="evidence claim is blank or malformed"))
+            continue
+        if len(claims) > 1:
+            results.append(dict(base, status="CONFLICT",
+                                reason="contradictory applicable provisions",
+                                claims=[{"claim": claim, "pin": row.get("pin")}
+                                        for claim, records in claims.items() for row in records]))
+            continue
+        if not claims:
+            results.append(dict(base, status="UNKNOWN", reason="verified provision lacks one named claim field"))
+            continue
+        claim, provisions = next(iter(claims.items()))
+        if len(provisions) > 1:
+            pins = [row.get("pin") for row in provisions]
+            corroboration = dict(base, status="ANSWERED", answer=claim,
+                                 supporting_pins=pins, corroboration=len(provisions))
+        else:
+            corroboration = None
+        provision = provisions[0]
+        pin = provision.get("pin", {})
+        pin_values = (pin.get("edition_id"), pin.get("locator"))
+        if any(value is not None and not isinstance(value, str) for value in pin_values):
+            results.append(dict(base, status="UNKNOWN", reason="verified claim pin is malformed"))
+            continue
+        locator = ", ".join(value for value in pin_values if value)
+        if not locator:
+            results.append(dict(base, status="UNKNOWN", reason="verified claim lacks an edition or locator"))
+            continue
+        results.append(corroboration or dict(base, status="ANSWERED", answer=claim, source=locator, pin=pin))
+        sections.append(dict(kind="answer", data=dict(question=wording, locator=locator, answers=[claim])))
+    return results, sections
+
+
 def comparison(data):
     """Compare two measurements at one identical stage with compatible semantics."""
     keys = "input operation format stage property unit conditions"
     left, right = data["left"], data["right"]
+    if type(left) is not dict or type(right) is not dict:
+        raise ValueError("comparison inputs are malformed")
+
+    def public_value(value):
+        if not isinstance(value, str):
+            return "MISSING"
+        if re.search(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]|\\\\|(?:[?&](?:q|query|token|key)=|bearer\s+)", value, re.I):
+            return "[withheld]"
+        return value
+
+    def public_locator(side):
+        value = side.get("locator")
+        if not isinstance(value, str) or re.search(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]|\\\\", value, re.I):
+            return "locator unavailable"
+        return "locator withheld" if public_value(value) == "[withheld]" else value
+
+    differences = []
+    structured = []
+    for field in keys.split():
+        left_value, right_value = left.get(field), right.get(field)
+        left_missing = not isinstance(left_value, str) or not left_value.strip()
+        right_missing = not isinstance(right_value, str) or not right_value.strip()
+        if left_missing or right_missing:
+            left_locator = public_locator(left)
+            right_locator = public_locator(right)
+            differences.append(
+                f"{field}: " + (f"left missing ({left_locator})" if left_missing else f"left {public_value(left_value)!r} ({left_locator})") + ", "
+                + (f"right missing ({right_locator})" if right_missing else f"right {public_value(right_value)!r} ({right_locator})")
+            )
+            structured.append(dict(field=field,
+                                   left="MISSING" if left_missing else public_value(left_value),
+                                   right="MISSING" if right_missing else public_value(right_value)))
+        elif text(left_value) != text(right_value):
+            differences.append(
+                f"{field}: left {public_value(left_value)!r} ({public_locator(left)}), "
+                f"right {public_value(right_value)!r} ({public_locator(right)})"
+            )
+            structured.append(dict(field=field, left=public_value(left_value), right=public_value(right_value)))
+    if differences:
+        measured = (
+            f"Observed values: left {public_value(str(left.get('value', 'MISSING')))} "
+            f"{public_value(left.get('unit'))} at {public_value(left.get('stage'))} "
+            f"({public_locator(left)}), right {public_value(str(right.get('value', 'MISSING')))} "
+            f"{public_value(right.get('unit'))} at {public_value(right.get('stage'))} "
+            f"({public_locator(right)})."
+        )
+        differences.append(measured)
+        error = ValueError("comparison scope differs")
+        error.differences = differences
+        error.structured_differences = structured
+        raise error
     basis = labels(left, keys)
-    require(basis == labels(right, keys), "comparison scope differs")
     output = []
     for side in (left, right):
         tool, owner, locator = labels(side, "tool owner locator")
@@ -232,6 +426,204 @@ def comparison(data):
             text(data["consequence"]),
         ]
     )
+
+
+def compare_investigation_claims(claims):
+    """Compare registered numeric claims only when their full basis matches."""
+    require(type(claims) is list, "investigation claims: expected a list")
+    normalized = []
+    seen = set()
+    for index, claim in enumerate(claims):
+        require(type(claim) is dict, f"investigation claims[{index}]: expected an object")
+        ident = text(claim.get("id"))
+        require(ident not in seen, "duplicate investigation claim ID")
+        seen.add(ident)
+        value = claim.get("value")
+        require(type(value) in (int, float) and math.isfinite(value),
+                f"investigation claim {ident}: expected a finite numeric value")
+        quantity, unit = text(claim.get("quantity")), text(claim.get("unit"))
+        applicability = claim.get("applicability")
+        require(type(applicability) is dict, f"investigation claim {ident}: applicability is missing")
+        scope, conditions = text(applicability.get("scope")), text(applicability.get("conditions"))
+        source = claim.get("source")
+        require(type(source) is dict and all(isinstance(source.get(key), str) and source[key].strip()
+                                              for key in ("kind", "id", "locator"))
+                and (source.get("revision") is not None or source.get("digest") is not None),
+                f"investigation claim {ident}: pinned source is missing")
+        impact = claim.get("impact", "unknown")
+        require(isinstance(impact, str) and impact.strip() and impact.isprintable(),
+                f"investigation claim {ident}: impact is malformed")
+        normalized.append(dict(id=ident, value=value, unit=unit, quantity=quantity,
+                               applicability=dict(scope=scope, conditions=conditions),
+                               source=source, impact=impact))
+
+    conflicts, gaps = [], []
+    bases = {}
+    for row in normalized:
+        basis = (row["quantity"], row["unit"], row["applicability"]["scope"],
+                 row["applicability"]["conditions"])
+        bases.setdefault(basis, []).append(row)
+    if len(bases) > 1:
+        gaps.append(dict(reason="claim applicability or quantity basis differs; interpretation remains open",
+                         claim_ids=[row["id"] for row in normalized],
+                         impact="; ".join(dict.fromkeys(row["impact"] for row in normalized))))
+    for basis, rows in bases.items():
+        for index, first in enumerate(rows):
+            for other in rows[index + 1:]:
+                if other["value"] != first["value"]:
+                    conflicts.append(dict(claim_ids=[first["id"], other["id"]],
+                                          values=[first["value"], other["value"]],
+                                          unit=basis[1], quantity=basis[0],
+                                          applicability=dict(scope=basis[2], conditions=basis[3]),
+                                          sources=[first["source"], other["source"]],
+                                          impact="; ".join(dict.fromkeys((first["impact"], other["impact"])))))
+    independent = set()
+    for row in normalized:
+        source = row["source"]
+        # A linked statement is the underlying source for a passage; count it once
+        # when several indexed passages point to the same pinned provision.
+        underlying = source.get("provision_pin")
+        identity = underlying if type(underlying) is dict else source
+        independent.add((identity.get("kb", source.get("kb")), identity.get("kind"), identity.get("id"),
+                         identity.get("revision"), identity.get("source_revision"),
+                         identity.get("locator") if underlying else source.get("digest")))
+    disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
+                       conflicts=conflicts, gaps=gaps,
+                       independent_source_count=len(independent),
+                       action=[dict(claim_id=row["id"], impact=row["impact"]) for row in normalized])
+    return dict(typed_values=normalized,
+                applicability=[dict(id=row["id"], **row["applicability"]) for row in normalized],
+                disposition=disposition)
+
+
+def investigation_summary(investigation):
+    """Render a stored parent investigation without changing its disposition."""
+    require(type(investigation) is dict, "investigation: expected an object")
+    required_groups = investigation.get("required_groups", [])
+    children = investigation.get("children", [])
+    missing_groups = investigation.get("missing_groups", [])
+    disposition = investigation.get("disposition")
+    require(type(required_groups) is list and type(children) is list and type(missing_groups) is list,
+            "investigation groups, children and missing coverage must be lists")
+    require(type(disposition) is dict and disposition.get("status") in ("PASS", "UNKNOWN", "CONFLICT"),
+            "investigation disposition is missing or invalid")
+    required_ids = [text(row.get("id")) for row in required_groups if type(row) is dict]
+    child_ids = [text(row.get("id")) for row in children if type(row) is dict]
+    missing_ids = [text(row.get("id")) for row in missing_groups if type(row) is dict]
+    require(len(required_ids) == len(required_groups) and len(required_ids) == len(set(required_ids)),
+            "investigation required group IDs are malformed or duplicated")
+    require(len(child_ids) == len(set(child_ids)) and len(missing_ids) == len(set(missing_ids))
+            and not set(child_ids).intersection(missing_ids)
+            and set(child_ids).union(missing_ids) == set(required_ids),
+            "investigation children and missing groups do not reconcile to required groups")
+    blocks = [f"Investigation {text(investigation.get('id'))}: {disposition['status']}."]
+    decision_type = investigation.get("decision_type")
+    if decision_type is not None:
+        require(isinstance(decision_type, str) and decision_type in {
+            "factual", "documentary", "comparative", "reconstruction", "failure", "design"
+        },
+                "investigation decision type is invalid")
+        blocks.append(f"Selected research procedure: {text(decision_type)}.")
+        transfer = investigation.get("transfer", {})
+        require(type(transfer) is dict, "investigation transfer is malformed")
+        for channel in ("numeric", "method"):
+            item = transfer.get(channel, {})
+            require(type(item) is dict and item.get("status") in {"AVAILABLE", "WITHHELD", "NONE"},
+                    "investigation transfer status is missing or invalid")
+            blocks.append(f"{channel.capitalize()} transfer: {text(item['status'])}; "
+                          f"claims {', '.join(text(ident) for ident in item.get('claim_ids', [])) or 'none'}"
+                          + (f"; {text(item['reason'])}" if item.get("reason") else "") + ".")
+            for blocker in item.get("blocked_by", []):
+                require(type(blocker) is dict, "investigation transfer blocker is malformed")
+                blocks.append(f"{channel.capitalize()} transfer blocker: {text(blocker.get('kind'))}; "
+                              f"groups {blocker.get('group_id', 'none')}; claims "
+                              f"{', '.join(text(ident) for ident in blocker.get('claim_ids', [])) or 'none'}; "
+                              f"{text(blocker.get('reason', blocker.get('impact', '')))}.")
+    for group in required_groups:
+        require(type(group) is dict, "investigation required group is malformed")
+        uses = group.get("permitted_uses", [])
+        require(type(uses) is list, "investigation permitted uses are malformed")
+        blocks.append(f"Required group {text(group.get('id'))} asks {text(group.get('question_id'))}; "
+                      f"scope: {text(group.get('scope'))}; permitted uses: "
+                      f"{', '.join(text(use) for use in uses) or 'unspecified'}.")
+    for child in children:
+        require(type(child) is dict, "investigation child is malformed")
+        blocks.append(f"Evidence group {text(child.get('id'))}: {text(child.get('status'))}.")
+        for pin in child.get("provision_pins", []):
+            require(type(pin) is dict, "investigation provision pin is malformed")
+            pin = pin.get("pin", pin)
+            require(type(pin) is dict, "investigation source pin is malformed")
+            locator = pin.get("locator")
+            if isinstance(locator, str) and locator.strip() and locator.isprintable():
+                blocks.append(f"Evidence source: {locator}.")
+    for missing in missing_groups:
+        require(type(missing) is dict, "investigation missing group is malformed")
+        blocks.append(f"Evidence group {text(missing.get('id'))}: {text(missing.get('status', 'UNKNOWN'))}.")
+        for pin in missing.get("provision_pins", []):
+            require(type(pin) is dict, "partial investigation provision pin is malformed")
+            pin = pin.get("pin", pin)
+            require(type(pin) is dict, "partial investigation source pin is malformed")
+            locator = pin.get("locator")
+            if isinstance(locator, str) and locator.strip() and locator.isprintable():
+                blocks.append(f"Partial evidence source: {locator}.")
+        lookup = missing.get("next_lookup")
+        tool = lookup.get("tool") if type(lookup) is dict else None
+        blocks.append(f"Missing evidence group {text(missing.get('id'))}: {text(missing.get('reason'))}. "
+                      f"Affects: {text(missing.get('impact', missing.get('affects', 'unknown')))}."
+                      + (f" Next lookup: {text(tool)}." if tool else ""))
+    for claim in investigation.get("typed_values", []):
+        require(type(claim) is dict, "investigation typed value is malformed")
+        basis = claim.get("applicability")
+        require(type(basis) is dict, "investigation typed value applicability is malformed")
+        blocks.append(f"Typed claim {text(claim.get('id'))}: {claim.get('quantity')} = {claim.get('value')} "
+                      f"{text(claim.get('unit'))}; scope {text(basis.get('scope'))}; "
+                      f"conditions {text(basis.get('conditions'))}.")
+    typed_ids = {row.get("id") for row in investigation.get("typed_values", []) if type(row) is dict}
+    for claim in investigation.get("claims", []):
+        require(type(claim) is dict, "investigation claim is malformed")
+        if claim.get("id") in typed_ids:
+            continue
+        source = claim.get("source")
+        locator = source.get("locator", "locator unavailable") if type(source) is dict else "locator unavailable"
+        label = "Method-only source claim" if claim.get("use") == "method_only" else "Unstructured source claim"
+        blocks.append(f"{label} {text(claim.get('id'))}: {text(claim.get('value'))} "
+                      f"(locator {text(locator)}).")
+    for conflict in disposition.get("conflicts", []):
+        require(type(conflict) is dict, "investigation conflict is malformed")
+        blocks.append(f"Material conflict between {', '.join(text(x) for x in conflict.get('claim_ids', []))}: "
+                      f"{conflict.get('values')} {text(conflict.get('unit'))}; "
+                      f"impact: {text(conflict.get('impact', 'unknown'))}.")
+    for conflict in investigation.get("method_conflicts", []):
+        require(type(conflict) is dict, "investigation method conflict is malformed")
+        blocks.append(f"Method evidence conflict for {', '.join(text(x) for x in conflict.get('claim_ids', []))}: "
+                      f"{text(conflict.get('reason', 'source claims differ'))}; "
+                      f"impact: {text(conflict.get('impact', 'unknown'))}.")
+    for gap in disposition.get("gaps", []):
+        require(type(gap) is dict, "investigation gap is malformed")
+        blocks.append(f"Interpretation gap: {text(gap.get('reason'))}; "
+                      f"impact: {text(gap.get('impact', 'unknown'))}.")
+    for action in disposition.get("action", []):
+        require(type(action) is dict, "investigation action impact is malformed")
+        blocks.append(f"Action impact for {text(action.get('claim_id'))}: {text(action.get('impact', 'unknown'))}.")
+    return "\n\n".join(blocks)
+
+
+def investigation_question_notes(question_results):
+    """Preserve original text disagreements without treating wording as numeric evidence."""
+    notes = []
+    for row in question_results:
+        if row.get("status") != "CONFLICT":
+            continue
+        claims = row.get("claims", [])
+        notes.append(f"Text claims for {text(row.get('id'))} differ; the text alone does not establish a physical contradiction.")
+        for claim in claims:
+            pin = claim.get("pin", {})
+            locator = pin.get("locator", "locator unavailable") if type(pin) is dict else "locator unavailable"
+            safe_locator = (text(locator) if isinstance(locator, str) and not re.search(
+                r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|[A-Za-z]:[\\/]", locator, re.I)
+                            else "locator withheld")
+            notes.append(f"Original claim: {text(claim.get('claim'))} ({safe_locator}).")
+    return "\n\n".join(notes)
 
 
 def capabilities(data):
@@ -387,18 +779,34 @@ def completion(data):
     checks = data["checks"]
     rows = []
     missing = {}
+    def check_label(check):
+        value = checks.get(check, "MISSING")
+        state = "record missing" if check not in checks else f"recorded {text(value)}"
+        return f"{check} ({state})"
     for task in tasks:
         depends = unique(entries(task["requires"]))
         gaps = [k for k in depends if checks.get(k) != "PASS"]
         if gaps:
             missing[task["name"]] = gaps
-        rows.append([task["name"], "OPEN" if gaps else "DONE", ", ".join(gaps) or "–"])
-    endpoint = set(unique(entries(data["endpoint"])))
-    absent = endpoint - set(keys)
+        rows.append([task["name"], "OPEN" if gaps else "DONE",
+                     ", ".join(check_label(check) for check in gaps) or "–"])
+    endpoint_order = unique(entries(data["endpoint"]))
+    endpoint = set(endpoint_order)
+    absent = [name for name in endpoint_order if name not in set(keys)]
+    rows.extend([[f"Endpoint {name}", "OPEN", "task record missing"] for name in absent])
+    explanations = []
+    for task in tasks:
+        for check in missing.get(task["name"], []):
+            value = checks.get(check, "MISSING")
+            state = "record missing" if check not in checks else f"recorded {text(value)}"
+            explanations.append(f"{task['name']} requires {check} ({state})")
+    explanations.extend(f"Endpoint {name} has no task record" for name in absent)
+    markdown = table(["Operation", "Result", "Missing checks"], rows)
     return dict(
-        markdown=table(["Operation", "Result", "Missing checks"], rows),
+        markdown=markdown,
         open_checks=missing,
-        missing_outputs=sorted(absent),
+        missing_outputs=absent,
+        outstanding=explanations,
         complete=not (endpoint.intersection(missing) or absent),
     )
 
@@ -594,55 +1002,854 @@ RENDERERS = {
 }
 
 
-def report(request):
-    """Run the same route as the operator launcher, then a bounded writing check."""
-    route = operations.route(
-        request.get("role", "independent-technical-reviewer"), "local-retrieval"
+ASSESSMENT = {"OPEN", "PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE"}
+TOLERANCE = {"UNDEFINED", "DEFINED", "NOT_APPLICABLE"}
+STAGE = {"OPEN", "PENDING", "READY", "RUNNING", "CLAIMED", "DONE", "VERIFIED",
+         "FAILED", "BLOCKED", "STOPPED", "CANCELLED", "UNKNOWN", "INTERRUPTED",
+         "HANDED_OFF", "QUARANTINED", "STALE", "NOT_APPLICABLE"}
+COMMON_FIELDS = {
+    "scope": "text", "source": "pointer", "conditions": "context",
+    "material_uncertainty": "text", "quotation": "text", "competing_evidence": "pointers",
+    "claim_type": {"observation", "measurement", "calculation", "physical-assessment", "inspection",
+                   "source-claim", "owner-decision", "executed-action", "model-interpretation",
+                   "proposal", "diagnostic"},
+}
+VIEW_FIELDS = {
+    "result": {
+        "object": "text", "feature": "text", "quantity": "number", "unit": "text", "relationship": "text",
+        "assessment.status": ASSESSMENT, "assessment.finding": "text", "assessment.source": "pointer",
+        "assessment.object": "text", "assessment.feature": "text", "assessment.conditions": "context",
+        "assessment.scope": "text", "assessment.unit": "text", "assessment.owner": "text",
+        "tolerance.status": TOLERANCE, "tolerance.value": "number", "tolerance.range": "interval",
+        "tolerance.unit": "text",
+        "tolerance.source": "pointer", "tolerance.object": "text", "tolerance.feature": "text",
+        "tolerance.conditions": "context", "tolerance.scope": "text", "tolerance.owner": "text",
+    },
+    "progress": {"receipt_id": "text", "stage": "text", "stage_state": STAGE,
+                 "check_state": STAGE, "approval_state": STAGE, "next_intervention": "text"},
+    "decision": {"option_id": "text", "alternatives": "options", "supporting_evidence": "pointers",
+                 "owner": "text", "owner_decision": "text", "authorized_changes": "texts",
+                 "next_intervention": "text", "model_interpretation": "text"},
+    "inspection": {"object": "text", "observed": "observation", "expected": "observation",
+                   "unit": "text", "finding": "text"},
+    "diagnostic": {"affected_input": "text", "failure_code": "text", "recovery_reference": "pointer",
+                   "unaffected": "texts", "finding": "text"},
+}
+VIEW_SECTIONS = {
+    "result": {"measurement", "result"}, "progress": {"progress"}, "decision": {"decision"},
+    "inspection": {"inspection"}, "diagnostic": {"diagnostic"},
+}
+APPLICABILITY_FIELDS = ("object", "feature", "characteristic", "direction", "conditions", "scope",
+                        "paired_revision", "rule_revision", "view", "datum", "frame",
+                        "comparison_scope", "intended_claim", "owner")
+for field in APPLICABILITY_FIELDS:
+    rule = "context" if field == "conditions" else "text"
+    if field not in COMMON_FIELDS:
+        VIEW_FIELDS["result"].setdefault(field, rule)
+    for group in ("assessment", "tolerance"):
+        VIEW_FIELDS["result"].setdefault(f"{group}.{field}", rule)
+ALL_FIELDS = {**COMMON_FIELDS, **{key: rule for fields in VIEW_FIELDS.values() for key, rule in fields.items()}}
+GROUPS = {"assessment", "tolerance"}
+
+
+def at(record, field):
+    group, separator, leaf = field.partition(".")
+    value = record.get(group)
+    return value.get(leaf) if separator and isinstance(value, dict) else value if not separator else None
+
+
+def source_pointer(value, locator):
+    require(type(value) is dict, f"{locator}: expected source pointer")
+    require(all(type(value.get(k)) is str and value[k].strip() and value[k].isprintable()
+                for k in ("kind", "id", "locator")), f"{locator}: source requires kind, ID and locator")
+    revision = value.get("revision")
+    matched = (
+        type(revision) is int and revision >= 0
+        or type(revision) is str and bool(revision.strip()) and revision.isprintable()
+        or type(value.get("digest")) is str and re.fullmatch(r"[a-f0-9]{64}", value["digest"])
     )
-    sections = entries(request["sections"])
+    require(matched, f"{locator}: source requires a revision or SHA-256 digest")
+    if "digest" in value:
+        require(type(value["digest"]) is str and re.fullmatch(r"[a-f0-9]{64}", value["digest"]),
+                f"{locator}.digest: expected SHA-256")
+    return value
+
+
+def validate_field(rule, value, locator):
+    try:
+        if isinstance(rule, set):
+            require(type(value) is str and value in rule, "invalid state or claim type")
+        elif rule == "text":
+            text(value)
+        elif rule == "number":
+            require(type(value) in (float, int) and float("-inf") < value < float("inf"),
+                    "expected finite number")
+        elif rule == "context":
+            if type(value) is dict:
+                require(value and all(type(v) in (str, int, float, bool) for v in value.values()),
+                        "expected named operating conditions")
+                for name, item in value.items():
+                    text(name)
+                    text(str(item))
+            else:
+                text(value)
+        elif rule == "pointer":
+            source_pointer(value, locator)
+        elif rule == "interval":
+            require(type(value) is dict, "expected an explicit interval")
+            feature_tolerance_logic()["interval"](value)
+        elif rule in {"texts", "pointers", "options"}:
+            require(type(value) is list, "expected list")
+            if rule == "options":
+                require(value, "supply at least one decision alternative")
+            for i, item in enumerate(value):
+                item_locator = f"{locator}[{i}]"
+                if rule == "pointers":
+                    source_pointer(item, item_locator)
+                elif rule == "options":
+                    require(type(item) is dict and type(item.get("id")) is str, "expected option ID")
+                    text(item["id"])
+                    if "description" in item:
+                        text(item["description"])
+                    for name in ("supporting_evidence", "competing_evidence"):
+                        if name in item:
+                            validate_field("pointers", item[name], f"{item_locator}.{name}")
+                else:
+                    text(item)
+        elif rule == "observation":
+            require(type(value) is dict and type(value.get("value")) in (str, float, int),
+                    "expected observed or expected fact")
+            text(str(value["value"]))
+            text(value["unit"])
+            source_pointer(value["source"], f"{locator}.source")
+    except (ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"{locator}: {error}") from error
+
+
+def visibility_rules(value, locator, fields):
+    require(type(value) is list, f"{locator}: expected visibility array")
+    for i, row in enumerate(value):
+        where = f"{locator}[{i}]"
+        require(type(row) is dict and {"field", "action"} <= row.keys()
+                and row.keys() <= {"field", "action", "when"}, f"{where}: invalid visibility rule")
+        field = row["field"]
+        require(type(field) is str and (field in fields or field in GROUPS and
+                any(key.startswith(field + ".") for key in fields)), f"{where}.field: unknown field {field!r}")
+        require(row["action"] in ("show", "hide"), f"{where}.action: expected show or hide")
+        if "when" in row:
+            condition = row["when"]
+            require(type(condition) is dict and condition.keys() == {"field", "equals"},
+                    f"{where}.when: expected field and equals")
+            key, expected = condition["field"], condition["equals"]
+            require(type(key) is str and isinstance(fields.get(key), set), f"{where}.when.field: expected enum field")
+            require(type(expected) is str and expected in fields[key],
+                    f"{where}.when.equals: invalid enum value {expected!r}")
+    return value
+
+
+def validate_settings(value, scope):
+    keys = {"version", "visibility"} | ({"reports"} if scope == "project" else set())
+    require(type(value) is dict and type(value.get("version")) is int and value["version"] == 1
+            and "visibility" in value and value.keys() <= keys, f"{scope}: invalid visibility settings")
+    visibility_rules(value["visibility"], f"{scope}.visibility", ALL_FIELDS)
+    reports = value.get("reports", {})
+    require(type(reports) is dict, f"{scope}.reports: expected report map")
+    for name, row in reports.items():
+        text(name)
+        locator = f"{scope}.reports[{name!r}]"
+        require(type(row) is dict and row.keys() == {"visibility"}, f"{locator}: expected visibility")
+        visibility_rules(row["visibility"], f"{locator}.visibility", ALL_FIELDS)
+    return value
+
+
+def visibility_layers(request, settings, fields):
+    settings = settings or {}
+    require(type(settings) is dict and settings.keys() <= {"global", "project"}, "settings: unknown scope")
+    layers = []
+    for scope in ("global", "project"):
+        if scope in settings:
+            value = validate_settings(settings[scope], scope)
+            layers.append(value["visibility"])
+            if scope == "project" and request.get("report_id") in value.get("reports", {}):
+                layers.append(value["reports"][request["report_id"]]["visibility"])
+    layers.append(visibility_rules(request.get("visibility", []), "request.visibility", fields))
+    return layers
+
+
+def read_settings(store):
+    """Load optional owner-owned visibility files without writing to the project or journal."""
+    import json
+    import os
+    from pathlib import Path
+    import stat
+    from .state import unique_object
+
+    root = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    require(root.is_absolute(), "global report visibility requires an absolute config directory")
+    filename = "report-visibility.json"
+    files = {"global": root / "engineering-skills" / filename,
+             "project": store.project / ".engineering-skills" / filename}
+    settings = {}
+    for scope, path in files.items():
+        try:
+            require(path.resolve() == path, f"{scope}: unsafe report visibility path")
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            continue
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == int(store.actor)
+                    and not info.st_mode & 0o022, f"{scope}: unsafe report visibility ownership or permissions")
+            try:
+                value = json.load(stream, object_pairs_hook=unique_object)
+            except (UnicodeError, ValueError) as error:
+                raise ValueError(f"{scope}: invalid report visibility JSON") from error
+            settings[scope] = validate_settings(value, scope)
+    return settings
+
+
+def project_fields(data, fields, layers, requested, protected, *, hidden=()):
+    leaves = {}
+    for key in fields:
+        value = at(data, key)
+        if value is None:
+            continue
+        shown = key not in hidden and (not requested or key in requested)
+        for rules in layers:
+            winner = None
+            for row in rules:
+                exact = row["field"] == key
+                if not exact and row["field"] != key.partition(".")[0]:
+                    continue
+                condition = row.get("when")
+                if condition and at(data, condition["field"]) != condition["equals"]:
+                    continue
+                if winner is None or exact >= winner[0]:
+                    winner = (exact, row["action"])
+            if winner is not None:
+                shown = winner[1] == "show"
+        if shown or key in requested or key in protected:
+            leaves[key] = value
+    return leaves
+
+
+def source_label(source):
+    pin = source.get("revision", source.get("digest"))
+    return f"{source['id']} ({pin}), {source['locator']}"
+
+
+def context_label(value):
+    return ", ".join(f"{key} = {item}" for key, item in value.items()) if type(value) is dict else value
+
+
+def fixed_prose(value, vocabulary):
+    if not vocabulary:
+        return value
+    pattern = r"(?<!\w)(?:" + "|".join(re.escape(key) for key in vocabulary) + r")(?!\w)"
+    return re.sub(pattern, lambda match: vocabulary[match[0]], value)
+
+
+def protected_fields(view, data, requested):
+    fields = {"material_uncertainty", "competing_evidence", "quotation"}
+    if view == "result":
+        if not requested or "quantity" in requested:
+            fields.add("unit")
+        if requested != {"quantity"} or data.get("material_uncertainty") or data.get("scope"):
+            fields.update({"conditions", "scope"})
+        if data.get("material_uncertainty") or at(data, "assessment.status") in {"PASS", "FAIL"}:
+            fields.add("source")
+    elif view == "inspection":
+        fields.update({"scope", "source", "conditions", "observed", "expected"})
+    elif view == "decision":
+        fields.update({"scope", "source", "supporting_evidence", "owner", "model_interpretation",
+                       "owner_decision", "authorized_changes", "competing_evidence"})
+    elif view == "progress":
+        fields.update({"receipt_id", "stage", "stage_state", "scope"})
+    elif view == "diagnostic":
+        fields.update({"affected_input", "failure_code", "recovery_reference", "scope"})
+    return fields
+
+
+def validate_typed_data(data, fields, locator):
+    require(type(data) is dict, f"{locator}: expected structured data")
+    for key, value in data.items():
+        where = f"{locator}.{key}"
+        if key in GROUPS:
+            require(type(value) is dict and "status" in value, f"{where}: expected group with status")
+            for leaf, item in value.items():
+                name = f"{key}.{leaf}"
+                require(name in fields, f"{locator}.{name}: unknown field")
+                validate_field(fields[name], item, f"{locator}.{name}")
+        else:
+            require(key in fields, f"{where}: unknown field")
+            validate_field(fields[key], value, where)
+
+
+@functools.cache
+def feature_tolerance_logic():
+    path = operations.ROOT / "skills/feature-tolerances/scripts/assess.py"
+    return runpy.run_path(str(path))
+
+
+OWNER_APPROVAL_SOURCES = {"owner-decision", "owner-approved", "owner-approval"}
+ASSESSMENT_SOURCES = {"engineering-assessment", "assessment", "inspection-report", "test-report",
+                      "verification-report", "engineering-review", "check"}
+TOLERANCE_SOURCES = {"standard", "code", "engineering-drawing", "drawing", "specification",
+                     "engineering-specification", "manufacturer-specification", "datasheet",
+                     "requirements", "requirement"}
+
+
+def evidence_name(value):
+    return re.sub(r"[\s_-]+", "-", value.strip().casefold()) if isinstance(value, str) else None
+
+
+def interval_text(bounds, unit):
+    parts = []
+    for side in ("lower", "upper"):
+        if side in bounds:
+            inclusive = bounds[side]["inclusive"]
+            mark = ("≥" if inclusive else ">") if side == "lower" else ("≤" if inclusive else "<")
+            parts.append(f"{mark} {bounds[side]['value']}")
+    return f"{' and '.join(parts)} {unit}"
+
+
+def assessment_gap(data):
+    assessment, tolerance = data.get("assessment", {}), data.get("tolerance", {})
+    status = assessment.get("status", "UNKNOWN")
+    if status not in {"PASS", "FAIL"}:
+        return "Physical acceptability cannot be determined. The applicable feature tolerance or assessment evidence is missing."
+    if tolerance.get("status") != "DEFINED" or tolerance.get("unit") != data["unit"]:
+        return "Physical acceptability cannot be determined. The feature tolerance or its units do not match."
+    has_value = "value" in tolerance
+    has_range = "range" in tolerance
+    if has_value == has_range:
+        return "Physical acceptability cannot be determined. The defined tolerance must contain one scalar value or one explicit range."
+    if has_value and data.get("relationship", "differ by") != "differ by":
+        return ("Physical acceptability cannot be determined. A scalar tolerance applies only to the legacy "
+                "symmetric difference; this measurement relationship requires an explicit range.")
+    if not all(row.get("source") for row in (assessment, tolerance)):
+        return "Physical acceptability cannot be determined. The assessment or tolerance lacks a pinned source."
+    if data.get("competing_evidence"):
+        return "Physical acceptability cannot be determined. The report retains competing evidence."
+    source_roles = (
+        (assessment, ASSESSMENT_SOURCES, {"physical-assessment", "owner-decision"}),
+        (tolerance, TOLERANCE_SOURCES, {"tolerance", "source-claim", "owner-decision"}),
+    )
+    for record, allowed_sources, allowed_claims in source_roles:
+        source = record["source"]
+        kind = evidence_name(source["kind"])
+        claim_type = evidence_name(source.get("claim_type"))
+        if kind in OWNER_APPROVAL_SOURCES:
+            if not (record.get("owner") or source.get("owner")):
+                return "Physical acceptability cannot be determined. The owner authorization lacks an identified owner."
+        elif kind not in allowed_sources:
+            return "Physical acceptability cannot be determined. A source does not establish a physical assessment or applicable tolerance."
+        if "claim_type" in source and claim_type not in allowed_claims:
+            return "Physical acceptability cannot be determined. The source claim type does not establish a physical assessment or applicable tolerance."
+    for key in APPLICABILITY_FIELDS:
+        if key in data:
+            if any(row.get(key) != data[key] for row in (assessment, tolerance)):
+                differing = [name for name, row in (("assessment", assessment), ("tolerance", tolerance))
+                             if row.get(key) != data[key]]
+                return (f"Physical acceptability cannot be determined. {', '.join(differing)} "
+                        f"differs from measurement in {key.replace('_', ' ')}.")
+        elif assessment.get(key) != tolerance.get(key):
+            differing = "assessment" if assessment.get(key) != tolerance.get(key) else "tolerance"
+            return (f"Physical acceptability cannot be determined. The {differing} record "
+                    f"differs from the other record in {key.replace('_', ' ')}.")
+    if assessment.get("unit", data["unit"]) != data["unit"]:
+        return "Physical acceptability cannot be determined. The assessment units or tolerance value are incompatible."
+    if has_range:
+        try:
+            ends = feature_tolerance_logic()["interval"](tolerance["range"])
+            observed = feature_tolerance_logic()["in_interval"](Decimal(str(data["quantity"])), ends)
+        except (ValueError, KeyError, TypeError):
+            return "Physical acceptability cannot be determined. The explicit feature tolerance range is invalid."
+    else:
+        if tolerance["value"] < 0:
+            return "Physical acceptability cannot be determined. The assessment units or tolerance value are incompatible."
+        observed = abs(data["quantity"]) <= tolerance["value"]
+    if (status == "PASS") != observed:
+        return "Physical acceptability cannot be determined. The reported assessment conflicts with the measured difference and applicable tolerance."
+    return None
+
+
+def measurement_markdown(data, visible, requested, vocabulary):
+    for field in ("object", "quantity", "unit", "source"):
+        require(field in data, f"measurement.{field}: required field missing")
+    tolerance = data.get("tolerance", {})
+    if tolerance.get("status") == "DEFINED":
+        require("unit" in tolerance and ("value" in tolerance) != ("range" in tolerance),
+                "measurement.tolerance: defined tolerance requires a unit and one scalar value or explicit range")
+    quantity = f"{data['quantity']} {data['unit']}"
+    if requested == {"quantity"} and not any(key in visible for key in ("scope", "conditions", "material_uncertainty", "competing_evidence", "quotation")):
+        return quantity, None
+    physical = any(key.startswith("assessment.") or key == "assessment" for key in requested)
+    assessment_requested = physical or at(data, "assessment.status") in {"PASS", "FAIL"}
+    gap = assessment_gap(data) if assessment_requested else None
+    blocks = []
+    if physical:
+        blocks.append(gap or f"Physical assessment {data['assessment']['status']}. "
+                      + fixed_prose(data["assessment"].get("finding", ""), vocabulary))
+        if gap:
+            if "assessment.status" in requested and "assessment.status" in visible:
+                blocks.append("Supplied assessment status — " + visible["assessment.status"])
+            if "assessment.finding" in requested and "assessment.finding" in visible:
+                blocks.append("Supplied assessment finding — " + fixed_prose(visible["assessment.finding"], vocabulary))
+    if "quantity" in visible or physical:
+        subject = fixed_prose(data["object"], vocabulary)
+        relation = data.get("relationship", "differ by")
+        context = f" in the {context_label(data['conditions'])}" if "conditions" in visible else ""
+        blocks.append(f"{subject} {relation} {quantity}{context}." if "object" in visible or physical else quantity)
+    if assessment_requested and not gap:
+        if not physical:
+            blocks.append(f"Physical assessment {data['assessment']['status']}. "
+                          + fixed_prose(data["assessment"].get("finding", ""), vocabulary))
+        blocks.append("Assessment evidence — " + source_label(data["assessment"]["source"]))
+        blocks.append("Tolerance evidence — " + source_label(tolerance["source"]))
+        if physical and not ("tolerance.value" in visible or "tolerance.range" in visible):
+            if "range" in tolerance:
+                blocks.append(f"Applicable tolerance — {interval_text(tolerance['range'], tolerance['unit'])}")
+            else:
+                blocks.append(f"Applicable tolerance — {tolerance['value']} {tolerance['unit']}")
+    elif gap and not physical:
+        blocks.append(gap)
+    elif not physical:
+        fields = [key for key in ("assessment.status", "assessment.finding", "assessment.source") if key in visible]
+        if fields:
+            blocks.append("Assessment — " + "; ".join(
+                source_label(visible[key]) if key.endswith(".source") else fixed_prose(visible[key], vocabulary)
+                for key in fields
+            ))
+    tolerance_fields = [key for key in ("tolerance.status", "tolerance.value", "tolerance.range", "tolerance.unit", "tolerance.source")
+                        if key in visible]
+    if tolerance_fields:
+        value = f"{tolerance['value']} {tolerance['unit']}" if "tolerance.value" in visible else ""
+        if "tolerance.range" in visible:
+            value = interval_text(tolerance["range"], tolerance["unit"])
+        if "tolerance.unit" in visible and "tolerance.value" not in visible and "tolerance.range" not in visible:
+            value = tolerance["unit"]
+        fields = ([tolerance["status"]] if "tolerance.status" in visible else []) + ([value] if value else [])
+        if "tolerance.source" in visible:
+            fields.append(source_label(tolerance["source"]))
+        if fields:
+            blocks.append("Tolerance — " + " · ".join(fields))
+    already_rendered = {"assessment.status", "assessment.finding", "assessment.source",
+                        "tolerance.status", "tolerance.value", "tolerance.range", "tolerance.unit", "tolerance.source"}
+    for key, value in visible.items():
+        group, _, leaf = key.partition(".")
+        if group in GROUPS and key not in already_rendered:
+            blocks.append(f"{group.capitalize()} {leaf.replace('_', ' ')} — {context_label(value)}")
+    if physical and "assessment.source" in requested and "assessment.source" in visible and gap:
+        blocks.append("Supplied assessment source — " + source_label(visible["assessment.source"]))
+    for key in ("scope", "source", "material_uncertainty", "quotation", "competing_evidence"):
+        if key in visible:
+            blocks.append(render_field(key, visible[key], vocabulary))
+    if not physical:
+        rendered_by_measurement = {"object", "unit", "conditions"} if "quantity" in visible else set()
+        for key in dict.fromkeys(("object", "unit", "relationship", "claim_type", *APPLICABILITY_FIELDS)):
+            if key != "scope" and key in requested and key in visible and key not in rendered_by_measurement:
+                blocks.append(render_field(key, visible[key], vocabulary))
+    return "\n\n".join(filter(None, blocks)), gap
+
+
+def render_field(key, value, vocabulary):
+    label = key.replace("_", " ").capitalize()
+    if key == "quotation":
+        return "> " + value
+    if key in {"source", "recovery_reference"}:
+        return f"{label} — {source_label(value)}"
+    if key in {"supporting_evidence", "competing_evidence"}:
+        return f"{label} — " + "; ".join(source_label(item) for item in value)
+    if key in {"observed", "expected"}:
+        return f"{label} — {value['value']} {value['unit']} ({source_label(value['source'])})"
+    if key == "alternatives":
+        blocks = []
+        for option in value:
+            blocks.append(f"- {option['id']}" + (f" — {fixed_prose(option['description'], vocabulary)}"
+                          if option.get("description") else ""))
+            for name in ("supporting_evidence", "competing_evidence"):
+                if option.get(name):
+                    blocks.append("  " + render_field(name, option[name], vocabulary))
+        return "\n".join(blocks)
+    if type(value) is list:
+        value = ", ".join(value)
+    if type(value) is dict:
+        value = context_label(value)
+    if key in {"finding", "model_interpretation", "next_intervention"}:
+        value = fixed_prose(value, vocabulary)
+    return f"{label} — {value}"
+
+
+REQUIRED_VIEW_FIELDS = {
+    "progress": ("receipt_id", "stage", "stage_state"),
+    "decision": ("alternatives",),
+    "inspection": ("observed", "expected", "scope"),
+    "diagnostic": ("affected_input", "failure_code", "recovery_reference"),
+}
+
+
+def render_typed(view, data, fields, layers, requested, vocabulary, locator):
+    validate_typed_data(data, fields, locator)
+    protected = protected_fields(view, data, requested)
+    if "tolerance.value" in requested or "tolerance.range" in requested:
+        protected.add("tolerance.unit")
+    selected = set(requested)
+    selected.update(key for key in fields if key.partition(".")[0] in requested & GROUPS)
+    hidden = set()
+    if view == "result":
+        hidden.add("source")
+        for group, state in (("assessment", "OPEN"), ("tolerance", "UNDEFINED")):
+            if at(data, f"{group}.status") == state:
+                hidden.update(key for key in fields if key.startswith(f"{group}."))
+    visible = project_fields(data, fields, layers, selected, protected, hidden=hidden)
+    if view == "result":
+        rendered, gap = measurement_markdown(data, visible, requested, vocabulary)
+    else:
+        for field in REQUIRED_VIEW_FIELDS[view]:
+            require(field in data, f"{locator}.{field}: required field missing")
+        if view == "inspection":
+            left, right = data["observed"], data["expected"]
+            compatible = all(left.get(key) == right.get(key) for key in ("unit", "scope", "conditions"))
+            if not compatible:
+                differing = [key for key in ("unit", "scope", "conditions")
+                             if left.get(key) != right.get(key)]
+                mismatch = "Observed and expected facts use different units, scope or conditions: " + "; ".join(
+                    f"{key}: observed {left.get(key, 'MISSING')!r}, expected {right.get(key, 'MISSING')!r}"
+                    for key in differing
+                ) + "."
+                visible.pop("finding", None)
+            else:
+                mismatch = None
+        else:
+            mismatch = None
+        rendered = "\n\n".join(render_field(key, item, vocabulary) for key, item in visible.items())
+        if mismatch:
+            rendered = "\n\n".join(filter(None, (rendered, mismatch)))
+        gap = None
+    require(rendered or not requested, f"{locator}: requested fields do not have a supplied value")
+    return dict(markdown=rendered, record=data, visible_fields=visible, assessment_gap=gap)
+
+
+def lookup_gap(section, store, state):
+    lookup = section.get("required_lookup")
+    if lookup is None:
+        return
+    require(type(lookup) is dict and "source" in lookup and lookup.keys() <= {"source", "evidence"},
+            "required_lookup: expected source and optional supplied evidence")
+    source = lookup["source"]
+    if isinstance(source, dict):
+        source_pointer(source, "required_lookup.source")
+        label = source_label(source)
+    else:
+        label = text(source)
+    evidence = lookup.get("evidence")
+    if evidence is not None:
+        source_pointer(evidence, "required_lookup.evidence")
+        matches = (all(evidence.get(key) == source.get(key) for key in ("kind", "id", "revision", "digest", "locator")
+                       if key in source) if isinstance(source, dict) else evidence["id"] == source)
+        require(matches, f"required source {label}: supplied evidence identity differs")
+        return
+    if store is not None:
+        try:
+            operations.components.require_skills(store, state, operations.components.KNOWLEDGE_SEARCH)
+        except ValueError as error:
+            raise ValueError(f"required source {label}: {error}; supply the applicable evidence") from error
+    raise ValueError(f"required source {label}: supply the applicable evidence")
+
+
+def grouped_delivery(records):
+    """Group supplied occurrence records and derive eligible correction proposals."""
+    require(type(records) is list, "delivery: expected a list of occurrence records")
+    groups = {}
+    occurrences = []
+    gaps = []
+    conflicts = []
+    identifiers = set()
+    by_id = {}
+    grouped = {}
+    for index, record in enumerate(records):
+        require(type(record) is dict, f"delivery[{index}]: expected a record")
+        for field in ("id", "subject", "function", "scope", "scope_role", "verdict", "evidence_status", "action", "identity", "conditions"):
+            text(record.get(field))
+        require(record["id"] not in identifiers, f"delivery[{index}].id: duplicate occurrence identifier")
+        identifiers.add(record["id"])
+        evidence = record.get("evidence", [])
+        require(type(evidence) is list, f"delivery[{index}].evidence: expected a list")
+        for item in evidence:
+            require(type(item) is dict and all(text(item.get(key)) for key in ("source", "locator", "claim")),
+                    f"delivery[{index}].evidence: each item needs source, locator and claim")
+        row = dict(record)
+        row["evidence"] = evidence
+        occurrences.append(row)
+        by_id[row["id"]] = row
+        if record.get("conflict"):
+            conflicts.append(dict(id=text(record["id"]), detail=text(record["conflict"])))
+        if record.get("missing_facts"):
+            require(type(record["missing_facts"]) is list,
+                    f"delivery[{index}].missing_facts: expected a list")
+            for missing in record["missing_facts"]:
+                require(type(missing) is dict and all(text(missing.get(key)) for key in ("fact", "decision", "impact")),
+                        f"delivery[{index}].missing_facts: each item needs fact, decision and impact")
+                gaps.append(dict(occurrence=row["id"], **missing))
+        key = digest({field: value for field, value in record.items() if field != "id"})
+        grouped.setdefault(key, []).append(row["id"])
+    shared = [dict(occurrences=ids, record=by_id[ids[0]])
+              for ids in grouped.values() if len(ids) > 1]
+    proposals = []
+    for ids in grouped.values():
+        row = by_id[ids[0]]
+        eligible = (row["scope_role"] == "target" and row["verdict"] == "FAIL"
+                    and row["evidence_status"] == "complete" and row["evidence"]
+                    and not row.get("conflict") and not row.get("missing_facts"))
+        if not eligible:
+            continue
+        required = ("requirement", "deviation", "consequence", "method", "interfaces", "check")
+        missing = [key for key in required if not row.get(key)]
+        if missing:
+            gaps.append(dict(occurrence=", ".join(ids), fact=", ".join(missing),
+                             decision="corrective proposal", impact="the supported defect lacks a complete correction basis"))
+            continue
+        proposals.append(dict(occurrences=ids, **{key: row[key] for key in required}, evidence=row["evidence"]))
+    return dict(occurrences=occurrences, groups=shared, proposals=proposals, gaps=gaps, conflicts=conflicts)
+
+
+def report(request, *, settings=None, store=None, state=None):
+    """Render supplied evidence and isolate section failures without retrieving sources."""
+    require(type(request) is dict, "request: expected report object")
+    request_id = text(request.get("request_id"))
+    original_request = request.get("original_request")
+    if "report_id" in request:
+        text(request["report_id"])
+    view = request.get("view")
+    typed = "view" in request
+    if typed:
+        require(type(view) is str and view in VIEW_FIELDS, "request.view: unknown report view")
+    fields = {**VIEW_FIELDS[view], **COMMON_FIELDS} if typed else {}
+    requested = set(unique(request.get("requested_fields", [])))
+    require(not requested - (fields.keys() | ({"assessment", "tolerance"} if view == "result" else set())),
+            f"request.requested_fields: unknown fields {sorted(requested - fields.keys() - GROUPS)!r}")
+    layers = visibility_layers(request, settings, fields)
+    role = request.get("role", "independent-technical-reviewer")
+    stored_job = None
+    if store is not None:
+        state = store.snapshot() if state is None else state
+        candidate = state["jobs"].get(request_id)
+        if (candidate and candidate.get("session") == store.session and candidate.get("project") == store.key
+                and candidate.get("actor") == store.actor):
+            stored_job = candidate
+        operations.components.require_skills(store, state, "engineering-format")
+    if original_request is None and stored_job is not None:
+        stored_questions = stored_job.get("request", {}).get("questions", [])
+        if type(stored_questions) is list:
+            question_texts = [question["question"] for question in stored_questions
+                              if type(question) is dict and isinstance(question.get("question"), str)
+                              and question["question"].strip() and question["question"].isprintable()]
+            original_request = " ; ".join(question_texts) or f"Answer stored questions for request {request_id}."
+    original_request = text(original_request)
+    route = operations.route(role, "discussion", store=store, state=state)
+    skill = operations.package.resolve(operations.package.manifest(), "engineering-format", None)
+    digests = dict(route["skill_digests"], **{skill["id"]: digest(skill["content"])})
+    raw_sections = request.get("sections", [])
+    require(type(raw_sections) is list, "sections: expected a list")
+    sections = list(entries(raw_sections)) if raw_sections else []
+    question_results = []
+    investigation_result = request.get("investigation")
+    questions = request.get("questions")
+    if questions is None and stored_job is not None:
+        questions = stored_job.get("request", {}).get("questions")
+    if investigation_result is None and stored_job is not None:
+        investigation_result = stored_job.get("evidence", {}).get("investigation")
+    delivery_records = request.get("delivery")
+    if (delivery_records is None and stored_job is not None
+            and stored_job.get("status") == "VERIFIED"
+            and type(stored_job.get("evidence")) is dict
+            and "delivery" in stored_job["evidence"]):
+        delivery_records = stored_job["evidence"]["delivery"]
+    if questions is not None:
+        evidence = request.get("required_evidence")
+        revision = request.get("procedure_revision")
+        if evidence is None and stored_job is not None:
+            evidence = stored_job.get("evidence", {}).get("required_evidence", [])
+            revision = stored_job.get("revision")
+        question_results, answer_sections = answers_from_evidence(
+            questions, evidence or [], procedure_revision=revision,
+        )
+        sections.extend(answer_sections)
+    require(sections or questions is not None or investigation_result is not None or delivery_records is not None,
+            "supply report sections, named questions or an investigation")
+    delivery = grouped_delivery(delivery_records) if delivery_records is not None else None
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = []
+    report_diagnostics = []
+    quotations = []
     for i, section in enumerate(sections):
         kind = kinds[i]
+        locator = f"sections[{i}]"
         try:
-            if kind == "comparison" and "capabilities" in kinds:
-                require("capabilities" in kinds[:i], "inventory precedes comparison")
-            if (
-                kind == "claim"
-                and section["data"].get("kind") == "proposal"
-                and "comparison" in kinds
-            ):
-                require("comparison" in kinds[:i], "compare before recommending")
-            result = RENDERERS[kind](section["data"])
-            output.append(dict(markdown=result) if type(result) is str else result)
+            require(type(section) is dict and type(kind) is str, f"{locator}.kind: expected section kind")
+            section_data = section.get("data")
+            tolerance = section_data.get("tolerance") if type(section_data) is dict else None
+            if (store is not None and typed and view == "result" and type(tolerance) is dict
+                    and "range" in tolerance):
+                operations.components.require_skills(store, state, "feature-tolerances")
+            lookup_gap(section, store, state)
+            if typed:
+                require(kind in VIEW_SECTIONS[view], f"{locator}.kind: unsupported {view} section {kind!r}")
+                vocabulary = section.get("vocabulary", {})
+                require(type(vocabulary) is dict, f"{locator}.vocabulary: expected replacement map")
+                for previous, replacement in vocabulary.items():
+                    text(previous)
+                    text(replacement)
+                result = render_typed(view, section["data"], fields, layers, requested, vocabulary, f"{locator}.data")
+                if "quotation" in result["visible_fields"]:
+                    quotations.append(result["visible_fields"]["quotation"])
+            else:
+                if kind == "comparison" and "capabilities" in kinds:
+                    require("capabilities" in kinds[:i], "inventory precedes comparison")
+                if (
+                    kind == "claim"
+                    and section["data"].get("kind") == "proposal"
+                    and "comparison" in kinds
+                ):
+                    require("comparison" in kinds[:i], "compare before recommending")
+                result = (pipeline(section["data"], structured=True, locator=f"{locator}.data") if kind == "pipeline"
+                          else RENDERERS[kind](section["data"]))
+                if kind == "claim" and section["data"].get("kind") == "passage":
+                    quotations.append(section["data"]["answer"])
+            if type(result) is str:
+                output.append(dict(markdown=result))
+            else:
+                output.append(result)
         except (ValueError, TypeError, KeyError, AttributeError) as error:
-            errors.append(dict(section=i, kind=kind, reason=str(error)))
-            output.append(dict(markdown="", gap=str(error)))
+            gap = dict(section=i, kind=kind,
+                       reason="comparison scope differs" if hasattr(error, "differences") else str(error))
+            if hasattr(error, "differences"):
+                gap["differences"] = error.differences
+                gap["structured_differences"] = error.structured_differences
+                report_diagnostics.extend(error.differences)
+            errors.append(gap)
+            output.append(dict(markdown="", gap=gap["reason"]))
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
+    if delivery is not None:
+        delivery_blocks = ["## Occurrence index"]
+        delivery_blocks.extend(
+            f"{row['id']} — {row['subject']}; function {row['function']}; scope {row['scope']}; "
+            f"scope role {row['scope_role']}; verdict {row['verdict']}; "
+            f"evidence {row['evidence_status']}; action {row['action']}; identity {row['identity']}; "
+            f"conditions {row['conditions']}"
+            + (f"; uncertainty {text(row['uncertainty'])}" if row.get("uncertainty") else "")
+            + (f"; recovery {text(row['recovery'])}" if row.get("recovery") else "")
+            for row in delivery["occurrences"]
+        )
+        delivery_blocks.extend(
+            f"Evidence for {row['id']} — " + "; ".join(
+                f"{item['source']} ({item['locator']}): {item['claim']}" for item in row["evidence"]
+            )
+            for row in delivery["occurrences"] if row["evidence"]
+        )
+        delivery_blocks.extend(
+            "Shared analysis — " + ", ".join(group["occurrences"]) + ": "
+            + f"{group['record']['subject']}; function {group['record']['function']}; "
+            + f"scope {group['record']['scope']} ({group['record']['scope_role']}); "
+            + f"{group['record']['verdict']}; conditions {group['record']['conditions']}"
+            + (f"; uncertainty {text(group['record']['uncertainty'])}"
+               if group["record"].get("uncertainty") else "")
+            + ("; sources " + "; ".join(
+                f"{item['source']} ({item['locator']})" for item in group["record"]["evidence"]
+            ) if group["record"]["evidence"] else "")
+            for group in delivery["groups"]
+        )
+        delivery_blocks.extend(
+            "Corrective proposal — occurrences " + ", ".join(row["occurrences"]) + "; requirement "
+            + row["requirement"] + "; observed deviation "
+            + row["deviation"] + "; consequence " + row["consequence"] + "; method " + row["method"]
+            + "; interfaces " + text(row["interfaces"]) + "; check " + row["check"]
+            + "; sources " + "; ".join(f"{item['source']} ({item['locator']})" for item in row["evidence"])
+            for row in delivery["proposals"]
+        )
+        delivery_blocks.extend(
+            f"Missing fact for {row['occurrence']} — {row['fact']}; affects {row['decision']}: {row['impact']}"
+            for row in delivery["gaps"]
+        )
+        delivery_blocks.extend(
+            f"Conflict for {row['id']} — {row['detail']}" for row in delivery["conflicts"]
+        )
+        markdown = "\n\n".join(filter(None, (markdown, "\n\n".join(delivery_blocks))))
+    if investigation_result is not None:
+        try:
+            investigation_markdown = investigation_summary(investigation_result)
+            text_notes = investigation_question_notes(question_results)
+            markdown = "\n\n".join(filter(None, (markdown, text_notes, investigation_markdown)))
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            errors.append(dict(section="investigation", kind="investigation", reason=str(error)))
+    if report_diagnostics:
+        markdown = "\n\n".join(filter(None, (markdown, "Comparison discrepancy — " + "; ".join(report_diagnostics))))
+    unresolved = [row for row in question_results if row.get("status") != "ANSWERED"]
+    if unresolved:
+        grouped = {}
+        for row in unresolved:
+            reason = text(row.get("reason", "evidence unavailable"))
+            lookup = row.get("next_lookup")
+            tool = lookup.get("tool") if type(lookup) is dict and isinstance(lookup.get("tool"), str) else None
+            grouped.setdefault((reason, tool), []).append(row.get("id", "unknown ID"))
+        gap_text = "\n\n".join(
+            f"{'Unresolved question' if len(identifiers) == 1 else 'Unresolved questions'} "
+            f"{', '.join(identifiers)}: {reason}."
+            + (f" Next lookup: {tool}." if tool else "")
+            for (reason, tool), identifiers in grouped.items()
+        )
+        markdown = "\n\n".join(filter(None, (markdown, gap_text)))
+    conflicts = []
+    if store is not None and stored_job is not None:
+        conflict = operations.current_job_conflict(store, state, stored_job)
+        if conflict:
+            notice = operations.conflict_notice(conflict, stored_job)
+            conflicts.append(dict(id=conflict["id"], notice=notice,
+                                  projection=conflict,
+                                  status_command=f"eng_sk status {request_id} --detail task"))
+            markdown = "## Receipt conflict\n\n" + notice + ("\n\n" + markdown if markdown else "")
     draft = None
     if markdown:
-        check = runpy.run_path(
+        language = runpy.run_path(
             str(operations.ROOT / "skills/engineering-controlled-language/check.py")
-        )["review"]
-        draft = check(
+        )
+        draft = language["review"](
             dict(
                 text=markdown,
-                request_id=text(request["request_id"]),
+                request_id=request_id,
                 owner="engineering-writing",
-                original_request=text(request["original_request"]),
+                original_request=original_request,
+                **({"protected": language["quotation_spans"](markdown, quotations)} if quotations else {}),
             )
         )
     return dict(
         status="BLOCKED"
         if errors
         else "REVIEW"
-        if any(o.get("complete") is False for o in output)
+        if unresolved or any(o.get("complete") is False for o in output)
+        or (investigation_result is not None
+            and investigation_result.get("disposition", {}).get("status") != "PASS")
+        or (delivery is not None and (delivery["gaps"] or delivery["conflicts"]))
         else "RENDERED",
-        route=route["skill_digests"],
+        route=digests,
         sections=output,
+        question_results=question_results,
+        investigation=investigation_result,
+        delivery=delivery,
         markdown=markdown,
         gaps=errors,
         draft=draft,
+        receipt_conflicts=conflicts,
         scope="Checks supplied records only. Review sources, engineering interpretation and prose separately.",
     )
+
+
+def emit_markdown(result, stdout, stderr):
+    status = 1 if result["status"] == "BLOCKED" else 0
+    if result["markdown"]:
+        print(result["markdown"], file=stdout)
+    for gap in result["gaps"]:
+        print(f'Section {gap["section"] + 1} ({gap["kind"]}) — {gap["reason"]}', file=stderr)
+    return status

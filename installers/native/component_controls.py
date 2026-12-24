@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sys
 import tomllib
 
 from harness.commands import parse, slash, unique_object
-from harness.components import MCP
+from harness.components import MCP, SESSION_HOOK
 from harness.state import digest, private, require, save
 from installers.multiclient.adapter.bind_runtime import tree_hash
 from . import activate_local as local
@@ -21,6 +22,7 @@ PLUGIN = "engineering-skills@engineering-local"
 ENGINEERING_PLUGIN_PREFIX = "engineering-skills@"
 LOCK_VERSION = 2
 HOOK_EVENT = "UserPromptSubmit"
+SESSION_EVENT = "SessionStart"
 SHA = re.compile(r"[0-9a-f]{64}")
 SKILL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HEADER = re.compile(r"(?m)^[ \t]*(\[\[[^\r\n]+?\]\]|\[[^\r\n]+?\])[ \t]*(?:#[^\r\n]*)?$")
@@ -176,32 +178,32 @@ def drop_array_item(source, members, index):
     return source[:start] + source[end:]
 
 
-def prompt_hook_groups(config):
+def hook_groups(config, event=HOOK_EVENT):
     require(type(config) is dict and type(config.get("hooks", {})) is dict,
             "invalid hook configuration")
-    entries = config.get("hooks", {}).get(HOOK_EVENT, [])
+    entries = config.get("hooks", {}).get(event, [])
     require(type(entries) is list and all(
         type(group) is dict and type(group.get("hooks")) is list
         and all(type(handler) is dict for handler in group["hooks"])
         for group in entries
-    ), "invalid UserPromptSubmit hook configuration")
+    ), f"invalid {event} hook configuration")
     return entries
 
 
-def handler_positions(config, handler):
-    return [(g, h) for g, group in enumerate(prompt_hook_groups(config))
+def handler_positions(config, handler, event=HOOK_EVENT):
+    return [(g, h) for g, group in enumerate(hook_groups(config, event))
             for h, candidate in enumerate(group["hooks"]) if candidate == handler]
 
 
-def detach_hook(raw, prior, position):
+def detach_hook(raw, prior, position, event_name=HOOK_EVENT):
     source = raw.decode("utf-8")
-    event = json_field(source, json_field(source, 0, "hooks"), HOOK_EVENT)
+    event = json_field(source, json_field(source, 0, "hooks"), event_name)
     groups = array_members(source, event)
     group, handler = position
     nested = array_members(source, json_field(source, groups[group][0], "hooks"))
     after = drop_array_item(source, nested, handler) if len(nested) > 1 else drop_array_item(source, groups, group)
     expected = deepcopy(prior)
-    selected = expected["hooks"][HOOK_EVENT]
+    selected = expected["hooks"][event_name]
     if len(nested) > 1:
         selected[group]["hooks"].pop(handler)
     else:
@@ -210,9 +212,9 @@ def detach_hook(raw, prior, position):
     return after.encode("utf-8")
 
 
-def has_matching_hook(config, command):
+def has_matching_hook(config, command, event=HOOK_EVENT):
     return any(item.get("command") == command
-               for group in prompt_hook_groups(config) for item in group["hooks"])
+               for group in hook_groups(config, event) for item in group["hooks"])
 
 
 def enabled_engineering_marketplaces(layers):
@@ -232,7 +234,7 @@ def enabled_engineering_marketplaces(layers):
     return sorted(marketplaces)
 
 
-def plugin_hook_possible(profile, marketplace):
+def plugin_hook_possible(profile, marketplace, event=HOOK_EVENT):
     cache = profile / "plugins/cache" / marketplace / "engineering-skills"
     require(cache.resolve() == cache, "invalid Engineering Skills plugin cache path")
     versions = sorted(cache.glob("*/.codex-plugin/plugin.json"))
@@ -241,62 +243,307 @@ def plugin_hook_possible(profile, marketplace):
     for manifest_path in versions:
         _, _, manifest = read_json(manifest_path)
         require(type(manifest) is dict, "invalid Codex plugin manifest")
-        if manifest.get("name") != "engineering-skills" or manifest.get("hooks"):
+        if manifest.get("name") != "engineering-skills":
             return True
-        hook_path = manifest_path.parent.parent / "hooks/hooks.json"
+        rel = Path(manifest.get("hooks", "./hooks/hooks.json"))
+        require(not rel.is_absolute() and ".." not in rel.parts, "invalid Codex plugin hooks path")
+        hook_path = manifest_path.parent.parent / rel
         if hook_path.exists() or hook_path.is_symlink():
             _, _, spec = read_json(hook_path)
-            if any(group["hooks"] for group in prompt_hook_groups(spec)):
+            if any(group["hooks"] for group in hook_groups(spec, event)):
                 return True
     return False
 
 
+def session_handler_positions(config, handler=None):
+    handlers = [(g, h, candidate) for g, group in enumerate(hook_groups(config, SESSION_EVENT))
+                for h, candidate in enumerate(group["hooks"])]
+    return [(g, h) for g, h, candidate in handlers
+            if candidate == handler or "codex_session_start.py" in candidate.get("command", "")]
+
+
+def project_config_dirs(project, cwd=None):
+    if cwd is None:
+        return (project,)
+    require(cwd.is_relative_to(project), "Codex cwd escapes the project")
+    parts = cwd.relative_to(project).parts
+    return (project, *(project.joinpath(*parts[:end]) for end in range(1, len(parts) + 1)))
+
+
+def codex_layers(project, cwd=None):
+    paths = (profile_config(), *(p / ".codex/config.toml" for p in project_config_dirs(project, cwd)))
+    return [(path, read_config(path)[2]) for path in paths]
+
+
+def enabled_plugin_manifests(profile, layers, active_root=None):
+    combined = {}
+    for config in layers:
+        require(not config.get("profile"), "Codex profile overlay is unresolved")
+        plugins = config.get("plugins", {})
+        require(type(plugins) is dict, "invalid Codex plugin settings")
+        for key, entry in plugins.items():
+            if key.startswith(ENGINEERING_PLUGIN_PREFIX):
+                require(type(entry) is dict, "invalid Engineering Skills plugin registration")
+                combined[key] = {**combined.get(key, {}), **entry}
+    require(all("enabled" in entry for entry in combined.values()), "unresolved Codex plugin enable setting")
+    for marketplace in enabled_engineering_marketplaces([{"plugins": combined}]):
+        cache = profile / "plugins/cache" / marketplace / "engineering-skills"
+        require(cache.resolve() == cache, "invalid Codex plugin cache path")
+        manifests = sorted(cache.glob("*/.codex-plugin/plugin.json"))
+        if active_root is not None and active_root.parent == cache:
+            manifests = [path for path in manifests if path.parent.parent == active_root]
+        require(manifests, "unresolved Codex plugin version")
+        yield from manifests
+
+
+def enabled_session_plugins(profile, layers, active_root=None):
+    paths = []
+    for manifest_path in enabled_plugin_manifests(profile, layers, active_root):
+        _, _, manifest = read_json(manifest_path)
+        require(manifest["name"] == "engineering-skills", "invalid engineering plugin identity")
+        root = manifest_path.parent.parent
+        rel = Path(manifest.get("hooks", "./hooks/hooks.json"))
+        require(not rel.is_absolute() and ".." not in rel.parts, "invalid Codex plugin hook path")
+        hooks = root / rel
+        if hooks.exists() or hooks.is_symlink():
+            _, _, spec = read_json(hooks)
+            if session_handler_positions(spec):
+                require(len(session_handler_positions(spec)) == 1, "duplicate plugin SessionStart owners")
+                paths.append(hooks)
+    return paths
+
+
+def session_locations(project, cwd=None, active_root=None):
+    profile = profile_config()
+    layers = codex_layers(project, cwd)
+    others = enabled_session_plugins(profile.parent, [spec for _, spec in layers], active_root)
+    for path, config in layers:
+        if session_handler_positions(config):
+            others.append(path)
+    folders = (profile.parent, *(p / ".codex" for p in project_config_dirs(project, cwd)[1:]))
+    for folder in folders:
+        hooks = folder / "hooks.json"
+        if hooks.exists() or hooks.is_symlink():
+            _, _, config = read_json(hooks)
+            if session_handler_positions(config):
+                others.append(hooks)
+    target = project / ".codex/hooks.json"
+    _, _, config = optional_json(target)
+    return target, config, others
+
+
+def optional_json(path):
+    raw, mode = local.direct(path)
+    return raw, mode, JSON.decode(raw.decode()) if raw is not None else {"hooks": {}}
+
+
+def ensure_no_other_session_hooks(project, previous):
+    target, config, others = session_locations(project)
+    require(not others, f"SessionStart ownership conflict: {target} and {others[0]}" if others else "")
+    require(session_handler_positions(config) == (handler_positions(config, previous, SESSION_EVENT) if previous else [])
+            and len(session_handler_positions(config)) <= 1, "ambiguous project SessionStart registration")
+
+
+def router_host_enabled(project, router_paths, cwd=None, active_root=None):
+    profile = profile_config()
+    paths = {*router_paths, project / ".agents/skills/engineering-router/SKILL.md",
+             Path.home() / ".agents/skills/engineering-router/SKILL.md"}
+    layers = codex_layers(project, cwd)
+    paths.update(manifest.parent.parent / "skills/engineering-router/SKILL.md"
+                 for manifest in enabled_plugin_manifests(profile.parent, [spec for _, spec in layers], active_root))
+    settings = {}
+    for _, data in layers:
+        require(not data.get("profile"), "Codex profile overlay is unresolved")
+        skills = data.get("skills", {})
+        require(type(skills) is dict and type(skills.get("config", [])) is list, "invalid host skill settings")
+        seen = set()
+        for entry in skills.get("config", []):
+            path = Path(entry["path"]).expanduser()
+            require(path.is_absolute() and type(entry.get("enabled", True)) is bool
+                    and path not in seen, "ambiguous host skill setting")
+            seen.add(path)
+            settings[path] = entry.get("enabled", True)
+    return all(settings.get(path, True) for path in paths)
+
+
+def verify_session_registration(store, owner, root, pins, cwd=None):
+    _, config, others = session_locations(store.project, cwd, root if owner == "plugin" else None)
+    if owner == "project":
+        raw, mode, receipt = read_json(store.project / local.SESSION_OWNER)
+        require(raw is not None and mode == 0o600 and local.verify_session_ownership(store.project, receipt) == (root, pins),
+                "project SessionStart receipt differs from the invoked command")
+        require(not others and len(session_handler_positions(config, receipt["handler"])) == 1
+                and len(handler_positions(config, receipt["handler"], SESSION_EVENT)) == 1,
+                "project SessionStart ownership is unresolved")
+    else:
+        require(len(others) == 1 and others[0].is_relative_to(root) and not session_handler_positions(config),
+                "plugin SessionStart ownership is unresolved")
+        _, _, manifest = read_json(root / ".codex-plugin/plugin.json")
+        _, _, spec = read_json(others[0])
+        require(manifest.get("version") == pins[0], "plugin SessionStart version is unresolved")
+        require(len(handler_positions(spec, local.session_handler(root, owner, pins), SESSION_EVENT)) == 1,
+                "plugin SessionStart command is unresolved")
+
+
+def json_members(source, obj):
+    """Return each direct member name and its exclusive value end."""
+    pos = space(source, space(source, obj) + 1)
+    while source[pos] != "}":
+        name, key_end = JSON.raw_decode(source, pos)
+        _, end = JSON.raw_decode(source, space(source, space(source, key_end) + 1))
+        yield name, end
+        pos = space(source, end)
+        if source[pos] != ",":
+            break
+        pos = space(source, pos + 1)
+
+
+def insert_json_member(source, obj, key, value):
+    start = space(source, obj) + 1
+    fields = list(json_members(source, obj))
+    end = fields[-1][1] if fields else start
+    member = json.dumps(key) + ": " + json.dumps(value)
+    return source[:end] + (", " if fields else "") + member + source[end:]
+
+
+def add_hook(raw, event, handler, previous=None):
+    group = {"hooks": [handler]}
+    if raw is None:
+        return (json.dumps({"hooks": {event: [group]}}, indent=2) + "\n").encode()
+    source = raw.decode("utf-8")
+    config = JSON.decode(source)
+    entries = hook_groups(config, event)
+    expected = deepcopy(config)
+    expected_hooks = expected.setdefault("hooks", {})
+    if previous:
+        matches = handler_positions(config, previous, event)
+        require(len(matches) == 1, "restore the detached hook before upgrading")
+        g, h = matches[0]
+        if handler == previous:
+            return raw
+        start = json_field(source, json_field(source, 0, "hooks"), event)
+        group_start = array_members(source, start)[g][0]
+        member = array_members(source, json_field(source, group_start, "hooks"))[h]
+        after = source[:member[0]] + json.dumps(handler) + source[member[1]:]
+        expected_hooks[event][g]["hooks"][h] = handler
+    elif "hooks" not in config:
+        after = insert_json_member(source, 0, "hooks", {event: [group]})
+        expected_hooks[event] = [group]
+    elif event not in config["hooks"]:
+        after = insert_json_member(source, json_field(source, 0, "hooks"), event, [group])
+        expected_hooks[event] = [group]
+    else:
+        start = json_field(source, json_field(source, 0, "hooks"), event)
+        members = array_members(source, start)
+        index = members[-1][1] if members else space(source, start) + 1
+        after = source[:index] + (", " if entries else "") + json.dumps(group) + source[index:]
+        expected_hooks[event].append(group)
+    require(JSON.decode(after) == expected, "unrelated hook content would change")
+    return after.encode()
+
+
+def add_session_hook(raw, handler, previous=None):
+    return add_hook(raw, SESSION_EVENT, handler, previous)
+
+
+def startup_rebase(project, raw, mode, expected):
+    """Prove that removing the native installer insertion recovers the exact receipt bytes."""
+    if raw is None or expected is None or mode != expected[1]:
+        return None
+    prior, receipt_mode, owner = optional_json(project / local.SESSION_OWNER)
+    if prior is None:
+        return None
+    require(receipt_mode == 0o600, "invalid project SessionStart receipt mode")
+    local.verify_session_ownership(project, owner)
+    handler = owner["handler"]
+    source = raw.decode("utf-8")
+    config = JSON.decode(source)
+    entries = hook_groups(config, SESSION_EVENT)
+    if not entries or entries[-1] != {"hooks": [handler]}:
+        return None
+    matches = handler_positions(config, handler, SESSION_EVENT)
+    if matches != [(len(entries) - 1, 0)]:
+        return None
+    candidates = [detach_hook(raw, config, matches[0], SESSION_EVENT)]
+    hooks = json_field(source, 0, "hooks")
+    fields = list(json_members(source, hooks))
+    if len(entries) == 1 and len(fields) > 1 and fields[-1][0] == SESSION_EVENT:
+        candidates.append((source[:fields[-2][1]] + source[fields[-1][1]:]).encode())
+    for candidate in candidates:
+        if info(candidate, mode) == expected and add_session_hook(candidate, handler) == raw:
+            return candidate, handler
+    return None
+
+
+def recover_hook_bytes(store, raw, mode, record, message):
+    if info(raw, mode) == record["after"]:
+        return recover_bytes(raw, record)
+    rebased = startup_rebase(store.project, raw, mode, record["after"]) if record["key"] == "prompt-router" else None
+    require(rebased is not None, message)
+    candidate, handler = rebased
+    restored, restored_mode = recover_bytes(candidate, record)
+    return add_session_hook(restored, handler), restored_mode
+
+
+def hook_target(session):
+    return ((SESSION_EVENT, local.SESSION_OWNER, "session-hook-detach.json", SESSION_HOOK) if session
+            else (HOOK_EVENT, local.HOOK_OWNER, "hook-detach.json", "prompt-router"))
+
+
 def hook_edit(store, command, common, project_config):
     project = store.project
-    owner_path = project / local.HOOK_OWNER
+    session = command.argument == SESSION_HOOK
+    event, owner_rel, pointer_name, key = hook_target(session)
+    owner_path = project / owner_rel
     owner_raw, owner_mode = local.direct(owner_path)
     profile = profile_config().parent
     layers = (common[2], project_config[2])
     if command.action == "attach" or owner_raw is None:
         for marketplace in enabled_engineering_marketplaces(layers):
-            if owner_raw is None or plugin_hook_possible(profile, marketplace):
+            if plugin_hook_possible(profile, marketplace, event):
                 return unavailable(store, command, "Review the plugin-owned hook in Codex /hooks.", wider=True)
     require(owner_raw is not None and owner_mode == 0o600, "project hook has no installer ownership record")
     owner = JSON.decode(owner_raw.decode("utf-8"))
-    local.verify_hook_ownership(project, owner)
+    if session:
+        local.verify_session_ownership(project, owner)
+        ensure_no_other_session_hooks(project, owner["handler"])
+    else:
+        local.verify_hook_ownership(project, owner)
     handler = owner["handler"]
-    require(not any(has_matching_hook(config, handler["command"]) for config in layers),
+    require(not any(has_matching_hook(config, handler["command"], event) for config in layers),
             "an inline Codex hook duplicates the project handler")
     guards = {str(owner_path): info(owner_raw, owner_mode)}
     if command.action == "attach":
         profile_hook = profile / "hooks.json"
         profile_raw, profile_mode = local.direct(profile_hook)
         if profile_raw is not None:
-            require(not has_matching_hook(JSON.decode(profile_raw.decode("utf-8")), handler["command"]),
+            require(not has_matching_hook(JSON.decode(profile_raw.decode("utf-8")), handler["command"], event),
                     "a profile Codex hook duplicates the project handler")
         guards[str(profile_hook)] = info(profile_raw, profile_mode)
     target = project / ".codex/hooks.json"
     raw, mode, config = read_json(target)
-    matches = handler_positions(config, handler)
-    require(len(matches) <= 1, "duplicate owned prompt hooks")
-    pointer = current_record(store) / "hook-detach.json"
+    matches = handler_positions(config, handler, event)
+    require(len(matches) <= 1, f"duplicate owned {event} hooks")
+    pointer = current_record(store) / pointer_name
     marker, _ = local.direct(pointer)
     if command.action == "detach" and not matches:
-        require(marker is not None and read_receipt(store, JSON.decode(marker.decode())["approval"])["after"]
-                == info(raw, mode), "owned project hook is missing")
-        return host_result(store, "hook", "detach", "prompt-router", "NO_CHANGE", configured="detached")
+        require(marker is not None, "owned project hook is missing")
+        record = read_receipt(store, JSON.decode(marker.decode())["approval"])
+        require(record["key"] == key and record["action"] == "detach", "owned project hook is missing")
+        recover_hook_bytes(store, raw, mode, record, "owned project hook is missing")
+        return host_result(store, "hook", "detach", key, "NO_CHANGE", configured="detached")
     if command.action == "attach" and matches:
-        return host_result(store, "hook", "attach", "prompt-router", "NO_CHANGE", configured="attached")
+        return host_result(store, "hook", "attach", key, "NO_CHANGE", configured="attached")
     if command.action == "detach":
-        after = detach_hook(raw, config, matches[0])
+        after = detach_hook(raw, config, matches[0], event)
     else:
         require(marker is not None, "no detach restoration record")
         record = read_receipt(store, JSON.decode(marker.decode())["approval"])
         require(record["path"] == str(target) and record["group"] == "hook" and record["action"] == "detach"
-                and info(raw, mode) == record["after"], "project hook changed after detach")
-        after, mode = recover_bytes(raw, record)
-        require(len(handler_positions(JSON.decode(after.decode()), handler)) == 1, "hook restore is ambiguous")
-    return Edit(target, raw, after, mode, "hook", command.action, "prompt-router", guards)
+                and record["key"] == key, "project hook changed after detach")
+        after, mode = recover_hook_bytes(store, raw, mode, record, "project hook changed after detach")
+        require(len(handler_positions(JSON.decode(after.decode()), handler, event)) == 1, "hook restore is ambiguous")
+    return Edit(target, raw, after, mode, "hook", command.action, key, guards)
 
 
 def enabled_text(source, header, end, value, old_value):
@@ -479,11 +726,62 @@ def observed_hook(store):
             return "attached"
         if not matches:
             _, _, marker = read_json(current_record(store) / "hook-detach.json")
-            if read_receipt(store, marker["approval"])["after"] == info(raw, mode):
-                return "detached"
+            record = read_receipt(store, marker["approval"])
+            require(record["key"] == "prompt-router" and record["action"] == "detach", "invalid prompt hook receipt")
+            recover_hook_bytes(store, raw, mode, record, "project hook changed after detach")
+            return "detached"
     except (ValueError, KeyError, TypeError, OSError):
         pass
     return "UNKNOWN"
+
+
+def observed_session_hook(store, state=None):
+    from harness.session_start import ROUTER, permission, verified_runtime
+    from harness.state import project_binding
+
+    result = dict(configured_owner="UNKNOWN", effective_permission="UNKNOWN", registration="UNKNOWN",
+                  host_trust="UNKNOWN", expected_router_sha256="UNKNOWN",
+                  recovery="Use Codex /hooks to review startup trust. Start a fresh session to discard existing context.")
+    try:
+        allowed = permission(store, state)
+        result["effective_permission"] = False if not allowed else "UNKNOWN"
+        directory = Path.cwd()
+        cwd = directory if directory.is_relative_to(store.project) else None
+        target, config, others = session_locations(store.project, cwd)
+        raw, mode, receipt = optional_json(store.project / local.SESSION_OWNER)
+        if raw is not None:
+            require(mode == 0o600, "invalid SessionStart receipt mode")
+            root, pins = local.verify_session_ownership(store.project, receipt)
+            result.update(configured_owner="project", expected_router_sha256=pins[1])
+            binding = project_binding(store.project)
+            require(binding is not None, "project SessionStart binding is missing")
+            runtime = verified_runtime(binding, pins[0], pins[2])
+            result["effective_permission"] = allowed and router_host_enabled(
+                store.project, (root / ROUTER, runtime / ROUTER), cwd)
+            count = len(handler_positions(config, receipt["handler"], SESSION_EVENT))
+            if count == 1 and not others and len(session_handler_positions(config)) == 1:
+                result["registration"] = "attached"
+            elif not count and not others:
+                _, _, marker = read_json(current_record(store) / "session-hook-detach.json")
+                raw, mode = local.direct(target)
+                if read_receipt(store, marker["approval"])["after"] == info(raw, mode):
+                    result["registration"] = "detached"
+        elif len(others) == 1 and others[0].is_relative_to(profile_config().parent / "plugins/cache"):
+            _, _, spec = read_json(others[0])
+            group, position = session_handler_positions(spec)[0]
+            args = shlex.split(hook_groups(spec, SESSION_EVENT)[group]["hooks"][position]["command"])
+            if len(args) == 8 and SHA.fullmatch(args[-2]) and not session_handler_positions(config):
+                root = others[0].parents[1]
+                binding = project_binding(store.project)
+                runtime = verified_runtime(binding, args[-3], args[-1]) if binding else root
+                result.update(configured_owner="plugin", registration="attached", expected_router_sha256=args[-2],
+                              effective_permission=allowed and router_host_enabled(
+                                  store.project, (root / ROUTER, runtime / ROUTER), cwd))
+        elif not others and not session_handler_positions(config):
+            result.update(configured_owner="none", registration="absent", effective_permission=allowed)
+    except (ValueError, KeyError, TypeError, OSError, AttributeError, IndexError):
+        pass
+    return result
 
 
 def preview(store, command):
@@ -493,6 +791,7 @@ def preview(store, command):
     return host_result(
         store, edit.group, edit.action, edit.key, "PREVIEW",
         approval=digest(plan_record(store, edit)), user_wide=False,
+        before=info(edit.before, edit.mode), after=info(edit.after, edit.mode),
         persistence="user profile, exact installed project path" if edit.group == "skills" else "project config",
         host_trust="Review the hook in Codex /hooks after reload." if edit.group == "hook" else "Codex project trust applies.",
         recovery="Apply in eng_sk menu. Reload Codex to observe the result.",
@@ -507,7 +806,8 @@ def guard_record(store, record):
     project = store.project
     allowed = {profile_config(), project / ".codex/config.toml"}
     if group == "hook":
-        allowed.update((project / local.HOOK_OWNER, profile_config().with_name("hooks.json")))
+        allowed.update((project / hook_target(record["key"] == SESSION_HOOK)[1],
+                        profile_config().with_name("hooks.json")))
     elif group == "skills":
         verified_skill(project, record["key"])
         allowed.update((project / ".engineering-skills/registry.json", project / "skills-lock.json",
@@ -524,7 +824,7 @@ def write_receipt(store, approval, record):
     folder = private(current_record(store))
     save(folder / (approval + ".json"), json.dumps(record, ensure_ascii=False).encode("utf-8"))
     if record["group"] == "hook" and record["action"] == "detach":
-        save(folder / "hook-detach.json", json.dumps({"approval": approval}).encode("utf-8"))
+        save(folder / hook_target(record["key"] == SESSION_HOOK)[2], json.dumps({"approval": approval}).encode("utf-8"))
 
 
 def result_after_write(store, record, approval, *, action=None):
@@ -555,18 +855,29 @@ def apply(store, command, approval):
         return result_after_write(store, record, approval)
 
 
+def rollback_values(store, record, raw, mode):
+    if record["group"] != "hook":
+        require(info(raw, mode) == record["after"], "host setting changed after apply")
+        return recover_bytes(raw, record)
+    prior, prior_mode = recover_hook_bytes(store, raw, mode, record, "host setting changed after apply")
+    if record["action"] == "detach":
+        selection = " session" if record["key"] == SESSION_HOOK else ""
+        restored = prepared(store, parse(f'{slash("hook")}{selection} attach'))
+        require(isinstance(restored, Edit) and restored.after == prior and restored.mode == prior_mode,
+                "hook restoration ownership or registration changed")
+    return prior, prior_mode
+
+
 def rollback_preview(store, approval):
     require(store.session is None, "host settings affect the project across sessions")
     record = read_receipt(store, approval)
     guard_record(store, record)
-    current = local.current(Path(record["path"]))
-    if current == record["before"]:
+    raw, mode = local.direct(Path(record["path"]))
+    if (info(raw, mode) == record["before"]
+            or (record["group"] == "hook" and record["key"] == "prompt-router"
+                and startup_rebase(store.project, raw, mode, record["before"]))):
         return host_result(store, record["group"], "rollback", record["key"], "NO_CHANGE")
-    require(current == record["after"], "host setting changed after apply")
-    if record["group"] == "hook" and record["action"] == "detach":
-        restored = prepared(store, parse(f'{slash("hook")} attach'))
-        require(isinstance(restored, Edit) and info(restored.after, restored.mode) == record["before"],
-                "hook restoration ownership or registration changed")
+    rollback_values(store, record, raw, mode)
     return host_result(store, record["group"], "rollback", record["key"], "PREVIEW", approval=approval,
                        recovery="Restore the prior owned setting and reload Codex.")
 
@@ -579,13 +890,8 @@ def rollback(store, approval):
         record = read_receipt(store, approval)
         path = Path(record["path"])
         raw, mode = local.direct(path)
-        require(info(raw, mode) == record["after"], "host setting changed after apply")
-        prior, prior_mode = recover_bytes(raw, record)
-        if record["group"] == "hook" and record["action"] == "detach":
-            restored = prepared(store, parse(f'{slash("hook")} attach'))
-            require(isinstance(restored, Edit) and restored.after == prior,
-                    "hook restoration ownership or registration changed")
-        local.replace_bytes(path, prior, prior_mode, record["after"])
+        prior, prior_mode = rollback_values(store, record, raw, mode)
+        local.replace_bytes(path, prior, prior_mode, info(raw, mode))
         result = result_after_write(store, record, approval, action="rollback")
         result["recovery"] = "Reload Codex and inspect the selected component."
         return result

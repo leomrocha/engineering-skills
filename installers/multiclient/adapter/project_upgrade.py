@@ -280,6 +280,7 @@ def stage_upgrade(args):
     if new_version_key < old_version_key:
         raise ValueError('update requires the same or a newer package version')
     _, files = setup.read_manifest(source)
+    setup.verify_compact_runtime(source)
     if transition:
         implementation = setup.ROOT.parents[1]
         for name in ('installers/multiclient/adapter/run.py', 'kb/resources.py', 'kb/mcp_catalog.py', 'kb/mcp-catalog.json'):

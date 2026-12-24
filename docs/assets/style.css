@@ -57,6 +57,7 @@ nav {
 }
 nav a { padding-block: .2rem; }
 main { min-width: 0; max-width: var(--measure); }
+main img { max-width: 100%; height: auto; }
 h1, h2, h3 { line-height: 1.18; scroll-margin-top: 1.5rem; }
 h1 { margin: 0; font-size: clamp(2.4rem, 6vw, 4.1rem); letter-spacing: -.035em; }
 h1 + p { color: var(--muted); font-size: 1.12rem; }

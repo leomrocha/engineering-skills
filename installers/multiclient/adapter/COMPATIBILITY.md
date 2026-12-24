@@ -72,3 +72,18 @@ Current live validation covers Codex. Other client rows describe documented inte
 | ChatGPT web | The package supplies individual workspace skills, a skills-only plugin and the Markdown card. | Workspace access, picker discovery and typed prefix are UNKNOWN. |
 
 The operator observations record plugin selection and slash menu visibility as separate checks.
+
+## Codex SessionStart qualification on 2026-12-21
+
+The local session-start verification used Codex CLI `0.179.0` and a loopback-only test server with a fixed synthetic response. It did not use an account or external service.
+
+| Surface and condition | Observed router-body injection | Qualification |
+|---|---:|---|
+| Project hook, untrusted | 0 | PASS for untrusted-hook suppression in the fixture |
+| Plugin hook, untrusted | 0 | PASS for untrusted-hook suppression in the fixture |
+| Project hook, trusted | UNKNOWN | No trusted host request receipt |
+| Plugin hook, trusted | UNKNOWN | No trusted host request receipt |
+| Codex desktop | UNKNOWN | No desktop request receipt |
+| Direct adapter | Adapter output verified | Does not establish host delivery |
+
+The project-owned SessionStart hook is the preferred route for the current Engineering Skills installation. This preference does not change the host delivery statuses above. Verify delivery from a request containing the router text and expected digest. The local handler itself makes zero model requests.

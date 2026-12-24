@@ -9,7 +9,7 @@ import secrets
 import subprocess
 import sys
 from . import action_mcp, commands as catalogue, components, dispatch, operations, policy, providers, registry
-from .state import Store, require
+from .state import Store, require, text
 
 
 def system_status(store, state):
@@ -23,15 +23,32 @@ def system_status(store, state):
             "declared_available": available if type(available) is bool else "UNKNOWN",
             "observed": "UNKNOWN",
         }
-    from installers.native.component_controls import observed_hook
+    from installers.native.component_controls import observed_hook, observed_session_hook
 
     hook = components.describe(store, state, "hook")["entries"][0]
     hook["registration"] = observed_hook(store)
+    session_hook = components.describe(store, state, "hook", components.SESSION_HOOK)["entries"][0]
+    session_hook.update(observed_session_hook(store, state))
     mcp = components.describe(store, state, "mcp")["entries"]
     skill_status = components.describe(store, state, "skills")
     skills = skill_status["entries"]
     registry_errors = skill_status["registry_errors"]
     skill_registry = "BLOCKED" if registry_errors else "AVAILABLE"
+    conflicts = []
+    for conflict in state.get("conflict_events", {}).values():
+        if conflict.get("session") != store.session:
+            continue
+        events = [event for event in state.get("decision_events", {}).values()
+                  if event.get("record", {}).get("conflict_id") == conflict["id"]]
+        acknowledged = any(event.get("record", {}).get("action") == "acknowledge" for event in events)
+        job = state.get("jobs", {}).get(conflict.get("request_id"))
+        projection = operations.current_job_conflict(store, state, job) if job else None
+        conflicts.append(dict(id=conflict["id"], request_id=conflict.get("request_id"),
+                              alternatives=[dict(sources=[source.get("id") for source in row.get("sources", [])])
+                                            for row in conflict.get("alternatives", [])],
+                              acknowledged=acknowledged,
+                              notice=operations.conflict_notice(projection, job) if projection else None,
+                              status_command=f'eng_sk status {conflict.get("request_id")} --detail task'))
     return dict(
         project=store.project.name,
         scope="session" if store.session else "project",
@@ -50,14 +67,16 @@ def system_status(store, state):
         ],
         handlers={"terminal": "ACTIVE", "prompt_hook": hook["mode"],
                   "skills": skills, "skill_registry": skill_registry,
-                  "skill_registry_errors": registry_errors, "mcp": mcp, "hook": hook},
+                  "skill_registry_errors": registry_errors, "mcp": mcp, "hook": hook, "session_hook": session_hook},
         disabled={**{key: [item_id for item_id, item in state[key].items() if item.get("enabled") is False]
                      for key in ("providers", "services", "models")},
                   "skills": [row["id"] for row in skills if not row["effective"]],
                   "mcp": [row["id"] for row in mcp if not row["effective"]],
-                  "hook": [] if hook["effective"] else [hook["id"]]},
+                  "hook": [row["id"] for row in (hook, session_hook)
+                           if not row["effective"] or row.get("effective_permission") is False]},
         active_readers=state["active"],
         service_observations=service_observations,
+        conflict_notices=conflicts,
     )
 
 
@@ -96,9 +115,12 @@ def control(store, command, record=None, *, preview_revision=None):
         key = None if command.action == "list" else components.preference_key(command)
         result = components.describe(store, store.snapshot(), command.family, key)
         if command.family == "hook" and result["entries"]:
-            from installers.native.component_controls import observed_hook
+            from installers.native.component_controls import observed_hook, observed_session_hook
 
-            result["entries"][0]["registration"] = observed_hook(store)
+            if key == components.SESSION_HOOK:
+                result["entries"][0].update(observed_session_hook(store))
+            else:
+                result["entries"][0]["registration"] = observed_hook(store)
         return result
     if command.handler == "plan":
         return plan_request(store, command.argument)
@@ -163,8 +185,11 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         effective = "refreshed"
     if outcome in {"CANCELLED", "PREVIEW"}:
         effective = "UNKNOWN" if outcome == "CANCELLED" else effective
-    return dict(action=f"{family} {action}", scope=scope, outcome=status, requested=requested,
-                effective=effective, policy_reason=reason, recovery=catalogue.FAMILIES[family]["recovery"])
+    session_hook = family == "hook" and command.argument == components.SESSION_HOOK
+    selection = "hook session" if session_hook else family
+    recovery = "/eng_sk_hook session status" if session_hook else catalogue.FAMILIES[family]["recovery"]
+    return dict(action=f"{selection} {action}", scope=scope, outcome=status, requested=requested,
+                effective=effective, policy_reason=reason, recovery=recovery)
 
 
 def confirm_host(preview, apply, command=None):
@@ -178,6 +203,55 @@ def confirm_host(preview, apply, command=None):
         print(json.dumps(result, ensure_ascii=False))
         if command is not None:
             print(json.dumps(handoff_receipt(command, "project", result), ensure_ascii=False))
+
+
+def conflict_menu_action(store, state):
+    conflicts = [item for item in state.get("conflict_events", {}).values()
+                 if item.get("session") == store.session]
+    pending = []
+    for item in conflicts:
+        decisions = [event for event in state.get("decision_events", {}).values()
+                     if event.get("record", {}).get("conflict_id") == item["id"]]
+        if not any(event.get("record", {}).get("action") == "acknowledge" for event in decisions):
+            pending.append((item, decisions))
+    if not pending:
+        print("No unacknowledged receipt conflict notices.")
+    for item, _ in pending:
+        print(json.dumps(dict(id=item["id"], request_id=item.get("request_id"),
+                              alternatives=item.get("alternatives", []),
+                              status_command=f'eng_sk status {item.get("request_id")} --detail task'),
+                         ensure_ascii=False))
+    raw = input("Conflict ID, or paste one owner decision JSON record (goal, preference or rule allowed): ").strip()
+    if raw.startswith("{"):
+        record = json.loads(raw)
+    else:
+        require(pending, "paste a goal, preference or rule JSON record when no conflict notice is pending")
+        item, decisions = next(((item, decisions) for item, decisions in pending if item["id"] == raw), (None, None))
+        require(item is not None, "unknown or already acknowledged conflict ID")
+        active = [event for event in decisions if event["record"].get("action") not in {"acknowledge", "withdraw"}]
+        previous = max(active, key=lambda event: event["sequence"])["record"]["event_id"] if active else None
+        action = input("Action: select, correct, limit, require_decision, withdraw, acknowledge: ").strip()
+        record = dict(event_id="owner-" + secrets.token_hex(8), action=action, conflict_id=item["id"],
+                      comparison_fingerprint=item["fingerprint"], previous_decision_id=previous)
+        if action in {"select", "correct", "limit"}:
+            for index, alternative in enumerate(item.get("alternatives", []), 1):
+                print(f'{index}: sources={[source["id"] for source in alternative.get("sources", [])]} '
+                      f'differences={alternative.get("outcome")}')
+            selection = input("Alternative number, source ID or outcome digest (blank leaves unresolved): ").strip()
+            if selection.isdecimal() and 1 <= int(selection) <= len(item.get("alternatives", [])):
+                selection = item["alternatives"][int(selection) - 1]["outcome_digest"]
+            record["selection"] = selection or None
+        if action == "limit":
+            record["continuation_limit"] = input("Continuation limit: draft, through_stage, or to_goal: ").strip()
+            if record["continuation_limit"] == "through_stage":
+                record["endpoint_stage_id"] = input("Recorded route endpoint stage ID: ").strip()
+        require(action in {"select", "correct", "limit", "require_decision", "withdraw", "acknowledge",
+                           "preference", "rule_approve", "rule_withdraw", "goal"}, "unsupported owner action")
+    print("Proposed local decision:", json.dumps(record, ensure_ascii=False))
+    if input("Type `confirm` to record this decision: ") == "confirm":
+        print(json.dumps(operations.record_conflict_decision(store, record, origin="operator"), ensure_ascii=False))
+    else:
+        print("Decision not recorded.")
 
 
 def menu(store):
@@ -195,6 +269,39 @@ def menu(store):
         state = store.snapshot()
         status = system_status(store, state)
         print(f'Engineering Skills project {status["project"]}, scope {status["scope"]}')
+        conflicts = {key: item for key, item in state.get("conflict_events", {}).items()
+                     if item.get("session") == store.session}
+        if conflicts:
+            print("Receipt conflicts (acknowledgment clears only this reminder):")
+            for item in conflicts.values():
+                decisions = [event for event in state["decision_events"].values()
+                             if event["record"].get("conflict_id") == item["id"]]
+                acknowledged = any(event["record"].get("action") == "acknowledge" for event in decisions)
+                if acknowledged:
+                    continue
+                print(json.dumps(dict(id=item["id"], request_id=item.get("request_id"),
+                                      operation=item.get("operation"), field=item.get("field"),
+                                      alternatives=item.get("alternatives", []),
+                                      decision=decisions[-1]["record"] if decisions else None,
+                                      acknowledged=acknowledged,
+                                      status_command=f'eng_sk status {item.get("request_id")} --detail task',
+                                      correction="Copy the conflict ID and comparison fingerprint from task detail; submit a select, correct, limit, require_decision, withdraw, or acknowledge JSON record to `eng_sk decide`."), ensure_ascii=False))
+            print("Acknowledgment clears only the menu reminder. It does not resolve a conflict or change a selected outcome.")
+        goals = [row for row in state.get("decision_goals", {}).values()
+                 if row.get("status") == "ACTIVE" and row.get("session") == store.session]
+        if goals:
+            print("Active delegated goals:")
+            for goal in goals:
+                print(json.dumps({key: goal.get(key) for key in
+                                  ("goal_id", "preference", "targets", "completion_checks",
+                                   "permitted_operations", "exceptions", "revision")}, ensure_ascii=False))
+        rules = [row for revisions in state.get("decision_rules", {}).values() for row in revisions]
+        if rules:
+            print("Project decision rules (active and historical):")
+            for row in rules:
+                print(json.dumps(dict(revision=row.get("revision"), active=row.get("active"),
+                                      rule=row.get("rule"), event_id=row.get("event_id")), ensure_ascii=False))
+            print("Change a rule with an owner `rule_approve` or `rule_withdraw` JSON record through `eng_sk decide`; each approval needs a higher revision.")
         for name, family in catalogue.FAMILIES.items():
             print(f'{family["slash"]}  {menu_state(name, status)}')
             print("  " + "  ".join(catalogue.terminal_examples(name, session=store.session)))
@@ -205,6 +312,9 @@ def menu(store):
         if line == "exit":
             return 0
         try:
+            if line == "conflicts":
+                conflict_menu_action(store, state)
+                continue
             require(not re.search(r"[;&|`$<>\\]", line), "paste a command without shell syntax")
             if line.startswith("rollback "):
                 from installers.native import component_controls as host
@@ -279,8 +389,9 @@ def require_planning(store, state):
 def plan_request(store, value):
     from .planning import case_request, plan
 
-    require_planning(store, store.snapshot())
-    return plan(case_request(store.project, value))
+    state = store.snapshot()
+    require_planning(store, state)
+    return plan(case_request(store.project, value), store=store, state=state)
 
 
 def hook_reply(result):
@@ -293,9 +404,9 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
-    state = store.snapshot()
-    active = components.effective(store, state, "hook", components.HOOK)
     if catalogue.recognized_family(prompt) == "plan":
+        state = store.snapshot()
+        active = components.effective(store, state, "hook", components.HOOK)
         if not active:
             return hook_reply(dict(status="BLOCKED", reason="prompt hook is controls-only"))
         try:
@@ -323,19 +434,26 @@ def prompt_hook(store, event):
     except ValueError:
         if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
-        if not active:
-            return {}
         try:
-            return operations.prompt_route(store, prompt, event.get("task_context"))
+            context = event.get("task_context")
+            selected = operations.classify_prompt(prompt, context)
+            if selected is None:
+                return operations.prompt_route(store, prompt, context, _selection=None)
+            state = store.snapshot()
+            if not components.effective(store, state, "hook", components.HOOK):
+                return {}
+            return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
-    if command.host:
-        return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
-                               recovery="Use eng_sk menu in the trusted local terminal."))
-    if command.effect == "write":
-        return hook_reply(dict(status="PREVIEW", family=command.family, action=command.action,
-                               recovery="Run the command in the trusted local terminal."))
+    if command.host or command.effect == "write":
+        result = dict(status="PREVIEW", family=command.family, action=command.action,
+                      recovery="Use eng_sk menu in the trusted local terminal." if command.host
+                      else "Run the command in the trusted local terminal.")
+        if command.family == "hook":
+            result["component"] = components.preference_key(command)
+        return hook_reply(result)
     if command.handler == "policy":
+        state = store.snapshot()
         effective = policy.resolve(store, state)
         return hook_reply(dict(policy={command.family: effective[command.family]}))
     if command.handler in {"registry", "routing", "usage"}:
@@ -346,8 +464,24 @@ def prompt_hook(store, event):
 def invoke(store, args):
     action = args.action
     if action in ("decide", "stage-check", "stage-result"):
+        if action == "decide":
+            record = read()
+            if isinstance(record, dict) and "action" in record:
+                try:
+                    with open("/dev/tty", "r", encoding="utf-8") as terminal_in, \
+                            open("/dev/tty", "w", encoding="utf-8") as terminal_out:
+                        confirmation = "confirm " + secrets.token_hex(4)
+                        print(json.dumps({"action": record.get("action"), "event_id": record.get("event_id"),
+                                          "conflict_id": record.get("conflict_id"),
+                                          "goal_id": (record.get("goal") or {}).get("goal_id")
+                                          if isinstance(record.get("goal"), dict) else None}), file=terminal_out)
+                        print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
+                        require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
+                except OSError as error:
+                    raise ValueError("owner decision requires an interactive local terminal") from error
+                return operations.record_conflict_decision(store, record, origin="operator")
+            return operations.decide(store, record)
         return {
-            "decide": operations.decide,
             "stage-check": operations.stage_check,
             "stage-result": operations.stage_result,
         }[action](store, read())
@@ -356,29 +490,40 @@ def invoke(store, args):
     if action == "plan":
         return plan_request(store, read() if args.case is None else args.case)
     if action == "hook":
-        return prompt_hook(store, read())
-    if action == "evaluate":
-        return operations.evaluate_resource(
-            store,
-            dict(
-                id=args.resource,
-                kb=args.kb,
-                rev=args.revision,
-                snapshot=args.snapshot,
-                scope=args.scope,
-            ),
-            read(),
-        )
-    if action == "report":
-        from .reporting import report
+        event = read()
+        from . import incidents
 
-        state = store.snapshot()
-        require(policy.resolve(store, state)["harness"], "harness off")
-        components.require_skills(store, state, components.ROUTER, "engineering-format", components.KNOWLEDGE_SEARCH,
-                                  "engineering-writing", "engineering-controlled-language")
-        return report(read())
+        captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
+        return captured if captured is not None else prompt_hook(store, event)
+    if action == "evaluate":
+        pin = dict(id=args.resource, kb=args.kb, rev=args.revision,
+                   snapshot=args.snapshot, scope=args.scope)
+        edition, locator = getattr(args, "edition", None), getattr(args, "locator", None)
+        if edition is not None or locator is not None:
+            require(edition is not None and locator is not None, "supply both --edition and --locator")
+            pin.update(edition=edition, locator=locator)
+        return operations.evaluate_resource(store, pin, read())
+    if action == "report":
+        from .reporting import read_settings, report
+
+        payload = read()
+        if "report_request" in payload:
+            readback = payload.get("readback")
+            report_request = payload.get("report_request")
+            require(type(readback) is dict and readback.get("status") == "completed",
+                    "report delivery requires a completed readback")
+            operation_id = text(readback.get("operation_id"))
+            require("operation_id" not in payload or payload["operation_id"] == operation_id,
+                    "report delivery readback operation ID differs")
+            require(type(report_request) is dict and report_request.get("request_id") == operation_id,
+                    "report request operation ID differs")
+            require(type(payload.get("remaining")) is list and not payload["remaining"],
+                    "report delivery has remaining targets")
+            require(not payload.get("blocker"), "report delivery has a blocker")
+            payload = report_request
+        return report(payload, settings=read_settings(store), store=store)
     if action == "route":
-        return operations.route(args.role, args.mode, store=store)
+        return operations.route(args.role, args.mode, store=store, detail=getattr(args, "detail", "full"))
     if action == "confirm-vpn":
         with store.transaction() as state:
             policy.confirm(store, state, args.scope)
@@ -419,20 +564,64 @@ def invoke(store, args):
             to_inactive=inactive,
         )
     if action == "inspect":
-        with store.transaction() as state:
-            return dict(
-                policy=policy.resolve(store, state),
-                active=state["active"],
-                history=state["history"],
-                jobs={key: v["status"] for key, v in state["jobs"].items()},
-            )
+        from .capabilities import inventory
+
+        state = store.snapshot()
+        return dict(
+            policy=policy.resolve(store, state),
+            active=state["active"],
+            history=state["history"],
+            jobs={key: row["status"] for key, row in state["jobs"].items()},
+            capabilities=inventory(store, state),
+        )
     if action in ("prepare", "execute"):
-        job = operations.prepare(store, args.operation, read())
-        if action == "execute" and job["status"] == "PENDING":
-            return operations.run(store, job["request_id"])
+        data = read()
+        job = operations.prepare(store, args.operation, data)
+        if action == "execute":
+            if job.get("request_id") and job.get("status") in {
+                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED"}:
+                return operations.continue_goal(store, job["request_id"], prepared_reply=job)
+            if job["status"] == "AVAILABLE":
+                handlers = {
+                    "eng_sk control /eng_sk_status": "/eng_sk_status",
+                    "eng_sk control /eng_sk_skills list": "/eng_sk_skills list",
+                }
+                entry_point = job.get("capability", {}).get("entry_point")
+                if entry_point in handlers:
+                    return control(store, handlers[entry_point])
+                data = data.get("input", {}) if type(data) is dict else {}
+                capability_id = job.get("capability", {}).get("id")
+                entry_point = job.get("capability", {}).get("entry_point")
+                access = job.get("capability", {}).get("access")
+                if (capability_id == "catalog-dependency-expansion" and
+                        entry_point == "catalog impact" and access == "read-only"):
+                    required = {"kb", "kind", "id", "revision"}
+                    if type(data) is dict and required <= data.keys():
+                        from mcp_catalog import coordinator
+                        from resources import query
+
+                        args = dict(kb=data["kb"], kind=data["kind"], id=data["id"],
+                                    rev=data["revision"])
+                        if "snapshot" in data:
+                            args["snapshot"] = data["snapshot"]
+                        with coordinator(None, query, project=store.project,
+                                         session_id=store.session) as (call, _):
+                            return dict(status="AVAILABLE", capability=job["capability"],
+                                        result=call(None, "impact", args))
+                if (capability_id == "pinned-compatibility" and
+                        entry_point == "eng_sk evaluate" and access == "read-only"):
+                    required = {"kb", "id", "revision", "snapshot", "scope", "facts"}
+                    if type(data) is dict and required <= data.keys():
+                        pin = dict(kb=data["kb"], id=data["id"], rev=data["revision"],
+                                   snapshot=data["snapshot"], scope=data["scope"])
+                        return operations.evaluate_resource(store, pin, {"facts": data["facts"]})
         return job
     if action == "resume":
-        return operations.run(store, args.request_id, resume=True)
+        return operations.continue_goal(store, args.request_id, resume=True)
+    if action == "status":
+        require(not (args.since or args.reference) or args.detail == "task", "use --detail task")
+        return operations.job_action(store, action, args.request_id, detail=args.detail,
+                                     since=args.since, reference=args.reference)
     return operations.job_action(store, action, args.request_id)
 
 
@@ -441,6 +630,10 @@ def main(argv=None):
     parser.add_argument("--session")
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("menu", help="view engineering controls and preview a local change")
+    usage_cmd = commands.add_parser("workflow-usage", help="read aggregate workflow incident and dispatch evidence")
+    usage_filter = usage_cmd.add_mutually_exclusive_group()
+    usage_filter.add_argument("--request-id")
+    usage_filter.add_argument("--goal-id")
     cmd = commands.add_parser("control")
     cmd.add_argument("command")
     cmd.add_argument(
@@ -458,7 +651,8 @@ def main(argv=None):
         "stage-result",
     ):
         commands.add_parser(action)
-    commands.add_parser("report", help="check and render supplied evidence on stdin")
+    cmd = commands.add_parser("report", help="check and render supplied evidence on stdin")
+    cmd.add_argument("--view", choices=("json", "markdown"), default="json")
     commands.add_parser(
         "plan", help="compare decision routes from JSON on stdin"
     ).add_argument("case", nargs="?", help="project-relative JSON case")
@@ -468,11 +662,14 @@ def main(argv=None):
     evaluate.add_argument("--revision", type=int, required=True)
     evaluate.add_argument("--snapshot", required=True)
     evaluate.add_argument("--scope", required=True)
+    evaluate.add_argument("--edition")
+    evaluate.add_argument("--locator")
     route = commands.add_parser("route")
     route.add_argument("role")
     route.add_argument(
         "--mode", choices=("wait", "discussion", "local-retrieval"), default="wait"
     )
+    route.add_argument("--detail", choices=("full", "compact"), default="full")
     cad = commands.add_parser("stage-cad")
     cad.add_argument("operation")
     cad.add_argument("--manifest", required=True)
@@ -490,17 +687,41 @@ def main(argv=None):
         cmd.add_argument("--previous", required=action == "rollback")
     for action in ("prepare", "execute"):
         commands.add_parser(action).add_argument("operation")
-    for action in ("status", "resume", "recover", "cancel"):
+    status = commands.add_parser("status")
+    status.add_argument("request_id")
+    status.add_argument("--detail", choices=("task",))
+    view = status.add_mutually_exclusive_group()
+    view.add_argument("--since")
+    view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
+    for action in ("resume", "recover", "cancel"):
         commands.add_parser(action).add_argument("request_id")
     args = parser.parse_args(argv)
     try:
         store = Store(session=args.session)
         if args.action == "menu":
             return menu(store)
-        if args.action == "mcp":
+        if args.action == "workflow-usage":
+            state = store.snapshot()
+            require(policy.resolve(store, state)["harness"], "harness off")
+            from . import workflow_usage
+
+            value = workflow_usage.report(store, state, request_id=args.request_id, goal_id=args.goal_id)
+        elif args.action == "mcp":
             action_mcp.serve(store)
             return 0
-        value = invoke(store, args)
+        else:
+            value = invoke(store, args)
+        value = operations.expose_conflict_notice(value)
+        if args.action == "report" and args.view == "markdown":
+            from .reporting import emit_markdown
+
+            return emit_markdown(value, sys.stdout, sys.stderr)
+        notice = value.get("conflict_notice") if isinstance(value, dict) else None
+        if notice:
+            print(notice, file=sys.stderr, flush=True)
+        if isinstance(value, dict):
+            for child in value.get("conflict_notices", []):
+                print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
         print(json.dumps(value, ensure_ascii=False, allow_nan=False))
         if args.action == "evaluate":
             return 0 if value["applicable"] else 1
@@ -518,7 +739,13 @@ def main(argv=None):
         ImportError,
         subprocess.SubprocessError,
     ) as exc:
-        print(json.dumps(dict(status="BLOCKED", reason=str(exc))), file=sys.stderr)
+        diagnostic = operations.safe_failure(
+            exc,
+            operation=getattr(args, "operation", None) if args.action in {"prepare", "execute"} else None,
+            request_id=getattr(args, "request_id", None),
+            source="stdin" if args.action in {"prepare", "execute"} else None,
+        )
+        print(json.dumps(diagnostic), file=sys.stderr)
         return 2
 
 

@@ -1,6 +1,121 @@
 # Check an engineering report
 
-The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report` in the package checkout. The command reads one JSON object from standard input. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records and the request. The command reads no database, starts no model and grants no action authority.
+The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
+
+## Render typed report views
+
+A typed report request contains `request_id`, `original_request`, `view`, `sections`, and optional `report_id`, `requested_fields` and `visibility`. The `view` selects `result`, `progress`, `decision`, `inspection` or `diagnostic`. Each section contains a supported `kind` and structured `data`. The reporter validates every supplied field against that view and reports the section locator for an unknown field, enum value, missing required value or invalid source pointer.
+
+| View | Section kinds | Required fields |
+|---|---|---|
+| `result` | `measurement`, `result` | Measurement `object`, finite `quantity`, `unit` and pinned `source`. |
+| `progress` | `progress` | `receipt_id`, `stage` and `stage_state`. |
+| `decision` | `decision` | `alternatives`; each option has an `id` and may include a description and supporting or competing evidence pointers. |
+| `inspection` | `inspection` | `observed`, `expected` and `scope`; each observation has a value, unit and pinned source. |
+| `diagnostic` | `diagnostic` | `affected_input`, `failure_code` and pinned `recovery_reference`. |
+
+Every source pointer has `kind`, `id`, `locator`, and either a nonnegative `revision` or a SHA-256 `digest`. Progress fields use registered stage states. Measurement `assessment.status` accepts `OPEN`, `PASS`, `FAIL`, `UNKNOWN` or `NOT_APPLICABLE`; `tolerance.status` accepts `UNDEFINED`, `DEFINED` or `NOT_APPLICABLE`. A `DEFINED` tolerance needs a numeric value and unit.
+
+The following input uses a synthetic fixture pointer. Its `OPEN` assessment and `UNDEFINED` tolerance stay hidden by default. The result view emits the measured relationship with its conditions:
+
+```json
+{
+  "request_id": "measurement-1",
+  "original_request": "Report the nominal support-position difference.",
+  "view": "result",
+  "sections": [{
+    "kind": "measurement",
+    "data": {
+      "object": "Four roof support contacts",
+      "quantity": 0.576,
+      "unit": "mm",
+      "source": {"kind": "fixture", "id": "support-check", "revision": "R1", "locator": "fixture:case-1"},
+      "conditions": "nominal model",
+      "assessment": {"status": "OPEN"},
+      "tolerance": {"status": "UNDEFINED"}
+    }
+  }]
+}
+```
+
+The typed result says: `Four roof support contacts differ by 0.576 mm in the nominal model.` This sentence reports the measurement and operating condition. It does not report physical acceptability.
+
+## Apply report visibility settings
+
+The operator can provide visibility rules in the request's `visibility` array, the project file `.engineering-skills/report-visibility.json`, or the owner file `$XDG_CONFIG_HOME/engineering-skills/report-visibility.json` (default `~/.config/engineering-skills/report-visibility.json`). Each file uses `{"version":1,"visibility":[]}`. The project file can also contain `reports`, a map from `report_id` to an object with `visibility`.
+
+The reporter applies rules in this order: global owner rules, project rules, the selected report's rules, and request rules. A later layer takes precedence. A rule names a registered field or group, uses `show` or `hide`, and can include `when` with a registered enum field and exact value. Within one layer, an exact leaf rule takes precedence over a group rule; the last rule at equal specificity takes precedence. The renderer hides an empty assessment group when `assessment.status` is `OPEN` and an empty tolerance group when `tolerance.status` is `UNDEFINED`. An explicit request for a registered field restores it. The renderer keeps fields required to interpret the requested conclusion, including applicable scope, units, source evidence and material uncertainty.
+
+```json
+{
+  "version": 1,
+  "visibility": [
+    {"field": "assessment.status", "action": "show"},
+    {"field": "tolerance", "when": {"field": "tolerance.status", "equals": "UNDEFINED"}, "action": "show"}
+  ]
+}
+```
+
+The `show` rules expose the supplied status values. They do not create an assessment or tolerance. A physical verdict needs a matching numeric result, applicable tolerance, matching applicability fields, matching units and pinned evidence. Assessment evidence needs an accepted assessment source such as an engineering assessment, inspection report, test report or a named owner decision. Tolerance evidence needs an accepted source such as a standard, code, drawing, specification or named owner decision. An owner decision needs an identified owner. When a source supplies `claim_type`, the type must match the assessment or tolerance claim. The reporter returns an evidence gap when a source, scope, unit, value or reported verdict fails those checks. A measurement record alone supplies the numeric result; it does not establish physical acceptability.
+
+## Supply required lookup evidence
+
+A section can declare `required_lookup` with a required `source` identity and optional supplied `evidence` pointer. The reporter accepts supplied evidence only when its identity matches the required source. When evidence is absent, the reporter marks that section `BLOCKED` with the required source and preserves independent sections. The reporter performs no implicit catalog query. The caller retrieves the source through an authorized Knowledge Search workflow and resubmits the pinned provision.
+
+```json
+{
+  "kind": "measurement",
+  "required_lookup": {
+    "source": {"kind": "standard", "id": "LIMIT-1", "revision": 2, "locator": "section 4.1"},
+    "evidence": {"kind": "standard", "id": "LIMIT-1", "revision": 2, "locator": "section 4.1"}
+  },
+  "data": {"object": "fixture", "quantity": 0.2, "unit": "mm", "source": {"kind": "fixture", "id": "measurement-1", "revision": 1, "locator": "fixture:measurement"}}
+}
+```
+
+## Report a multi-source investigation
+
+An operation can store a parent `investigation` beside its required evidence. The report keeps each child question and evidence group, then displays the stored parent disposition, typed values, applicability, conflicts, missing groups and affected actions. The report does not recompute the operation's comparison. A required group with no evidence remains missing even when another group passed.
+
+The comparison helper accepts numeric claims with a named quantity, unit, scope, conditions and pinned source. It compares values only when all four basis fields match exactly. A different numeric value on that basis produces a conflict with both claim IDs and source pins. Different basis fields produce an applicability gap; the report retains both claims. Text wording alone remains a visible interpretation gap and does not establish a physical contradiction. The helper does not convert units. Repeated pins to the same source identity count once in `independent_source_count`.
+
+A caller can add `decision_type` to select `factual`, `documentary`, `comparative`, `reconstruction`, `failure` or `design` research. Factual retrieval uses one required evidence group; comparative research requires at least two groups. Each typed claim declares `use` as `numeric` or `method_only` and names one exact `permitted_use` from its evidence group. Numeric claims transfer only when evidence is complete, applicable and nonconflicting. Method-only claims retain their original text and pinned source, never enter numeric comparison, and transfer only when their evidence is complete and consistent. Different method statements remain visible as an interpretation conflict. The report names both transfer states so an unresolved numeric condition does not erase a supported method, and method evidence cannot supply a numeric result. Claims without `decision_type` retain the legacy numeric path.
+
+Each typed investigation carries `evidence_handoff` entries that connect the child `question_id` to its evidence group, claim IDs, coverage state, rejected reasons and available `next_lookup`. The handoff references claim IDs; it does not copy claim text or values. Documentary research routes to claim and contrary evidence tracing, reconstruction routes to target evidence reconciliation, failure investigation routes to expected and observed effect comparison, and design investigation routes to feasible alternative comparison. Those routes define the handoff focus only. They use the declared groups and supplied `affects` values and add no universal evidence prerequisites.
+
+When a passage carries an existing `provision_pin`, the comparison counts that linked provision as its underlying source. Multiple passages linked to the same pinned provision do not increase the independent source count. The report preserves each passage locator and the linked source pin.
+
+The parent disposition reports `PASS`, `UNKNOWN` or `CONFLICT`. A conflict remains visible alongside any missing coverage. Each missing group names its reason, affected action and available next lookup. The operation retains the same disposition for its action checks; the report presents that stored result and the original child evidence.
+
+## Deliver accepted occurrence records
+
+The caller can supply a `delivery` array to `report()` alongside report sections. Each record names `id`, `subject`, `function`, `scope`, `scope_role`, `verdict`, `evidence_status`, `action`, `identity`, `conditions` and `evidence`. Each evidence item names its `source`, `locator` and `claim`. The reporter retains every occurrence and its evidence links. The reporter rejects duplicate occurrence IDs. The reporter groups records only when every supplied fact except `id` matches, including function, evidence, uncertainty, conflicts, missing facts, recovery and correction details. A changed function or action therefore separates that occurrence from the shared analysis. The reporter performs no knowledge-base query and does not infer owner acceptance.
+
+The reporter derives correction eligibility from the supplied facts. It requires `scope_role` `target`, verdict `FAIL`, complete evidence, at least one source item, no unresolved `conflict`, and no `missing_facts`. An `action` value alone never authorizes a correction. For an eligible defect, the reporter emits one proposal per equivalent group only when the record supplies `requirement`, observed `deviation`, `consequence`, `method`, affected `interfaces` and `check`. If a correction basis item is absent, the report names it and states that the defect lacks a complete correction basis. A record can supply `missing_facts` with `fact`, `decision` and `impact`; the report prints each missing fact and the affected decision. A supplied `conflict` remains visible in the report. The shared analysis prints scope, function, verdict, conditions, uncertainty and evidence source locators. Each occurrence can also supply `recovery`.
+
+```json
+{
+  "request_id": "occurrence-review",
+  "original_request": "Deliver the supplied findings by occurrence.",
+  "delivery": [{
+    "id": "O-1",
+    "subject": "Roof contact A",
+    "function": "support contact",
+    "scope": "roof model",
+    "scope_role": "target",
+    "verdict": "PASS",
+    "evidence_status": "complete",
+    "action": "retain",
+    "identity": "contact-A/R2",
+    "conditions": "nominal model",
+    "evidence": [{"source": "inspection-R2", "locator": "View 4", "claim": "The contact passes."}]
+  }]
+}
+```
+
+## Read report results and exit status
+
+`report --view markdown` writes successful section text once to standard output and section errors to standard error. It returns exit status `0` for `RENDERED` or `REVIEW`, and `1` for `BLOCKED`; valid independent sections remain in the Markdown output when one section fails. Invalid input or visibility settings return exit status `2`. The default JSON view returns the structured report, section gaps and draft review on standard output and keeps legacy JSON behavior. Use the `harness.reporting.emit_markdown` output as a display view; retain the structured report when a caller needs review checks or section diagnostics.
 
 ## Pipeline example
 
@@ -32,6 +147,8 @@ This synthetic example counts files once per stage. The input supplies two match
 
 The report shows `2 / 3` and `66.7%`. Use a separate stage for proposed statements and imported facts. Supply `null` for an unknown population. The renderer prints a dash for an unknown ratio and for a percentage with a zero denominator.
 
+When a population is known, the report places the exact outstanding identifiers in population order once in that pipeline row. The JSON result also returns them in each pipeline section's `outstanding` array with the operation, unit, count, identifiers and the JSON locator of the population field. A `null` population produces no outstanding list because its membership is unknown. A duplicate completion counts once.
+
 ## Section records
 
 Each section supplies a `kind` and a `data` object. The [fixture suite](../tests/test_reporting.py) gives input examples and the [renderer](../harness/reporting.py) defines each check.
@@ -51,4 +168,8 @@ Each section supplies a `kind` and a `data` object. The [fixture suite](../tests
 
 ## Result and scope
 
-The command returns `markdown`, individual sections, input gaps and the complete local draft review. `RENDERED` records output generation. `REVIEW` identifies an open endpoint. `BLOCKED` reports a failed section with exit status 1 and preserves independent sections. Invalid requests return exit status 2. A reviewer checks the returned wording signals, actor, domain, assumptions, original sources, translation meaning and engineering consequences. The operator must establish the provenance and completeness of the input records. A receipt hash checks byte consistency only.
+The JSON view returns `markdown`, individual sections, input gaps and the complete local draft review. `RENDERED` records output generation. `REVIEW` identifies an open endpoint. `BLOCKED` reports a failed section with exit status 1 and preserves independent sections in the Markdown view. Invalid requests return exit status 2. A reviewer checks the returned wording signals, actor, domain, assumptions, original sources, translation meaning and engineering consequences. The operator establishes the provenance and completeness of the input records. A receipt hash checks byte consistency only.
+
+For a legacy comparison whose compatibility fields differ, the report body names every differing field with left and right values and available source locators. It also names both observed values, units, stages and locators. Structured gaps retain each differing field with its left and right value. The section remains failed, `gaps` retains the section error, and Markdown CLI output also writes the technical error to standard error. Private absolute paths and `file:` locators do not appear in rendered diagnostics. Compatible sections remain visible. Typed inspection views identify each differing unit, scope or condition and suppress the supplied finding when those facts are incompatible.
+
+Completion reports retain `open_checks`, `missing_outputs`, `outstanding` and `complete`. The existing table distinguishes a missing check record from a recorded non-passing value and names endpoint tasks with no task record. Structured completion fields retain the same reasons. Only an explicit `PASS` completes a prerequisite. Pipeline reports leave outstanding work unknown when the population is `null`.

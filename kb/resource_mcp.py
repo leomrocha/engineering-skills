@@ -34,7 +34,7 @@ SCHEMAS={
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
-               'sources': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
+               'sources': ('array', list), 'aliases': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
                'annotation_filters': ('object', dict)}
 TEXT = ('string', str)
 
@@ -71,9 +71,11 @@ def tools_list(schemas=SCHEMAS):
     result=[]
     for name,(description,keys,required) in schemas.items():
         props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
-        for key in ('sources','kinds','media_types','relations'):
+        for key in ('sources','aliases','kinds','media_types','relations'):
             if key in props:
                 props[key]['items']={'type':'string'}
+        if 'detail' in props:
+            props['detail']['enum'] = ['full', 'references']
         for key,prop in props.items():
             text=argument_description(name,key)
             if text:
@@ -101,13 +103,20 @@ def validate_arguments(name, args, schemas):
         expected = FIELD_TYPES.get(key, TEXT)[1]
         if type(value) is not expected:
             raise ValueError('invalid type for ' + key)
-        if key in {'sources','kinds'} and any(type(item) is not str or not item.strip() for item in value):
+        if key in {'sources','aliases','kinds'} and any(type(item) is not str or not item.strip() for item in value):
             raise ValueError(key+' must contain nonempty strings')
+        if key == 'detail' and value not in {'full', 'references'}:
+            raise ValueError('unsupported detail; use full or references')
 
 
 def tool_result(data):
     return dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
                 structuredContent={'result':data},isError=False)
+
+
+def result_bytes(data):
+    """Measure the result exactly as the JSON-RPC writer serializes both representations."""
+    return len(json.dumps(tool_result(data), ensure_ascii=False, allow_nan=False).encode("utf-8"))
 
 
 def tool_error(exc):

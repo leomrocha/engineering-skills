@@ -245,7 +245,7 @@ class ComponentControls(unittest.TestCase):
         with patch("sys.stdin", messages()), redirect_stdout(output):
             with patch.object(operations, "run", return_value={"status": "VERIFIED"}) as run:
                 action_mcp.serve(self.store)
-                run.assert_called_once_with(self.store, "job", resume=False)
+                run.assert_called_once_with(self.store, "job", resume=False, via_mcp=True)
         replies = self.replies(output)
         self.assertEqual(len(replies[2]["result"]["tools"]), 6)
         self.assertEqual(replies[3]["result"], {})

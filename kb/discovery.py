@@ -1146,6 +1146,28 @@ def _install_schema(db):
         db.execute("INSERT INTO discovery_fts(discovery_fts) VALUES('rebuild')")
 
 
+def _prepare_import(db, db_path):
+    """Register the as-of function before DDL when the target schema has dependent views."""
+    has_as_of_views = db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='view' AND instr(lower(sql),'as_of_date') > 0 LIMIT 1"
+    ).fetchone()
+    if has_as_of_views:
+        import ontology
+        import passages
+
+        checks_path = passages.kb_checks(db_path)
+        try:
+            as_of = passages.checks_as_of(checks_path)
+            if as_of is None:
+                raise ValueError(f'{checks_path}: missing as_of')
+            ontology.use_as_of(db, as_of)
+        except ValueError as error:
+            detail = str(error)
+            raise ValueError(detail if str(checks_path) in detail else f'{checks_path}: {detail}') from error
+    db.execute('PRAGMA foreign_keys=ON')
+    _install_schema(db)
+
+
 def _allow_failed_metadata(db):
     """Upgrade a legacy NOT NULL digest only on the first failed-source import.
 
@@ -1564,8 +1586,7 @@ def import_batch(db_path, batch):
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with closing(sqlite3.connect(db_path, timeout=30)) as db:
-            db.execute('PRAGMA foreign_keys=ON')
-            _install_schema(db)
+            _prepare_import(db, db_path)
             if completion:
                 return _import_ocr_completion(db, completion)
             return _import_validated_batch(db, manifest, rows)
@@ -1636,8 +1657,7 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
         imported = targets.setdefault(target, dict(targets.get(paths.get(path_key), {})))
         paths[path_key] = target
         with closing(sqlite3.connect(db_path, timeout=30)) as db:
-            db.execute('PRAGMA foreign_keys=ON')
-            _install_schema(db)
+            _prepare_import(db, db_path)
             for item, result in candidates:
                 if result.get('selection_status') != 'prepared':
                     continue

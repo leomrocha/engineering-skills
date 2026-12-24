@@ -2,6 +2,30 @@
 
 The local operator runs `scripts/eng_sk.py` from the package or the project binding. The CLI controls authorization. A host that gives a model unrestricted access to the operator shell, user state or project configuration can bypass this boundary. Restrict those paths and the shell in the host. The knowledge service continues to answer read-only queries.
 
+## Capture workflow evidence
+
+The operator can record selected host submissions, router outcomes, interaction signals and operation outcomes in one owner-private Markdown file under the project’s existing `_local/` directory. This capture is optional and disabled when the configuration is absent or invalid. Create `.engineering-skills/capture.json` with owner-only permissions and point it at an existing owner-private, single-link Markdown file:
+
+```json
+{"enabled":true,"path":"_local/workflow-evidence.md"}
+```
+
+Set `enabled` to `false` to stop capture while retaining the file. The launcher appends complete framed events; it does not create the destination or store prompt text. Keep the configuration and destination private. Capture records identifiers and operational metadata, so review them before sharing.
+
+Read aggregate evidence with the installed command:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage
+python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --request-id REQUEST_ID
+python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id GOAL_ID
+```
+
+The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
+
+The report links each captured operation event ID to a matching current-session job, available goal and procedure revision, expected and actual values, and compact evidence references. A missing or mismatched project, actor or session leaves job context unavailable. It groups repeated failure causes by operation, stage, procedure revision, input digest, cause and outcome while retaining every event ID and retry link. It marks identical verified operation inputs and outputs as suspected duplicate checks only when no retry link or reason appears. It reports completion mismatches and questions only when captured fields establish them; a question event can record `explicit_answer_available` and an evidence event ID without prompt text. Resource-use review reads a complete review record from `job.request.input.review_case` or from the input itself and calls the existing `scripts/package.py` `review_case` function in memory. Missing conditions or observed use remain `UNKNOWN`. The report does not inspect prompt text or infer absent events.
+
+Use `status REQUEST_ID --detail task` to inspect one launcher request and its recorded recovery reference. Use the indicated `recover`, `resume` or other task action separately when authorized. A workflow-usage report is aggregate evidence; it does not change task status or execute recovery.
+
 ## Installation and controls
 
 Use the [project installer](../installers/multiclient/README.md) to preview managed files and digests before setup or upgrade. It supports adoption of compatible skills, recovery and disable. After setup run the commands below from the project root. For a source checkout, replace `.engineering-skills/run.py scripts/eng_sk.py` with `scripts/eng_sk.py`.
@@ -63,6 +87,22 @@ The plan lists added command skills and any conflicting names. Reload the client
 
 `/eng_sk_hook off` leaves exact controls available and stops prompt routing. `/eng_sk_hook detach` and `/eng_sk_hook attach` preview removal and restoration of the owned project host handler. Apply host previews in `eng_sk menu`. Use `rollback APPROVAL` in the same menu to restore a host setting from its receipt, then reload Codex. The project terminal remains available for harness recovery and job cancellation.
 
+`/eng_sk_hook session status` reports the configured owner, effective permission, registration, host trust, expected router digest and recovery instruction. `/eng_sk_hook session on` and `off` control router injection for either the plugin-owned or project-owned SessionStart hook. `/eng_sk_hook session attach` and `detach` preview changes only to the project-owned hook; confirm the displayed plan in the trusted project terminal. The project-owned hook is the preferred route for the current Engineering Skills installation.
+
+### Follow compact prompt routes
+
+For example, “EXECUTE the IFC reconstruction correction” requests an authority check and the applicable procedure sections. Check the actual permission before editing. Carry the procedure's exclusions into the model inputs. A source may establish a profile while leaving its dimensions unknown. Use current project evidence to resolve the missing values and continue independent work. The hook supplies guidance and scoped references. Direct modeling scripts still own their input checks and failure records.
+
+The public `eng_sk route ROLE --mode MODE` command keeps full output as its default. Use `--detail compact` when a caller needs operation-specific context references. A compact route gives the selected operation, mode, owner, skill IDs, mandatory obligation IDs, package version, digest, and section references. Each section reference gives a skill ID, section, package revision, source path, byte bounds, and SHA-256. Resolve one requested section with `uv run --offline --no-sync python -B .engineering-skills/run.py scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. The resolver returns text only after it verifies the section digest against the package section map and current source bytes.
+
+The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
+
+Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
+
+The adapters do not return a receipt that proves a recipient saw a rendered body. Do not treat prompt text, `task_context`, a digest string, or a prior hook response as delivery evidence. A renderer can deduplicate controlled text only within one render and only when its in-memory ledger records text that renderer appended to that output. Start every later render with an empty ledger. When a hook is unavailable or untrusted, do not use its route; run the full route through the trusted project CLI or read the full installed/bound skill files, then bypass compact deduplication. The host must still enforce trust and permissions.
+
+The Codex CLI `0.179.0` local verification observed zero router-body injections from untrusted project and plugin handlers. Trusted host delivery and desktop delivery are `UNKNOWN`. A direct adapter check does not establish host delivery. Open Codex `/hooks`, inspect and trust the exact definition, and review it again after its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after local plugin files change. Record delivery only when a model request contains the router text and expected digest. The local handler reads the router and returns context without making a model request; the router text consumes context tokens. If verified context is absent, load Engineering Router manually or include it in the first task prompt.
+
 See [ChatGPT command guidance](chatgpt-controls.md) for portable command entries and the manual terminal handoff.
 
 ## Stage and recover an installed CAD reader
@@ -73,13 +113,111 @@ Use `eng_sk rollback OPERATION --to-inactive --previous CURRENT --reviewer REVIE
 
 Execute or resume a prepared request through the action service with optional `response_mode: compact`. Use `eng_sk_summary` by request ID to read the same compact result. Use `eng_sk_status` for the full record.
 
+## Read task status and scoped recall
+
+### Associative Memory and Retrieval Module
+
+The Associative Memory and Retrieval Module follows existing record links to return task-scoped candidate references, eligibility and evidence. The prompt route and preparation supply the current request scope and input revision. A status caller supplies the request ID and may select task detail or an exact projected reference. `recall_projection` returns relevant records. `stage_kb_impacts` and `affected_stages` trace changed knowledge evidence to dependent stages. Missing impact coverage marks dependent stages `UNKNOWN` and does not establish that unobserved stages are independent. A reference does not authorize an operation.
+
+Preparation composes `functional_context` from explicit request conditions, request input and current applicable evidence linked by route source references or observations for the requested stage and its prerequisites. It follows directed evidence `source_refs` with record revisions and cycle detection. It excludes evidence for another explicit occurrence or interface, preserves functional conflicts and blocks the affected decision. It supplements only missing active contract conditions from agreeing evidence, then checks the exact condition set against the contract. Route and procedure conditions remain requirements; they do not establish facts about the current object. Planning uses evidence condition declarations as facts and procedure conditions as applicability requirements. Missing prerequisites remain unavailable. The composer does not infer a function from an object name or shape.
+
+For example, `eng_sk status REQUEST_ID --detail task` reads the recorded source pins. If a changed source affects `derive-limit` and its successor `fit-decision`, task status can report both stages for reopening while leaving independent `appearance-check` available. The status view reports the affected stages and their recorded causes.
+
+A tolerance range in a typed report uses `tolerance.range` with decimal strings and an `inclusive` boolean for each supplied bound. For example, `{"lower":{"value":"19.95","inclusive":true},"upper":{"value":"20.05","inclusive":true}}` represents `19.95 mm ≤ value ≤ 20.05 mm`. The `tolerance.unit` field supplies `mm`. Omit either bound for a one-sided range.
+
+The operator can read a request's existing status with `eng_sk status REQUEST_ID`. The command retains the original full job record. The task detail includes a read-only `control` recommendation derived from recorded job fields. It does not execute that recommendation or run another lookup. For `FAILED` work, the control identifies the recorded failure and names an explicitly authorized recheck only when the receipt records a stable failure. For `BLOCKED` work, it names `eng_sk decide` only when the receipt records an authority or decision gap. Incomplete evidence lookup details point to the retained job field without repeating query arguments. The MCP `summary` response includes the same compact control recommendation after checking the project, session and state owner. A preparation error reports the operation and standard-input locator without creating a job receipt. CLI errors keep exit code `2`; MCP errors retain the JSON-RPC error code and place the sanitized reason and request locator in structured error data.
+
+The operator can request the task-scoped recall projection with `--detail task`:
+
+```sh
+eng_sk status REQUEST_ID --detail task
+```
+
+The task projection identifies `request_id`, current job `status`, recall `scope`, a `receipt_revision` cursor, up to 20 `references`, `diagnostics` and `more_references`. Each reference carries its original `kind`, `id`, `revision` and digest, project and scope, provenance, recording time, `eligibility`, `reason` and `authority`. Recall kinds include working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, decision routes, decisions, stage results, procedure revisions and authorized project-log references. The projection preserves competing records as separate references. It reports `ELIGIBLE`, `STALE` or `UNKNOWN` for reuse eligibility; an old decision can remain visible with `UNKNOWN` or `STALE`. The projection assigns `authority: NONE` to candidate records. A recalled decision's `permission` field reports its recorded disposition; the recall result itself grants no permission.
+
+The status command scopes records to the current project and session owner and matches the request's object, purpose, stage and input digest where those values exist. If the existing request records `function`, `occurrence` or `interface`, recall also matches each recorded value and returns those values in `scope`; task `purpose` remains the requested operation. A missing optional context value leaves the legacy scope shape unchanged. A verified case result is `ELIGIBLE` only when its method revision, input digest, comparison conditions and result artifact digest still match. Missing pins or an unreadable artifact produce `UNKNOWN`; changed pins, method revision, input or comparison conditions produce `STALE`. The projection keeps an unavailable or malformed optional recall namespace in `diagnostics` and preserves independently verifiable references. Reading task status does not update the journal.
+
+Use the returned `receipt_revision` to request references recorded after that view:
+
+```sh
+eng_sk status REQUEST_ID --detail task --since RECEIPT_REVISION
+```
+
+The command returns `change_status: "CHANGED"` with the later references, or `change_status: "NO_CHANGES"` when the cursor remains valid and no later reference exists. It returns `change_status: "UNKNOWN"` with a reason when the cursor is unavailable or invalid. Each result contains at most 20 references and reports `more_references` when more remain. Keep the same request ID and task scope when comparing receipt revisions.
+
+Expand one reference by its exact kind, ID, revision and original digest:
+
+```sh
+eng_sk status REQUEST_ID --detail task --reference KIND ID REVISION DIGEST
+```
+
+The command returns `status: "FOUND"` and the matching `record` only when all four identity fields match a reference in the current task projection. It returns `status: "UNKNOWN"` with the supplied reference and a reason when the exact original identity or digest is unavailable. Use the digest from the projected `reference` object.
+
+The prompt route and `prepare` operation also read scoped recall directly. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
+
+## Authorize a stage and check a repeated result
+
+Use `eng_sk plan CASE.json` to read the current stage routes and their digests. The operator records `choose` with the exact returned `plan_digest`, `route_id`, `route_revision`, `route_digest`, `artifact_revision` and `scope`. The choice event also names the project, case path, stage ID and a new `event_id`. The launcher rereads the case and plan and rejects a stale route or a changed case.
+
+The operator records a separate `authorize` event for a stage operation. The event names the exact project, route and stage identity, `scope`, operation, request ID, SHA-256 `input_digest` and a new `event_id`. A local operation can use `effects: []`; a CAD operation declares its authorized effects and target bindings. The operator places the returned `authorization_event_id` beside the route and stage identity in the request's `stage_ref`:
+
+```json
+{
+  "project": "PROJECT_ID",
+  "route_id": "ROUTE_ID",
+  "route_revision": 1,
+  "artifact_revision": "ARTIFACT_REVISION",
+  "stage_id": "STAGE_ID",
+  "scope": "ROUTE_SCOPE",
+  "event_id": "authorize-REQUEST_ID",
+  "disposition": "authorize",
+  "operation": "OPERATION_ID",
+  "request_id": "REQUEST_ID",
+  "input_digest": "SHA256_OF_EXACT_INPUT",
+  "effects": []
+}
+```
+
+The operator submits the route choice and authorization event as separate JSON inputs to the `decide` command:
+
+```sh
+eng_sk decide < choose-event.json
+eng_sk decide < authorize-event.json
+```
+
+The `prepare` and execution paths recheck the current case, route, actor, session, journal authority, request ID, input digest, authorization event and dependency pins. A stop, withdrawal, changed route, changed dependency, disabled component or changed project policy blocks the affected stage. The launcher checks an authorized local output path and its `previous_digest` before running and again before publication. If the worker returns after its authority changes, the launcher retains the receipt and quarantines the candidate output. The previous target remains the current file.
+
+The operator records `stop` against the affected stage to pause its queued work and invalidate its authorization. The task view reports the affected stages under `impact` and reports the next action under `control`. For a narrower scope, the operator withdraws the prior authorization by naming its exact `authorization_event_id`, revises the case and route, records a new `choose`, then authorizes the revised stage. The operator uses `eng_sk cancel REQUEST_ID` to cancel one prepared request. The operator uses `eng_sk resume REQUEST_ID` to reconcile an interrupted local publication under its original request identity.
+
+When a designated reviewer rejects a comparison, the reviewer records `disposition: "object"` with the exact stage identity and scope, reviewer `role`, current `review_record_id`, `comparison` and `evidence_pin`. The launcher checks the current reviewer record and requires its comparison and evidence pin to match. The objection invalidates affected queued stage effects.
+
+The harness compares a repeated operation by its request fingerprint, procedure revision, input digest, conditions and evidence. Reusing the same request ID with changed request content returns `request ID conflict`. A matching verified local result returns its recorded result after the launcher rechecks the active procedure and result digest. A matching stable failure returns its stored cause and recovery reference. The operator resumes a transient failure under its original request ID when its prepared request still matches. For a fresh attempt, the prior receipt must belong to the same operation and have status `FAILED` or `VERIFIED`; the operator supplies a new request ID and a nonempty `recheck` reason with the prior request ID:
+
+A procedure may declare `calculation` with `access: "read-only"`, `deterministic: true`, `inputs`, `assumptions`, `formula` and `result_reference`. For a matching calculation at another stage occurrence, the launcher rechecks the current request authority and the source receipt authority, procedure revision, host, policy, evidence, input digest, comparison conditions, route artifact revision and prerequisite pins before it reuses the saved result. A reused result keeps the calculation basis and reports `invocation_count: 0` with `reused_from`; a newly invoked result reports `invocation_count: 1`. The launcher excludes writes, handed-off effects, provisional receipts and rejected results. Conflicting verified results with the same basis return `CONFLICT` and list their request IDs and result digests. Changed inputs, formula, assumptions, evidence, conditions or dependency pins prevent reuse. Each occurrence still needs its own current authorization and checks.
+
+```json
+{
+  "request_id": "RECHECK_REQUEST_ID",
+  "input": {"value": 3},
+  "conditions": {"object": "fixture", "purpose": "conversion", "stage": "output", "input_revision": "R2"},
+  "recheck": {"reason": "input revision R2 replaces the failed R1 input", "previous_request_id": "FAILED_REQUEST_ID"}
+}
+```
+
+The `verify-bytes` operation compares one project file with a supplied SHA-256 and returns `PASS`, `FAIL` or `UNKNOWN`. The `compare-measurement` operation returns the numeric `delta`, comparison identity and applicable limit. Its identity contains `object`, `paired_revision`, `view`, `units`, `datum`, `frame`, `feature`, `comparison_scope` and `intended_claim`. Without a matching digest-pinned limit record, it reports `limit: "UNDEFINED"` and no physical assessment. With an applicable approved or source-pinned limit, it reports `PASS` when `abs(delta) <= limit` and `FAIL` otherwise. Both operations read the supplied project evidence without writing a job or journal entry.
+
+```sh
+printf '%s\n' '{"request_id":"byte-check-1","input":{"path":"result.json","sha256":"EXPECTED_SHA256"}}' | eng_sk execute verify-bytes
+printf '%s\n' '{"request_id":"compare-1","input":{"measurement":{"object":"fixture","paired_revision":"A/B","view":"orthographic","units":"mm","datum":"centerline","frame":"local","feature":"bore","comparison_scope":"diameter","intended_claim":"dimensional agreement","delta":0.576}}}' | eng_sk execute compare-measurement
+```
+
 A `stage_findings` report section accepts a stage with `required_findings`, source records, and separate `draft` and `report` artifacts. Each finding cites its source kind, ID, revision and locator. Each artifact supplies its ID, text and structured findings with text quotes. The tool records the exact supplied artifacts and reports omissions, contradictory values and attribution errors independently.
 
 ## Compare engineering procedures
 
 Send a version 1 [planning request](../contracts/engineering-plan.json) to `eng_sk plan` on standard input. Pass a project-relative JSON file as a positional argument to read an existing case. Use `/eng_sk_plan CASE.json` or `/eng_sk_plan JSON` in the project prompt hook. The installed wrapper accepts `eng_sk /eng_sk_plan` on standard input and `eng_sk /eng_sk_plan CASE.json`.
 
-Supply procedure contracts with outputs and prerequisites. The planner builds candidate routes by tracing backward from the requested output. A project review record adds the same required approval to each route for that output. For a free-text `/eng_sk_plan` prompt, use Engineering Discussion to identify the decision and evidence before calling the canonical planner. A report section with `kind: planning` accepts the same request under `data`. The output groups options by decision, scope and outcome. Each option records its method, protocol, evidence, approval rule, omitted work and stop condition. The planner records a cost only when the project supplies the amount, unit, comparison basis and applicable source. It proposes a revised route under the same ID when the edited stages meet the goal and prerequisites.
+Supply procedure contracts with outputs and prerequisites. The planner builds candidate routes by tracing backward from the requested output. When a procedure declares `function`, `occurrence` or `interface`, the planner compares it with the requested context and excludes a mismatch with an `unavailable` reason. Procedure conditions can carry these same fields. A project review record adds the same required approval to each route for that output. For a free-text `/eng_sk_plan` prompt, use Engineering Discussion to identify the decision and evidence before calling the canonical planner. A report section with `kind: planning` accepts the same request under `data`. The output groups options by decision, scope and outcome. Each option records its method, protocol, evidence, approval rule, omitted work and stop condition. The planner records a cost only when the project supplies the amount, unit, comparison basis and applicable source. It proposes a revised route under the same ID when the edited stages meet the goal and prerequisites.
 
 ## Register a project procedure
 
@@ -109,7 +247,11 @@ echo '{"facts":{"article":"fixture","plan_ref":"test plan","available":true,"pro
 
 Required evidence checks compare the source revision, search results and page coverage before invocation and before publishing a project file. A missing operation returns the unresolved inputs, candidate scripts and knowledge gaps. The same operation and conditions across requests trigger a repetition count. Use the existing contract and stage a change only for missing behavior.
 
+Declared read-only calculations reuse a verified result only when the current request and candidate receipt have the same project, operator, session, operation, scope, input and evidence digests, method revision, policy revision, conditions, route identity and dependency pins. The launcher filters different request bases before checking the candidate's full contract and artifact. A published output receipt records its owner, explicit purpose when supplied, method revision, dependency pins, encoded byte size and retention class. Paths under `_local/` receive `durable`; paths under `tmp/` receive `temporary`; other paths receive `unknown`. A write skips candidate staging only when the exact authorized path, authorized output digest, current bytes and previous digest all match. The launcher retains dependency pins in the receipt and does not delete the destination.
+
 Use a project binding to select the project knowledge sources. The operation reads the router and catalogue before invoking the helper. Optional `aliases` selects sources. Set `require_search` to true for a required complete match or supply `resource` with `kb`, `id`, `rev`, `snapshot` for a required evaluation against input `facts`. The caller can pin `require_input` fields by dot path. The launcher compares expected fixture values exactly or checks a range with `minimum`, `maximum` and `source`. Use the source’s own units and rule. Production `checks` verify returned fields. The discipline procedure owns the engineering verdict. Missing implementations return a gap, lookup and repetition count. The operator reviews code changes separately.
+
+`execute dependency-expansion` dispatches the registered read-only `catalog impact` operation when input supplies `kb`, `kind`, `id` and `revision`. Add `snapshot` only when continuing an earlier impact page; the first page omits it. `execute compatibility` dispatches the pinned resource evaluation when input supplies `kb`, `id`, `revision`, `snapshot`, `scope` and `facts`. The launcher selects these entry points after policy checks, passes explicit pins and facts to the registered operation, and does not infer missing arguments or run a generic search. Search preparation returns its existing catalogue result without repeating the search.
 
 An operation contract can add `retrieval` with `subject`, `scope`, and optional arrays `subject_aliases`, `decision_terms`, `kinds` and `project_indexes`. Each project index names a Markdown file relative to the project root. Project passages use numbered steps in a procedure document or section. Heading anchors include nested sections. Line anchors such as `#L10-L14` include both endpoints. A missing anchor produces a retrieval gap. Catalogue matches need an active revision, a cited procedure with steps or checklist items, and a passing applicability decision. The harness keeps missing facts and unmodeled constraints in the selection result. For a missing operation, the input can supply the same `retrieval` object for discovery. Use `require_method: true` in the contract when a stage needs an applicable method. Set `retrieval.require_full_coverage: true` for an exhaustive claim. The evidence reports the queries, inspected pages, applicability, document digests and gaps. `require_search` retains its existing search completion check.
 
@@ -144,6 +286,37 @@ Add `research_scope` for research requiring VPN confirmation. Use `budget` with 
 Replaying a request ID returns its journal record. After a timeout, obtain the provider receipt before `reconcile`. Supply `attempt_id`, `receipt` and `no_effect:true` only when the provider confirms zero effects. Otherwise supply the confirmed integer `charge` and `billing`. Use `dispatch --resume` for a held request. For a completed response, reconcile with `result_digest` and a boolean `verified` after checking the result.
 
 Financial reconciliation and result verification can use separate receipts in either order. Include the same attempt ID in both. The launcher retains one charge, releases that reservation and rejects conflicting amounts. The usage report groups attempts by task, billing unit and rate version. It withholds the per-result cost for pending attempts or unknown charges. The HTTP and command adapters stop at 8 MiB for CAD and other text tasks or 64 MiB for vision. They discard oversized output before adding it to the journal. Confirm provider effects before retrying.
+
+## Receipt conflict notices and decisions
+
+Every conflict response carries `receipt_conflict` and a readable `conflict_notice`. The notice names the conflict ID, request ID, competing outcomes and receipt IDs, selected outcome or unresolved decision, governing rule, work state and correction route. CLI JSON retains the full fields; CLI prints the readable notice to standard error. MCP includes the notice in text and structured content for compact and full replies. `eng_sk report --view markdown` appends the notice after rendered sections, regardless of report field visibility or reference limits. `eng_sk status REQUEST_ID --detail task` returns the complete current projection and decision history reference. A read-only status call does not persist a newly observed conflict.
+
+Use the local menu’s `conflicts` action for owner decisions. A pasted decision record requires confirmation before the menu records it. Direct `eng_sk decide` owner records also require confirmation on `/dev/tty`; the command fails closed when no local terminal is available. Stage decisions keep their existing path. A conflict decision record uses `event_id`, `action`, `conflict_id`, `comparison_fingerprint` and `previous_decision_id`. `action` can be `select`, `correct`, `limit`, `require_decision`, `withdraw` or `acknowledge`. `select` accepts an eligible source ID or outcome digest in `selection`. The status task supplies the current fingerprint and alternatives. Set `previous_decision_id` to the current decision event ID, or `null` when no active decision exists. `acknowledge` clears only the menu reminder; it does not select or resolve an outcome.
+
+Example selection record (replace the IDs with values from task detail):
+
+```json
+{"event_id":"owner-choice-02","action":"select","conflict_id":"conflict-0123456789abcdef01234567","comparison_fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","previous_decision_id":null,"selection":"receipt-east"}
+```
+
+An owner preference record uses `action: "preference"`, a `preference` value from `ask`, `through_stage`, `draft`, `to_goal` or `inherit`, and a nonempty exact `scope` map using `request_id`, `object_id`, `stage_id`, `field` or `goal_id`. A `through_stage` preference, limit or goal exception also names `endpoint_stage_id` in the recorded route. The continuation follows only route prerequisites through that endpoint. Dependent outputs remain provisional, dependent writes wait for resolution, and unrelated route branches continue. An unlinked request does not inherit permission from another stage. A goal record uses `action: "goal"`, `event_id`, `owner_instruction_ref`, `previous_goal_revision` and `goal`. The `goal` object requires `goal_id`, `project`, `route_revision`, `artifact_revision`, `completion_criterion`, `targets`, `completion_checks`, `permitted_operations`, `request_refs`, `exceptions` and `owner_instruction_ref`. Every request reference requires exact `request_id`, repository-relative `path`, `operation`, 64-character lowercase SHA-256 `input_digest` and `request_digest`; the operation must appear in `permitted_operations`. Targets and completion checks each require an `id`. Goal preference values match owner preference values. An exception names at least one of `object_id`, `stage_id`, `field` or `request_id` and a preference.
+
+A completion check may include `expected` with a JSON string, number, Boolean, array or object. The continuation compares the typed value at `check_id` in the verified result with `expected`; `false` differs from `true`, and `0` differs from `false`. A check without `expected` keeps the legacy recorded-field presence behavior. The result view reports actual value, expected value and a reason when a typed comparison fails. A failed check blocks route stages that depend on its request stage. Independent stages continue under their own recorded authority.
+For an active local goal with `preference: "to_goal"`, continuation may call preparation once more for a blocked request when its receipt contains an integrity-checked `search_kbs` page cursor and exact next lookup. Preparation validates the existing source revision and snapshot before reading the next page. A denied source, explicit stop, changed cursor or unchanged receipt does not trigger a retry. This path does not resume an interrupted execution; use the request's explicit `resume` command for that authority.
+
+Example goal record shape (digests abbreviated here for readability; actual records require 64 lowercase hexadecimal characters):
+
+```json
+{"event_id":"owner-goal-01","action":"goal","owner_instruction_ref":"operator:layout-goal","previous_goal_revision":null,"goal":{"goal_id":"layout-goal","project":"project-key","route_revision":"route-7","artifact_revision":"artifact-3","completion_criterion":"All listed outputs pass their checks","targets":[{"id":"layout-output","request_id":"layout-job"}],"completion_checks":[{"id":"layout-check","request_id":"layout-job","check_id":"result","expected":true}],"permitted_operations":["layout-conversion"],"request_refs":[{"request_id":"layout-job","path":"requests/layout-job.json","operation":"layout-conversion","input_digest":"<64 lowercase hex characters>","request_digest":"<64 lowercase hex characters>"}],"exceptions":[],"preference":"to_goal","owner_instruction_ref":"operator:layout-goal"}}
+```
+
+A goal can include `decision_choices` to select one request from an exact pair. Add both request IDs to `request_refs`; each needs its own full request and input digests.
+
+```json
+{"id":"entrance-choice","request_ids":["layout-east","layout-west"],"field":"entrance.side","value":"east","evidence":[{"kind":"project","path":"requirements/layout.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000","field":"entrance.side","value":"east"}]}
+```
+
+The operator menu lists unresolved and unacknowledged conflicts, active delegated goals and active plus historical project rules. It prints each conflict's task-detail command and describes the local decision-record actions. Acknowledgment hides only the reminder; reports and decision history retain the conflict. Rule approval records require the project, domain, operation, field, purpose, conditions, exclusions, source priority, continuation limit, owner, rationale, revision and expiry. A later approval must use a higher revision.
 
 ## Upgrade existing callers
 

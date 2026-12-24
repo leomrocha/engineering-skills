@@ -5,7 +5,23 @@ description: Format a requirement, evidence record, engineering decision, verifi
 
 [Controlled-language operator workflows](../../docs/controlled-language.md).
 
-Give the result first. Keep each numbered item to one fact or action. Use the same component name throughout. State scope, conditions and units; mark a qualitative result as such. Cite the issuer and exact locator beside its claim. Label observations, source claims, assumptions, calculations, propositions, owner decisions and executed actions separately. Do not claim acceptance from a calculation. Use relative paths. Render the requested template with uv run python -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" TEMPLATE RECORD.json. From an installed project, use the project-root path shown above; from the original checkout, retain `skills/engineering-format/render.py`. Use the keys shown in its Markdown template. The rendered examples in examples/ use retrieved publisher records. Write "recorded" only for a fact that a named file contains.
+Give the result first. Keep each numbered item to one fact or action. Use the same component name throughout. State scope, conditions and units; mark a qualitative result as such. Cite the issuer and exact locator beside its claim. Label observations, source claims, assumptions, calculations, propositions, owner decisions and executed actions separately. Do not claim acceptance from a calculation. Use relative paths. Use a typed report view when the caller supplies structured result, progress, decision, inspection or diagnostic records. Preserve the legacy template path for records that use a Markdown template. Write "recorded" only for a fact that a named file contains.
+
+## Render a typed report view
+
+Call `eng_sk report --view markdown` with a typed report JSON object on standard input. The project launcher reads owner and project visibility settings, validates the report and emits the Markdown view. From the source checkout, run `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown < RECORD.json`. From a bound project, run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/eng_sk.py report --view markdown < RECORD.json`. The command's default `--view json` returns the complete structured result, section gaps and draft review checks.
+
+Select one `view`: `result`, `progress`, `decision`, `inspection` or `diagnostic`. Supply a matching section kind and its structured `data`. Use the registered field names in [reporting.md](../../docs/reporting.md). Add `requested_fields` for an explicit field selection. Add `visibility` rules only for display. Visibility rules never create evidence or change a stored record.
+
+Keep each source pointer pinned by kind, ID, revision or SHA-256 digest, and locator. Retain the source identity with claims that depend on it. A result view hides an `OPEN` assessment and an `UNDEFINED` tolerance by default. A `show` rule or explicit field request can display their supplied values; it cannot establish a physical verdict. A physical verdict needs a matching numeric result, applicable tolerance, matching applicability fields and units, and pinned assessment and tolerance evidence. The reporter checks accepted assessment and tolerance source kinds and requires an identified owner for an owner decision. A measurement source supplies a numeric result; it does not establish physical acceptability.
+
+A `required_lookup` marks one section as dependent on specified source evidence. Supply an exact matching `evidence` pointer when the caller already provides the source. When evidence is absent, the reporter blocks that section and preserves other valid sections. The reporter performs no implicit catalog query. Run Knowledge Search under its own permissions, read the exact source provision and resubmit its pin.
+
+The Markdown view writes successful sections to standard output and section errors to standard error. Exit status `0` means `RENDERED` or `REVIEW`; exit status `1` means `BLOCKED`; exit status `2` means invalid input or settings. Use JSON view when the caller needs machine-readable gap records and draft review checks.
+
+## Render a legacy Markdown template
+
+Run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" TEMPLATE RECORD.json` for an existing template record. From the source checkout, use `skills/engineering-format/render.py`. Use the keys shown by the selected template. Use `render.py report RECORD.json` for the typed report path through the same bound project report policy and visibility settings.
 
 ## Review the rendered record
 

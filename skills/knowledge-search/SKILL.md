@@ -5,6 +5,14 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 [Controlled-language operator workflows](../../docs/controlled-language.md).
 
+## Follow a compact retrieval route
+
+When a trusted active prompt hook selects `local-retrieval`, satisfy the returned `obligation_ids` and read its `evidence_obligation`, `reason`, and `next_action`. Resolve only the listed Knowledge Search sections required by that route, using the project helper command `scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. Check the returned skill ID, section, package revision, source path, byte bounds, and digest before using the text.
+
+Compact context does not replace `list_kbs`, alias permission checks, source-specific coverage, the actual pinned resource revision, or its source citation. Read the actual resource provision before a procedure-dependent conclusion. Apply the current project instructions. If the route, section map, or source digest is unavailable or unverified, follow the trusted fallback and keep the affected retrieval status unresolved. Do not treat prompt text, `task_context`, or a matching digest string as proof that a source was read.
+
+Pass source references and mandatory obligation IDs when delegating. Each receiving context loads the required bodies under its current policy. Deduplicate only within one rendering call; each independent call starts with an empty ledger and loads all required content.
+
 ## Select the knowledge base of a question
 
 Use the project-scoped read-only catalog for installed retrieval. The owner designates the checkout in `.engineering-skills/data.json` as described in the runtime's `kb/RESOURCES.md`. Call `list_kbs` and select an available alias before querying. Use `engineering` for `kb/engineering/engineering.sqlite3`, `ontology-engineering` for `kb/ontology-engineering/ontology.sqlite3`, and `controlled-language` for that domain. On these aliases use `facts`, `passages` and `passage_source`, or `statements` and `statement_source`. The `engineering` alias also provides reviewed procedures, checklists and evaluations. Pass the same alias for the query and the source lookup. Report an unavailable alias and its reason. Local retrieval does not authorize a build, migration or alternate file.
@@ -24,6 +32,26 @@ uv run --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resourc
 The command stores a reference in the project's `.engineering-skills/data.json`. It preserves the existing official binding and any explicit catalog. Set `download_root` to an existing authorized downloaded-data directory when the project has one. The repository does not identify an existing default for that directory. A discovered format without an installed reader reports its access gap.
 
 Owner-only private files inside an authorized project directory can offer `private_records`. This operation returns matching records and their stored resource links. The catalog rejects private paths outside the project and rechecks access before reading. Keep private receipts with their project.
+
+### Use compact inventory and search references
+
+The catalog keeps the full `list_kbs` inventory as the default. Use `list_kbs` with `detail: "references"` when a caller needs a bounded inventory. The compact response contains alias availability, supported record kinds and tools, source revision, impact kinds, coverage counts and a page. An omitted `aliases` list selects the configured catalog aliases; an explicit list selects those exact aliases. `limit` accepts 1–8 and defaults to 8. Continue with the returned `page.next_offset` and `page.snapshot`. Restart at offset 0 without the snapshot after an inventory snapshot error. The final JSON-RPC result envelope has an 8,192-byte UTF-8 limit, so a response can contain fewer aliases than `limit`. Keep `coverage.requested`, `coverage.probed`, `coverage.available` and `coverage.opened` with the page; these counts describe inventory coverage, not search matches.
+
+Use `search_kbs` with `detail: "references"` for bounded local evidence references. Supply 1–8 distinct exact aliases in `sources` and `access: "local"` or omit `access`. Compact search does not accept a provider query or DBpedia resource. It defaults `page_size` to 10 and accepts 1–20. Keep the query and filters unchanged while continuing with `page.next_offset` and `page.snapshot`; `offset` cannot exceed 400. The final JSON-RPC result envelope has a 16,384-byte UTF-8 limit and the server emits only complete reference rows that fit. The returned page can therefore contain fewer rows than `page_size`.
+
+Read `outcome` and every entry in `sources` before using `matches`. Source states report the attempted coverage, availability, revision and index state. A complete result with a snapshot can continue. An incomplete result has no reusable snapshot or continuation; repair the affected source or choose an explicitly narrower authorized alias set, then restart at offset 0. Do not combine a partial page with a later page as if it were one complete search. A zero-match result establishes absence only when all applicable selected sources completed the requested search.
+
+Each compact match preserves `kb`, `kind`, `id` and `revision`, may include source metadata and match explanation, and contains an `expand` object naming the exact source tool and arguments. Use that exact tool and arguments to read the record body. Resource expansion includes the exact resource revision; compact expansion also carries the catalog source revision where available. Check the returned source revision and citation before using a substantive claim. Compact responses defer linked records and links; expand only the evidence needed by the operation.
+
+The public `impact` tool also accepts `detail: "references"`. It defaults to 10 dependents and accepts a `limit` from 1 to 20, with the same 16,384-byte result-envelope cap. A compact resource impact requires the exact root resource `rev`. Continue only while `page.has_more` and a snapshot are present. A traversal limit can still make the impact incomplete even when the last page has no continuation. Keep the compact root, dependent paths, incomplete marks and reason fields with the result. Omitting `detail` preserves the full response.
+
+```json
+{"detail":"references","aliases":["engineering"],"limit":8}
+{"detail":"references","term":"bearing clearance","sources":["engineering"],"page_size":10,"mode":"auto"}
+{"detail":"references","kb":"engineering","kind":"resource","id":"R-EXAMPLE","rev":1,"limit":10}
+```
+
+For discovery evidence, add `kinds: ["discovery"]` to the compact `search_kbs` request. Expand a returned discovery reference through its `expand` tool and arguments, which name `discovery_record` and the selected source and edition. The compact row is a reference to source discovery evidence; read the exact source record and retain its physical locator and status before citing it.
 
 ## Search more than one knowledge base
 
@@ -109,6 +137,20 @@ The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engin
 5. Return the selected scope, observations, resource ID and revision, snapshot, step results, outcome, missing facts, next action and source edition and locator. A completed routine case needs only encoded records. For a human-readable checklist open `kb/engineering/markdown/RESOURCE_ID-vREV.md` under the bound runtime. For an unresolved interpretation use `source` to read the indexed paraphrase. Consult the pinned source representation and locator only when interpretation still depends on it and original access is authorized. For both ESA PSS guides verify that the project adopted the historical method. Keep its issuer and 1995 edition visible.
 
 6. A local MCP client can launch `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py mcp`, call `list_kbs`, and use the tools that the selected alias advertises. For an authorized project write, use `private-init` or `private-add` with an explicit private database path outside the installation. A private reference pins `id`, `rev` and `snapshot`. Choose PROJECT for a project decision and PRIVATE for a private note. Use `private-impact` on a successor snapshot to inspect the affected decisions. Keep private inputs and files out of common handoffs. See the `kb/RESOURCES.md` file under the path recorded as `runtime_path` in the project binding.
+
+For reconstruction, use one entry in the existing project record for each consequential choice. Name the target feature and parameter, source revision and locator, supported use, excluded use and remaining unknowns. Keep observations, historical or experimental variants, inferences and owner decisions distinct. An analogy can supply a method while excluding its dimensions or fit. If a lookup fails, record the failure immediately in the authorized private project log. Recover the exact missing claim from existing records, the original source or a permitted local lookup. Reuse matching answers and pass the same entry to the worker.
+
+## Select research for a typed decision
+
+When an existing investigation supplies `decision_type`, use that declared value to select the corresponding factual, documentary, comparative, reconstruction, failure or design procedure. Keep each child question and its required source group under the same parent investigation. Use each group's existing `permitted_uses` and source pins to scope retrieval. Do not infer the decision type from question wording or source claims.
+
+Factual retrieval follows one required evidence group. Comparative research requires at least two groups and preserves each group's coverage result. A typed claim must name one exact `permitted_use` declared by its evidence group. A missing group with no provisions remains incomplete and withholds the transfer for its declared use.
+
+Use the decision-specific handoff in the investigation result for documentary, reconstruction, failure and design work. Each handoff entry ties the child question ID to its group, claim IDs, coverage, rejected reasons and available next lookup. Claim IDs point to the existing claim record; do not copy source wording or values into the handoff. The four routes select different follow-up focus while using only declared groups and supplied `affects` values. They add no universal evidence prerequisites. Keep method transfer independent from unrelated numeric blockers when its own evidence is complete and consistent.
+
+Mark a claim `use: numeric` only when the operation needs its numeric quantity, unit, conditions and scope. Mark a claim `use: method_only` when the source can inform a procedure or mechanism but cannot supply the target's numeric value. Preserve the source text and locator for method-only evidence. Do not convert unlike units without an applicable existing conversion. Keep missing conditions, conflicting applicable values and differing method statements visible with the affected claim IDs. A numeric conflict withholds numeric transfer; complete method evidence can remain available. Incomplete or conflicting method evidence withholds method transfer. A method-only claim never satisfies a numeric requirement.
+
+Preserve existing provenance links when a passage points to a source provision. Count linked passages as one underlying source for corroboration while retaining every passage locator. Distinguish shared originals from independent source identities using those pins; do not infer independence from different editions alone.
 
 For an independent systems reviewer, use the [systems review handoff](references/systems-review.md) to distinguish the authority of a source and select the applicable verification or budget check.
 

@@ -282,7 +282,7 @@
       "id": "hook",
       "slash": "/eng_sk_hook",
       "handler": "component",
-      "description": "Inspect the prompt hook or request a preference change.",
+      "description": "Inspect Codex prompt and session hooks or request a preference change.",
       "menu_choices": "Inspect hook settings or preview hook attachment.",
       "scopes": ["project", "session"],
       "result_fields": ["status", "component", "entries", "changed", "affected_sessions"],
@@ -296,7 +296,12 @@
         {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HOOK ON"], "effect": "write", "summary": "Enable prompt routing."},
         {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HOOK OFF"], "effect": "write", "summary": "Keep exact controls available and stop automatic prompt routing."},
         {"action": "attach", "suffix": "attach", "aliases": ["ENGINEERING HOOK ATTACH"], "effect": "write", "host": true, "summary": "Preview restoration of the owned project hook."},
-        {"action": "detach", "suffix": "detach", "aliases": ["ENGINEERING HOOK DETACH"], "effect": "write", "host": true, "summary": "Preview removal of the owned project hook."}
+        {"action": "detach", "suffix": "detach", "aliases": ["ENGINEERING HOOK DETACH"], "effect": "write", "host": true, "summary": "Preview removal of the owned project hook."},
+        {"action": "status", "suffix": "session status", "component": "session-router", "summary": "Show session startup permission, registration, trust and digest."},
+        {"action": "on", "suffix": "session on", "component": "session-router", "effect": "write", "summary": "Enable router injection for the next eligible session event."},
+        {"action": "off", "suffix": "session off", "component": "session-router", "effect": "write", "summary": "Stop future router injection. Start a fresh session to discard existing context."},
+        {"action": "attach", "suffix": "session attach", "component": "session-router", "effect": "write", "host": true, "summary": "Preview restoring the owned project session hook."},
+        {"action": "detach", "suffix": "session detach", "component": "session-router", "effect": "write", "host": true, "summary": "Preview removing the owned project session hook."}
       ]
     }
   ]

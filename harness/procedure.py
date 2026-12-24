@@ -476,6 +476,15 @@ def stage_cad(store, operation, manifest_path):
     return dict(receipt, operation=operation, status="REVIEW_REQUIRED", reader=metadata)
 
 
+def verified_cad_reader(manifest_path, name):
+    """Check one reader descriptor and every dependency against the installed package."""
+    readers, read, _, _ = cad_package(manifest_path)
+    row = readers[name]
+    for path in [row["entry"], *row["dependencies"]]:
+        read(path)
+    return row
+
+
 def cad_availability(store, operation, *, catalogue=None, manifest=None):
     """Distinguish local catalogue coverage and installed reader availability."""
     name = operation.removeprefix("cad-")
@@ -530,10 +539,7 @@ def cad_availability(store, operation, *, catalogue=None, manifest=None):
     except (ValueError, OSError):
         return dict(result, reader="MISSING_DEPENDENCY")
     try:
-        readers, read, _, _ = cad_package(path)
-        row = readers[name]
-        for path in [row["entry"], *row["dependencies"]]:
-            read(path)
+        row = verified_cad_reader(path, name)
     except CADReaderGap as exc:
         return dict(result, reader=exc.status, reason=str(exc))
     except (ValueError, OSError, TypeError, KeyError) as exc:
@@ -547,17 +553,31 @@ def cad_availability(store, operation, *, catalogue=None, manifest=None):
 
 
 def inspect(store, request_id):
+    from .capabilities import resolve as resolve_capability
+
     job = operations.job_action(store, "status", request_id)
     with store.transaction() as state:
-        require(resolve(store, state)["harness"], "harness off")
+        policy = resolve(store, state)
+        require(policy["harness"], "harness off")
         matches = [
             r["request_id"]
             for r in state["jobs"].values()
             if signature(r) == signature(job)
         ]
         active = state["active"].get(job["operation"])
+        owner = None
         if active:
-            registry.snapshot_for(state, job["operation"], active)
+            _, snapshot = registry.snapshot_for(state, job["operation"], active)
+            owner = snapshot["contract"]["role"]
+        stage_scope = None
+        if job.get("stage_ref"):
+            control = operations.stage_operator(store, policy)
+            ref = operations.identity(job["stage_ref"])
+            _, selected_stage = operations.stage_for(state, control, ref)
+            stopped = any(row["record"]["disposition"] == "stop"
+                          for row in operations.stage_events(state, ref))
+            stage_scope = dict(selected_stage, stage_id=selected_stage["id"], stopped=stopped,
+                               constraints=selected_stage.get("constraints", {}))
     cad = None
     if job["operation"].startswith("cad-"):
         options = job["request"]["input"].get("procedure_discovery", {})
@@ -568,6 +588,35 @@ def inspect(store, request_id):
             manifest=options.get("manifest"),
         )
     helpers, errors = local_helpers(store.project, job["operation"])
+    original = job["request"]
+    resolution = resolve_capability(
+        store, job["operation"], input_data=original["input"], conditions=original.get("conditions"),
+        input_versions=original["input"].get("input_versions", {}),
+        stage=stage_scope, owner=owner, state=state,
+    )
+    selected = resolution.get("selected") if resolution.get("status") == "PASS" else None
+    if (selected and selected.get("kind") == "existing-function"
+            and selected.get("id") in {"status", "inventory"}
+            and (original["input"] or original.get("conditions") or "output_path" in original
+                 or job.get("stage_ref"))):
+        reason = "registered read-only entry point does not cover supplied inputs or conditions"
+        resolution = dict(resolution, status="UNKNOWN", selected=None, reason=reason,
+                          withheld=[*resolution.get("withheld", []),
+                                    dict(id=selected["id"], status="UNKNOWN", reason=reason)])
+        selected = None
+    if selected:
+        kind = selected.get("kind")
+        next_action = ("reuse verified result" if kind == "verified-result"
+                       else "use registered entry point: " + selected["entry_point"]
+                       if kind == "existing-function" and selected.get("entry_point")
+                       else "use applicable existing procedure" if kind == "parameterized-procedure"
+                       else "review selected capability")
+    elif stage_scope and stage_scope["stopped"]:
+        next_action = "resolve stopped decision stage"
+    elif active:
+        next_action = "resolve capability applicability before execution"
+    else:
+        next_action = "review helper" if helpers else "review source"
     return dict(
         operation=job["operation"],
         status=job["status"],
@@ -575,6 +624,7 @@ def inspect(store, request_id):
         matching_requests=matches,
         candidates=helpers,
         errors=errors,
+        capability_resolution=resolution,
         cad=cad,
         search=job.get("evidence", {}).get("lookup"),
         relevance=job.get("evidence", {}).get("relevance"),
@@ -583,7 +633,7 @@ def inspect(store, request_id):
         catalog_gaps=job.get("evidence", {}).get("catalog_gaps", []),
         gap=job.get("gap"),
         gaps=job.get("knowledge_gaps", []),
-        next="execute" if active else "review helper" if helpers else "review source",
+        next=next_action,
     )
 
 
@@ -596,6 +646,11 @@ def stage(store, request_id, spec):
         not view["revision"], "reuse the active operation or stage an explicit revision"
     )
     require(not view["errors"], "resolve the incomplete helper inventory first")
+    selected = view["capability_resolution"].get("selected")
+    if view["capability_resolution"].get("status") == "PASS" and selected:
+        require(selected.get("kind") not in {
+            "verified-result", "existing-function", "parameterized-procedure",
+        }, f"reuse applicable capability {selected.get('id', selected.get('operation'))}")
     require(
         not spec.keys()
         - {

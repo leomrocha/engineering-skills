@@ -46,6 +46,11 @@ class Work(unittest.TestCase):
         )
         return json.loads(proc.stderr if expected == 2 else proc.stdout)
 
+    def routing_decision(self, response):
+        context = response["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(context.count("Routing decision: "), 1)
+        return json.loads(context.rsplit("Routing decision: ", 1)[1])
+
     def test_plan_input_paths_and_no_effects(self):
         from test_planning import pump
 
@@ -290,6 +295,8 @@ class Work(unittest.TestCase):
                 )
 
     def test_design_and_archive_routing(self):
+        task = {"task_id": "tractor-design", "revision": "A", "owner": "mechanical-engineer",
+                "scope": "discuss tractor design", "subject": "tractor design"}
         for prompt, context, expected in (
             (
                 "We are back to tractor design. Check MCP archives.",
@@ -305,7 +312,7 @@ class Work(unittest.TestCase):
             ),
             (
                 "Continue with the next decision",
-                {"subject": "tractor design", "revision": "A"},
+                {"current_task": task, "prior_task": dict(task)},
                 "mechanical-engineer",
             ),
             ("Revise the model", None, "cad-expert"),
@@ -321,10 +328,16 @@ class Work(unittest.TestCase):
                         task_context=context,
                     ),
                 )
-                content = result["hookSpecificOutput"]["additionalContext"]
-                self.assertIn(expected, content)
-                if expected == "in wait mode":
-                    self.assertNotIn("list_kbs", content)
+                route = self.routing_decision(result)
+                if expected == "selected local-retrieval":
+                    self.assertEqual(route["mode"], "local-retrieval")
+                    self.assertEqual(route["evidence_obligation"], "project archive")
+                    self.assertIn("knowledge-search", route["skills"])
+                elif expected == "in wait mode":
+                    self.assertEqual(route["mode"], "wait")
+                    self.assertNotIn("knowledge-search", route["skills"])
+                else:
+                    self.assertEqual(route["owner_profile"], expected)
 
     def test_subject_relevance_and_page_coverage(self):
         contract = dict(
@@ -543,9 +556,10 @@ class Work(unittest.TestCase):
         with patch.object(operations, "evidence") as evidence:
             reply = operations.prompt_route(self.store, "check MCP archives")
         evidence.assert_not_called()
-        self.assertIn(
-            "Use Knowledge Search", reply["hookSpecificOutput"]["additionalContext"]
-        )
+        route = self.routing_decision(reply)
+        self.assertEqual(route["mode"], "local-retrieval")
+        self.assertEqual(route["evidence_obligation"], "project archive")
+        self.assertIn("knowledge-search", route["skills"])
 
     def test_hooks(self):
         for prompt in (
@@ -566,7 +580,10 @@ class Work(unittest.TestCase):
             "hook",
             data=dict(prompt="review CAD drawing", hook_event_name="UserPromptSubmit"),
         )
-        self.assertIn("Knowledge", value["hookSpecificOutput"]["additionalContext"])
+        route = self.routing_decision(value)
+        self.assertEqual(route["mode"], "local-retrieval")
+        self.assertEqual(route["evidence_obligation"], "review scope")
+        self.assertIn("knowledge-search", route["skills"])
         self.assertEqual(list(self.project.iterdir()), [])
         self.assertEqual(self.cli("route", "architect")["route"]["mode"], "wait")
 
@@ -1011,6 +1028,56 @@ class Work(unittest.TestCase):
             self.assertEqual(len(registry.stage(self.store, measure)["cases"]), 1)
             invoke.assert_called_once()
 
+    def test_identical_declared_calculation_reuses_result_before_worker_invocation(self):
+        contract = self.contract(2)
+        contract["calculation"] = dict(
+            access="read-only", deterministic=True, inputs=["length"],
+            assumptions={"unit": "mm"}, formula="result = length * 2",
+            result_reference="result",
+        )
+        revision = registry.stage(self.store, contract)["revision"]
+        registry.activate(self.store, "measure", revision, None, "reviewer")
+        with patch.object(registry, "invoke", wraps=registry.invoke) as invoke:
+            first = operations.prepare(self.store, "measure", dict(
+                request_id="calc-occurrence-1", input={"length": 3, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result1 = operations.run(self.store, first["request_id"])
+            self.assertEqual(result1["calculation_record"]["invocation_count"], 1)
+            second = operations.prepare(self.store, "measure", dict(
+                request_id="calc-occurrence-2", input={"length": 3, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result2 = operations.run(self.store, second["request_id"])
+            self.assertEqual(result2["calculation_record"]["invocation_count"], 0)
+            self.assertEqual(result2["calculation_record"]["formula"], "result = length * 2")
+            self.assertEqual(result2["calculation_record"]["reused_from"]["request_id"],
+                             first["request_id"])
+            self.assertEqual(invoke.call_count, 1)
+            changed_input = operations.prepare(self.store, "measure", dict(
+                request_id="calc-changed-input", input={"length": 4, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result3 = operations.run(self.store, changed_input["request_id"])
+            self.assertEqual(result3["calculation_record"]["invocation_count"], 1)
+            self.assertEqual(invoke.call_count, 2)
+
+            revised = self.contract(3)
+            revised["calculation"] = dict(
+                access="read-only", deterministic=True, inputs=["length"],
+                assumptions={"unit": "mm"}, formula="result = length * 3",
+                result_reference="result",
+            )
+            new_revision = registry.stage(self.store, revised)["revision"]
+            registry.activate(self.store, "measure", new_revision, revision, "reviewer")
+            changed_function = operations.prepare(self.store, "measure", dict(
+                request_id="calc-changed-function", input={"length": 3, "object": "beam",
+                    "purpose": "bending", "input_revision": "R1"},
+                conditions={"unit": "mm"}))
+            result4 = operations.run(self.store, changed_function["request_id"])
+            self.assertEqual(result4["calculation_record"]["invocation_count"], 1)
+            self.assertEqual(invoke.call_count, 4)
+
     @patch.object(operations, "evidence", return_value={"search": {"matches": []}})
     def test_revisions_and_recovery(self, lookup):
         first = registry.stage(self.store, self.contract(1))["revision"]
@@ -1024,7 +1091,8 @@ class Work(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.activate(self.store, "measure", first, None, "other")
         control(other, "/eng_sk_llm off")
-        self.assertEqual(operations.run(other, "old")["result"]["result"], 3)
+        with self.assertRaisesRegex(ValueError, "active method revision changed"):
+            operations.run(other, "old")
         for i, client in enumerate((self.store, other)):
             key = str(i)
             operations.prepare(client, "measure", dict(request, request_id=key))
@@ -1065,6 +1133,19 @@ class Work(unittest.TestCase):
         self.assertEqual(
             json.loads((self.project / "result.json").read_text()), {"result": 3}
         )
+        published = self.store.snapshot()["jobs"]["test"]["publication"]["reference"]
+        self.assertEqual(published["retention"], "unknown")
+        self.assertEqual(published["size_bytes"], len(b'{"result":3}'))
+        self.assertEqual(published["revision"], self.store.snapshot()["jobs"]["test"]["revision"])
+        metadata_job = self.store.snapshot()["jobs"]["test"]
+        for path, retention in (("_local/reference.json", "durable"),
+                                ("tmp/reference.json", "temporary")):
+            reference = operations.publication_reference(
+                metadata_job, {"output_path": path, "input": {"purpose": "inspection"}},
+                17, {"dependency_pins": [{"id": "fixture", "revision": "R1"}]})
+            self.assertEqual(reference["retention"], retention)
+            self.assertEqual(reference["purpose"], "inspection")
+            self.assertEqual(reference["dependencies"], [{"id": "fixture", "revision": "R1"}])
         operations.prepare(other, "measure", dict(request, request_id="stale"))
         control(self.store, "/eng_sk_harness off")
         with self.assertRaises(ValueError):
@@ -1147,7 +1228,8 @@ class Work(unittest.TestCase):
         ]:
             with patch.object(operations, "evidence", side_effect=sequence):
                 self.assertEqual(prepare(key)["status"], "PENDING")
-                self.assertEqual(operations.run(self.store, key)["status"], "FAILED")
+                expected = "QUARANTINED" if key == "publish" else "FAILED"
+                self.assertEqual(operations.run(self.store, key)["status"], expected)
                 self.assertFalse((self.project / (key + ".json")).exists())
         with patch.object(operations, "evidence", return_value=record()):
             for key in ["attempt1", "attempt2"]:

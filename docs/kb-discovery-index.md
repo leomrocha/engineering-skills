@@ -52,6 +52,8 @@ uv run --offline --no-sync python -B kb/discovery.py import-many \
 
 `import-many` installs or validates the schema once per command, obtains the same `<database>.source-batch.lock` used by the source-batch writer, imports each source in its own transaction and records each outcome in the selection file. A later invocation resumes sources without an `imported` outcome. Each batch must match its manifest record count, canonical JSONL SHA-256, source ID, edition ID and source digest. A failed batch does not prevent later selected batches from importing.
 
+When the target database contains ontology views that call `as_of_date()`, place `checks.json` beside the database and set its `as_of` field to the KB date in ISO `YYYY-MM-DD` form, for example `{"as_of":"2026-12-23"}`. The import commands register that date on their SQLite connection before schema validation. If the file or date is missing or invalid, correct `checks.json` and rerun the same `import-batch` command or `import-many` selection; `import-many` resumes sources that do not have an `imported` outcome. A database without ontology views that call `as_of_date()` does not require `checks.json` for discovery imports.
+
 ## Read-only catalog retrieval
 
 Catalog integration uses the already-open alias-owned SQLite connection:

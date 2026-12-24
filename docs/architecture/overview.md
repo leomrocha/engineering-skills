@@ -1,0 +1,55 @@
+---
+layout: default
+title: Engineering Skills architecture
+---
+
+# How Engineering Skills handles a request
+
+Start with the decision or deliverable you want. Say which project and revision matter, what may change and which choices you want to make yourself. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
+
+![Engineering Skills context. The owner defines authority, the workflow consults project evidence and uses approved tools, and the owner receives the results.](engineering-context.svg)
+
+**Figure 1.** The client supplies the request. The project keeps its engineering evidence and deliverables. The available connections depend on the installation and the permissions for this project.
+
+## Choose a setup
+
+- **Individual skills.** Use the skills installer to make selected instructions and bundled helpers available to a client. Ask for the skill by name.
+- **Project runtime.** Use project setup for a versioned runtime, the project launcher and managed guidance. Choose the permitted knowledge collections separately. Existing installations can adopt matching skill folders.
+- **Native plugin.** Use the marketplace for your client when you need its plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
+
+The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/README.md#installation-and-use) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
+
+## Follow one request
+
+> Review the inspection record against the current drawing limits. Show what you used and leave the drawing unchanged.
+
+1. **Route.** The engineering router selects the discipline and relevant procedures. A request to load a role alone waits for the task.
+2. **Find evidence.** The project can use its records or query a configured knowledge collection through the Model Context Protocol (MCP). Keep source revisions and locators with each claim. A drawing limit needs the right feature, units, revision and boundary conditions.
+3. **Reuse.** The Associative Memory and Retrieval Module returns scoped references for five record roles: working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, and decisions with route or stage results. Each candidate keeps its provenance and eligibility. A previous comparison belongs to its original inputs. If only a limit changes, the measurement can still apply while the verdict needs a new comparison.
+4. **Act within scope.** The tolerance tool can compare the supplied value and limits. The launcher can reuse a matching verified read-only calculation after checking its authority and pinned basis. A review leaves the product unchanged. An authorized operation through the launcher checks its own prerequisites and records an outcome.
+5. **Read the result.** Look for the feature, observed value, applicable rule, result and source. Typed reports group claims by required evidence group and preserve missing groups and conflicts. Completion checks compare typed values with explicit expected values when supplied. If two revisions disagree, check which one governs. If the record omits the unit, the report should say which comparison depends on it. Independent work can continue.
+
+## Inspect controls and recover work
+
+In a project with a binding, run these read-only commands from the project root using its Python environment. Replace `REQUEST_ID` with the identifier of an existing launcher request.
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py inspect
+python -B .engineering-skills/run.py scripts/eng_sk.py status REQUEST_ID --detail task
+```
+
+The first command reports the local configuration. The second shows the request's recorded state, relevant references and recovery information. Reading status never resumes execution. A plain chat turn may have no launcher request.
+
+If a command is absent from the chat menu, check the [operator controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#installation-and-controls). The launcher provides a terminal path independent of menu discovery. If evidence is missing, check which collection the project exposes and whether the reader reached the original source. Preserve existing results while resolving the affected input.
+
+## Read workflow evidence
+
+A project owner can enable optional incident capture in the private `.engineering-skills/capture.json` file. The owner selects an existing private Markdown file under `_local/`; the launcher records selected submission, route, interaction and operation events there. The launcher makes no model request to capture or summarize those events.
+
+Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report links event IDs to matching current-session jobs and available procedure, goal and evidence references. It reports repeated causes, suspected duplicate checks, explicit completion mismatches and questions only when captured evidence supports them. It identifies missing coverage and log diagnostics; missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](../harness.md#capture-workflow-evidence).
+
+## Know where work runs
+
+The local controls, record lookup and typed report renderer run without asking another language model. The hosting chat uses its own model. Optional model dispatch requires a configured route and permission. It can send the selected request to an eligible service. Check the effective policy, destination and recorded use before relying on that route. Launcher records cover operations that use the launcher. A client can perform other actions outside it.
+
+[Agent workflow and development procedure](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/agent-guide.md) · [Knowledge collection setup](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md) · [Report fields and visibility](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md)

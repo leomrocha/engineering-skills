@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shlex
 
-from .state import require, text
+from .state import require, text, unique_object
 
 
 PATH = Path(__file__).resolve().parents[1] / "contracts/engineering-commands.json"
@@ -31,14 +31,6 @@ class Command:
     host: bool = False
 
 
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        require(key not in result, f"duplicate catalogue field: {key}")
-        result[key] = value
-    return result
-
-
 def load(path=PATH):
     catalogue = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
     require(catalogue["version"] == 1, "unsupported command catalogue")
@@ -58,6 +50,9 @@ def load(path=PATH):
             for alias in route.get("aliases", []):
                 require(alias == alias.upper() and not alias.startswith("/"),
                         "invalid engineering alias")
+            component = route.get("component")
+            require(component is None or (name == "hook" and component == "session-router" and argument is None),
+                    "invalid command component")
             flag = route.get("flag")
             require(flag in (None, "--host") and (flag is None or route.get("host") and argument == "id"),
                     "invalid host command flag")
@@ -114,7 +109,7 @@ def parse(line):
     for form, family, route in FORMS:
         argument = argument_for(line, form, route.get("argument"), route.get("flag"))
         if argument is not None:
-            return Command(family["id"], route["action"], argument or None,
+            return Command(family["id"], route["action"], argument or route.get("component"),
                            family["handler"], route.get("effect", "read"), route.get("record", False),
                            route.get("host", False))
     raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
@@ -157,7 +152,7 @@ def examples(name, *, catalogue=None):
             terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
                         ["eng_sk", *form.split(), *values]
                         if form.startswith("/") else ["eng_sk", "control", line])
-            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument,
+            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument or route.get("component"),
                        host=route.get("host", False), summary=route.get("summary"))
 
 

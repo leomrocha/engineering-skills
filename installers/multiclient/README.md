@@ -38,6 +38,19 @@ Add `--adopt-installed` to `stage` when the selected skills already exist in the
 
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
 
+## Install the project-owned Codex SessionStart hook
+
+The project-owned hook is the preferred route for the current Engineering Skills installation. Full project setup must already provide `.engineering-skills/run.py`. From the Engineering Skills checkout, stage the hook for the project and inspect the preview and plan before applying:
+
+```sh
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage preview --session-hook-project /path/to/project
+uv run --locked python -B installers/native/activate_local.py \
+  --stage /path/to/session-hook-stage apply --approval APPROVAL_VALUE
+```
+
+Copy `APPROVAL_VALUE` from the `approval` field in the `preview` output. Use the same stage directory and approval value with `rollback` to restore the previous project hook. After a runtime upgrade, preview and apply activation again so the hook records the updated router digest. Roll back activation before rolling back the runtime. From the project root, run `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_hook session status'` to inspect configured owner, effective permission, registration, trust, expected digest and recovery. Confirm changes in the trusted project terminal. In Codex, open `/hooks`, inspect and trust the exact hook definition, and review it again if its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after changing local plugin files. Record host delivery only when a model request contains the router text and expected digest. The current trusted host delivery result is `UNKNOWN`.
+
 ## Update or roll back an installed project
 
 The project upgrade adapter updates code-only bindings with or without registered clients. A standalone binding with `clients: []`, `selected_skills: []` and no client registry updates its runtime, binding and launcher without creating client instructions or a registry. Registered clients keep their managed instruction and skill updates. The new package version must equal or exceed the installed version. For a binding from a data-bearing installer, use the legacy transition below. The project owner retains `.engineering-skills/data.json` and additional KB catalogs through code upgrades and rollback.
@@ -85,6 +98,8 @@ uv run python installers/multiclient/adapter/project_setup.py apply-disable \
 ```
 
 Inspect the disable plan before applying. The adapter removes unchanged managed skill folders with Python, restores the prior instruction bytes, retains the runtime and the lockfile, and preserves owner-edited skill copies. A client with a shared project skill directory must be reviewed with the other client. Session-only behavior depends on the client. The setup adapter operates at project scope.
+
+Disable or roll back the SessionStart hook separately through the project hook controls or the `activate_local.py rollback` command before removing project setup. The hook status reports its owner, trust and recovery path.
 
 ## Run the installer fixtures
 

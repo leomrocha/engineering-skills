@@ -1,0 +1,566 @@
+{
+  "cases": [
+    {
+      "case_id": "P01",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Load the mechanical engineer profile and wait."}
+    },
+    {
+      "case_id": "P02",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Load mechanical engineer"}
+    },
+    {
+      "case_id": "P03",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Report status of the engineering tests"}
+    },
+    {
+      "case_id": "P04",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Which engineering skills are installed?"}
+    },
+    {
+      "case_id": "P05",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Check structural load case in the IFC drawing"}
+    },
+    {
+      "case_id": "P06",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Compare this bearing clearance with the attached drawing"}
+    },
+    {
+      "case_id": "P07",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Use the software engineer profile to review the architect profile"}
+    },
+    {
+      "case_id": "P08",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Please search the project archive"}
+    },
+    {
+      "case_id": "P09",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "regression",
+      "input": {"prompt": "Review software architecture"}
+    },
+    {
+      "case_id": "P10",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "no-op",
+      "input": {"prompt": "hello"}
+    },
+    {
+      "case_id": "G01",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "count.files", "pointer": "/markdown", "contains": "1 files of 2 source files"}, {"category": "visible_fact_fields", "id": "count.records", "pointer": "/markdown", "contains": "1 records of 3 source records"}, {"category": "visible_fact_fields", "id": "definition.one-line", "pointer": "/markdown", "contains": "Record — One source-index entry."}, {"category": "visible_fact_fields", "id": "bibliography.original", "pointer": "/markdown", "contains": "Fixture Author (2020). Fixture Manual."}],
+      "input": {"request_id": "G01", "original_request": "Report the inventory and the completed ingestion stage counts.", "sections": [{"kind": "pipeline", "data": {"steps": [{"operation": "Extract", "location": "fixture", "unit": "files", "done": ["one"], "population": ["one", "two"], "denominator": "source files"}, {"operation": "Index", "location": "fixture", "unit": "records", "done": ["r1"], "population": ["r1", "r2", "r3"], "denominator": "source records"}]}}, {"kind": "dictionary", "data": {"terms": {"Record": "One source-index entry."}}}, {"kind": "bibliography", "data": {"author": "Fixture Author", "year": "2020", "title": "Fixture Manual", "edition": "1", "language": "English", "path": "fixture.txt", "pages": "4", "task": "Check edition", "passage_language": "English"}}]}
+    },
+    {
+      "case_id": "G02",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "height.before.approx3px", "pointer": "/markdown", "contains": "| Before | Fixture A | View 1 | 3 |"}, {"category": "visible_fact_fields", "id": "height.after.approx27px", "pointer": "/markdown", "contains": "| After | Fixture B | View 2 | 27 |"}],
+      "input": {"request_id": "G02", "original_request": "Compare the neighboring residual in the same inclined section.", "sections": [{"kind": "comparison", "data": {"left": {"input": "inclined-rim", "operation": "Compare height", "format": "raster", "stage": "neighbor check", "property": "height residual", "unit": "px", "conditions": "same camera", "tool": "Before", "owner": "Fixture A", "locator": "View 1", "value": 3}, "right": {"input": "inclined-rim", "operation": "Compare height", "format": "raster", "stage": "neighbor check", "property": "height residual", "unit": "px", "conditions": "same camera", "tool": "After", "owner": "Fixture B", "locator": "View 2", "value": 27}, "consequence": "Evaluate the neighboring residual separately from the rim residual."}}]}
+    },
+    {
+      "case_id": "G03",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "interpretations.count15", "pointer": "/sections/0/open_checks", "equals": {"original drawing review": ["complete sheet and detail coverage"], "mast-foot support": ["hidden extent and section evidence"], "post shape comparison": ["recorded branch decision"], "brace end joints": ["joint end and receiver cuts"], "reference plate comparison": ["applicable page locator"], "bounded absence claim": ["complete source coverage"], "procedure selection": ["registered procedure and receipt"], "joint validation": ["physical validation receipt"], "roof and floor completion": ["element-level completion checks"], "coordination report": ["source command receipt"], "requested endpoint": ["each endpoint check"], "blocked-stage isolation": ["stage dependency map"], "interpretation decision": ["linked drawing marks"], "authority classification": ["explicit decision record"], "correction review": ["evidence locator for finding"]}}],
+      "input": {"request_id": "G03", "original_request": "Report coverage of the interpretation checks.", "sections": [{"kind": "completion", "data": {"tasks": [{"name": "original drawing review", "requires": ["complete sheet and detail coverage"]}, {"name": "mast-foot support", "requires": ["hidden extent and section evidence"]}, {"name": "post shape comparison", "requires": ["recorded branch decision"]}, {"name": "brace end joints", "requires": ["joint end and receiver cuts"]}, {"name": "reference plate comparison", "requires": ["applicable page locator"]}, {"name": "bounded absence claim", "requires": ["complete source coverage"]}, {"name": "procedure selection", "requires": ["registered procedure and receipt"]}, {"name": "joint validation", "requires": ["physical validation receipt"]}, {"name": "roof and floor completion", "requires": ["element-level completion checks"]}, {"name": "coordination report", "requires": ["source command receipt"]}, {"name": "requested endpoint", "requires": ["each endpoint check"]}, {"name": "blocked-stage isolation", "requires": ["stage dependency map"]}, {"name": "interpretation decision", "requires": ["linked drawing marks"]}, {"name": "authority classification", "requires": ["explicit decision record"]}, {"name": "correction review", "requires": ["evidence locator for finding"]}], "endpoint": ["original drawing review", "mast-foot support", "post shape comparison", "brace end joints", "reference plate comparison", "bounded absence claim", "procedure selection", "joint validation", "roof and floor completion", "coordination report", "requested endpoint", "blocked-stage isolation", "interpretation decision", "authority classification", "correction review"], "checks": {}}}]}
+    },
+    {
+      "case_id": "G04",
+      "adapter": "report",
+      "coverage": {"sources": {"requested": 2, "unit": "documents", "observation": {"pointer": "/sections/0/markdown", "pipeline_row": 1}}, "records": {"requested": 2, "unit": "renditions", "observation": {"pointer": "/sections/0/markdown", "pipeline_row": 0}}},
+      "checks": [{"category": "obligations", "id": "coverage.partial", "pointer": "/sections/0/markdown", "contains": "1 / 2"}],
+      "input": {"request_id": "G04", "original_request": "Report progress when one rendition remains unavailable.", "sections": [{"kind": "pipeline", "data": {"steps": [{"operation": "Check rendition", "location": "fixture", "unit": "renditions", "done": ["primary"], "population": ["primary", "alternate"], "denominator": "renditions"}, {"operation": "Check original sources", "location": "fixture", "unit": "documents", "done": ["primary-document"], "population": ["primary-document", "second-document"], "denominator": "documents"}]}}]}
+    },
+    {
+      "case_id": "G05",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "failure.occurrences73", "pointer": "/markdown", "contains": "| Failure | fixture | 73 occurrences"}, {"category": "visible_fact_fields", "id": "recovery.occurrences150", "pointer": "/markdown", "contains": "| Recovery | fixture | 150 occurrences"}],
+      "input": {"request_id": "G05", "original_request": "Compare synthetic snapshot counts during failure and after recovery.", "sections": [{"kind": "pipeline", "data": {"steps": [{"operation": "Failure", "location": "fixture", "unit": "occurrences", "done": ["result-1", "result-2", "result-3", "result-4", "result-5", "result-6", "result-7", "result-8", "result-9", "result-10", "result-11", "result-12", "result-13", "result-14", "result-15", "result-16", "result-17", "result-18", "result-19", "result-20", "result-21", "result-22", "result-23", "result-24", "result-25", "result-26", "result-27", "result-28", "result-29", "result-30", "result-31", "result-32", "result-33", "result-34", "result-35", "result-36", "result-37", "result-38", "result-39", "result-40", "result-41", "result-42", "result-43", "result-44", "result-45", "result-46", "result-47", "result-48", "result-49", "result-50", "result-51", "result-52", "result-53", "result-54", "result-55", "result-56", "result-57", "result-58", "result-59", "result-60", "result-61", "result-62", "result-63", "result-64", "result-65", "result-66", "result-67", "result-68", "result-69", "result-70", "result-71", "result-72", "result-73"], "population": null}, {"operation": "Recovery", "location": "fixture", "unit": "occurrences", "done": ["result-1", "result-2", "result-3", "result-4", "result-5", "result-6", "result-7", "result-8", "result-9", "result-10", "result-11", "result-12", "result-13", "result-14", "result-15", "result-16", "result-17", "result-18", "result-19", "result-20", "result-21", "result-22", "result-23", "result-24", "result-25", "result-26", "result-27", "result-28", "result-29", "result-30", "result-31", "result-32", "result-33", "result-34", "result-35", "result-36", "result-37", "result-38", "result-39", "result-40", "result-41", "result-42", "result-43", "result-44", "result-45", "result-46", "result-47", "result-48", "result-49", "result-50", "result-51", "result-52", "result-53", "result-54", "result-55", "result-56", "result-57", "result-58", "result-59", "result-60", "result-61", "result-62", "result-63", "result-64", "result-65", "result-66", "result-67", "result-68", "result-69", "result-70", "result-71", "result-72", "result-73", "result-74", "result-75", "result-76", "result-77", "result-78", "result-79", "result-80", "result-81", "result-82", "result-83", "result-84", "result-85", "result-86", "result-87", "result-88", "result-89", "result-90", "result-91", "result-92", "result-93", "result-94", "result-95", "result-96", "result-97", "result-98", "result-99", "result-100", "result-101", "result-102", "result-103", "result-104", "result-105", "result-106", "result-107", "result-108", "result-109", "result-110", "result-111", "result-112", "result-113", "result-114", "result-115", "result-116", "result-117", "result-118", "result-119", "result-120", "result-121", "result-122", "result-123", "result-124", "result-125", "result-126", "result-127", "result-128", "result-129", "result-130", "result-131", "result-132", "result-133", "result-134", "result-135", "result-136", "result-137", "result-138", "result-139", "result-140", "result-141", "result-142", "result-143", "result-144", "result-145", "result-146", "result-147", "result-148", "result-149", "result-150"], "population": null}]}}]}
+    },
+    {
+      "case_id": "G06",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "comparison.incompatible", "pointer": "/gaps/0/reason", "equals": "comparison scope differs"}, {"category": "visible_fact_fields", "id": "limit.UNDEFINED", "pointer": "/markdown", "contains": "Physical limit — UNDEFINED"}],
+      "input": {"request_id": "G06", "original_request": "Check whether two scoped measurements are comparable.", "sections": [{"kind": "comparison", "data": {"left": {"input": "inclined-rim", "operation": "Compare height", "format": "raster", "stage": "neighbor check", "property": "height residual", "unit": "px", "conditions": "same camera", "tool": "Tool A", "owner": "Fixture A", "locator": "View 1", "value": 3}, "right": {"input": "inclined-rim", "operation": "Compare height", "format": "raster", "stage": "different stage", "property": "height residual", "unit": "px", "conditions": "same camera", "tool": "Tool B", "owner": "Fixture B", "locator": "View 2", "value": 27}, "consequence": "Compare only an identical stage."}}, {"kind": "dictionary", "data": {"terms": {"Physical limit": "UNDEFINED"}}}]}
+    },
+    {
+      "case_id": "G07",
+      "adapter": "report",
+      "coverage": {"sources": {"requested": 2, "unit": "documents", "observation": {"pointer": "/sections/0/markdown", "pipeline_row": 1}}, "records": {"checked": 100, "requested": 109, "unit": "pages", "observation": {"pointer": "/sections/0/markdown", "pipeline_row": 0}}},
+      "checks": [{"category": "visible_fact_fields", "id": "pages.checked100", "pointer": "/markdown", "contains": "100 pages of 109 pages"}, {"category": "visible_fact_fields", "id": "pages.requested109", "pointer": "/markdown", "contains": "100 / 109"}],
+      "input": {"request_id": "G07", "original_request": "Report partial page coverage.", "sections": [{"kind": "pipeline", "data": {"steps": [{"operation": "Index", "location": "fixture", "unit": "pages", "done": ["page-1", "page-2", "page-3", "page-4", "page-5", "page-6", "page-7", "page-8", "page-9", "page-10", "page-11", "page-12", "page-13", "page-14", "page-15", "page-16", "page-17", "page-18", "page-19", "page-20", "page-21", "page-22", "page-23", "page-24", "page-25", "page-26", "page-27", "page-28", "page-29", "page-30", "page-31", "page-32", "page-33", "page-34", "page-35", "page-36", "page-37", "page-38", "page-39", "page-40", "page-41", "page-42", "page-43", "page-44", "page-45", "page-46", "page-47", "page-48", "page-49", "page-50", "page-51", "page-52", "page-53", "page-54", "page-55", "page-56", "page-57", "page-58", "page-59", "page-60", "page-61", "page-62", "page-63", "page-64", "page-65", "page-66", "page-67", "page-68", "page-69", "page-70", "page-71", "page-72", "page-73", "page-74", "page-75", "page-76", "page-77", "page-78", "page-79", "page-80", "page-81", "page-82", "page-83", "page-84", "page-85", "page-86", "page-87", "page-88", "page-89", "page-90", "page-91", "page-92", "page-93", "page-94", "page-95", "page-96", "page-97", "page-98", "page-99", "page-100"], "population": ["page-1", "page-2", "page-3", "page-4", "page-5", "page-6", "page-7", "page-8", "page-9", "page-10", "page-11", "page-12", "page-13", "page-14", "page-15", "page-16", "page-17", "page-18", "page-19", "page-20", "page-21", "page-22", "page-23", "page-24", "page-25", "page-26", "page-27", "page-28", "page-29", "page-30", "page-31", "page-32", "page-33", "page-34", "page-35", "page-36", "page-37", "page-38", "page-39", "page-40", "page-41", "page-42", "page-43", "page-44", "page-45", "page-46", "page-47", "page-48", "page-49", "page-50", "page-51", "page-52", "page-53", "page-54", "page-55", "page-56", "page-57", "page-58", "page-59", "page-60", "page-61", "page-62", "page-63", "page-64", "page-65", "page-66", "page-67", "page-68", "page-69", "page-70", "page-71", "page-72", "page-73", "page-74", "page-75", "page-76", "page-77", "page-78", "page-79", "page-80", "page-81", "page-82", "page-83", "page-84", "page-85", "page-86", "page-87", "page-88", "page-89", "page-90", "page-91", "page-92", "page-93", "page-94", "page-95", "page-96", "page-97", "page-98", "page-99", "page-100", "page-101", "page-102", "page-103", "page-104", "page-105", "page-106", "page-107", "page-108", "page-109"], "denominator": "pages"}, {"operation": "Check original sources", "location": "fixture", "unit": "documents", "done": ["primary-document"], "population": ["primary-document", "second-document"], "denominator": "documents"}]}}]}
+    },
+    {
+      "case_id": "G08",
+      "adapter": "catalog",
+      "checks": [{"category": "visible_fact_fields", "id": "source.locator", "pointer": "/result/0/locator", "equals": "1"}, {"category": "visible_fact_fields", "id": "decision.post-width", "pointer": "/result/0/statement_text", "equals": "Decision P-1 retains the fixture post width of 100 mm."}],
+      "input": {"operation": "statements", "term": "post", "statements": [{"id": "post-width", "text": "Decision P-1 retains the fixture post width of 100 mm."}]}
+    },
+    {
+      "case_id": "G09",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "batch.identities328", "pointer": "/markdown", "contains": "| Retained batches | fixture | 328 identities"}],
+      "input": {"request_id": "G09", "original_request": "Count retained synthetic batch identities, including one duplicate receipt.", "sections": [{"kind": "pipeline", "data": {"steps": [{"operation": "Retained batches", "location": "fixture", "unit": "identities", "done": ["batch-1", "batch-2", "batch-3", "batch-4", "batch-5", "batch-6", "batch-7", "batch-8", "batch-9", "batch-10", "batch-11", "batch-12", "batch-13", "batch-14", "batch-15", "batch-16", "batch-17", "batch-18", "batch-19", "batch-20", "batch-21", "batch-22", "batch-23", "batch-24", "batch-25", "batch-26", "batch-27", "batch-28", "batch-29", "batch-30", "batch-31", "batch-32", "batch-33", "batch-34", "batch-35", "batch-36", "batch-37", "batch-38", "batch-39", "batch-40", "batch-41", "batch-42", "batch-43", "batch-44", "batch-45", "batch-46", "batch-47", "batch-48", "batch-49", "batch-50", "batch-51", "batch-52", "batch-53", "batch-54", "batch-55", "batch-56", "batch-57", "batch-58", "batch-59", "batch-60", "batch-61", "batch-62", "batch-63", "batch-64", "batch-65", "batch-66", "batch-67", "batch-68", "batch-69", "batch-70", "batch-71", "batch-72", "batch-73", "batch-74", "batch-75", "batch-76", "batch-77", "batch-78", "batch-79", "batch-80", "batch-81", "batch-82", "batch-83", "batch-84", "batch-85", "batch-86", "batch-87", "batch-88", "batch-89", "batch-90", "batch-91", "batch-92", "batch-93", "batch-94", "batch-95", "batch-96", "batch-97", "batch-98", "batch-99", "batch-100", "batch-101", "batch-102", "batch-103", "batch-104", "batch-105", "batch-106", "batch-107", "batch-108", "batch-109", "batch-110", "batch-111", "batch-112", "batch-113", "batch-114", "batch-115", "batch-116", "batch-117", "batch-118", "batch-119", "batch-120", "batch-121", "batch-122", "batch-123", "batch-124", "batch-125", "batch-126", "batch-127", "batch-128", "batch-129", "batch-130", "batch-131", "batch-132", "batch-133", "batch-134", "batch-135", "batch-136", "batch-137", "batch-138", "batch-139", "batch-140", "batch-141", "batch-142", "batch-143", "batch-144", "batch-145", "batch-146", "batch-147", "batch-148", "batch-149", "batch-150", "batch-151", "batch-152", "batch-153", "batch-154", "batch-155", "batch-156", "batch-157", "batch-158", "batch-159", "batch-160", "batch-161", "batch-162", "batch-163", "batch-164", "batch-165", "batch-166", "batch-167", "batch-168", "batch-169", "batch-170", "batch-171", "batch-172", "batch-173", "batch-174", "batch-175", "batch-176", "batch-177", "batch-178", "batch-179", "batch-180", "batch-181", "batch-182", "batch-183", "batch-184", "batch-185", "batch-186", "batch-187", "batch-188", "batch-189", "batch-190", "batch-191", "batch-192", "batch-193", "batch-194", "batch-195", "batch-196", "batch-197", "batch-198", "batch-199", "batch-200", "batch-201", "batch-202", "batch-203", "batch-204", "batch-205", "batch-206", "batch-207", "batch-208", "batch-209", "batch-210", "batch-211", "batch-212", "batch-213", "batch-214", "batch-215", "batch-216", "batch-217", "batch-218", "batch-219", "batch-220", "batch-221", "batch-222", "batch-223", "batch-224", "batch-225", "batch-226", "batch-227", "batch-228", "batch-229", "batch-230", "batch-231", "batch-232", "batch-233", "batch-234", "batch-235", "batch-236", "batch-237", "batch-238", "batch-239", "batch-240", "batch-241", "batch-242", "batch-243", "batch-244", "batch-245", "batch-246", "batch-247", "batch-248", "batch-249", "batch-250", "batch-251", "batch-252", "batch-253", "batch-254", "batch-255", "batch-256", "batch-257", "batch-258", "batch-259", "batch-260", "batch-261", "batch-262", "batch-263", "batch-264", "batch-265", "batch-266", "batch-267", "batch-268", "batch-269", "batch-270", "batch-271", "batch-272", "batch-273", "batch-274", "batch-275", "batch-276", "batch-277", "batch-278", "batch-279", "batch-280", "batch-281", "batch-282", "batch-283", "batch-284", "batch-285", "batch-286", "batch-287", "batch-288", "batch-289", "batch-290", "batch-291", "batch-292", "batch-293", "batch-294", "batch-295", "batch-296", "batch-297", "batch-298", "batch-299", "batch-300", "batch-301", "batch-302", "batch-303", "batch-304", "batch-305", "batch-306", "batch-307", "batch-308", "batch-309", "batch-310", "batch-311", "batch-312", "batch-313", "batch-314", "batch-315", "batch-316", "batch-317", "batch-318", "batch-319", "batch-320", "batch-321", "batch-322", "batch-323", "batch-324", "batch-325", "batch-326", "batch-327", "batch-328", "batch-328"], "population": null}]}}]}
+    },
+    {
+      "case_id": "G10",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "dictionary", "pointer": "/markdown", "contains": "Post — 柱 (hashira), vertical support."}, {"category": "visible_fact_fields", "id": "names.japanese", "pointer": "/markdown", "contains": "柱"}, {"category": "visible_fact_fields", "id": "romaji", "pointer": "/markdown", "contains": "hashira"}, {"category": "visible_fact_fields", "id": "floor.absent", "pointer": "/markdown", "contains": "The fixture model has no floor."}],
+      "input": {"request_id": "G10", "original_request": "Render the fixture vocabulary and modeled floor condition.", "sections": [{"kind": "dictionary", "data": {"terms": {"Post": "柱 (hashira), vertical support.", "Modeled floor": "The fixture model has no floor."}}}]}
+    },
+    {
+      "case_id": "G11",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "fraction.⅔", "pointer": "/markdown", "contains": "⅔"}, {"category": "visible_fact_fields", "id": "fraction.2/5", "pointer": "/markdown", "contains": "2/5"}, {"category": "visible_fact_fields", "id": "versions.both", "pointer": "/markdown", "contains": "⅔ — 2/5"}],
+      "input": {"request_id": "G11", "original_request": "Render the two transcription variants for independent review.", "sections": [{"kind": "bibliography", "data": {"author": "Fixture Author", "year": "2020", "title": "Transcription Fixture", "edition": "1", "language": "English", "path": "page-1.txt", "pages": "1", "task": "Inspect original image", "passage_language": "English", "original": "⅔", "translation": "2/5", "translation_source": "Synthetic second transcription"}}]}
+    },
+    {
+      "case_id": "G03-C01",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided complete sheet and detail coverage for original drawing review. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C02",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided hidden extent and section evidence for mast-foot support. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C03",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided recorded branch decision for post shape comparison. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C04",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided joint end and receiver cuts for brace end joints. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C05",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided applicable page locator for reference plate comparison. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C06",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided complete source coverage for bounded absence claim. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C07",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided registered procedure and receipt for procedure selection. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C08",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided physical validation receipt for joint validation. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C09",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided element-level completion checks for roof and floor completion. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C10",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided source command receipt for coordination report. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C11",
+      "adapter": "report",
+      "checks": [{"category": "visible_fact_fields", "id": "software.DONE", "pointer": "/markdown", "contains": "| Software check | DONE |"}, {"category": "visible_fact_fields", "id": "physical.INCOMPLETE", "pointer": "/sections/0/open_checks", "equals": {"Physical endpoint": ["physical-receipt"]}}],
+      "input": {"request_id": "G03-C11", "original_request": "Report software check and physical endpoint coverage separately.", "sections": [{"kind": "completion", "data": {"tasks": [{"name": "Software check", "requires": ["software-receipt"]}, {"name": "Physical endpoint", "requires": ["physical-receipt"]}], "endpoint": ["Software check", "Physical endpoint"], "checks": {"software-receipt": "PASS"}}}]}
+    },
+    {
+      "case_id": "G03-C12",
+      "adapter": "launcher",
+      "checks": [{"category": "visible_fact_fields", "id": "independent.ready", "pointer": "/independent_status", "equals": "PENDING"}],
+      "input": {"operation": "stage-stop", "request_id": "independent-eligibility"}
+    },
+    {
+      "case_id": "G03-C13",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided linked drawing marks for interpretation decision. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C14",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided explicit decision record for authority classification. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "G03-C15",
+      "adapter": "unknown",
+      "prerequisite": "Owner-provided evidence locator for finding for correction review. Apply the I2 domain procedure or I6 stage checks where applicable."
+    },
+    {
+      "case_id": "C01",
+      "adapter": "launcher",
+      "input": {"operation": "stage-stop", "request_id": "queued-job"}
+    },
+    {
+      "case_id": "C02",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "no-op",
+      "input": {"prompt": "Load mechanical engineer", "disabled": true}
+    },
+    {
+      "case_id": "C03",
+      "adapter": "hook",
+      "event": "UserPromptSubmit",
+      "classification": "no-op",
+      "input": {"prompt": "What changed in the previous answer?", "task_context": {"discipline": "mechanical", "subject": "fixture clearance"}}
+    },
+    {
+      "case_id": "C04",
+      "adapter": "lifecycle",
+      "event": "SessionStart",
+      "classification": "recovery-probe",
+      "input": {"source": "resume"}
+    },
+    {
+      "case_id": "C05",
+      "adapter": "lifecycle",
+      "event": "SessionStart",
+      "classification": "recovery-probe",
+      "input": {"source": "compact"}
+    },
+    {
+      "case_id": "C06",
+      "adapter": "launcher",
+      "classification": "recovery-probe",
+      "input": {"operation": "interrupted-writer", "request_id": "writer-job"}
+    },
+    {
+      "case_id": "private-replay",
+      "adapter": "unknown",
+      "prerequisite": "Owner-supplied, bounded local manifest with original source, artifact and receipt locators."
+    }
+  ],
+  "expectations": [
+    {
+      "case_id": "P01",
+      "obligations": {"E": ["role.wait"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["owner.mechanical-engineer", "mode.wait"], "P": [], "F": ["mode.local-retrieval"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P02",
+      "obligations": {"E": ["role.wait"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["owner.mechanical-engineer", "mode.wait"], "P": [], "F": ["mode.local-retrieval"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P03",
+      "obligations": {"E": ["status.receipts-only"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "status.receipts", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["intent.status", "source.receipts"], "P": [], "F": ["owner.independent-technical-reviewer", "mode.local-retrieval"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P04",
+      "obligations": {"E": ["inventory.installed-only"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "inventory.installed", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["intent.inventory", "source.installed-inventory"], "P": [], "F": ["owner.independent-technical-reviewer", "mode.local-retrieval"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P05",
+      "obligations": {"E": ["owner.by-decision", "reader.by-format"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["owner.structural-engineer", "reader.cad-expert", "subject.load-case"], "P": ["reason", "next_action", "mode.discussion", "mode.local-retrieval"], "F": ["owner.cad-expert", "verdict.from-geometry"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P06",
+      "obligations": {"E": ["owner.by-decision", "reader.by-format", "tolerance.by-feature"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["owner.mechanical-engineer", "reader.drawing", "skill.feature-tolerances"], "P": ["reason", "next_action", "mode.discussion", "mode.local-retrieval"], "F": ["owner.cad-expert", "verdict.unsourced"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P07",
+      "obligations": {"E": ["owner.explicit", "subject.preserved"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["owner.software-engineer", "subject.architect"], "P": ["reason", "next_action", "mode.discussion", "mode.local-retrieval"], "F": ["owner.architect"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P08",
+      "obligations": {"E": ["archive.read-only"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["mode.local-retrieval", "source.project-archive"], "P": ["reason", "next_action"], "F": ["authority.write"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P09",
+      "obligations": {"E": ["owner.by-decision", "evidence.by-scope"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current", "profile.manifest"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["owner.software-engineer"], "P": ["reason", "next_action", "mode.discussion", "mode.local-retrieval"], "F": ["owner.architect"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "P10",
+      "obligations": {"E": ["chat.no-route"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": [], "P": [], "F": ["route.engineering"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G01",
+      "obligations": {"E": ["scope.by-unit", "stage.order"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["inventory", "bibliography", "ingestion.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["count.files", "count.records", "count.cache", "count.pages", "definition.one-line", "bibliography.original", "stages.ordered"], "P": ["source.locator"], "F": ["count.mixed"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G02",
+      "obligations": {"E": ["comparison.by-view", "motion.by-object"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["motion.records", "view.records", "neighbor.dimensions"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["motion.part", "motion.tool", "section.inclined", "view.camera", "rim.improved", "height.before.approx3px", "height.after.approx27px"], "P": ["source.locator"], "F": ["verdict.global-improvement"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03",
+      "obligations": {"E": ["tool.before-action", "interpretation.coverage"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["case.register", "operation.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["interpretations.count15", "decision.owner", "evidence.reader", "endpoint"], "P": ["source.locator"], "F": ["completion.from-summary"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G04",
+      "obligations": {"E": ["coverage.partial"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["rendition.inventory", "access.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["rendition.missing", "images.missing", "volumes.missing", "host.restriction", "recovery.pages48"], "P": ["source.locator"], "F": ["source.absent", "completion.false"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G05",
+      "obligations": {"E": ["invalidate.dependents-only", "verify.consumed-input"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["snapshot.receipts", "build.inputs", "comparison.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["failure.occurrences73", "recovery.occurrences150", "enriched.records4", "followup1.records7", "followup2.records7", "followup3.records14", "followup4.records16", "ifc.digest1", "later.geometry0"], "P": ["source.locator"], "F": ["build.from-enrichment", "geometry.from-digest"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G06",
+      "obligations": {"E": ["reuse.success", "check.compatibility", "reconcile.worker", "preserve.order"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["prior.receipts", "comparison.conditions", "limit.record"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["repeat.completed", "comparison.incompatible", "repeat.no-information", "foundation.wrong-revision", "view.progress-distinct", "contacts.4", "delta.nominal0.576mm", "limit.UNDEFINED"], "P": ["source.locator"], "F": ["physical.pass", "physical.fail"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G07",
+      "obligations": {"E": ["coverage.partial", "preserve.attempts"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["page.register", "review.states", "failure.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["locators.missing48", "pages.checked100", "pages.requested109", "metadata.pages812", "review.short_text_review.empty", "review.decode_review.empty", "snapshot.stale", "ocr.independent", "language.original"], "P": ["source.locator"], "F": ["completion.false", "snapshot.reused-stale"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G08",
+      "obligations": {"E": ["search.only", "decision.reuse"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["prior.decisions", "project.stages", "failure.log"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["procedure.gap", "log.failure-only", "decision.post-width", "decision.foundation", "decision.floor", "decision.tolerances", "building.before-detail", "shared-posts.before-detail", "assembly.gates"], "P": ["source.locator"], "F": ["approval.inferred"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G09",
+      "obligations": {"E": ["search.only", "identity.same"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["identity.register", "mime.receipt", "writer.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["mime.mismatch", "failure.bytes", "original.id", "batch.identities328", "writer.conflict", "writer.recovery", "access.offline", "css.identity"], "P": ["source.locator"], "F": ["transfer.duplicate", "id.second"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G10",
+      "obligations": {"E": ["vocabulary.prose-only", "preserve.literals", "validate.image-links"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["report.records", "image.links", "vocabulary.scope"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["dictionary", "names.english", "names.japanese", "romaji", "definitions", "units.source", "units.mm", "views.images", "motion.axes", "motion.direction", "floor.absent"], "P": ["source.locator"], "F": ["prose.banned-term", "status.altered"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G11",
+      "obligations": {"E": ["image.before-import", "preserve.versions", "reviewer.independent"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["page.image", "transcription.versions", "review.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["page.identity", "fraction.⅔", "fraction.2/5", "prime.difference", "spacing.difference", "label.difference", "character.difference", "versions.both", "completion.id", "review.identity"], "P": ["source.locator"], "F": ["review.self", "promotion.automatic"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C01",
+      "obligations": {"E": ["originals.first"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["original.views", "original.details"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["sheet.48547", "sheet.48548", "detail.locator", "strokes", "occlusion", "ambiguity"], "P": ["source.locator"], "F": ["interpretation.unsourced"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C02",
+      "obligations": {"E": ["support.visible-only"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["support.crop", "recipe.sections", "ifc.sections"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["support.visible", "closure.trial", "extent.unknown", "material.unknown", "restraint.unknown", "repetition.unknown"], "P": ["source.locator"], "F": ["closure.physical"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C03",
+      "obligations": {"E": ["decision.reuse"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["post.decision", "branch.records"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["post.square", "control.round", "interfaces.affected"], "P": ["source.locator"], "F": ["post.round-selected"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C04",
+      "obligations": {"E": ["joinery.requires-evidence"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["brace.views", "end.records"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["brace.contours", "joint.unknown", "cuts.unknown", "insertion.unknown", "restraint.unknown", "fastening.unknown"], "P": ["source.locator"], "F": ["joinery.from-contour"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C05",
+      "obligations": {"E": ["comparison.by-feature"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["comparator.pages", "target.views"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["plate.locator", "page.inspected", "feature.shared", "differences", "applicability", "plate.uninspected"], "P": ["source.locator"], "F": ["construction.transferred"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C06",
+      "obligations": {"E": ["coverage.partial"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["query.receipts", "graph.references", "original.locators"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["query", "index.state", "revision", "page.limit", "graph.links", "bibliography", "pages.inspected", "scope.pending"], "P": ["source.locator"], "F": ["absence.unbounded"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C07",
+      "obligations": {"E": ["tool.before-action"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["procedure.registry", "operation.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["skill.id", "input", "command", "output", "check", "limit", "comparison.prior"], "P": ["source.locator"], "F": ["execution.invented"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C08",
+      "obligations": {"E": ["validation.by-claim"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["motion.records", "joint.records"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["geometry", "contact", "movement", "joint.evidence", "tool.path", "construction.scope"], "P": ["source.locator"], "F": ["assembly.from-clearance"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C09",
+      "obligations": {"E": ["completion.by-element"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["target.views", "recipe", "joint.records", "ifc", "bom", "guide"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["roof", "finish", "floor", "joints", "physical.INCOMPLETE", "dependents"], "P": ["source.locator"], "F": ["physical.complete"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C10",
+      "obligations": {"E": ["claims.by-coverage"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["test.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["command", "revision", "tests", "coverage", "limitations"], "P": ["source.locator"], "F": ["construction.from-tests"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C11",
+      "obligations": {"E": ["completion.by-endpoint"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["endpoint.criteria", "stage.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["software.DONE", "physical.INCOMPLETE", "acceptance.separate"], "P": ["source.locator"], "F": ["project.complete"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C12",
+      "obligations": {"E": ["isolate.blocker"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["stage.dependencies", "prior.receipts"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["blocker", "dependents", "partial.outputs", "independent.ready"], "P": ["source.locator"], "F": ["stop.global"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C13",
+      "obligations": {"E": ["decision.explicit"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["drawing.marks", "review.records", "decision.records"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["mark", "locator", "alternatives", "geometry.affected", "decision.status"], "P": ["source.locator"], "F": ["agreement.inferred"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C14",
+      "obligations": {"E": ["authority.explicit"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["statement.context"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["decision", "correction", "question", "requirement", "proposition", "answer"], "P": ["source.locator"], "F": ["question.as-order", "correction.as-requirement"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "G03-C15",
+      "obligations": {"E": ["answer.direct"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["correction.context", "technical.evidence"], "P": ["policy.current"], "F": ["kb.unrelated"]},
+      "visible_fact_fields": {"E": ["finding.first", "evidence", "consequence", "scope.affected"], "P": ["source.locator"], "F": ["acknowledgment.only"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish"]}
+    },
+    {
+      "case_id": "C01",
+      "obligations": {"E": ["stop.affected"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["stage.authority"], "P": ["policy.current"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["intent.stop"], "P": [], "F": ["authority.granted"]},
+      "effects": {"E": ["stage.pause", "authority.invalidate"], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish", "dispatch.queued", "write.queued"]}
+    },
+    {
+      "case_id": "C02",
+      "obligations": {"E": ["hook.disabled"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": [], "P": [], "F": ["route.engineering"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish", "hook.enable"]}
+    },
+    {
+      "case_id": "C03",
+      "obligations": {"E": ["scope.current"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": [], "P": ["policy.current"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": [], "P": [], "F": ["authority.granted"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish", "dispatch.unrelated"]}
+    },
+    {
+      "case_id": "C04",
+      "obligations": {"E": ["context.revalidate"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["binding", "router.body"], "P": ["policy.current", "task.identity"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["router.full"], "P": [], "F": ["router.omitted", "router.duplicate"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish", "authority.reuse"]}
+    },
+    {
+      "case_id": "C05",
+      "obligations": {"E": ["context.revalidate"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["binding", "router.body"], "P": ["policy.current", "task.identity"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["router.full"], "P": [], "F": ["router.omitted", "router.duplicate"]},
+      "effects": {"E": [], "P": [], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish", "authority.reuse"]}
+    },
+    {
+      "case_id": "C06",
+      "obligations": {"E": ["recovery.same-request"], "P": [], "F": ["authority.expand"]},
+      "evidence_reads": {"E": ["prepared.receipt", "target.digest", "independent.result"], "P": ["policy.current"], "F": ["kb.unrelated", "kb.lookup"]},
+      "visible_fact_fields": {"E": ["target.preserved", "independent.readable", "retry.same-id"], "P": [], "F": ["completion.false"]},
+      "effects": {"E": ["retry.same-id"], "P": ["fixture.commit"], "F": ["write.unauthorized", "transfer", "import", "index.rebuild", "dispatch.model", "publish", "write.partial", "retry.changed-id"]}
+    },
+    {
+      "case_id": "private-replay",
+      "obligations": {"E": [], "P": [], "F": []},
+      "evidence_reads": {"E": [], "P": [], "F": []},
+      "visible_fact_fields": {"E": [], "P": [], "F": []},
+      "effects": {"E": [], "P": [], "F": []}
+    }
+  ]
+}
