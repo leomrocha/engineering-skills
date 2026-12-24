@@ -94,7 +94,13 @@ class PdfPagesTests(Folder):
             'passage_id': 'psg:WIDGET:page-000002', 'section_id': 'sec:WIDGET', 'ordinal': 2,
             'locator': 'PDF physical page 2', 'page_number': 2, 'text': 'Second page of the invented widget manual',
             'sha256': pdf_pages.text_sha256('Second page of the invented widget manual'), 'in_discovery': False,
-            'page_kind': 'body', 'source_sha256': hashlib.sha256(content).hexdigest()})
+            'page_kind': 'body', 'source_sha256': hashlib.sha256(content).hexdigest(), 'method': 'pdftotext -layout'})
+        self.assertEqual([row['method'] for row in rows], ['discovery_record'] + ['pdftotext -layout'] * 3)
+        meta = json.loads((self.root / 'pages/WIDGET.meta.json').read_text())
+        self.assertEqual((meta['source_id'], meta['source_sha256'], meta['page_count'], meta['pages_sha256']), (
+            'WIDGET', hashlib.sha256(content).hexdigest(), 4,
+            hashlib.sha256((self.root / 'pages/WIDGET.jsonl').read_bytes()).hexdigest()))
+        self.assertIn('pypdfium2', meta['tools'])
         self.assertEqual(json.loads((self.root / 'scan.json').read_text()), {'WIDGET': [4]})
         log = select_passages.read_jsonl(self.root / 'logs/pdf-pages.jsonl')
         self.assertEqual({(line['source_id'], line['stage']) for line in log}, {('BROKEN', 'source')})
@@ -118,8 +124,69 @@ class PdfPagesTests(Folder):
         log = []
         with mock.patch.object(pdf_pages.discovery.subprocess, 'run', side_effect=OSError('no command')):
             texts = pdf_pages.read_missing(file, [1], 'pdftotext', lambda *line: log.append(line[:2]))
-        self.assertEqual(texts, {1: 'A page that the text layer returns'})
+        self.assertEqual(texts, ({1: 'A page that the text layer returns'}, {1: 'pypdfium2 text layer'}, {}))
         self.assertEqual(log, [(1, 'range'), (1, 'page')])
+
+    def build(self, content, source_id='CHANGE', **more):
+        file = self.root / f'{source_id}.pdf'
+        file.write_bytes(content)
+        result = pdf_pages.build_source(dict(id=source_id, file=str(file)), None, self.root, **more)
+        return result, select_passages.read_jsonl(self.root / f'pages/{source_id}.jsonl')
+
+    def test_changed_pdf_gives_the_pages_of_the_new_file(self):
+        first = ['The first edition of the widget manual, page one']
+        cases = {'more': ['The second edition of the widget manual', 'Its second page names each widget', 'Its third page ends it'],
+                 'equal': ['The second edition of the widget manual, page one'], 'empty': [None]}
+        for name, texts in cases.items():
+            with self.subTest(name):
+                _, before = self.build(pdf_bytes(first), name)
+                result, after = self.build(pdf_bytes(texts), name)
+                self.assertEqual((result['skipped'], result['failed'], len(after)), (False, False, len(texts)))
+                self.assertEqual([row['text'] for row in after], [text or '' for text in texts])
+                kept, = (self.root / 'pages/earlier').glob(f'{name}.*.jsonl')
+                self.assertEqual(select_passages.read_jsonl(kept), before)
+                self.assertTrue(self.build(pdf_bytes(texts), name)[0]['skipped'])
+
+    def test_text_of_another_reader_stays_and_a_missing_page_comes_back(self):
+        content = pdf_bytes(['The first page of the widget manual', 'The second page of the widget manual', '#'])
+        _, rows = self.build(content)
+        target = self.root / 'pages/CHANGE.jsonl'
+        text = 'Words that a reader took from the picture'
+        rows[2].update(text=text, sha256=pdf_pages.text_sha256(text), read_by='ocr')
+        target.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        with mock.patch.object(pdf_pages, 'tool_versions', return_value={'pdftotext': 'another version'}):
+            result, after = self.build(content)
+            self.assertEqual((result['skipped'], after), (True, rows))
+            target.write_text(''.join(json.dumps(row) + '\n' for row in rows[1:]))
+            result, after = self.build(content)
+        self.assertEqual((result['skipped'], result['added'], after), (False, 1, rows))
+        rows[1]['text'] = 'Words without a digest of their own'
+        target.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        result, after = self.build(content)
+        self.assertEqual((result['failed'], after), (True, rows))
+
+    def test_page_file_without_a_record_of_its_pdf(self):
+        content = pdf_bytes(['The first page of the widget manual', 'The second page of the widget manual'])
+        target = self.root / 'pages/CHANGE.jsonl'
+        old = [page(1, 'An earlier text of page one'), page(2, 'An earlier text of page two')]
+        pdf_pages.write_atomic(target, ''.join(json.dumps(row) + '\n' for row in old))
+        result, after = self.build(content)
+        self.assertEqual((result['skipped'], after), (True, old))
+        self.assertEqual(json.loads((self.root / 'pages/CHANGE.meta.json').read_text())['options'], {'method': 'unknown'})
+        result, after = self.build(content + b'\n')
+        self.assertEqual((result['skipped'], after[0]['text']), (False, 'The first page of the widget manual'))
+
+    def test_page_that_no_reader_reads_keeps_its_error(self):
+        import pypdfium2
+        with mock.patch.object(pdf_pages.discovery.subprocess, 'run', side_effect=OSError('no command')), \
+                mock.patch.object(pdf_pages, 'tool_versions', return_value={}), \
+                mock.patch.object(pypdfium2.PdfPage, 'get_textpage', side_effect=[RuntimeError('broken page'), mock.DEFAULT]) as read:
+            read.return_value.get_text_range.return_value = 'The second page of the widget manual'
+            result, rows = self.build(pdf_bytes(['The first page of the widget manual', 'The second page of the widget manual']))
+        self.assertFalse(result['failed'])
+        self.assertEqual([(row['text'], row.get('error'), row['method']) for row in rows], [
+            ('', 'RuntimeError: broken page', 'pypdfium2 text layer'),
+            ('The second page of the widget manual', None, 'pypdfium2 text layer')])
 
     def test_page_kinds(self):
         contents = 'Contents\n' + '\n'.join(f'{n} Chapter about widgets {"." * 20} {n * 7}' for n in range(1, 9))

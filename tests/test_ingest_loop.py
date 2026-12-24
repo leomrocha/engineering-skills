@@ -241,6 +241,65 @@ class Loop(LoopCase):
         self.assertEqual(self.rows('SELECT span_sha256 FROM src_source_passage WHERE ordinal=1'),
                          [(evidence['native_extraction_sha256'],)])
 
+    def test_order_of_the_source_ids_decides_a_shared_record_id(self):
+        """20 generated pairs of record files with shared IDs, each loaded in two time orders."""
+        import os
+        import random
+        for case in range(20):
+            digests = []
+            choice = random.Random(case)
+            words = [choice.choice(['wheel', 'shaft', 'valve', 'pump']) for _ in range(2)]
+            shared = choice.choice(['m-shared', None])
+            texts = [f'A {word} is the part {case}.{n}.' for n, word in enumerate(words)]
+            for order in ((1, 2), (2, 1)):
+                base = self.dir / f'{case}-{order[0]}'
+                for name in ('pages', 'records'):
+                    (base / name).mkdir(parents=True)
+                database = base / 'kb.sqlite3'
+                with closing(ontology.open_db(database, 'init')) as db, db:
+                    db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label) VALUES('general','General')")
+                for source, text, word, time in zip(('S0', 'S1'), texts, words, order):
+                    (base / 'pages' / f'{source}.jsonl').write_text(json.dumps(page(source, text=text)) + '\n')
+                    file = base / 'records' / f'{source}.records.json'
+                    file.write_text(json.dumps(records(source, entity=choice.choice(['ex:A']) if shared else f'ex:{source}',
+                                                       label=word, definition=text, meaning=shared)))
+                    (base / 'records' / f'{source}.done').touch()
+                    for name in (file, base / 'pages' / f'{source}.jsonl'):
+                        os.utime(name, (time * 1000, time * 1000))
+                loop = ingest_loop.Loop(database, base, [self.list], base / 'errors.jsonl')
+                loop.run(once=True)
+                self.assertEqual(loop.db.execute('SELECT count(*) FROM kb_meaning').fetchone(), (2,))
+                digests.append(ontology.rows_digest(loop.db))
+                loop.db.close()
+            self.assertEqual(digests[0], digests[1], case)
+
+    def test_other_text_of_a_stored_passage_gives_a_note(self):
+        long = 'a long text of the page that the text layer of the file gave'
+        self.pages('S0', page('S0', text=long), page('S0', 2, text=long), page('S0', 3), page('S0', 4, text=''))
+        self.run_loop()
+        self.assertEqual(self.error_lines(), [])
+        self.pages('S0', page('S0', text='another text without a mark'),
+                   page('S0', 2, text='a reading of a page that has text', read_by='agent', text_changed=True), page('S0', 3),
+                   page('S0', 4, text='a reading of the empty page', read_by='ocr', text_changed=True, ocr_confidence=81.5,
+                        ocr_state='read'))
+        self.run_loop()
+        self.assertEqual([(x['status'], x['record_id'], x['record']['stored_sha256']) for x in self.error_lines()], [
+            ('note', pid('S0', n), hashlib.sha256(long.encode()).hexdigest()) for n in (1, 2)])
+        for text, sha in self.rows('SELECT content,span_sha256 FROM discovery_record JOIN src_source_passage ON ordinal=page_number'):
+            self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), sha)
+        reading = json.loads(self.rows('SELECT evidence_json FROM discovery_record WHERE page_number=4')[0][0])['page_reading']
+        self.assertEqual((reading['ocr_confidence'], reading['ocr_state']), (81.5, 'read'))
+        self.run_loop()
+        self.assertEqual(len(self.error_lines()), 2)
+
+    def test_evidence_names_the_reader_of_the_page(self):
+        self.pages('S0', page('S0', method='pypdfium2 text layer'), page('S0', 2),
+                   page('S0', 3, text='', method='pypdfium2 text layer', error='RuntimeError: broken page'))
+        self.run_loop()
+        evidence = [json.loads(row[0]) for row in self.rows('SELECT evidence_json FROM discovery_record ORDER BY page_number')]
+        self.assertEqual([(e['method'], e.get('error')) for e in evidence], [
+            ('pypdfium2 text layer', None), ('pdftotext -layout', None), ('pypdfium2 text layer', 'RuntimeError: broken page')])
+
     def test_text_of_a_scan_fills_the_stored_page(self):
         self.pages('S0', page('S0', text=''))
         self.run_loop()

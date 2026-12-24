@@ -1,14 +1,25 @@
 """Write the text of each PDF page as JSON Lines files. The script writes no database.
 
 For each PDF source of the source lists the script writes ``OUT/pages/SOURCE_ID.jsonl`` with one line per physical
-page. A page that ``discovery_record`` holds keeps the stored text. The script reads each other page from the PDF
+page. A page that ``discovery_record`` holds keeps the stored text and gets the method ``discovery_record``. The script reads each other page from the PDF
 file with the method of ``kb/discovery.py`` (``pdftotext -layout``), so that the text of all pages is uniform. When
-that command fails on a page, the script reads the PDF text layer with ``pypdfium2`` and logs the page.
+that command fails on a page, the script reads the PDF text layer with ``pypdfium2`` and logs the page. The field
+``method`` of a line names the reader. A page that no reader can read has an empty text and the field ``error``.
 
 Page kinds: ``body``, ``contents``, ``index``, ``blank`` and ``no_text``. A ``no_text`` page has fewer than 30
 characters and shows an image or a drawing. A ``blank`` page shows nothing except a page number or a blank notice.
 
-A restart skips each source with a finished file. The script writes a temporary name first and renames it.
+After the page file, the script writes ``OUT/pages/SOURCE_ID.meta.json``: ``source_id``, ``source_sha256``,
+``page_count``, ``pages_sha256``, ``tools`` (name to version) and ``options``. A page file without a meta file gets one
+with ``method`` ``unknown``.
+
+A restart reads the PDF again only for the pages without a verified line. A line is verified when its ``source_sha256``
+is the digest of the PDF and its ``sha256`` is the digest of its text. Text of kb/ocr_pages.py or kb/page_columns.py
+stays too, and so does the text of an earlier tool version: the meta file keeps the versions of the reading.
+``--force`` reads each page again. After a change of the PDF, the script moves the earlier page file to
+``OUT/pages/earlier/`` and reads all pages. A line whose text differs from its ``sha256`` stops the source.
+
+The script writes a temporary name first and renames it.
 """
 from __future__ import annotations
 
@@ -24,6 +35,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +44,7 @@ import discovery  # noqa: E402
 SHORT_TEXT = 30
 CHUNK = 100
 IMAGE_AREA = 0.02   # smallest part of the page that an image covers when the page shows an image
+LAYOUT, TEXT_LAYER, STORED = 'pdftotext -layout', 'pypdfium2 text layer', 'discovery_record'   # values of method
 INK_AREA = 0.01     # smallest part of the page with drawn pixels when the page shows a drawing
 
 BLANK_NOTICE = re.compile(
@@ -166,8 +179,9 @@ def shows_picture(document, page_number):
 
 
 def read_missing(path, pages, method, log):
-    """Return the text of the pages. ``method`` is the pdftotext command, or None for the PDF text layer."""
-    texts = {}
+    """Return ``(texts, methods, errors)`` by page. ``method`` is the pdftotext command, or None for the PDF text layer.
+    ``methods`` holds the reader of each page. A page without a readable text has an error and no text."""
+    texts, errors = {}, {}
     pages = sorted(pages)
     runs = []
     for page in pages if method else []:
@@ -185,18 +199,21 @@ def read_missing(path, pages, method, log):
                     texts[page] = discovery._single_page_text(path, page, method)
                 except Exception as error:
                     log(page, 'page', error, 'PDF text layer read')
+    methods = dict.fromkeys(texts, LAYOUT)
     left = [page for page in pages if page not in texts]
     if left:
         import pypdfium2
         with pypdfium2.PdfDocument(path) as document:
             for page in left:
+                methods[page] = TEXT_LAYER
                 try:
                     handle = document[page - 1]
                     texts[page] = handle.get_textpage().get_text_range().replace('\r\n', '\n').strip()
                     handle.close()
                 except Exception as error:
                     log(page, 'page', error, 'no text')
-    return texts
+                    errors[page] = f'{type(error).__name__}: {error}'[:500]
+    return texts, methods, errors
 
 
 def stored_pages(database, source_id, source_sha256=None):
@@ -217,6 +234,40 @@ def write_atomic(path, text):
     os.replace(temporary, path)
 
 
+def tool_versions():
+    """Name to version of the readers of this computer."""
+    import pypdfium2
+    versions, command = {'pypdfium2': str(pypdfium2.version.PYPDFIUM_INFO)}, shutil.which('pdftotext')
+    if command:
+        answer = subprocess.run([command, '-v'], capture_output=True, text=True, timeout=30)
+        versions['pdftotext'] = ((answer.stderr or answer.stdout).splitlines() or ['unknown'])[0].strip()
+    return versions
+
+
+def verified_lines(target, digest):
+    """Return the lines of a page file by page number, or None when the file belongs to another PDF. A line without
+    ``source_sha256`` has no recorded PDF. A line whose text differs from its digest raises ValueError."""
+    lines, known = {}, set()
+    for text in target.read_text(encoding='utf-8').split('\n'):
+        if text.strip():
+            line = json.loads(text)
+            if line.get('sha256', text_sha256(line['text'])) != text_sha256(line['text']):
+                raise ValueError('page identity differs; review the source before using --force')
+            known.add(line.get('source_sha256', digest))
+            lines[line['page_number']] = line
+    return lines if known <= {digest} else None
+
+
+def meta_path(target):
+    return target.with_name(target.name.removesuffix('.jsonl') + '.meta.json')
+
+
+def write_meta(target, source_id, digest, total, tools, options):
+    write_atomic(meta_path(target), json.dumps(dict(
+        source_id=source_id, source_sha256=digest, page_count=total, pages_sha256=discovery._digest(target),
+        tools=tools, options=options), ensure_ascii=False, indent=1) + '\n')
+
+
 def build_source(row, database, out, force=False):
     """Write the page file of one source. Return its counts and its log lines."""
     import pypdfium2
@@ -230,19 +281,37 @@ def build_source(row, database, out, force=False):
         digest = discovery._digest(row['file'])
         if row.get('sha256') and digest != row['sha256']:
             raise ValueError('the file digest differs from the source list')
+        kept, meta = {}, None
         if target.exists() and not force:
-            cached = [json.loads(line) for line in target.read_text(encoding='utf-8').splitlines() if line.strip()]
-            if cached and all(page.get('source_sha256') == digest
-                              and page.get('sha256') == text_sha256(page['text']) for page in cached):
-                return {**result, 'skipped': True}
-            raise ValueError('page identity differs or is missing; review the source before using --force')
-        stored = stored_pages(database, source_id, digest)
+            kept = verified_lines(target, digest)
+            meta = json.loads(meta_path(target).read_text(encoding='utf-8')) if meta_path(target).exists() else None
+            if meta and meta['source_sha256'] != digest:
+                kept, meta = None, None
         with pypdfium2.PdfDocument(row['file']) as document:
             total = len(document)
-            missing = [page for page in range(1, total + 1) if page not in stored]
-            texts = stored | read_missing(row['file'], missing, shutil.which('pdftotext'), log)
+            whole = kept is not None and kept.keys() == set(range(1, total + 1))
+            if whole:
+                if not meta or meta.get('pages_sha256') != discovery._digest(target):
+                    write_meta(target, source_id, digest, total, (meta or {}).get('tools', {}),
+                               (meta or {}).get('options', {'method': 'unknown'}))
+                return {**result, 'skipped': True}
+            unrecorded = kept and not any('source_sha256' in line for line in kept.values())
+            if kept is None or unrecorded or kept.keys() - set(range(1, total + 1)):
+                earlier = target.parent / 'earlier' / f'{source_id}.{discovery._digest(target)[:12]}.jsonl'
+                earlier.parent.mkdir(exist_ok=True)
+                shutil.copyfile(target, earlier)
+                log(None, 'source', ValueError('the page file belongs to another PDF file or page count'),
+                    f'all pages read again, earlier file kept as earlier/{earlier.name}')
+                kept = {}
+            stored = stored_pages(database, source_id, digest)
+            missing = [page for page in range(1, total + 1) if page not in stored and page not in kept]
+            read, methods, errors = read_missing(row['file'], missing, shutil.which('pdftotext'), log)
+            texts = stored | read
             lines = []
             for page in range(1, total + 1):
+                if page in kept:
+                    lines.append(kept[page])
+                    continue
                 text = texts.get(page, '')
                 kind = classify_text(text, page, total)
                 if len(text) < SHORT_TEXT:
@@ -254,10 +323,12 @@ def build_source(row, database, out, force=False):
                     kind = 'no_text' if picture else 'body' if re.search(r'[^\W\d_]{3}', text) else 'blank'
                 lines.append({'passage_id': f'psg:{source_id}:page-{page:06d}', 'section_id': f'sec:{source_id}',
                               'ordinal': page, 'locator': f'PDF physical page {page}', 'page_number': page, 'text': text,
-                              'source_sha256': digest, 'sha256': text_sha256(text), 'in_discovery': page in stored, 'page_kind': kind})
+                              'source_sha256': digest, 'sha256': text_sha256(text), 'in_discovery': page in stored, 'page_kind': kind,
+                              'method': methods.get(page, STORED), **({'error': errors[page]} if page in errors else {})})
         if discovery._digest(row['file']) != digest:
             raise ValueError('source changed during extraction')
         write_atomic(target, ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines))
+        write_meta(target, source_id, digest, total, tool_versions(), {'method': LAYOUT, 'short_text': SHORT_TEXT})
         result.update(pages=total, added=len(missing))
     except Exception as error:
         log(None, 'source', error, 'no page file written')

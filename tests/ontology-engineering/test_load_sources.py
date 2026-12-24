@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -49,6 +50,14 @@ class LoadSources(unittest.TestCase):
 
     def run_all(self, steps=('spans', 'seed', 'load'), mode='init', **kw):
         return load_sources.run(self.out, self.list, self.db, list(steps), mode, **kw)
+
+    def test_spans_read_the_manifest_one_time(self):
+        for ids in (['a'], ['a', 'b'], ['a', 'b', 'c']):
+            self.write_list(ids)
+            with mock.patch.object(load_sources, 'read_manifest', wraps=load_sources.read_manifest) as read:
+                index = load_sources.write_spans(self.out)
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(set(index), set(ids) & {'a', 'b'})
 
     def test_spans_html(self):
         load_sources.write_spans(self.out)

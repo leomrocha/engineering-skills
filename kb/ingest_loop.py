@@ -2,7 +2,8 @@
 
 Work directory --work (the worker files and the state):
   pages/ID.jsonl             input: the passages of source ID, one JSON object per line: passage_id, section_id, ordinal,
-                             locator, text; optional page_number, sha256, in_discovery, page_kind, read_by, text_changed
+                             locator, text; optional page_number, sha256, in_discovery, page_kind, read_by, text_changed,
+                             method (the reader of the text), error, ocr_confidence, ocr_state
   records/ID.records.json    input: the ontology records of source ID (the form of `kb/ontology.py load`)
   records/ID.done            input: marker, the records file is complete
   entities.jsonl             input and output: entity IDs for the workers. The file can list entities that the database
@@ -19,13 +20,16 @@ Work directory --work (the worker files and the state):
 Order for one source: document, edition, section and evidence rows; passages; discovery rows of the pages with
 in_discovery false; then the records: check, merge of labels, load of each record in its own savepoint; then the media
 references. The loop takes sources with finished records first, then the pages of the other sources, then media files.
+Each part goes in the order of the source IDs, so that equal files give equal rows: the first source ID keeps a record
+ID that two files share. This rule does not cover files that arrive during a run.
 A file loads again only when its digest changes: a corrected records file or a pages file with new scan text.
 Each rule loads as kind case: its condition and its action, without a pattern (check_records.py --rules-as-case).
 
 One wrong record stops no other record. A record that names an entity of another records file waits until that file
 loads. The error log --error-log gets one JSON line per record that did not load, with the keys of `kb/ontology.py load
 --per-record`: time, source_id, file, table, record_id, field, error, record, waiting, status. status: refused, waiting,
-field_removed, source_failed, or loaded (a record that waited before and is now in the database). An error of a whole
+field_removed, source_failed, note (a stored passage has another text than the pages file; the stored text stays), or
+loaded (a record that waited before and is now in the database). An error of a whole
 source gives one line, and the next source continues.
 
 The loop holds the lock file DB.source-batch.lock during the work on one source and releases it after each source.
@@ -292,7 +296,7 @@ class Loop:
         for part in self.files:
             if part not in self.parts:
                 continue
-            for name, sign in sorted(found[part].items(), key=lambda item: (item[1] or (0, 0), item[0])):
+            for name, sign in sorted(found[part].items(), key=lambda item: item[0]):
                 if name in held:
                     continue
                 # New pages can hold the passage that a failed records file or media file needs.
@@ -451,8 +455,15 @@ class Loop:
         for ident, line in pages.items():
             place = line['section_id'], line['ordinal'], line['locator']
             if ident in stored:
-                if (is_scan(line) or is_reordered(line)) and stored[ident] != line['sha256']:
+                if stored[ident] == line['sha256']:
+                    continue
+                if (is_scan(line) or is_reordered(line)) and self.is_page_text(source_id, line):
                     scans.append((ident, line['sha256']))
+                elif stored[ident]:
+                    self.log_error(source_id, path, 'the stored passage has another text; the stored text stays',
+                                   'src_source_passage', ident, 'text', dict(
+                                       {k: v for k, v in line.items() if k != 'text'}, stored_sha256=stored[ident]),
+                                   status='note')
             elif place in places:
                 self.log_error(source_id, path, f'the passage {places[place]} holds the same section, ordinal and locator',
                                'src_source_passage', ident, 'locator', {k: v for k, v in line.items() if k != 'text'})
@@ -467,6 +478,12 @@ class Loop:
                 for ident, sha in scans:
                     write(db, 'src_source_passage', changes={'span_sha256': sha}, where='passage_id=?', params=(ident,))
         return len(rows)
+
+    def is_page_text(self, source_id, line):
+        """True when discovery_record holds the text of the line, or no text of the page."""
+        rows = self.db.execute('SELECT content FROM discovery_record WHERE source_id=? AND page_number=?',
+                               (source_id, line.get('page_number'))).fetchall()
+        return not rows or (line['text'],) in rows
 
     def load_discovery(self, source_id, edition, pages):
         """Write the discovery_record rows of the pages with in_discovery false, and the scan text of stored pages
@@ -509,12 +526,14 @@ class Loop:
 
         def result(line):
             """text_status, ocr_status and the evidence of the text of a page."""
-            evidence = {'physical_page': line['page_number'], 'page_kind': line.get('page_kind'), 'source_sha256': sha256}
+            evidence = {'physical_page': line['page_number'], 'page_kind': line.get('page_kind'), 'source_sha256': sha256,
+                        **{k: line[k] for k in ('error', 'ocr_confidence', 'ocr_state') if line.get(k) is not None}}
             if is_scan(line):
                 return 'ocr_candidate', 'complete', dict(evidence, reading_sha256=line['sha256'], method=READINGS.get(
                     line.get('read_by'), 'reading of the page image'))
             return ('native_text_candidate' if line['text'] else 'no_native_text'), 'pending', dict(
-                evidence, method='pdftotext' if is_reordered(line) else 'pdftotext -layout', page_count=len(numbered),
+                evidence, method='pdftotext' if is_reordered(line) else line.get('method') or 'pdftotext -layout',
+                page_count=len(numbered),
                 classification='text output presence only', native_extraction_sha256=line['sha256'])
 
         rows, updates = [], []

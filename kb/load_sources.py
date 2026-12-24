@@ -1619,11 +1619,12 @@ def read_manifest(out):
     return json.loads((Path(out) / 'manifest.json').read_text())
 
 
-def source_texts(out):
+def source_texts(out, manifest=None):
     """The DoclingDocument files of the manifest: dicts with source (the entry id), file (the file name of the
-    source), text (the file name of the DoclingDocument file), path, text_sha256, key. key is ''."""
+    source), text (the file name of the DoclingDocument file), path, text_sha256, key. key is ''. manifest: the content
+    of manifest.json that the caller read."""
     texts = []
-    for entry in read_manifest(out)['files']:
+    for entry in (manifest or read_manifest(out))['files']:
         if entry.get('docling'):
             texts.append(dict(source=entry['id'], file=entry['file'], text=Path(entry['docling']).name,
                               path=Path(out) / entry['docling'], text_sha256=entry['docling_sha256'], key=''))
@@ -1662,13 +1663,14 @@ def write_spans(out, preserve_pdf_spans=False):
     out = Path(out)
     spans_dir, maps_dir = out / 'spans', out / 'spans' / 'maps'
     maps_dir.mkdir(parents=True, exist_ok=True)
-    index = {}
-    for entry in source_texts(out):
+    index, manifest, sources = {}, read_manifest(out), {}
+    for candidate in manifest['files']:
+        sources.setdefault(candidate['id'], candidate)
+    for entry in source_texts(out, manifest):
         digest, fmt, heading, cut, normalized = cut_text(entry['path'])
         if digest != entry['text_sha256']:
             raise ValueError(f"{entry['path']}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
-        source = next((candidate for candidate in read_manifest(out)['files']
-                       if candidate['id'] == entry['source']), {})
+        source = sources.get(entry['source'], {})
         pdf_source = bool(source.get('pdf'))
         if not normalized.strip() and Path(source.get('file', '')).suffix.lower() in {'.tex', '.bbl'}:
             cut = []
