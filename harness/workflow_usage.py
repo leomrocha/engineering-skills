@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+import math
 import re
 import runpy
 
@@ -20,7 +21,7 @@ def _time(value):
 def report(store, state, *, request_id=None, goal_id=None):
     rows, diagnostics = incidents.events(store)
     conflicted_ids = {match.group(1) for item in diagnostics
-                      if (match := re.search(r"event ID ([A-Za-z0-9_-]+) has conflicting entries", item))}
+                      if (match := re.search(r"event ID ([A-Za-z0-9._:-]+) has conflicting entries", item))}
     goal_refs = {ref.get("request_id") for goal in state.get("decision_goals", {}).values()
                  if type(goal) is dict and goal.get("goal_id") == goal_id
                  and goal.get("session") == store.session
@@ -71,15 +72,42 @@ def report(store, state, *, request_id=None, goal_id=None):
     completion_findings = _completion_findings(selected)
     question_findings = _question_findings(selected)
     resource_reviews = _resource_reviews(selected, state, store)
-    elapsed_values = [row.get("elapsed_s") for row in operations
-                      if type(row.get("elapsed_s")) in (int, float) and row["elapsed_s"] >= 0]
+    # Several transitions can describe the same timed attempt.
+    intervals = {}
+    disputed = set()
+    for row in operations:
+        attempt = (row.get("request_id"), row.get("operation"), row.get("stage_id"),
+                   row.get("attempt_id") or row["event_id"])
+        value = row.get("elapsed_s")
+        if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
+            intervals.setdefault(attempt, None)
+        elif intervals.get(attempt) not in (None, value):
+            disputed.add(attempt)
+        else:
+            intervals[attempt] = value
+    elapsed_values = [value for key, value in intervals.items()
+                      if key not in disputed and value is not None]
     route_ms = [row.get("duration_ms") for row in route_rows
                 if type(row.get("duration_ms")) is int and row["duration_ms"] >= 0]
     response_bytes = [row.get("response_bytes") for row in route_rows
                       if type(row.get("response_bytes")) is int and row["response_bytes"] >= 0]
-    retries = [row for row in operations if isinstance(row.get("retry_of"), str)]
-    recoveries = [row for row in operations if row.get("status") == "VERIFIED"
-                  and isinstance(row.get("retry_of"), str)]
+    failures = {}
+    retries, recoveries, invalid_links = [], [], []
+    for row in operations:
+        link = row.get("retry_of")
+        if link is not None:
+            failed = failures.get(link)
+            if (not failed or not row.get("request_id") or
+                    any(row.get(field) != failed.get(field) for field in
+                        ("request_id", "operation", "goal_id", "goal_revision", "stage_id", "work_revision"))):
+                invalid_links.append(row["event_id"])
+            else:
+                retries.append(row)
+                if row.get("status") == "VERIFIED":
+                    recoveries.append(row)
+                    del failures[link]
+        if row.get("status") in {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}:
+            failures[row["event_id"]] = row
     submissions = [row for row in selected if row.get("kind") == "submission"]
     allowed_requests = {request_id} if request_id is not None else set()
     if goal_id is not None:
@@ -104,6 +132,10 @@ def report(store, state, *, request_id=None, goal_id=None):
     missing = []
     if not any(row.get("kind") == "operation" for row in selected):
         missing.append("operation incidents")
+    if invalid_links:
+        missing.append("retry origin")
+    if len(elapsed_values) != len(intervals):
+        missing.append("operation timing")
     if not submissions:
         missing.append("submission events")
     if not route_rows:
@@ -123,7 +155,11 @@ def report(store, state, *, request_id=None, goal_id=None):
                              "meaning": "incident capture interval; not delivery time"} if times else "UNKNOWN"),
         "operations": {"attempts": len(operations), "statuses": dict(statuses),
                        "retries": len(retries), "recoveries": len(recoveries),
-                       "elapsed_s": sum(elapsed_values) if elapsed_values else "UNKNOWN",
+                       "elapsed_s": sum(elapsed_values) if intervals and len(elapsed_values) == len(intervals) else "UNKNOWN",
+                       "observed_s": sum(elapsed_values) if elapsed_values else "UNKNOWN",
+                       "invalid_retry_events": invalid_links,
+                       "by_caller": dict(Counter(row.get("caller", "UNKNOWN") for row in operations
+                                                 if isinstance(row.get("caller", "UNKNOWN"), str))),
                        "by_request": {key: len(value) for key, value in operations_by_request.items()},
                        "by_goal_revision": {f"{key[0]}@{key[1]}": len(value)
                                             for key, value in operations_by_goal.items()}},
@@ -150,6 +186,7 @@ def report(store, state, *, request_id=None, goal_id=None):
         "question_findings": question_findings,
         "resource_reviews": resource_reviews,
         "diagnostic_coverage": {
+            "interventions": "observed" if submissions else "UNKNOWN",
             "completion": "observed" if any(
                 row.get("kind") == "goal" or (row.get("kind") == "operation" and row.get("status") == "VERIFIED"
                 and row.get("expected") is not None and row.get("actual") is not None) for row in selected

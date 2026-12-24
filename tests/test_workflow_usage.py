@@ -42,7 +42,7 @@ class WorkflowUsageTests(unittest.TestCase):
         self.assertEqual(self.log.read_bytes(), b"")
 
     def test_current_session_goal_revision_retry_and_mixed_session(self):
-        incidents.emit(self.store, "operation", request_id="r1", goal_id="g1", goal_revision=2,
+        incidents.emit(self.store, "operation", event_id="failure-id", request_id="r1", goal_id="g1", goal_revision=2,
                        status="FAILED", retry_of=None, elapsed_s=1.5)
         incidents.emit(self.store, "operation", request_id="r1", goal_id="g1", goal_revision=2,
                        status="VERIFIED", retry_of="failure-id", elapsed_s=2)
@@ -222,6 +222,65 @@ class WorkflowUsageTests(unittest.TestCase):
         self.assertEqual(diagnostics, [])
         self.assertEqual(rows[0]["explicit_answer_available"], True)
         self.assertEqual(rows[0]["evidence_event_id"], "evidence-a")
+
+
+
+    def test_retry_joins_only_the_same_failure_and_counts_once(self):
+        for task, operation, status, scope in (
+            ("drawing", "calibrate", "BLOCKED", dict(stage_id="scale")),
+            ("library", "read", "FAILED", dict(work_revision="edition-2")),
+            ("software", "regress", "INTERRUPTED", dict(goal_id="build", goal_revision=4))):
+            with self.subTest(task=task):
+                job = dict(request_id=task, operation=operation, **scope)
+                failure = incidents.emit(self.store, "operation", status=status, elapsed_s=0, **job)
+                incidents.emit(self.store, "operation", status="VERIFIED", retry_of=failure, elapsed_s=2, **job)
+                result = self.run_cli("--request-id", task)
+                self.assertEqual(result["operations"]["recoveries"], 1)
+                self.assertEqual(result["operations"]["elapsed_s"], 2)
+                self.assertEqual(result["diagnostic_coverage"]["interventions"], "UNKNOWN")
+                incidents.emit(self.store, "operation", status="VERIFIED", retry_of=failure, **job)
+                again = self.run_cli("--request-id", task)
+                self.assertEqual(again["operations"]["recoveries"], 1)
+                self.assertIn("retry origin", again["missing_coverage"])
+
+    def test_unrelated_failed_sources_do_not_support_recovery(self):
+        for task, origin, change in (
+                ("save", dict(operation="publish"), dict(request_id="other")),
+                ("survey", dict(operation="read", stage_id="survey"), dict(stage_id="control")),
+                ("sizing", dict(operation="calculate", goal_revision=1), dict(goal_revision=2)),
+                ("import", dict(operation="parse", work_revision="A"), dict(work_revision="B")),
+                ("build", dict(operation="compile"), dict(operation="run"))):
+            with self.subTest(task=task):
+                job = dict(origin, request_id=task)
+                failure = incidents.emit(self.store, "operation", status="FAILED", **job)
+                bad = incidents.emit(self.store, "operation", status="VERIFIED", retry_of=failure, **dict(job, **change))
+                result = self.run_cli()
+                self.assertEqual(result["operations"]["recoveries"], 0)
+                self.assertIn(bad, result["operations"]["invalid_retry_events"])
+                self.assertIn("retry origin", result["missing_coverage"])
+
+    def test_attempt_cost_and_missing_or_disputed_intervals(self):
+        for key, times, expected in (("prepare", [0], 0), ("render", [1.5, 1.5], 1.5),
+                                     ("test", [4], 4), ("import", [1, 3], "UNKNOWN"),
+                                     ("write", [None], "UNKNOWN"), ("route", [-1], "UNKNOWN")):
+            with self.subTest(task=key):
+                for value in times:
+                    incidents.emit(self.store, "operation", request_id=key, attempt_id="x",
+                                   status="VERIFIED", elapsed_s=value, caller="direct")
+                result = self.run_cli("--request-id", key)
+                self.assertEqual(result["operations"]["elapsed_s"], expected)
+                self.assertEqual(result["operations"]["observed_s"], expected)
+                self.assertEqual(result["operations"]["by_caller"], {"direct": len(times)})
+
+    def test_other_project_with_same_request_and_event_does_not_change_cost(self):
+        incidents.emit(self.store, "operation", event_id="read:1", request_id="catalog", elapsed_s=2)
+        self.store.key = "other"
+        incidents.emit(self.store, "operation", event_id="read:1", request_id="catalog", elapsed_s=90)
+        self.store.key = "project-a"
+        self.assertEqual(self.run_cli()["operations"]["elapsed_s"], 2)
+        incidents.emit(self.store, "operation", event_id="read:1", request_id="catalog", elapsed_s=3)
+        self.assertEqual(self.run_cli()["conflicts"], ["read:1"])
+        self.assertEqual(self.run_cli()["operations"]["elapsed_s"], "UNKNOWN")
 
 
 if __name__ == "__main__":

@@ -166,5 +166,81 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(self.log.read_bytes(), b"")
 
 
+
+    def test_interleaved_host_replay_and_new_complaints(self):
+        from harness import cli
+        from harness.state import Store
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")}):
+            store = Store(project=self.root, session="session-a")
+            for key, prompt in [
+                ("a", "The report is unreadable."),
+                ("b", "> You missed the price\nYou left out the evidence. You used the wrong drawing."),
+                ("a", "The report is unreadable."),
+                ("c", "The report is unreadable."),
+                ("d", "“You failed” is a quotation. You are an idiot."),
+                ("e", "‘You were not authorized’"),
+                ("f", "Example: you missed this."),
+                ("g", "> useless")]:
+                event = dict(hook_event_name="UserPromptSubmit", session_id="run", cwd=str(self.root),
+                             prompt=prompt, event_id=key)
+                with patch.object(cli, "read", return_value=event):
+                    cli.invoke(store, SimpleNamespace(action="hook"))
+            rows, diagnostics = incidents.events(store)
+        self.assertEqual(diagnostics, [])
+        self.assertEqual([(r["source_event_id"], r["signal"]) for r in rows if r["kind"] == "interaction.signal"],
+                         [("a", "wrong_result"), ("b", "missing_work"), ("b", "wrong_result"),
+                          ("c", "wrong_result"), ("d", "insult")])
+        self.assertEqual(sum(r["kind"] == "submission" for r in rows), 7)
+
+    def test_competing_producers_preserve_prior_bytes_and_do_not_read_log(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        barrier = Barrier(2)
+        def append(name):
+            barrier.wait(timeout=5)
+            return incidents.emit(self.store, "operation", request_id=name, status="FAILED")
+        self.log.write_bytes(b"Earlier notes")
+        with patch.object(incidents, "events", side_effect=AssertionError("append scanned log")), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            keys = list(pool.map(append, ["measure", "import"]))
+        self.assertTrue(self.log.read_bytes().startswith(b"Earlier notes\n"))
+        rows, gaps = incidents.events(self.store)
+        self.assertEqual(gaps, [])
+        self.assertCountEqual([row["event_id"] for row in rows], keys)
+        self.assertCountEqual([row["request_id"] for row in rows], ["measure", "import"])
+
+    def test_partial_frame_followed_by_unrelated_event_then_retry(self):
+        write = os.write
+        for size in (3, 42, -6):
+            with self.subTest(size=size):
+                self.log.write_bytes(b"Prior record\n")
+                with patch.object(os, "write", side_effect=lambda fd, data: write(fd, data[:size])), \
+                        patch("sys.stderr.write") as errors:
+                    self.assertIsNone(incidents.emit(self.store, "submission", source_event_id="failed"))
+                self.assertTrue(errors.called)
+                before = self.log.read_bytes()
+                other = incidents.emit(self.store, "operation", request_id="other")
+                repaired = incidents.emit(self.store, "submission", source_event_id="failed")
+                incidents.emit(self.store, "submission", source_event_id="failed")
+                self.assertTrue(self.log.read_bytes().startswith(before))
+                rows, gaps = incidents.events(self.store)
+                self.assertTrue(gaps)
+                self.assertEqual([row["event_id"] for row in rows], [other, repaired])
+
+    def test_invalid_destinations_do_not_redirect_capture(self):
+        outside = self.root / "evidence.md"
+        outside.touch(mode=0o600)
+        (self.root / "_local/linked.md").hardlink_to(outside)
+        (self.root / "_local/sub").symlink_to(self.root, target_is_directory=True)
+        for path in ("missing.md", "linked.md", "sub/evidence.md"):
+            with self.subTest(destination=path), patch("sys.stderr.write") as errors:
+                self.configure(True, "_local/" + path)
+                self.assertIsNone(incidents.emit(self.store, "operation", request_id="write"))
+                self.assertTrue(errors.called)
+                self.assertEqual(outside.read_bytes(), b"")
+                self.configure(True)
+                self.assertIsNotNone(incidents.emit(self.store, "operation", request_id="inspect"))
+
+
 if __name__ == "__main__":
     unittest.main()

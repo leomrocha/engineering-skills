@@ -87,7 +87,7 @@ def _event_id(store, kind, fields):
     ordinal = fields.get("ordinal", 0)
     host_session = fields.get("host_session")
     if isinstance(source, str) and source and isinstance(ordinal, int) and not isinstance(ordinal, bool):
-        seed = json.dumps([store.key, host_session, source, kind, ordinal], ensure_ascii=False, separators=(",", ":"))
+        seed = json.dumps([store.key, host_session or store.session, source, kind, ordinal], ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
     return secrets.token_hex(16)
 
@@ -181,27 +181,29 @@ def events(store):
         try:
             decoded = line.decode("utf-8")
             if not decoded.startswith(_PREFIX):
-                if decoded.startswith("ENGSK-INCIDENT"):
+                if decoded.startswith("ENGSK-INCIDENT") or _PREFIX.startswith(decoded):
                     diagnostics.append(f"line {number}: incomplete or unknown frame")
                 continue
             if not decoded.endswith(_SUFFIX):
                 raise ValueError("incomplete frame")
-            event = json.loads(decoded[len(_PREFIX):-len(_SUFFIX)])
+            event = json.loads(decoded[len(_PREFIX):-len(_SUFFIX)], object_pairs_hook=unique_object)
             if type(event) is not dict or not isinstance(event.get("event_id"), str):
                 raise ValueError("event object has no event ID")
         except (UnicodeDecodeError, ValueError, json.JSONDecodeError) as error:
             diagnostics.append(f"line {number}: {error}")
             continue
         event_id = event["event_id"]
-        invalid_ids = [key for key in ("project", "session", "request_id", "goal_id")
+        invalid_ids = [key for key in ("project", "session", "request_id", "goal_id", "goal_revision", "stage_id",
+                                             "operation", "input_digest", "status", "kind", "attempt_id", "retry_of")
                        if key in event and event[key] is not None
                        and type(event[key]) not in (str, int, float, bool)]
         if invalid_ids:
             diagnostics.append(f"line {number}: non-scalar ID field")
             continue
-        previous = by_id.get(event_id)
+        identity = (event.get("project"), event.get("session"), event_id)
+        previous = by_id.get(identity)
         if previous is None:
-            by_id[event_id] = event
+            by_id[identity] = event
             rows.append(event)
         else:
             comparable = lambda value: {key: item for key, item in value.items()
@@ -252,6 +254,11 @@ def event_context(row, state, store):
         "status": row.get("status"),
         "failure_code": row.get("failure_code"),
         "input_digest": row.get("input_digest"),
+        "attempt_id": row.get("attempt_id"),
+        "output_digest": row.get("output_digest"),
+        "caller": row.get("caller", "UNKNOWN"),
+        "work_revision": row.get("work_revision"),
+        "target": row.get("target"),
     }
 
 
@@ -259,9 +266,9 @@ def signal_matches(prompt):
     """Match direct user complaints and ignore quoted examples and technical discussion."""
     import re
 
-    revision = "direct-signals-3"
+    revision = "direct-signals-4"
     patterns = (
-        ("wrong_result", 2, r"\b(?:you used the wrong|you got it wrong|this is wrong|wrong drawing|wrong result|not what i asked)\b"),
+        ("wrong_result", 2, r"\b(?:you used the wrong|you got it wrong|this is wrong|wrong drawing|wrong result|the report is (?:wrong|unreadable|useless)|not what i asked)\b"),
         ("missing_work", 2, r"\b(?:you (?:didn't|did not) (?:do|finish)|you forgot|you left out|you missed|you failed(?: to)?|you omitted)\b"),
         ("unauthorized_action", 3, r"\b(?:you (?:weren't|were not) authorized|you acted without permission|i didn't authorize|unauthorized action)\b"),
         ("repeat_order", 2, r"\b(?:i already told you|i have to keep repeating|you keep repeating|stop repeating)\b"),
@@ -273,6 +280,7 @@ def signal_matches(prompt):
     )
     masked = [False] * len(prompt)
     spans = list(re.finditer(r"```[\s\S]*?(?:```|$)|`[^`]*`|\"[^\"]*\"|(?<!\w)'[^'\n]*'(?!\w)", prompt))
+    spans += list(re.finditer(r"“[^”]*”|‘[^’]*’|(?m:^[ \t]*>[^\n]*)", prompt))
     spans += list(re.finditer(r"(?im)^\s*(?:example|log|metric(?:s)?|benchmark|ratio|threshold|code)\b[^\n]*", prompt))
     for match in spans:
         masked[match.start():match.end()] = [True] * (match.end() - match.start())
