@@ -2,6 +2,14 @@
 
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
+## Component map
+
+![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
+
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+
+Follow a command from the [launcher script](../../scripts/eng_sk.py) through [runtime policy](../../harness/policy.py) to the [operation worker](../../harness/worker.py). Inspect [session startup](../../harness/session_start.py) for hook handling and the [knowledge reader](../../kb/resource_mcp.py) for source access.
+
 ## Runtime connections
 
 ```mermaid
@@ -16,7 +24,8 @@ C4Container
         ContainerDb(state, "Private task state", "Local records", "Holds request, decision, evidence, result and dependency references")
         ContainerDb(capture, "Optional incident log", "Owner-private Markdown", "Stores selected workflow events under _local")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
-        Container(report, "Report renderer", "Typed records", "Renders grouped findings and claim references")
+        Container(report, "Report renderer", "Typed records", "Groups findings and selects visible fields before optional drafting")
+        ContainerDb(findings, "Saved findings", "Private JSON", "Records one investigation revision for comparison")
     }
     System_Ext(service, "Optional model service", "Requires permission and configuration")
     Rel(owner, host, "Requests work")
@@ -30,12 +39,16 @@ C4Container
     Rel(host, launcher, "Submits eligible host events for capture")
     Rel(launcher, capture, "Appends events when owner capture is enabled")
     Rel(launcher, worker, "Runs authorized operations")
-    Rel(launcher, report, "Supplies grouped, typed evidence for rendering")
+    Rel(launcher, report, "Supplies typed evidence for read-only rendering")
+    Rel(host, findings, "Saves structured findings for comparison")
+    Rel(findings, report, "Supplies the same engineering revision")
+    Rel(host, owner, "Delivers the ordinary report independently")
+    Rel(report, owner, "Returns the comparison document through the caller")
     Rel(launcher, capture, "Reads selected events for incident review")
     Rel(launcher, service, "Dispatches only on a permitted route")
 ```
 
-**Figure 1.** The client can retrieve source evidence without starting an operation. The launcher composes request context from explicit conditions and applicable provenance-linked evidence, checks authority, reuses a saved calculation only after checking the current request and receipt basis, and evaluates typed goal checks. Associative Memory and Retrieval Module returns scoped references; references grant no authority. The launcher supplies grouped findings and claim references to the report renderer. The optional incident log records selected events when the owner enables capture; workflow review reports only captured evidence and matching current-session records.
+**Figure 1.** The client can retrieve source evidence without starting an operation. The launcher composes request context from explicit conditions and applicable provenance-linked evidence, checks authority, reuses a saved calculation only after checking the current request and receipt basis, and evaluates typed goal checks. Associative Memory and Retrieval Module returns scoped references; references grant no authority. During comparison the caller saves the findings and runs the renderer alongside ordinary writing. Each path can finish independently. The renderer selects fields before the optional drafting step. The optional incident log records selected events when the owner enables capture; workflow review reports only captured evidence and matching current-session records.
 
 ## Trace a task
 

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700" viewBox="0 0 900 700" role="img" aria-labelledby="title desc">
+<title id="title">Engineering Skills component map</title>
+<desc id="desc">The client uses startup hooks, routing instructions and command scripts. The runtime checks authority before running operations. Task recall reads private project records. Knowledge search reads enabled source collections. Workers and reports use the resulting evidence.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#435469"/></marker></defs>
+<rect width="900" height="700" rx="14" fill="#f7fafb"/>
+<g font-family="system-ui,sans-serif" fill="#142e41">
+<text x="450" y="38" text-anchor="middle" font-size="26" font-weight="650">Engineering Skills component map</text>
+<rect x="235" y="56" width="430" height="84" rx="9" stroke="#667b89" fill="#dcecf4"/>
+<text x="450.0" y="82" text-anchor="middle" font-size="19" font-weight="650">Project owner and client</text>
+<text x="450.0" y="106" text-anchor="middle" font-size="16" font-weight="400">The owner sets the task and permissions.</text>
+<text x="450.0" y="126" text-anchor="middle" font-size="16" font-weight="400">The client runs skills and calls project tools.</text>
+<path d="M450 140 V157 H154 V175" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M450 140 V175" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M450 140 V157 H746 V175" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="12" y="178" width="284" height="84" rx="9" stroke="#667b89" fill="#e8f1f5"/>
+<text x="154.0" y="204" text-anchor="middle" font-size="19" font-weight="650">Client hooks</text>
+<text x="154.0" y="228" text-anchor="middle" font-size="16" font-weight="400">Trusted client events supply</text>
+<text x="154.0" y="248" text-anchor="middle" font-size="16" font-weight="400">startup and routing guidance.</text>
+<rect x="308" y="178" width="284" height="84" rx="9" stroke="#667b89" fill="#e8f1f5"/>
+<text x="450.0" y="204" text-anchor="middle" font-size="19" font-weight="650">Router, profiles and skills</text>
+<text x="450.0" y="228" text-anchor="middle" font-size="16" font-weight="400">Profiles identify the discipline.</text>
+<text x="450.0" y="248" text-anchor="middle" font-size="16" font-weight="400">Skills supply task procedures.</text>
+<rect x="604" y="178" width="284" height="84" rx="9" stroke="#667b89" fill="#e8f1f5"/>
+<text x="746.0" y="204" text-anchor="middle" font-size="19" font-weight="650">Command scripts</text>
+<text x="746.0" y="228" text-anchor="middle" font-size="16" font-weight="400">The project launcher forwards</text>
+<text x="746.0" y="248" text-anchor="middle" font-size="16" font-weight="400">commands to the runtime.</text>
+<path d="M746 262 V281 H450 V303" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="175" y="306" width="550" height="84" rx="9" stroke="#667b89" fill="#cee9e4"/>
+<text x="450.0" y="332" text-anchor="middle" font-size="19" font-weight="650">Runtime core · harness/</text>
+<text x="450.0" y="356" text-anchor="middle" font-size="16" font-weight="400">Checks scope and permissions, selects operations</text>
+<text x="450.0" y="376" text-anchor="middle" font-size="16" font-weight="400">and records what each operation returns.</text>
+<path d="M450 390 V409 H154 V433" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M450 390 V433" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M450 390 V409 H746 V433" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="12" y="436" width="284" height="84" rx="9" stroke="#667b89" fill="#e6f4f0"/>
+<text x="154.0" y="462" text-anchor="middle" font-size="19" font-weight="650">Task memory and recall</text>
+<text x="154.0" y="486" text-anchor="middle" font-size="16" font-weight="400">Finds prior work for this task</text>
+<text x="154.0" y="506" text-anchor="middle" font-size="16" font-weight="400">and checks its basis for reuse.</text>
+<rect x="308" y="436" width="284" height="84" rx="9" stroke="#667b89" fill="#e6f4f0"/>
+<text x="450.0" y="462" text-anchor="middle" font-size="19" font-weight="650">Knowledge reader · MCP</text>
+<text x="450.0" y="486" text-anchor="middle" font-size="16" font-weight="400">Finds source passages in</text>
+<text x="450.0" y="506" text-anchor="middle" font-size="16" font-weight="400">owner-enabled collections.</text>
+<rect x="604" y="436" width="284" height="84" rx="9" stroke="#667b89" fill="#e6f4f0"/>
+<text x="746.0" y="462" text-anchor="middle" font-size="19" font-weight="650">Workers and reporting</text>
+<text x="746.0" y="486" text-anchor="middle" font-size="16" font-weight="400">Run permitted tools and turn</text>
+<text x="746.0" y="506" text-anchor="middle" font-size="16" font-weight="400">findings into reports.</text>
+<path d="M154 520 V555" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M450 520 V555" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M746 520 V555" fill="none" stroke="#435469" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="12" y="558" width="284" height="84" rx="9" stroke="#667b89" fill="#fff3db"/>
+<text x="154.0" y="584" text-anchor="middle" font-size="19" font-weight="650">Private project records</text>
+<text x="154.0" y="608" text-anchor="middle" font-size="16" font-weight="400">Requests, decisions, receipts</text>
+<text x="154.0" y="628" text-anchor="middle" font-size="16" font-weight="400">and evidence references</text>
+<rect x="308" y="558" width="284" height="84" rx="9" stroke="#667b89" fill="#fff3db"/>
+<text x="450.0" y="584" text-anchor="middle" font-size="19" font-weight="650">Knowledge collections</text>
+<text x="450.0" y="608" text-anchor="middle" font-size="16" font-weight="400">Procedures, source revisions</text>
+<text x="450.0" y="628" text-anchor="middle" font-size="16" font-weight="400">and passage locations</text>
+<rect x="604" y="558" width="284" height="84" rx="9" stroke="#667b89" fill="#fff3db"/>
+<text x="746.0" y="584" text-anchor="middle" font-size="19" font-weight="650">Results and services</text>
+<text x="746.0" y="608" text-anchor="middle" font-size="16" font-weight="400">Checks and reports, optional</text>
+<text x="746.0" y="628" text-anchor="middle" font-size="16" font-weight="400">dispatch to a model service</text>
+<text x="450" y="676" text-anchor="middle" font-size="16" font-weight="400">Hooks depend on the client. A model service requires configuration and permission.</text>
+</g></svg>

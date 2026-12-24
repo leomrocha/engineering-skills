@@ -1,0 +1,214 @@
+---
+layout: default
+title: Detailed architecture
+---
+
+# Detailed architecture
+
+Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. Your project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the seven views below.
+
+## 1. System map
+
+Solid arrows show runtime interactions. Dotted arrows identify what Engineering Skills supplies.
+
+```mermaid
+flowchart TB
+    owner["Project owner"]
+    subgraph pkg["Engineering Skills distribution"]
+        setup["Installers and project setup"]
+        skills["Router, discipline profiles and skills"]
+        hooks["Hook implementations"]
+        tools["Launcher, scripts, workers and readers"]
+        kb["Schemas and packaged knowledge"]
+    end
+    subgraph client["Client application"]
+        agent["Agent"]
+        subgraph host["Client harness"]
+            hook["Enabled Engineering Skills hooks"]
+            calls["Tool calls"]
+        end
+        hook -->|route and instructions| agent
+        agent <-->|request and result| calls
+    end
+    subgraph project["User's project"]
+        config["Runtime binding and project controls"]
+        core["Engineering Skills harness"]
+        reader["Knowledge reader"]
+        records[("Private task records")]
+        collections[("Owner-enabled collections")]
+        files["Project files, findings and reports"]
+    end
+    owner -->|task| agent
+    owner -->|permissions| config
+    setup -.-> config
+    hooks -.-> hook
+    skills -.-> agent
+    tools -.-> core
+    tools -.-> reader
+    kb -.-> collections
+    config -->|runtime and policy| core
+    calls <-->|local command and receipt| core
+    calls <-->|MCP query and evidence| reader
+    core -->|request source evidence| reader
+    reader -->|read| collections
+    core <-->|save and recall| records
+    core -->|authorized operation| files
+    core -->|optional permitted dispatch| service["Model service"]
+```
+
+A profile identifies the discipline. A skill supplies the procedure. A project binding selects the local runtime. The Model Context Protocol (MCP) gives a compatible client a way to query enabled knowledge collections. [Project setup and runtime](overview.md)
+
+## 2. Client hooks and runtime enforcement
+
+Engineering Skills supplies the hook. The client harness runs it when the client enables and trusts it. The hook gives the agent instructions. The project launcher enforces permissions on operations that pass through it.
+
+```mermaid
+sequenceDiagram
+    actor U as Project owner
+    participant A as Agent
+    participant C as Client harness
+    participant H as Engineering Skills hook
+    participant L as Project launcher
+    participant W as Local worker
+    opt Client enables and trusts the hook
+        C->>H: Run startup hook
+        H-->>C: Return applicable route
+        C-->>A: Supply procedures
+    end
+    U->>A: Request an inspection
+    A->>C: Request a tool
+    C->>L: Submit command and inputs
+    L->>L: Check scope, permission and prerequisites
+    alt A check prevents execution
+        L-->>C: Return the reason or missing input
+    else Operation may proceed
+        L->>W: Run registered operation
+        W-->>L: Return result
+        L-->>C: Return result and receipt
+    end
+    C-->>A: Supply outcome
+    A-->>U: Report result or blocker
+```
+
+Local code checks permission, retrieves records, compares a measurement with explicit limits and renders structured reports without a model call. Those operations consume no model tokens themselves. When the client gives the result to the agent, the result occupies model context. [Launcher controls](../harness.md) · [Reporting](../reporting.md)
+
+## 3. Project memory and recall
+
+Use the **request ID** to resume a launcher task, the **segment and entry number** to read an original logbook event, or the **resource ID and revision** to find the procedure behind a decision.
+
+```mermaid
+flowchart TD
+    id["Request ID"] --> recall["Task recall"]
+    recall --> current["Working state"]
+    recall --> prior["Verified earlier cases"]
+    recall --> failed["Failed or blocked attempts"]
+    recall --> pinned["Pinned knowledge evidence"]
+    recall --> decisions["Decisions, routes and stage results"]
+    prior --> check{"Do scope, inputs and evidence revision still match?"}
+    check -->|Yes| reuse["Eligible result for reuse"]
+    check -->|Changed input| repeat["Recheck dependent stage"]
+    pinned --> pin["Resource ID, revision and snapshot"]
+    pin --> reader["Knowledge reader"]
+    address["Logbook segment and entry number"] --> original["Original event: kind, author and text"]
+    original --> context["Optional case, component, units, conditions and outcome"]
+```
+
+For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. The launcher checks whether that basis permits reuse. [Save and recall project evidence](../memory-and-knowledge.md)
+
+## 4. Knowledge-base schemas and source evidence
+
+The SQL tables connect a procedure to the statement it relies on, the section that contains it and the edition the publisher issued. The package revision of a resource and the publisher's edition identify different things.
+
+```mermaid
+erDiagram
+    source_document ||--o{ document_edition : has
+    document_edition ||--o{ document_section : contains
+    document_section ||--o{ source_statement : supports
+    source_statement ||--o{ resource_revision : grounds
+    source_statement ||--o{ rule_version : supports
+    rule_version ||--o{ rule_premise : requires
+    resource_revision ||--o{ protocol_step : specifies
+    resource_revision ||--o| resource_checklist : defines
+    resource_checklist ||--o{ checklist_item : contains
+    resource_revision ||--o{ snapshot_member : appears_in
+    resource_snapshot ||--o{ snapshot_member : includes
+    document_edition {
+        string edition_id
+        string revision
+        string url
+    }
+    document_section {
+        string section_id
+        string locator
+    }
+    resource_revision {
+        string resource_id
+        int revision
+        string scope
+        string prerequisites
+        string stop_condition
+    }
+```
+
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
+
+## 5. Project observations, calculations and reports
+
+Engineering Skills can supply a comparison procedure. Your project supplies the drawing limits, measurement and units. For an inference that uses an encoded rule, the project schema keeps the run, observations, evaluated premises and conclusion together.
+
+```mermaid
+flowchart LR
+    subgraph common["Engineering knowledge"]
+        citation["Source edition and section"] --> rule["Rule ID, version and premises"]
+    end
+    subgraph private["User's project"]
+        inputs["Observations and conditions"] --> run["Inference run and snapshot digest"]
+        run --> evaluated["Evaluated premises"]
+        evaluated --> result["Conclusion, rule version and applicability"]
+        result --> report["Report with evidence and missing inputs"]
+    end
+    rule -->|criteria| evaluated
+```
+
+In the bore example, the drawing gives inclusive limits of 19.95 mm and 20.05 mm. The inspection gives 20.03 mm. The comparison returns `WITHIN`. The report identifies the feature, measurement, limits and drawing revision so another person can check the verdict. [Project inference schema](../../kb/project.sql) · [Report fields](../reporting.md)
+
+## 6. Private work and optional contributions
+
+You choose whether to share a reusable change. Installation settings belong to the local installation. Drawings, measurements, decisions and trial logs belong to the project. A reusable change can start as a local candidate and stay there.
+
+```mermaid
+flowchart TD
+    work["Project work"] --> local["LOCAL: installation settings and fixes"]
+    work --> project["PROJECT: observations, decisions and adaptations"]
+    work --> common["COMMON candidate: reusable change"]
+    common --> choose{"Prepare a contribution?"}
+    choose -->|Keep local| keep["Retain in user's project"]
+    choose -->|Prepare| select["Select reusable lines against package baseline"]
+    select --> review["Review exact diff, context and test inputs"]
+    review --> test["Replay applicable checks and keep local receipt"]
+    test --> submit{"Owner chooses to submit?"}
+    submit -->|Keep local| keep
+    submit -->|Submit| shared["Share reviewed change"]
+```
+
+The Verified Improvement patch checker exercises specific routing cases against a clean package. The reviewer also tests the changed skill's own task. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](../../skills/verified-improvement/SKILL.md)
+
+## 7. Design sources and inspirations
+
+The design references explain where an idea came from. A source used in an engineering decision serves another purpose: the reader needs its edition, location and conditions to check that decision.
+
+```mermaid
+flowchart LR
+    b["Baddeley: Working Memory"] -->|conceptual comparison| memory["Task-scoped working state"]
+    clinical["Scoville and Milner: clinical memory research"] -->|scientific background| design["Design references"]
+    bmad["BMAD documentation"] -->|design inspiration| roles["Discipline profiles"]
+    nasa["NASA Systems Engineering Handbook"] -->|engineering source| check["Verification checklist example"]
+    sqlite["SQLite FTS5 documentation"] -->|technical reference| search["Knowledge search"]
+    memory --> design
+    roles --> design
+    check --> design
+    search --> design
+    design -->|attribution and reuse terms| register["Source register"]
+```
+
+The cognitive and clinical papers describe human memory. For software behavior, inspect the task recall tests. For attribution and reuse terms, consult the source register. [Books, papers, web pages and project references](../design-sources.md) · [Source register](../../SOURCE-REGISTER.md) · [Recall tests](../../tests/test_phase1_recall.py)

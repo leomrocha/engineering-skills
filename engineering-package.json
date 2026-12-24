@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.36",
+  "version": "0.5.37",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "b74713325edc2b235c87f629350b63530ae303aa0c4b60b3f2ae8855b9748c0b"
+    "sha256": "1d36496428e4856354a21d3750dadb2088bedc628d1e9d860ce9bd3debb47ebe"
   },
   "files": [
     ".env",
@@ -45,6 +45,9 @@
     "harness/capabilities.py",
     "harness/cli.py",
     "harness/commands.py",
+    "harness/comparison.py",
+    "harness/decisions.py",
+    "harness/drafting.py",
     "harness/components.py",
     "harness/dispatch.py",
     "harness/operations.py",

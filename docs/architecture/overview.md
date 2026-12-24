@@ -11,6 +11,12 @@ Start with the decision or deliverable you want. Say which project and revision 
 
 **Figure 1.** The client supplies the request. The project keeps its engineering evidence and deliverables. The available connections depend on the installation and the permissions for this project.
 
+## Component map
+
+![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
+
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+
 ## Choose a setup
 
 - **Individual skills.** Use the skills installer to make selected instructions and bundled helpers available to a client. Ask for the skill by name.
@@ -28,6 +34,10 @@ The [installation guide](https://github.com/leomrocha/engineering-skills/blob/ma
 3. **Reuse.** The Associative Memory and Retrieval Module returns scoped references for five record roles: working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, and decisions with route or stage results. Each candidate keeps its provenance and eligibility. A previous comparison belongs to its original inputs. If only a limit changes, the measurement can still apply while the verdict needs a new comparison.
 4. **Act within scope.** The tolerance tool can compare the supplied value and limits. The launcher can reuse a matching verified read-only calculation after checking its authority and pinned basis. A review leaves the product unchanged. An authorized operation through the launcher checks its own prerequisites and records an outcome.
 5. **Read the result.** Look for the feature, observed value, applicable rule, result and source. Typed reports group claims by required evidence group and preserve missing groups and conflicts. Completion checks compare typed values with explicit expected values when supplied. If two revisions disagree, check which one governs. If the record omits the unit, the report should say which comparison depends on it. Independent work can continue.
+
+## Compare two reports from one investigation
+
+A caller that supports [report comparison](../reporting.md) can deliver the ordinary report and a separate file such as `README.pipeline.md`. Both use the same findings revision. Compare each decision, its evidence, the next action and any missing input. The owner chooses which wording to keep. If one file is missing, check that path’s error before repeating any engineering work.
 
 ## Inspect controls and recover work
 
