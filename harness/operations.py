@@ -1367,6 +1367,8 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
 
 def required_pins(contract, result):
     pins = {}
+    require(not result.get("functional_question_gaps"),
+            "functional question coverage has unresolved scoped checks")
     if "evidence_requirements" in contract or contract.get("operation") in REVIEW_EVIDENCE:
         if contract.get("investigation") is not None:
             investigation = result.get("investigation")
@@ -4356,6 +4358,15 @@ def prepare_functional_context(request, active, stage_ref, route_record):
             pin_ids = sorted(set(pin_ids) | set(pin.get("source_refs", [])))
     functional = functional_context(request, sources, required)
     functional["questions"] = select_functional_questions(request, active, functional)
+    supplied_pairs = {(row.get("id"), row.get("evidence_requirement")) for row in request.get("questions", ())
+                      if isinstance(row, dict)} if isinstance(request.get("questions", []), list) else set()
+    functional["question_coverage"] = [
+        {"question_id": row["id"], "evidence_requirement": row["evidence_requirement"],
+         "origin": "prepared" if (row["id"], row["evidence_requirement"]) in supplied_pairs else "derived"}
+        for row in functional["questions"] if isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and isinstance(row.get("evidence_requirement"), str)
+    ]
     conditions = functional["conditions"]
     if (active.get("investigation") or {}).get("decision_type") in {"failure", "design"}:
         checks = []
@@ -4366,43 +4377,87 @@ def prepare_functional_context(request, active, stage_ref, route_record):
             if conditions.get(field):
                 checks.append(dict(id=f"verify-{field}", question=f"{question} Check {conditions[field]}."))
         functional["follow_up"] = checks
+        functional["question_coverage"].extend(
+            {"question_id": item["id"], "evidence_requirement": item["id"], "origin": "follow_up"}
+            for item in checks
+        )
     return functional, route_current
 
 
 def select_functional_questions(request, active, functional):
-    """Select mapped investigation questions for the exact prepared duty and interface."""
+    """Keep covered questions and fill mapped omissions for the exact duty and interface."""
     questions = request.get("questions", [])
     if not isinstance(questions, list):
         return []
+    investigation = active.get("investigation") or {}
+    if investigation.get("decision_type") == "factual":
+        return list(questions)
     conditions = functional.get("conditions", {})
     duty, interface = conditions.get("function"), conditions.get("interface")
     if not isinstance(duty, str) or not isinstance(interface, str):
         return []
-    mappings = (active.get("investigation") or {}).get("required_groups", [])
-    selected_ids = {
-        group.get("question_id"): group.get("id") for group in mappings if isinstance(group, dict)
-        and group.get("affects") == duty and group.get("scope") == interface
-        and isinstance(group.get("question_id"), str)
+    mappings = investigation.get("required_groups", [])
+    scoped = [group for group in mappings if isinstance(group, dict)
+              and group.get("affects") == duty and group.get("scope") == interface
+              and isinstance(group.get("id"), str)]
+    if not scoped:
+        if investigation.get("decision_type") not in {"failure", "design"}:
+            return []
+        return [dict(id="duty", question=f"Under what conditions must {interface} {duty}? "
+                     "Which observation would establish failure and its consequence?", origin="derived")]
+
+    selected = []
+    supplied_by_pair = {
+        (row.get("id"), row.get("evidence_requirement")): row for row in questions
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
     }
-    by_id = {row.get("id"): row for row in questions if isinstance(row, dict)
+    for group in scoped:
+        evidence_id = group["id"]
+        question_id = group.get("question_id") or f"check-{evidence_id}"
+        supplied = supplied_by_pair.get((question_id, evidence_id))
+        if supplied is not None:
+            item = supplied
+        else:
+            item = dict(id=question_id, evidence_requirement=evidence_id,
+                        question=f"What does {evidence_id} establish about the ability of {interface} to {duty}? "
+                                 "Compare the observation with the requirement and explain the effect of failure.")
+        selected.append(item)
+    return selected
+
+
+def record_functional_question_coverage(functional, evidence_result):
+    """Attach observed evidence rows to each scoped expected question."""
+    rows = evidence_result.get("required_evidence", ()) if isinstance(evidence_result, dict) else ()
+    by_id = {row.get("id"): row for row in rows if isinstance(row, dict)
              and isinstance(row.get("id"), str)}
-    if not questions and (active.get("investigation") or {}).get("decision_type") != "factual":
-        derived = []
-        for group in mappings:
-            if (not isinstance(group, dict) or group.get("affects") != duty
-                    or group.get("scope") != interface or not group.get("id")):
-                continue
-            key = group["id"]
-            derived.append(dict(id=group.get("question_id") or f"check-{key}",
-                                evidence_requirement=key,
-                                question=f"What does {key} establish about the ability of {interface} to {duty}? "
-                                         "Compare the observation with the requirement and explain the effect of failure."))
-        if not derived and (active.get("investigation") or {}).get("decision_type") in {"failure", "design"}:
-            derived.append(dict(id="duty", question=f"Under what conditions must {interface} {duty}? "
-                                "Which observation would establish failure and its consequence?"))
-        return derived
-    return [by_id[ident] for ident, key in selected_ids.items()
-            if ident in by_id and by_id[ident].get("evidence_requirement") == key]
+    coverage = []
+    for expected in functional.get("question_coverage", ()):
+        if not isinstance(expected, dict):
+            continue
+        evidence_id = expected["evidence_requirement"]
+        observed = by_id.get(evidence_id)
+        if observed is None:
+            coverage.append(dict(expected, performed=False, status="NOT_RUN",
+                                 gap="expected evidence requirement absent from operation result"))
+            continue
+        pins = [item.get("pin") or item.get("provision_pin") for item in observed.get("provisions", ())
+                if isinstance(item, dict) and (item.get("pin") or item.get("provision_pin"))]
+        status = observed.get("status", "UNKNOWN")
+        if status == "PASS" and not pins:
+            status = "UNKNOWN"
+        coverage.append(dict(expected, performed=True, status=status, evidence_pins=pins,
+                             **({"gap": observed.get("reason", "PASS evidence row has no pinned provision"
+                                                     if observed.get("status") == "PASS"
+                                                     else "required evidence unresolved")}
+                                if status != "PASS" else {})))
+    functional["question_coverage"] = coverage
+    functional["scoped_gaps"] = [dict(question_id=row["question_id"],
+                                       evidence_requirement=row["evidence_requirement"],
+                                       status=row["status"], gap=row["gap"])
+                                 for row in coverage if row.get("status") != "PASS"]
+    evidence_result["functional_question_coverage"] = coverage
+    evidence_result["functional_question_gaps"] = functional["scoped_gaps"]
+    return functional
 
 
 def prepare(store, op, request):
@@ -4720,6 +4775,9 @@ def prepare(store, op, request):
                 data, project=store.project, store=store, procedure_revision=revision,
                 **({"functional_context": functional} if functional.get("questions") else {}),
             )
+            if functional.get("question_coverage"):
+                record_functional_question_coverage(functional, job["evidence"])
+                job["functional_context"] = functional
             if retry_valid:
                 old_rows = {
                     row["id"]: row for row in retry_receipt.get("evidence", {}).get("required_evidence", ())

@@ -66,6 +66,14 @@ For a requested change, use the existing route ID and revision. Recheck stage de
 
 For a concept review preceding detailed design, compare available products and reusable designs with the independent concepts requested. Trace the operating sequence through each transition and loaded state. Where relevant, examine alignment, fit, retention, release, load paths, contamination, guarding and service connections in the state where each matters. Start detailed modeling or calculation at the authorized review outcome. Bound further iterations by the project's review criteria and stopping point.
 
+## Prepare functional questions for the current duty
+
+At preparation, distinguish the user's requested operation from the subject's engineering function. Resolve the occurrence, interface, revision, conditions and evidence from current project records and applicable procedure pins. Keep conflicts and missing conditions explicit. Do not infer a function from an object name, material or shape.
+
+For each applicable duty, select its mapped evidence questions. Preserve supplied questions that match the duty and evidence requirement, then add only mapped questions that the supplied list omitted. Keep repeated labels distinct by question and evidence IDs. For a factual lookup, retain the exact question and stop without adding investigation questions.
+
+At the existing consumer, compare expected evidence requirements with the evidence rows the operation actually performed. A question counts as answered only when its required evidence row passes and carries its evidence pins. Report absent rows as `NOT_RUN`; report failed or unresolved rows with their recorded status and reason. Scope each gap to its question and evidence requirement so one missing fact does not erase other answers or block independent work.
+
 ## Discuss a subject with the project owner
 
 1. **Restate the point of the project owner first.** Before an argument against a point, restate the point in one sentence.
