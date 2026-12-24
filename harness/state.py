@@ -1,13 +1,17 @@
 """Atomic, user-private state for one project. Workers never receive this directory."""
 
+from collections import namedtuple
 from contextlib import contextmanager
 import fcntl
 import hashlib
+from itertools import groupby
 import json
 import os
+import re
 import stat
 from pathlib import Path
 import tempfile
+import unicodedata
 
 
 def require(condition, reason):
@@ -334,3 +338,249 @@ def store_reference(store, state, ref, original, scope, source):
     else:
         state.setdefault("phase1", {"version": 1, "references": {}})["references"][key] = pointer
     return pointer
+
+
+# Words that carry the grammar, the courtesy or the action of a request. They identify no object.
+FUNCTION_WORDS = frozenset("""
+a about after again all already also an and any are as at be because been before both but by can check compare continue
+correct could did discuss do does done each examine execute explain find finish fix for from get give had has have help
+here how i if in inspect into is it its last let look made make me more my need new no not now of off on once one only
+open or our out over plan please prepare previous propose read redo repair resume retry review same search see should
+show so solve some start still tell than that the their them then there these they this those to too try under until up
+update us use verify was we were what when where which why will with work would you your
+bonjour bonsoir evening good hello hey hi merci morning non ok okay oui salut thank thanks yes
+au aussi autre aux avec avons c ce cela ces cet cette chercher comment comparer corrige corriger d dans de des deux du
+elle en encore est et etait examine examiner expliquer faire fait faut il j je l la le les leur lire mais me mes mon
+montre montrer n ne nos notre nous on ou ouvrir par pas plus pour pourquoi prepare preparer qu quand que quel quelle qui
+refaire regarde regarder reprendre reprends revoir s sa sans ses si son sont sur t ta te tes toi ton tous tout tu un une
+verifie verifier vers vos votre vous y
+""".split())
+# Words that name a discipline, a representation or a kind of work. Alone they do not separate two objects.
+GENERIC_WORDS = frozenset("""
+analysis analyse architectural architecture audit cad calculation calcul conception correction defect design dessin
+drawing electrical electrique engineer engineering error execution failed failure file geometry ifc investigation issue
+maquette mechanical mecanique model modele problem probleme procedure project projet reconstruction report
+rapport result reviewer simulation software status step structural structurel structure system systeme task tache test
+""".split())
+# A number after one of these words names a state of an object, not another object.
+STATE_WORDS = frozenset("attempt edition essai etape page rev revision run step v version".split())
+LABEL_WORDS = frozenset("n nr no num number numero nummer".split())
+JOINING_WORDS = frozenset("and et or ou to".split())
+DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2212"), "-") | {0x2044: "/"}
+NUMBER = re.compile(r"(?:(?<![^\s(=,;:])-)?\d+(?:[.,:/\-]\d+)*")
+ObjectTerm = namedtuple("ObjectTerm", "text gap script number")
+
+
+def _script(char):
+    """Return the group of a letter: a script without spaces between words keeps its own group."""
+    if not (char.isalpha() or unicodedata.category(char)[0] == "M"):
+        return None
+    code = ord(char)
+    if 0x3040 <= code <= 0x309F:
+        return "hiragana"
+    if 0x30A0 <= code <= 0x30FF or 0x31F0 <= code <= 0x31FF:
+        return "katakana"
+    if 0x3005 <= code <= 0x3007 or 0x3400 <= code <= 0x9FFF or 0xF900 <= code <= 0xFAFF or 0x20000 <= code <= 0x3FFFF:
+        return "han"
+    if 0x0E00 <= code <= 0x0EFF or 0x1000 <= code <= 0x109F or 0x1780 <= code <= 0x17FF or 0xAC00 <= code <= 0xD7AF:
+        return "unspaced"
+    return "word"
+
+
+def object_terms(value):
+    """Split a text into search terms. The caller keeps the source spelling; no term replaces it."""
+    key = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", value).translate(DASHES).casefold())
+    key = unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", key))
+    terms, last = [], 0
+
+    def add(text, start, script, number=False):
+        nonlocal last
+        terms.append(ObjectTerm(text, key[last:start], script, number))
+        last = start + len(raw)
+
+    def words(start, end):
+        nonlocal raw
+        for script, group in groupby(range(start, end), key=lambda index: _script(key[index])):
+            span = list(group)
+            raw = key[span[0]:span[-1] + 1]
+            if script and not (script == "hiragana" and len(raw) == 1):
+                add(raw, span[0], script)
+
+    raw, position = "", 0
+    for found in NUMBER.finditer(key):
+        words(position, found.start())
+        raw = found[0]
+        # 04 and 4 agree. A sign or a separator inside the number stays: 1.5 and 1-5 differ.
+        plain = "".join(str(unicodedata.decimal(char)) for char in raw).lstrip("0") or "0" if raw.isdecimal() else raw
+        add(plain, found.start(), "number", True)
+        position = found.end()
+    words(position, len(key))
+    return terms
+
+
+def _identifiers(terms):
+    """Return (word, number, suffix, code) for each number that follows the name of an object.
+
+    Bay 04 gives a name with a number. P-101A gives a code: its letters name no object without the number.
+    """
+    result = []
+    for index, term in enumerate(terms):
+        if not term.number:
+            continue
+        following = terms[index + 1] if index + 1 < len(terms) else None
+        suffix = following.text if (following and following.gap == "" and following.script == "word"
+                                    and len(following.text) <= 2) else ""
+        previous = index - 1
+        code = False
+        if previous >= 0 and not terms[previous].number and term.gap in {"", "-", "_"}:
+            word, code = terms[previous].text, len(terms[previous].text) <= 3
+        else:
+            while previous >= 0 and (terms[previous].number or terms[previous].text in LABEL_WORDS | JOINING_WORDS):
+                previous -= 1
+            # "bays 04 and 07" names two bays; in "bay 04, 2 defects" the number 2 counts defects.
+            if previous < 0 or previous < index - 1 and terms[index - 1].number:
+                continue
+            word = terms[previous].text
+            if word in FUNCTION_WORDS:
+                continue
+        # v3 is a version. V-3 is a code.
+        if word not in STATE_WORDS or word == "v" and term.gap == "-":
+            result.append((word, term.text, suffix, code))
+    return result
+
+
+def _word_forms(word):
+    return {word} | {word[:-len(ending)] for ending, least in
+                     (("s", 3), ("es", 4), ("ed", 4), ("ing", 4), ("ion", 5), ("e", 5))
+                     if word.endswith(ending) and len(word) - len(ending) >= least}
+
+
+def _one_edit(left, right):
+    """One insertion, deletion, replacement or exchange of two neighbours separates the words."""
+    if len(left) > len(right):
+        left, right = right, left
+    if len(right) < 5 or len(left) < 4 or len(right) - len(left) > 1:
+        return False
+    at = next((index for index, pair in enumerate(zip(left, right)) if pair[0] != pair[1]), len(left))
+    if len(left) < len(right):
+        return left[at:] == right[at + 1:]
+    return left[at + 1:] == right[at + 1:] or (
+        left[at:at + 2] == right[at:at + 2][::-1] and left[at + 2:] == right[at + 2:])
+
+
+def names_object(clauses):
+    """A request can name an object when one word is more than grammar, courtesy or action."""
+    return any(term.text not in FUNCTION_WORDS for clause in clauses for term in object_terms(clause))
+
+
+class RelatedObjects(dict):
+    """Give the match of each recorded object with one request. The first read of an object computes its match."""
+
+    def __init__(self, clauses, originals=()):
+        super().__init__()
+        self.terms = [object_terms(clause) for clause in clauses]
+        self.identifiers = [row for terms in self.terms for row in _identifiers(terms)]
+        self.words = {term.text: term for terms in self.terms for term in terms}
+        self.forms = {}
+        for text, term in self.words.items():
+            if term.script == "word":
+                for form in _word_forms(text):
+                    self.forms.setdefault(form, set()).add(text)
+        self.same = {tuple(term.text for term in object_terms(text))
+                     for text in (*clauses, *originals, ". ".join(originals))} - {()}
+        self.agreement = {}
+        self.used = set()
+
+    def agree(self, term):
+        """Return the agreeing terms of the request and True when they agree by spelling only."""
+        key = (term.text, term.script)
+        if key not in self.agreement:
+            found, close = set(), False
+            if term.text in self.words:
+                found = {term.text}
+            elif term.script == "word":
+                found = set().union(*(self.forms.get(form, ()) for form in _word_forms(term.text)))
+                if not found:
+                    found = {text for text, other in self.words.items()
+                             if other.script == "word" and _one_edit(term.text, text)}
+                    close = bool(found)
+            elif not term.number and len(term.text) > 1:
+                found = {text for text, other in self.words.items()
+                         if other.script == term.script and term.text in text}
+            self.agreement[key] = found, close
+        return self.agreement[key]
+
+    def __missing__(self, recorded):
+        self[recorded] = result = self.match(recorded) if type(recorded) is str else None
+        return result
+
+    def match(self, recorded):
+        terms = object_terms(recorded)
+        if not terms:
+            return None
+        if tuple(term.text for term in terms) in self.same:
+            self.used.update(term.text for term in terms)
+            return dict(rank=0, reason="same object", terms=[term.text for term in terms])
+        # The last letter of "Tower A" is a designation and not an article.
+        named = [term for index, term in enumerate(terms) if term.number or term.text not in FUNCTION_WORDS
+                 or len(term.text) == 1 and 0 < index == len(terms) - 1]
+        core = [term for term in named if term.text not in GENERIC_WORDS]
+        if all(term.number for term in core):
+            core = named
+        if all(term.number for term in core):
+            core = terms
+        shared, different, codes = [], [], set()
+        for word, number, suffix, code in _identifiers(terms):
+            codes.update({word, suffix} if code else {suffix})
+            script = next(term.script for term in terms if term.text == word)
+            names = self.agree(ObjectTerm(word, "", script, False))[0]
+            others = [row for row in self.identifiers if row[0] in names]
+            if any(row[1] == number and (row[2] == suffix or not row[2] or not suffix) for row in others):
+                shared.append((f"{word} {number}{suffix}", names | {number}))
+            elif others:
+                different.append(f"{word} {number}{suffix}")
+        # Another number after the same word names another object, unless a second identifier agrees.
+        if different and not shared:
+            return None
+        found = {term.text: self.agree(term) for term in core}
+        agreed = [text for text, (names, _) in found.items() if names]
+        words = [term.text for term in core
+                 if not term.number and term.text not in codes and (len(term.text) > 1 or term.script != "word")]
+        common = [text for text in agreed if text in words]
+        if not different and len(agreed) == len(found):
+            rank, reason, basis = 1, "the request names the object", agreed
+        elif shared:
+            rank, basis = 2, [text for text, _ in shared]
+            reason = "shared identifier " + ", ".join(basis)
+            if different:
+                reason += "; the request names another number than " + ", ".join(different)
+        elif common and len(common) == len(words) and not GENERIC_WORDS.issuperset(words):
+            rank, basis = 3, common
+            missing = [text for text in found if text not in agreed]
+            reason = f"the request names {', '.join(common)} and does not give {', '.join(missing)}"
+        elif len(common) >= 2 and 2 * len(common) >= len(set(words)) and not (
+                self.identifiers and _identifiers(terms)):
+            rank, reason, basis = 4, "shared words: " + ", ".join(common), common
+        else:
+            return None
+        close = [text for text in agreed if found[text][1]]
+        if close:
+            reason += "; similar spelling only: " + ", ".join(close)
+        self.used.update(*(found[text][0] for text in agreed), *(names for _, names in shared))
+        return dict(rank=rank, reason=reason, terms=basis)
+
+    def short_text(self):
+        """Return the terms of the request that gave the matches, in their order."""
+        parts = []
+        for terms in self.terms:
+            for index, term in enumerate(terms):
+                suffix = index and terms[index - 1].number and term.gap == "" and terms[index - 1].text in self.used
+                if term.text in self.used or suffix:
+                    joined = parts and index and term.gap in {"", "-"} and terms[index - 1].text in self.used
+                    parts.append((term.gap if joined else " ") + term.text)
+        return "".join(parts).strip()
+
+
+def object_match(recorded, request):
+    """Compare a recorded object with a request: None, or the reason and the terms of the match."""
+    return RelatedObjects([request], [request])[recorded]

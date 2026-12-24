@@ -41,6 +41,10 @@ class ReconstructionRouteTests(unittest.TestCase):
         self.assertIn("satisfy-evidence-obligation", route["obligation_ids"])
         self.assertEqual({row["reference"]["id"] for row in route["recall"]}, {"matching"})
         self.assertTrue(all(row["eligibility"] != "ELIGIBLE" for row in route["recall"]))
+        self.assertEqual(route["recall_total"], len(route["recall"]))
+        with patch.object(self.store, "snapshot", return_value=state):
+            changed = self.route(title.replace("Bay", "bay") + ".")
+        self.assertEqual([row["reference"] for row in changed["recall"]], [row["reference"] for row in route["recall"]])
         self.assertEqual(route.pop("digest"), digest(route))
         bodies = {}
         for ref in route["skill_references"]:

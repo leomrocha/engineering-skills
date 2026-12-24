@@ -111,6 +111,14 @@ For example, “EXECUTE the IFC reconstruction correction” requests an authori
 
 The public `eng_sk route ROLE --mode MODE` command keeps full output as its default. Use `--detail compact` when a caller needs operation-specific context references. A compact route gives the selected operation, mode, owner, skill IDs, mandatory obligation IDs, package version, digest, and section references. Each section reference gives a skill ID, section, package revision, source path, byte bounds, and SHA-256. Resolve one requested section with `uv run --offline --no-sync python -B .engineering-skills/run.py scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. The resolver returns text only after it verifies the section digest against the package section map and current source bytes.
 
+The hook gives earlier work on the object that the request names. It reads the project journal for the modes `discussion`, `local-retrieval`, `planning` and `authority-check`, and for a request without a route. A request without a route receives the text `Earlier work:` with one JSON object. Three fields hold the result:
+
+- `recall`: the references that fit in the reply. Each one gives `reference`, `eligibility`, `reason`, `match` (why the record matches) and `task` (the request ID) when it differs from the reference ID. Project decision rules come first.
+- `recall_total`: the number of all references.
+- `recall_next`: the complete [`eng_sk recall`](#find-earlier-work-by-its-object) command that reaches every reference. The field is absent when `recall` holds all of them.
+
+When the project decision rules do not all fit, `recall_rules_omitted` gives the number of missing rules. Run `recall_next` before the work continues: its first references are the rules. `recall_diagnostics` names records that the hook cannot read. When the total and the command do not fit beside the route of a long request, the hook shortens the copy of the request in `subject` and marks the cut with `...`. When they still do not fit, the hook returns the full-route fallback.
+
 The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
 
 Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
@@ -169,7 +177,39 @@ eng_sk status REQUEST_ID --detail task --reference KIND ID REVISION DIGEST
 
 The command returns `status: "FOUND"` and the matching `record` only when all four identity fields match a reference in the current task projection. It returns `status: "UNKNOWN"` with the supplied reference and a reason when the exact original identity or digest is unavailable. Use the digest from the projected `reference` object.
 
-The prompt route and `prepare` operation also read scoped recall directly. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
+The `prepare` operation reads scoped recall directly. The prompt route reads the records of each related object. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
+
+### Find earlier work by its object
+
+`eng_sk recall TEXT` finds earlier work without a request ID. The text is a request or the name of an object:
+
+```sh
+eng_sk recall "Review the drawing of bay 4. Do not change the model."
+```
+
+For a failed task with the object `Bay 04`, the reply gives `status: "FOUND"`, the match `the request names the object`, and one reference for each record of the task. Each reference holds the task fields of the task projection, `match` with `reason` and `terms`, `task` with the request ID, and `unresolved` with the recorded next action and reason. Open the original with `eng_sk status TASK`.
+
+The command compares names in this order:
+
+1. The same words, for each letter case, accent and separator: `P-101`, `P101` and `p 101` agree. `Bay 04` and `bay 4` agree.
+2. Each word that identifies the object. Words such as `review`, `drawing`, `mechanical` or `IFC` identify no object alone.
+3. A shared identifier, such as `bay 04`.
+4. The name without its number or code. The request `the cooling loop` gives `Cooling loop L1` and `Cooling loop L2`. The reason names the missing part.
+5. At least two shared words that are half of the words of the recorded object.
+
+A word with one changed letter can agree; the reason then says `similar spelling only`. Another number after the same word names another object: `bay 07` does not give `Bay 04`, and `1.5` does not give `1-5`. When a second identifier agrees, the record stays and the reason names the difference. A name inside a restriction, a stop order or a quotation is not the subject. The command compares words and not meanings, so a synonym finds nothing. It also joins `mΩ` and `MΩ`: read the unit in `scope.object`.
+
+Each page gives 20 references, `total` and `next`. Run the command in `next` until `next` is `null`; the pages hold each reference one time. When a record changes between two pages, the cursor returns `status: "UNKNOWN"`, no reference and exit code 1. Run its `next` command to start again. For the text `-`, the command reads standard input. A page of a text over 4,096 characters gives a `next` command with `-`: supply the same text again.
+
+`--operation NAME` adds the project decision rules of that operation. `--task REQUEST_ID` names the current task. Only a record with the complete scope and the pins of that task can be `ELIGIBLE`. Every other related record is `UNKNOWN` or `STALE`: check its scope and pins, then use `prepare`. A match grants no permission.
+
+`status: "EMPTY"` does not prove that no earlier work exists. `searched.tasks` gives the number of tasks of this project, user and session, and `searched.without_object` the number of tasks that record no object. The command searches the project journal. It does not search documents or knowledge collections. It writes nothing, and it stops when the harness is off.
+
+Run the demonstration from a source checkout. It uses invented records in a disposable project:
+
+```sh
+uv run --offline --no-sync python -B benchmarks/task_recall.py
+```
 
 ## Authorize a stage and check a repeated result
 
