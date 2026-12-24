@@ -1,4 +1,11 @@
-"""Replay bounded Phase 1 cases against source entry points and write JSONL."""
+"""Replay bounded Phase 1 cases against source entry points and write JSONL.
+
+--revision names the commit of the replayed code. The key revision_verified of the summary line and of each observation
+is true only when HEAD of this checkout equals the named revision and the work tree holds no change. The key code_state
+of the summary line holds the observed HEAD and the state of the work tree, or null without a Git checkout.
+Exit codes: 0 without a failed case and with one or more cases DONE, 1 with a failed case, 2 for an invalid manifest,
+3 when no case is DONE and no case failed.
+"""
 
 import argparse
 from contextlib import closing, contextmanager
@@ -8,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -768,10 +776,34 @@ def observe_coverage(output, item, locators):
                 item["observed"][name] = {key: value[key] for key in ("checked", "requested", "unit")}
 
 
-def replay_case(case, expected, revision):
+def code_state():
+    """HEAD of the checkout that holds this file and the state of its work tree, or None without a Git checkout."""
+    def git(*arguments):
+        return subprocess.run(["git", "-C", str(ROOT), *arguments], check=True, capture_output=True, text=True).stdout
+
+    try:
+        if Path(git("rev-parse", "--show-toplevel").rstrip("\n")).resolve() != ROOT:
+            return None
+        return {"head": git("rev-parse", "HEAD").strip(), "dirty": bool(git("status", "--porcelain"))}
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def revision_note(revision, state):
+    """The text for a revision that the checkout does not confirm, or None."""
+    if state is None:
+        return f"revision {revision} is not verified: this package has no Git checkout"
+    if state["head"] != revision:
+        return f"revision {revision} is not verified: HEAD of the checkout is {state['head']}"
+    if state["dirty"]:
+        return f"revision {revision} is not verified: the work tree holds changes that no commit holds"
+    return None
+
+
+def replay_case(case, expected, revision, revision_verified=False):
     case_id = identifier(case["case_id"])
     item = {
-        "case_id": case_id, "revision": revision, "state": "UNKNOWN",
+        "case_id": case_id, "revision": revision, "revision_verified": revision_verified, "state": "UNKNOWN",
         "task_id": case_id, "parent_task_id": None, "event": "unknown",
         "selected_route": None, "actual_calls": [], "effects": [], "bytes_by_layer": {},
         "context_digest": digest({}), "retries": 0, "failure_kind": None,
@@ -872,15 +904,27 @@ def main(argv=None):
         require(REVISION.fullmatch(args.revision), "revision must be a 40-digit Git commit SHA")
         require(args.output.resolve() != args.cases.resolve(), "output would overwrite the manifest")
         cases, expectations = load_manifest(args.cases)
-        observations = [replay_case(case, expectations[case["case_id"]], args.revision) for case in cases]
+        state = code_state()
+        note = revision_note(args.revision, state)
+        observations = [replay_case(case, expectations[case["case_id"]], args.revision, note is None) for case in cases]
         save(args.output, b"".join(encode(item) + b"\n" for item in observations))
     except (OSError, ValueError) as error:
         print(f"manifest {args.cases}: {error}", file=sys.stderr)
         return 2
-    counts = {state: sum(item["state"] == state for item in observations)
-              for state in ("DONE", "FAILED", "UNKNOWN")}
-    print(json.dumps({"revision": args.revision, "cases": len(observations), **counts}, sort_keys=True))
-    return 1 if counts["FAILED"] else 0
+    counts = {name: sum(item["state"] == name for item in observations)
+              for name in ("DONE", "FAILED", "UNKNOWN")}
+    print(json.dumps({"revision": args.revision, "revision_verified": note is None, "code_state": state,
+                      "cases": len(observations), **counts}, sort_keys=True))
+    if note:
+        print(note, file=sys.stderr)
+    if counts["FAILED"]:
+        return 1
+    if not counts["DONE"]:
+        print(f"no case gave a result: {counts['UNKNOWN']} of {len(observations)} cases are UNKNOWN. Missing: "
+              + "; ".join(f"{item['case_id']}: {item.get('prerequisite') or 'not recorded'}" for item in observations),
+              file=sys.stderr)
+        return 3
+    return 0
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -56,6 +57,41 @@ class ReasoningCaseTests(unittest.TestCase):
         for row in cases.run():
             with self.subTest(case=row['name']):
                 self.assertTrue(row['passed'], row['error'] or row['statement'])
+
+
+class CommandTests(unittest.TestCase):
+    def run_main(self, rows, before=None):
+        rows = [dict(group='g', name=name, statement='s', passed=passed, error=None) for name, passed in rows.items()]
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, patch.object(cases, 'run', return_value=rows), \
+                contextlib.redirect_stdout(out):
+            arguments = []
+            if before is not None:
+                file = Path(folder) / 'before.json'
+                file.write_text(json.dumps([dict(name=name, passed=passed) for name, passed in before.items()]))
+                arguments = ['--compare', str(file)]
+            return cases.main(arguments), out.getvalue()
+
+    def test_a_failed_case_gives_exit_code_1_and_its_name(self):
+        code, text = self.run_main({'a': True, 'b': False})
+        self.assertEqual(code, 1)
+        self.assertIn('failed: b - wrong result', text)
+        # A case that failed before too is no lost case, and it stays visible with --compare.
+        code, text = self.run_main({'a': True, 'b': False}, before={'a': True, 'b': False})
+        self.assertEqual(code, 1)
+        self.assertIn('failed: b', text)
+        self.assertIn('lost: none', text)
+
+    def test_a_removed_case_gives_exit_code_1_and_its_name(self):
+        code, text = self.run_main({'a': True}, before={'a': True, 'gone': True})
+        self.assertEqual(code, 1)
+        self.assertIn('lost: none', text)
+        self.assertIn('removed: gone', text)
+
+    def test_equal_passed_cases_give_exit_code_0(self):
+        for before in (None, {'a': True}, {'a': False}):
+            with self.subTest(before=before):
+                self.assertEqual(self.run_main({'a': True}, before)[0], 0)
 
 
 class SkillExampleTests(unittest.TestCase):
