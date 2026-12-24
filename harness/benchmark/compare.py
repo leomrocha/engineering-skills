@@ -105,7 +105,7 @@ def metric_rows(left, right, cases, machine):
             rows.append(dict(row, status='refused', reason=reason))
             continue
         middle, groups, unpaired = center(spec['kind']), {}, 0
-        quality = metric.startswith('outcome.') or spec['kind'] in ('rate', 'score')
+        quality = metric.startswith('outcome.') or spec['kind'] in ('rate', 'score')     # costs need a success
         for key in cases:
             if key[0] != suite:
                 continue
@@ -120,7 +120,8 @@ def metric_rows(left, right, cases, machine):
             elif any(values):
                 unpaired += 1
         if not groups:
-            rows.append(dict(row, status='refused', reason='no case holds a value in both runs', unpaired_cases=unpaired))
+            rows.append(dict(row, status='refused', reason='no case holds a value in both runs' if quality else
+                             'no case holds a value of a successful attempt in both runs', unpaired_cases=unpaired))
             continue
         sides = [[middle([item[index] for item in items]) for items in groups.values()] for index in range(3)]
         result = change(middle(sides[0]), middle(sides[1]), spec['kind'], spec['direction'])
