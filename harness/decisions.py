@@ -5,6 +5,7 @@ decide: each result states final_decision "owner". Claims that disagree stay in 
 """
 from itertools import product
 import math
+import re
 
 # An option leads only when its advantage in the score between 0 and 1 is larger. A question can state its own margin.
 MARGIN = 0.05
@@ -486,13 +487,115 @@ def choice_states(events, actor):
     return result
 
 
+def _pinned(source):
+    if not isinstance(source, dict) or not isinstance(source.get("locator"), str) or not source["locator"].strip():
+        return False
+    revision = source.get("revision")
+    hashes = [source[k] for k in ("digest", "sha256") if source.get(k) is not None]
+    if any(not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", value) for value in hashes):
+        return False
+    return bool(hashes or type(revision) is int or isinstance(revision, str) and revision.strip())
+
+
+def _same_value(actual, expected):
+    """Keep Boolean and numeric values distinct, including nested frame data."""
+    from .state import encode
+    try:
+        return encode(actual) == encode(expected)
+    except (TypeError, ValueError):
+        return False
+
+
+def _valid_scope(item):
+    operations = item.get("permitted_operations")
+    return (isinstance(operations, list)
+            and all(isinstance(op, str) and op.strip() for op in operations)
+            and isinstance(item.get("region"), str) and bool(item["region"].strip())
+            and _pinned(item.get("scope_source")))
+
+
+def advice_allowed(item):
+    """Check advisory scope at this occurrence. This never grants edit authority."""
+    if "permitted_operations" not in item and "scope_source" not in item:
+        return item.get("scope_role") == "target"
+    return (_valid_scope(item)
+            and {"analyze", "advise"}.issubset(item["permitted_operations"]))
+
+
+def _unlinked_references(item, claims):
+    """A changed claim ID must not leave the procedure's reference check unused."""
+    requirements = item.get("reference_requirements")
+    if not isinstance(requirements, dict) or not requirements:
+        return []
+    linked = {key for key, claim in claims.items() if claim.get("evidence_group") in item.get("evidence_groups", [])}
+    if "limit_check" in item:
+        spec = item["limit_check"]
+        linked.update((spec["observed"], spec["limit"]))
+        for option in spec.get("adjustments", []):
+            linked.update((option.get("travel"), option.get("method")))
+            if isinstance(option.get("constraint_claim_ids"), list):
+                linked.update(option["constraint_claim_ids"])
+    else:
+        linked.update(item.get("claim_ids", []))
+        for option in item.get("alternatives", []):
+            if isinstance(option, dict):
+                linked.update(option.get("claim_ids", []))
+    return [ident for ident in requirements if ident not in linked]
+
+
+def _reference_issue(item, ident, claim):
+    """Compare the procedure's required source and frame with the observation's own pin."""
+    requirements = item.get("reference_requirements", {})
+    if not isinstance(requirements, dict):
+        return "invalid reference requirements"
+    if ident not in requirements:
+        return None
+    expected = requirements[ident]
+    if (not isinstance(expected, dict) or not _pinned(expected.get("source"))
+            or not expected["source"].get("id") or not expected.get("reference")):
+        return "missing required reference, source identity, locator or revision"
+    source = claim.get("source") or {}
+    actual = {"source": source, "reference": claim.get("reference", source.get("reference"))}
+    if "reference" in source and not _same_value(source["reference"], actual["reference"]):
+        return "claim and source identify different references"
+    for group in ("source", "reference"):
+        if not isinstance(expected[group], dict) or not isinstance(actual[group], dict):
+            return f"missing {group}"
+        for field, value in expected[group].items():
+            observed = actual[group].get(field)
+            if value is None or value == "" or not _same_value(observed, value):
+                return f"{group}.{field} differs from the required basis"
+    return None
+
+
+def _compatible_claim(claim, item):
+    return (_pinned(claim.get("source")) and claim.get("value") not in (None, "")
+            and claim.get("applicability") == dict(scope=item["scope"], conditions=item["conditions"])
+            and claim.get("conditions", item["conditions"]) == item["conditions"]
+            and claim.get("compatible", True) is True)
+
+
+def _constraint_issue(option, claims, constraint_ids):
+    """Compare each declared interface or sequence requirement with its actual observation."""
+    checks = option.get("constraint_checks", {})
+    if not isinstance(checks, dict) or not isinstance(constraint_ids, list):
+        return "Identify the constraint checks and their acceptance values."
+    for ident, expected in checks.items():
+        actual = claims.get(ident, {}).get("value")
+        if ident not in constraint_ids or expected is None or not _same_value(actual, expected):
+            return f"Verify constraint {ident}. Expected {expected!r}, observed {actual!r}."
+    return None
+
+
 def produce_characteristic_delivery(investigation, assessment):
     """Return grouped_delivery-compatible occurrence records.
 
     ``assessment`` contains ``characteristics``. Each row supplies the report
     occurrence fields plus optional ``claim_ids`` and ``missing_facts``. The
-    function carries only cited investigation claims and leaves recommendations
-    and feasibility judgments to the supplied assessment.
+    procedure supplies applicable conditions, source requirements and scope.
+    A limit check derives its verdict and correction from the investigation.
+    Remedies require method and constraint evidence. Diagnoses require a
+    separate diagnostic method and an applicable observation.
     """
     if type(investigation) is not dict or type(assessment) is not dict:
         raise ValueError("investigation and assessment must be objects")
@@ -509,34 +612,59 @@ def produce_characteristic_delivery(investigation, assessment):
     for index, item in enumerate(assessment.get("characteristics", [])):
         if type(item) is not dict:
             raise ValueError(f"characteristics[{index}] must be an object")
+        if ("permitted_operations" in item or "scope_source" in item) and (
+                not _valid_scope(item) or "analyze" not in item["permitted_operations"]):
+            # Do not evaluate a protected interface, even when a neighbouring one uses the same part.
+            record = {key: item[key] for key in (*required, "region", "scope_source", "permitted_operations")
+                      if key in item}
+            record.update(verdict="UNKNOWN", evidence_status="incomplete", evidence=[],
+                          action="The specified scope excludes analysis of this interface.")
+            if not _valid_scope(item):
+                record.update(action="Identify the applicable region and source of permission.",
+                              missing_facts=[dict(fact="region, permitted operations and scope source",
+                                                  decision=item["subject"], impact="Cannot establish analysis scope.")])
+            records.append(record)
+            continue
+        unlinked = _unlinked_references(item, claims)
         if "limit_check" in item:
             item = assess_limit(item, investigation)
         absent = [key for key in required if key not in item]
         if absent:
             raise ValueError(f"characteristics[{index}] lacks {', '.join(absent)}")
+        can_advise = advice_allowed(item)
+        alternatives = item.get("alternatives", []) if can_advise else []
         evidence = []
         cited_ids = list(item.get("claim_ids", []))
+        primary = set(cited_ids)
+        if "limit_check" in item:
+            primary = {item["limit_check"][key] for key in ("observed", "limit")}
         alternative_ids = set()
-        for alternative in item.get("alternatives", []):
+        for alternative in alternatives:
             if type(alternative) is dict:
                 alternative_ids.update(alternative.get("claim_ids", []))
                 cited_ids.extend(alternative.get("claim_ids", []))
         for group in item.get("evidence_groups", []):
             matched = [key for key, claim in claims.items() if claim.get("evidence_group") == group]
             cited_ids.extend(matched or [f"group {group}"])
+            primary.update(matched)
         cited_ids = list(dict.fromkeys(cited_ids))
         missing_claims = []
         evidence_claim_ids = set()
+        mismatches = {ident: "no claim links this reference to the assessment" for ident in unlinked}
         contested = []
         for claim_id in cited_ids:
             claim = claims.get(claim_id)
-            if (claim is None or claim.get("evidence_group") in unavailable
-                    or not claim.get("source", {}).get("locator")):
-                if claim_id not in alternative_ids:
+            if (claim is None or claim.get("value") in (None, "") or claim.get("evidence_group") in unavailable
+                    or not isinstance(claim.get("source"), dict) or not claim["source"].get("locator")):
+                if claim_id not in alternative_ids or claim_id in primary:
                     missing_claims.append(claim_id)
                 continue
             source = claim.get("source", {})
-            evidence_claim_ids.add(claim_id)
+            issue = _reference_issue(item, claim_id, claim)
+            if issue:
+                mismatches[claim_id] = issue
+            else:
+                evidence_claim_ids.add(claim_id)
             locator = source["locator"]
             value = str(claim.get("value"))
             if claim.get("unit") and type(claim.get("value")) in (float, int):
@@ -544,7 +672,13 @@ def produce_characteristic_delivery(investigation, assessment):
             evidence.append({
                 "source": ":".join(str(source.get(key, "")) for key in ("kb", "kind", "id")),
                 "locator": str(locator), "revision": source.get("revision"),
-                "unit": claim.get("unit"), "claim": value,
+                "unit": claim.get("unit"), "claim": value, "claim_id": claim_id,
+                **{k: source[k] for k in ("title", "author", "date", "link", "edition", "reference", "origin")
+                   if k in source},
+                **{k: claim[k] for k in ("origin", "use", "reference", "permitted_use", "datum",
+                                         "applicability", "derivation", "assumptions", "warning", "limits",
+                                         "reason", "applicability_note") if k in claim},
+                **({"reference_issue": issue, "applicability_note": f"Reference mismatch. {issue}."} if issue else {}),
                 **({"digest": source.get("digest") or source.get("sha256")}
                    if source.get("digest") or source.get("sha256") else {}),
             })
@@ -559,11 +693,15 @@ def produce_characteristic_delivery(investigation, assessment):
                 record.update(verdict="CONFLICT", evidence_status="conflict",
                               action="Choose between the claims that disagree, or obtain a further observation.")
         gaps = list(item.get("missing_facts", []))
+        for ident, issue in mismatches.items():
+            gaps.append(dict(fact=f"{ident} {issue}", decision=item["subject"],
+                             impact="This observation cannot support the requested reference.",
+                             next_action="Recover the observation at the required reference."))
         gaps.extend({"fact": f"investigation claim {claim_id}", "decision": "characteristic assessment",
                      "impact": "the claim is unavailable; no evidence transfer is made",
                      "next_action": "recover or register the claim"} for claim_id in missing_claims)
-        if not evidence and record["verdict"] in {"PASS", "FAIL"}:
-            if not missing_claims:
+        if (unlinked or not primary or not primary.issubset(evidence_claim_ids)) and record["verdict"] in {"PASS", "FAIL"}:
+            if not missing_claims and not mismatches:
                 gaps.append(dict(fact="pinned observation", decision=item["subject"],
                                  impact="The verdict lacks a cited observation."))
             record.update(verdict="UNKNOWN", action="Recover the observation before deciding.")
@@ -571,7 +709,6 @@ def produce_characteristic_delivery(investigation, assessment):
             record["missing_facts"] = gaps
             if record["evidence_status"] == "complete":
                 record["evidence_status"] = "incomplete"
-        alternatives = item.get("alternatives", [])
         feasible = []
         rejected = []
         undecided = []
@@ -582,19 +719,29 @@ def produce_characteristic_delivery(investigation, assessment):
             supported_ids = alternative.get("claim_ids", [])
             method_claim_id = alternative.get("method_claim_id")
             method_claim = claims.get(method_claim_id, {})
-            supported = (alternative.get("supported") is not False and bool(supported_ids)
+            constraints = alternative.get("constraint_claim_ids",
+                                          [i for i in supported_ids if i != method_claim_id and i not in primary])
+            issue = _constraint_issue(alternative, claims, constraints or [])
+            if item.get("question_type") == "cause" and "limit_check" not in item:
+                # A diagnosis identifies a possible cause. It cannot size a remedy.
+                basis_ok = (not constraints and not alternative.get("calculated_detail")
+                            and any(ident != method_claim_id and ident in primary
+                                    and claims.get(ident, {}).get("use") != "method_only"
+                                    and claims.get(ident, {}).get("origin") not in
+                                    ("assumption", "analogy", "precedent")
+                                    for ident in supported_ids))
+            else:
+                basis_ok = (isinstance(constraints, list) and bool(constraints)
+                            and method_claim_id not in constraints and not primary.intersection(constraints)
+                            and set(constraints).issubset(supported_ids))
+            supported = (alternative.get("supported") is not False and not issue and basis_ok
                          and method_claim_id in supported_ids and method_claim.get("value")
                          and method_claim.get("use") == "method_only"
-                         and any(method_claim.get("source", {}).get(key) is not None
-                                 for key in ("revision", "digest", "sha256"))
                          and all(ident in evidence_claim_ids and ident not in disputed
-                                 and claims.get(ident, {}).get("applicability") ==
-                                 dict(scope=item["scope"], conditions=item["conditions"])
-                                 and any(claims.get(ident, {}).get("source", {}).get(key) is not None
-                                         for key in ("revision", "digest", "sha256"))
+                                 and _compatible_claim(claims[ident], item)
                                  for ident in supported_ids))
             if alternative.get("feasible") is True and supported:
-                detail = alternative.get("calculated_detail")
+                detail = alternative.get("calculated_detail") if "limit_check" in item else None
                 method_text = str(method_claim["value"])
                 if detail:
                     method_text += " " + str(detail)
@@ -603,7 +750,7 @@ def produce_characteristic_delivery(investigation, assessment):
                 # Only a statement that the option is infeasible excludes it. An option without an examination or
                 # without evidence stays open.
                 (rejected if alternative.get("feasible") is False else undecided).append(
-                    {"name": alternative.get("name"), "reason": alternative.get("reason"),
+                    {"name": alternative.get("name"), "reason": issue or alternative.get("reason"),
                      "feasible": alternative.get("feasible"), "supported": supported})
         if record.get("conflict") or item.get("conflict") or item.get("owner_reserved"):
             record["conflict"] = (record.get("conflict") or item.get("conflict")
@@ -616,7 +763,7 @@ def produce_characteristic_delivery(investigation, assessment):
             record["missing_facts"] = gaps
             record["evidence_status"] = "incomplete"
             record["recommendation"] = None
-        elif len(feasible) == 1 and not (item.get("limit_check") and record["verdict"] != "FAIL"):
+        elif len(feasible) == 1 and record["verdict"] == "FAIL":
             chosen = feasible[0]
             record["method"] = chosen.get("method", chosen.get("name"))
             record["recommendation"] = {"alternative": chosen.get("name"),
@@ -634,10 +781,18 @@ def produce_characteristic_delivery(investigation, assessment):
             record["excluded_alternatives"] = rejected
         if undecided:
             record["open_alternatives"] = undecided
-        for key in ("figure", "calculations", "question", "requirement", "deviation", "point_verdict", "consequence", "method", "interfaces", "check",
-                    "conflict", "alternatives", "recommendation", "retain",
-                    "reason", "continuation", "selection_policy", "recovery", "selected_alternative"):
-            if key in {"method", "recommendation"} and (alternatives or record.get("conflict") or not evidence):
+        if can_advise and record["verdict"] == "FAIL" and not alternatives and item.get("method"):
+            record["evidence_status"] = "incomplete"
+            record.setdefault("missing_facts", []).append(dict(
+                fact="method and constraint evidence", decision=item["subject"],
+                impact="A suggested method alone cannot establish feasibility.",
+                next_action="Identify a method source and verify the affected interfaces."))
+        for key in ("figure", "calculations", "question", "requirement", "deviation", "point_verdict",
+                    "consequence", "interfaces", "check", "conflict", "alternatives", "retain",
+                    "reason", "continuation", "selection_policy", "recovery",
+                    "observation", "notes", "technique", "rationale", "calculation_annex", "question_type",
+                    "region", "scope_source", "permitted_operations", "reference_requirements"):
+            if key == "alternatives" and not can_advise:
                 continue
             if key in item and key not in record:
                 record[key] = item[key]
@@ -662,7 +817,8 @@ def assess_limit(item, investigation):
     sign = 1 if direction == "maximum" else -1
     row = dict(item, verdict="UNKNOWN", evidence_status="incomplete",
                action="Recover the measurement and applicable limit.")
-    for key in ("method", "recommendation", "alternatives", "selected_alternative"):
+    for key in ("method", "recommendation", "alternatives", "selected_alternative",
+                "deviation", "point_verdict", "requirement"):
         row.pop(key, None)
     row["claim_ids"] = [spec["observed"], spec["limit"]]
     gaps = list(item.get("missing_facts", []))
@@ -683,10 +839,13 @@ def assess_limit(item, investigation):
     def read(key):
         claim = claims.get(key, {})
         value = claim.get("value")
-        if (key in blocked or claim.get("applicability") != basis
+        if (key in blocked or claim.get("applicability") != basis or claim.get("use") != "numeric"
+                or not _pinned(claim.get("source"))
+                or claim["source"].get("kind") in ("script", "program", "generator")
+                or claim.get("origin") in ("assumption", "analogy", "precedent")
+                or _reference_issue(item, key, claim)
                 or not claim.get("quantity") or claim.get("unit") != unit or type(value) not in (int, float)
-                or not isfinite(value) or not claim.get("source", {}).get("locator")
-                or not any(claim["source"].get(k) is not None for k in ("revision", "digest", "sha256"))):
+                or not isfinite(value)):
             return None
         return Decimal(str(value))
 
@@ -710,7 +869,7 @@ def assess_limit(item, investigation):
                           == item["conditions"] for claim in (observed_claim, limit_claim))
     same_quantity = (bool(observed_claim.get("quantity"))
                      and observed_claim.get("quantity") == limit_claim.get("quantity"))
-    if (None in (observed, limit) or spec["observed"] == spec["limit"]
+    if (None in (observed, limit) or spec["observed"] == spec["limit"] or _unlinked_references(item, claims)
             or not same_quantity or not same_datum or not same_conditions
             or numeric.get("status") != "AVAILABLE"
             or not allowed.issuperset(row["claim_ids"]) or item.get("conflict")):
@@ -757,6 +916,9 @@ def assess_limit(item, investigation):
     verb = "Reduce" if sign == 1 else "Increase"
     required_change = worst_delta
     row.update(verdict="FAIL", action=f"{verb} {item['subject']} by at least {required_change} {unit}.")
+    if not advice_allowed(item):
+        row["action"] = "Record the boundary condition and review the affected target."
+        return row
     for field in ("consequence", "interfaces", "check"):
         if not item.get(field):
             gap(field, "correction", "Complete the engineering assessment before choosing a method.")
@@ -769,9 +931,9 @@ def assess_limit(item, investigation):
         available = read(travel)
         conditions = adjustment.get("requires")
         actual = spec.get("application", {})
-        applicable = (isinstance(conditions, dict) and bool(conditions)
-                      and all(v is not None and actual.get(k) == v for k, v in conditions.items()))
-        method_source = claims.get(method, {}).get("source", {})
+        applicable = (isinstance(conditions, dict) and bool(conditions) and isinstance(actual, dict)
+                      and all(v is not None and type(actual.get(k)) is type(v) and actual[k] == v
+                              for k, v in conditions.items()))
         raw_constraint_ids = adjustment.get("constraint_claim_ids", [])
         constraint_ids = raw_constraint_ids if isinstance(raw_constraint_ids, list) else []
         row["claim_ids"].extend(constraint_ids)
@@ -786,35 +948,30 @@ def assess_limit(item, investigation):
                      and travel_claim.get("quantity") == observed_claim.get("quantity")
                      and travel_datum == observed_datum)
         reserved = {method, travel, spec["observed"], spec["limit"]}
+        issue = _constraint_issue(adjustment, claims, constraint_ids)
         constraints_supported = (isinstance(raw_constraint_ids, list) and bool(constraint_ids)
-                                 and not reserved.intersection(constraint_ids)
-                                 and all(claim.get("source", {}).get("locator")
-                                         and claim.get("value") not in (None, "")
-                                         and claim.get("compatible") is not False
-                                         and any(claim["source"].get(k) is not None
-                                                 for k in ("revision", "digest", "sha256"))
-                                         and claim.get("applicability") == basis
+                                 and not issue and not reserved.intersection(constraint_ids)
+                                 and all(_compatible_claim(claim, item)
+                                         and not _reference_issue(item, ident, claim)
                                          and ident not in blocked
                                          for ident, claim in zip(constraint_ids, constraint_claims)))
-        supported = (same_axis and available is not None and method_source.get("locator")
-                     and any(method_source.get(k) is not None for k in ("revision", "digest", "sha256"))
-                     and claims.get(method, {}).get("applicability") == basis and travel in allowed and methods.get("status") == "AVAILABLE"
+        supported = (len(reserved) == 4 and same_axis and available is not None and available >= 0
+                     and _compatible_claim(claims.get(method, {}), item)
+                     and not _reference_issue(item, method, claims.get(method, {}))
+                     and travel in allowed and methods.get("status") == "AVAILABLE"
                      and method not in blocked and method in methods.get("claim_ids", [])
                      and claims.get(method, {}).get("value") and claims.get(method, {}).get("use") == "method_only"
                      and adjustment.get("direction") == verb.lower() and applicable and constraints_supported
                      and adjustment.get("one_to_one") is True and adjustment.get("compatible") is True)
         if not supported:
             options.append(dict(name=adjustment["name"], feasible=None, supported=False,
-                                reason="Verify source applicability, direction, travel and interface compatibility."))
+                                reason=issue or "Verify source applicability, direction, travel and interface compatibility."))
             continue
         options.append(dict(name=adjustment["name"], feasible=available >= required_change,
                             claim_ids=ids + [spec["observed"], spec["limit"]],
-                            method_claim_id=method,
+                            method_claim_id=method, constraint_claim_ids=constraint_ids,
                             calculated_detail=f"Target adjustment {required_change} {unit}.",
                             reason=f"Available travel {available} {unit}. Required travel {required_change} {unit}."))
-    if item["scope_role"] != "target":
-        row["action"] = "Record the boundary condition and review the affected target."
-        return row
     if not options:
         gap("applicable adjustment and travel", "method selection", "The required change is known. Its feasibility is open.")
     row["alternatives"] = options

@@ -1,6 +1,7 @@
 """Discover helpers without importing them. Compile approved typed records in the registry."""
 
 import ast
+from collections import deque
 import re
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -51,7 +52,7 @@ def signature(job):
 
 def local_helpers(project, operation):
     """Identify candidate entry points and statically named functions. No module execution."""
-    words = set(re.findall("[a-z0-9]+", operation.lower()))
+    words = set(operations.discovery_terms(operation))
     result, errors = [], []
     if not words:
         return result, errors
@@ -78,7 +79,7 @@ def local_helpers(project, operation):
         hits = [
             label
             for label in concepts
-            if words <= set(re.findall("[a-z0-9]+", label.lower()))
+            if words <= set(operations.discovery_terms(label))
         ]
         if hits:
             result.append(dict(entry=name, sha256=digest(raw), labels=hits))
@@ -98,11 +99,11 @@ PROCEDURE_SECTION = re.compile(
 REFERENCE_SECTION = re.compile(r"\b(?:references?|inputs?|sources?|basis)\b", re.I)
 
 
-def procedure_section(ancestors):
+def procedure_section(ancestors, procedures=(), references=()):
     for _, title in reversed(ancestors):
-        if REFERENCE_SECTION.search(title):
+        if REFERENCE_SECTION.search(title) or any(operations.has_phrase(title, name) for name in references):
             return False
-        if PROCEDURE_SECTION.search(title):
+        if PROCEDURE_SECTION.search(title) or any(operations.has_phrase(title, name) for name in procedures):
             return True
     return False
 
@@ -177,10 +178,15 @@ def project_documents(project, retrieval):
     root = Path(project).resolve()
     subjects = [retrieval["subject"], *retrieval.get("subject_aliases", [])]
     terms = [retrieval["scope"], *retrieval.get("decision_terms", [])]
-    pending = [(root / text(name), None, "", 0) for name in indexes]
+    procedures = retrieval.get("procedure_headings", [])
+    references = retrieval.get("reference_headings", [])
+    for labels in (procedures, references):
+        require(isinstance(labels, list) and all(text(label) for label in labels),
+                "project headings must be a list of labels")
+    pending = deque((root / text(name), None, "") for name in indexes)
     documents, gaps, seen = [], [], set()
-    while pending and len(seen) < 100:
-        path, origin, fragment, depth = pending.pop(0)
+    while pending:
+        path, origin, fragment = pending.popleft()
         try:
             path = path.resolve()
             require(
@@ -194,7 +200,6 @@ def project_documents(project, retrieval):
             if ident in seen:
                 continue
             seen.add(ident)
-            require(path.stat().st_size <= 2_000_000, "Markdown document exceeds 2 MB")
             raw = path.read_bytes()
             lines = raw.decode("utf-8").splitlines()
             headings, slugs, fenced = markdown_sections(lines)
@@ -239,7 +244,7 @@ def project_documents(project, retrieval):
                 subject
                 and scope
                 and (decision or not terms[1:])
-                and procedure_section(ancestors)
+                and procedure_section(ancestors, procedures, references)
                 and step
                 and not reference_item(step[1])
             ):
@@ -253,23 +258,9 @@ def project_documents(project, retrieval):
                     or (not link.path and not link.fragment)
                 ):
                     continue
-                if depth < 4 and (depth == 0 or subject or decision):
-                    pending.append(
-                        (
-                            path.parent / unquote(link.path) if link.path else path,
-                            name,
-                            unquote(link.fragment),
-                            depth + 1,
-                        )
-                    )
-                elif depth == 4 and (subject or decision):
-                    gaps.append(
-                        dict(
-                            path=name,
-                            locator=locator,
-                            reason="project index depth limit reached",
-                        )
-                    )
+                if origin is None or subject or decision:
+                    pending.append((path.parent / unquote(link.path) if link.path else path,
+                                    name, unquote(link.fragment)))
         documents.append(
             dict(
                 path=name,
@@ -279,8 +270,6 @@ def project_documents(project, retrieval):
                 passages=passages,
             )
         )
-    if pending:
-        gaps.append(dict(reason="project index document limit reached"))
     return documents, gaps
 
 

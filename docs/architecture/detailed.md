@@ -96,7 +96,37 @@ sequenceDiagram
 
 Local code checks permission, retrieves records, compares a measurement with explicit limits and renders structured reports without a model call. Those operations consume no model tokens themselves. When the client gives the result to the agent, the result occupies model context. [Launcher controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md) · [Reporting](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md)
 
-## 3. Project memory and recall
+## 3. Goal-scoped execution and publication
+
+```mermaid
+sequenceDiagram
+    actor Owner as Project owner
+    participant Launcher as Project launcher
+    participant State as Current task state
+    participant Worker as Registered worker
+    participant File as Authorized output
+    Owner->>Launcher: Execute or resume exact request
+    Launcher->>State: Read active goals and exact references
+    Launcher->>Launcher: Resolve every goal preference and completion rule
+    alt A reference, preference, or preserved digest blocks the request
+        Launcher-->>Owner: Return the affected request and blocker
+    else Request can proceed
+        Launcher->>State: Recheck goal revisions and write conflicts
+        Launcher->>Worker: Run the operation
+        Worker-->>Launcher: Return output and checks
+        Launcher->>State: Recheck active goals and protected digests
+        alt A goal or artifact constraint changed
+            Launcher-->>Owner: Hold the affected result; keep other requests available
+        else Local publication is authorized
+            Launcher->>File: Publish the candidate output
+            Launcher->>State: Record receipt and evaluate each goal separately
+        end
+    end
+```
+
+A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue.
+
+## 4. Project memory and recall
 
 Use the **request ID** to resume a launcher task, the **segment and entry number** to read an original logbook event, or the **resource ID and revision** to find the procedure behind a decision.
 

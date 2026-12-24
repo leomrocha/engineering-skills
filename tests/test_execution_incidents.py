@@ -25,6 +25,34 @@ class LocalExecutionIncidentTests(TestCase):
             return f"event-{len(calls)}"
         return emit
 
+    def test_each_shared_attempt_has_one_event_with_all_current_owners(self):
+        for index, (action, outcome) in enumerate((("inspect", "VERIFIED"), ("measure", "FAILED"),
+                                                   ("review", "INTERRUPTED")), 1):
+            ident = action + "-1"
+            job = dict(request_id=ident, operation=action, input_digest=digest(index))
+            def owner(name, **changes):
+                record = dict(goal_id=name, revision=index, actor=self.store.actor, project=self.store.key,
+                              session=self.store.session, status="ACTIVE", request_refs=[dict(request_id=ident)])
+                return dict(record, **changes)
+            goals = {key: owner(key) for key in ("first", "second")}
+            goals.update(foreign=owner("foreign", project="elsewhere"),
+                         old=owner("old", status="COMPLETED"), unrelated=owner("unrelated", request_refs=[]))
+            state = dict(decision_goals=goals, attempts={})
+            links = operations.operation_goal_fields(self.store, state, ident, ("first", index))
+            self.assertEqual(links, dict(goal_revisions={"first":index, "second":index}))
+            operations.operation_incident(self.store, job, outcome, elapsed_s=index, **links)
+            state["decision_goals"]["later"] = owner("later")
+            for name in ("first", "second", "later"):
+                summary = workflow_usage.report(self.store, state, goal_id=name, request_id=ident)["operations"]
+                self.assertEqual(summary["attempts"], int(name != "later"))
+                self.assertEqual(summary["by_goal_revision"], {} if name == "later" else {f"{name}@{index}":1})
+            summary = workflow_usage.report(self.store, state, request_id=ident)["operations"]
+            self.assertEqual((summary["elapsed_s"], summary["attempts"], summary["shared_transitions"]),
+                             (index, 1, 1))
+        for bad in ({"goal":True}, {"":1}, {"goal":0}, [], {"goal":[1]}, {}):
+            self.assertIsNone(incidents.emit(self.store, "operation", goal_revisions=bad))
+        self.assertEqual(len(incidents.events(self.store)[0]), 3)
+
     def test_prepare_blocked_emits_only_at_persisted_transition(self):
         calls = []
         evidence = {"search": {"outcome": "incomplete", "matches": [], "sources": []}}

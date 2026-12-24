@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.40",
+  "version": "0.5.41",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "f1be4c0c76c2c39c61194ba9550bfad1d8bf090ff2a85bb3c6fce8af0f602db4"
+    "sha256": "2540fa3f654131749502e6cf221a5e7c3f94524348385cc948b229575dd16b11"
   },
   "files": [
     ".env",
@@ -52,6 +52,7 @@
     "harness/drafting.py",
     "harness/components.py",
     "harness/dispatch.py",
+    "harness/goal_protection.py",
     "harness/operations.py",
     "harness/planning.py",
     "harness/policy.py",
@@ -73,6 +74,16 @@
     "tests/test_stage_integration.py",
     "tests/test_reporting.py",
     "tests/test_request_comparison.py",
+    "tests/test_report_comparison.py",
+    "tests/test_reporting_reader.py",
+    "tests/test_characteristic_decisions.py",
+    "tests/test_decision_applicability.py",
+    "tests/test_reconstruction_route.py",
+    "tests/test_investigation_coverage.py",
+    "tests/test_phase1_guards.py",
+    "tests/test_goal_protection.py",
+    "tests/test_goal_execution.py",
+    "tests/test_goal_interleavings.py",
     "tests/test_procedure.py",
     "installers/codex-cli/CANDIDATE.json",
     "installers/codex-cli/DESIGN-CONTRACT.md",

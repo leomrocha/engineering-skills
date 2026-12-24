@@ -550,6 +550,7 @@ class GuardTests(unittest.TestCase):
                     for suffix in ("-primary", "-other"):
                         name = task + suffix
                         state["decision_goals"][name] = dict(goal, goal_id=name, status="ACTIVE",
+                                                            actor=self.store.actor, revision=1,
                                                             session=self.store.session)
                 with patch.object(operations, "run", side_effect=AssertionError("ambiguous goal launched")):
                     for via_mcp in (True, False):

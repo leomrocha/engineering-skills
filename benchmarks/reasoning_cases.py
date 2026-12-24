@@ -533,7 +533,7 @@ CAUSES = [dict(name='leak', feasible=True, reason='handles rise', claim_ids=['a'
 @case('diagnosis')
 def unexamined_cause_stays_open():
     """A cause without an examination is open and not excluded."""
-    record = delivered([claim('a', 1)], alternatives=CAUSES)
+    record = delivered([claim('a', 1)], question_type="cause", alternatives=CAUSES)
     return ('lock' not in json.dumps(record.get('excluded_alternatives', []))
             and 'lock' in json.dumps(record.get('open_alternatives', [])))
 
@@ -541,17 +541,17 @@ def unexamined_cause_stays_open():
 @case('diagnosis')
 def no_early_closure():
     """The examined cause gets no recommendation while another cause is open."""
-    return not delivered([claim('a', 1)], alternatives=CAUSES).get('recommendation')
+    return not delivered([claim('a', 1)], question_type="cause", alternatives=CAUSES).get('recommendation')
 
 
 @case('control')
 def sole_examined_cause_is_recommended():
     """The other cause is infeasible. The remaining supported cause is recommended."""
     rows = [CAUSES[0], dict(name='heap', feasible=False, reason='heap is constant')]
-    unsupported = delivered([claim('a', 1)], alternatives=rows)
+    unsupported = delivered([claim('a', 1)], question_type="cause", alternatives=rows)
     rows[0] = dict(rows[0], claim_ids=['a', 'method'], method_claim_id='method')
     method = claim('method', 'Inspect the handle lifetime.', unit='text', use='method_only')
-    supported = delivered([claim('a', 1), method], alternatives=rows)
+    supported = delivered([claim('a', 1), method], question_type="cause", alternatives=rows)
     return not unsupported.get('recommendation') and supported['recommendation']['alternative'] == 'leak'
 
 

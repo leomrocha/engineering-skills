@@ -58,7 +58,7 @@ C4Container
 |---|---|---|
 | [Router](../../skills/engineering-router/SKILL.md) and [package contract](../../contracts/package.md) | Identify the active project, request, applicable policy, skill IDs, role and binding. Use a valid session route or the permitted fallback. | Keep route and section revisions. A missing hook does not prove a missing runtime. A permission denial affects that operation. |
 | [Knowledge Search](../../skills/knowledge-search/SKILL.md) | Call `list_kbs`, choose an available alias, expand the relevant references and inspect the original provision. For an encoded procedure follow its selection and evaluation rules. | Keep source revision, edition, locator, conditions and coverage. Distinguish an unavailable reader, an unfinished search and a complete lookup with no match. |
-| [Task operations](../../harness/operations.py) and [planning](../../harness/planning.py) | Use scoped recall, current inputs and the authority for the exact operation. Reuse an eligible result. Explain competing receipts and the policy or decision that applies. | `status REQUEST_ID --detail task` reads state. Use the existing job's recovery action for an authorized retry. Invalidate dependent stages only. |
+| [Task operations](../../harness/operations.py) and [planning](../../harness/planning.py) | Use scoped recall, current inputs and the authority for the exact operation. Before every run, resume, recheck and publication, validate the exact request against all active goals that reference it. Apply each goal's own `ask`, `draft` or `through_stage` limit. Check protected artifact digests across other active goals. Evaluate shared receipts against each goal's own completion checks. | `status REQUEST_ID --detail task` reads state. A blocked request keeps its original ID and names the blocking goal or artifact. Use the existing job's recovery action after the owner resolves the stated conflict. Continue independent requests whose exact references and outputs remain eligible. |
 | [Launcher](../../scripts/eng_sk.py), [policy](../../harness/policy.py) and [dispatch](../../harness/dispatch.py) | Before effects check project and session controls, required evidence and destination. Treat external research, provider use and file writes as separate permissions. | Record the actual operation and effect. Preserve the affected request ID after a failure. Continue eligible independent work. |
 | [Workflow usage](../harness.md#capture-workflow-evidence) | Configure `.engineering-skills/capture.json` to select an existing owner-private `_local/` Markdown destination. Run `workflow-usage` with at most one request or goal filter. | Link event IDs only to current project, actor and session jobs. Report available goal, procedure revision, expected and actual values, and compact evidence IDs. Group repeated causes with separate event IDs and retry references. Mark duplicate checks as suspected only for identical verified inputs and outputs without a retry link, a reuse link or a recorded reason. Diagnose completion or question handling only from explicit event fields. Call `review_case` in memory only for an existing complete review record; report unavailable conditions as `UNKNOWN`. Report `missing_coverage` and diagnostics; missing events do not establish that activity did not occur. Use task `status` and its recovery reference for individual recovery. |
 | [Reporting](../reporting.md) and [Verified Improvement](../../skills/verified-improvement/SKILL.md) | Supply explicit evidence and observed results. Select the requested view. Keep private records with their owner. For an investigation, retain child question IDs, required evidence groups, pinned claims and the operation's stored disposition. | Report outcomes, conflicts, failed actions, exact missing coverage and affected actions. Compare typed claims only on matching quantity, unit, scope and conditions. Preserve text disagreements as interpretation gaps. A rendered report establishes only the information it contains. |
@@ -92,15 +92,18 @@ The caller selects the [comparison entry point](../reporting.md#run-one-investig
 
 ```mermaid
 flowchart TD
-    A[Duty, reader and scope] --> B[Expected checks and questions]
+    A[Duty, occurrence, reader and permissions] --> B[Record independent checks before inspection]
+    B --> T[Select procedure questions by duty and condition]
+    T --> U[Match observed evidence with source and reference]
+    U --> C
     A --> P{Applicable project choice}
     P -->|Absent, stale or restricted| Q[Check examples against permitted original sources]
     P -->|Yes| C[Assess evidence against the requested checks]
     Q --> C
-    B --> C
     C --> V{Requested effect}
     V -->|Direct| X[Compare worklist with target readback]
-    V -->|Managed| Y[Check stage binding and typed goal conditions]
+    V -->|Managed| M[Recheck choices and preserved evidence for every owning goal]
+    M --> Y[Check stage binding and typed goal conditions]
     V -->|Report only| R[Apply disclosure limits]
     X --> R
     Y --> R
@@ -116,6 +119,6 @@ flowchart TD
     K -->|Exact cleanup authority and verified identity| L[Retire approved intermediates]
 ```
 
-For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Resolve duplicate evidence records and map uncovered duties to the applicable procedure before closing the affected check. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
+For design, reconstruction or failure analysis, supply current conditions. Keep the original list of duties across both branches. Reconcile engineering outcomes with the investigation records before checking the two reports. Verify project permission for advice separately from permission to change an artifact. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Resolve duplicate evidence records and map uncovered duties to the applicable procedure before closing the affected check. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
 
 For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment needs a travel claim, an applicable method-only claim, a name, direction (reduce or increase), required application values in `requires`, explicit `one_to_one` and `compatible` flags and supporting `constraint_claim_ids`. Check the datum and any asymmetric uncertainty against the observation. Keep a point verdict separate when the interval crosses the limit. Use the registered investigation’s `applicability.conditions` and the datum from the verified matching rule. An additional explicit condition must agree. Compare independent observations and limits in their own investigations before combining transfers. Keep every supporting pin, and count a linked passage and its original provision once. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.

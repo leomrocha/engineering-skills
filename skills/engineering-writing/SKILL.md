@@ -19,7 +19,7 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 
 ## Select an opening for the reader
 
-Show the intention and supported result together at first glance. Give a direct fact directly. For a report, use the requested audience, purpose, stage, scope and medium. A project may choose several forms. Use its adopted example for this use or inspect applicable reporting guidance through Knowledge Search before drafting. Compare what each alternative shows, needs and omits. Keep trials separate from adopted choices. Preserve mandatory forms and the owner's wording.
+At first glance, identify the object, the purpose of the work and the supported result in that order. Give a direct fact directly. For a report, use the requested audience, purpose, stage, scope and medium. A project may choose several forms. Use its adopted example for this use or inspect applicable reporting guidance through Knowledge Search before drafting. Compare what each alternative shows, needs and omits. Keep trials separate from adopted choices. Preserve mandatory forms and the owner's wording.
 
 Explain each result where the reader encounters it. Keep the condition, supporting observation, consequence, uncertainty and next check together when relevant. Group equivalent observations and keep distinct locations and exceptions. Use a trace, diagram, source passage or measured value when it helps locate a claim. Never require a particular illustration across domains. Keep report prose independent of the order of storage fields.
 
@@ -107,15 +107,15 @@ Do not repeat unchanged task history. For a script-determined next action, run t
 
 ## Write research findings or an engineering report
 
-1. Lead with the answer or finding. Give each finding its own numbered item with a named subject and result.
-2. Put method, evidence and interpretation on their own lines when each needs explanation. State how any proposed action follows from the finding.
+1. Name the system and the question under review. Give the main result and action next. For each finding, name the affected part and its function before the result or proposal. Use the project’s headings or submission form. Keep machine status codes out of reader headings.
+2. Explain the method, its limits, the alternatives and the reasons for the recommendation. Include relevant earlier techniques and rejected options. Identify the missing fact and the exact check when the evidence supports only a correction principle.
 3. Keep quantities with their units and operating conditions. Identify the configuration, revision and comparison basis where they affect the result.
-4. Identify whether evidence comes from an observation, a source claim, a calculation or an assumption. Distinguish documented procedures, work actually performed and measured outcomes.
-5. Put the source link with the item it supports. Include the document title and the page, section or figure needed to locate the evidence.
+4. Distinguish quotations, paraphrases, observations, calculations, assumptions, inferences, recommendations, owner decisions and verified effects. Preserve source spelling and units. Give the recorded reason for a decision. Label a later explanation as an inference.
+5. Cite each source beside its claim. End a technical report with the sources, including author or issuer, title, edition, date, location and link where available. Identify missing source details. Link detailed calculations when the reader needs them.
 6. In a status summary, report current work in scope. Place observed status with the relevant item and state the result of its check where available.
 7. Show the complete requested findings together. Preserve the requested table columns, order, filters and units. Pair codes with readable component names.
 8. Derive a progress count from identifiable items in the stated scope. Count each item once under the stated criterion. Report a failed check beside the affected item and determine the item's status from its completion criteria.
-9. Report executed work in three sections: done, check found no change, not done. Name the file or the check for each item.
+9. Distinguish completed work, checks that required no change and unfinished work. Name the file or the check for each. Adapt the form to the reader and task.
 
 ## Check before delivery
 
