@@ -84,7 +84,8 @@ def read_committed(path, observed):
 
 def catalog_paths(raw):
     paths = json.loads(raw)
-    if paths not in (CANONICAL, UNIFIED_CANONICAL):
+    # An added knowledge base does not change a canonical path. A missing or moved canonical path does.
+    if not any(paths.items() >= known.items() for known in (CANONICAL, UNIFIED_CANONICAL)):
         raise ValueError('the active repository catalog differs from canonical paths')
     return paths
 
