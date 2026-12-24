@@ -27,8 +27,9 @@ Status of a mention: resolved (one target), ambiguous (several items, in candida
   no_document      no document of the knowledge base has the number of the standard
   other_edition    the knowledge base holds another edition of the standard
   heading_not_confirmed   ambiguous: the source has a line with this number, and no other heading confirms it
-  several_items, several_documents, several_entities   ambiguous
-  no_entity        no entity of the knowledge base has this long form
+  several_items, several_documents, several_entities, several_definitions   ambiguous
+  no_entity        no entity of the knowledge base has this form
+  no_source_evidence   one entity has this form, and the source gives no evidence for it (kb/entity_links.py)
   edition_not_checked   resolved: the mention names an edition, and the title of the document names none
   target_absent    the file names a target that the database does not hold (written by kb/ingest_loop.py)
 """
@@ -543,6 +544,18 @@ def entity_forms(db):
     return forms
 
 
+def short_of(key):
+    """The short form of `abbreviation:SHORT|long form`, or the form of `entity:LANGUAGE|form`."""
+    first, _, rest = key.partition(':')[2].partition('|')
+    return first if key.startswith('abbreviation:') else rest
+
+
+def names_of(long):
+    """The names of a long form: in lower case as written, and without a plural s."""
+    name = SPACE.sub(' ', long).casefold()
+    return [name] + ([name[:-1]] if re.search(r'[^s\W]s$', name) else [])
+
+
 def entity_target(names, forms):
     """The target fields of a name of an entity. names: written forms in the order of their use."""
     out = dict.fromkeys(TARGETS)
@@ -560,7 +573,14 @@ def complete(db, held=()):
     for ident, entity in db.execute('SELECT link_id,replaced_by FROM src_passage_link JOIN kb_entity ON entity_id=target_entity_id '
                                     'WHERE replaced_by IS NOT NULL ORDER BY 1').fetchall():
         yield dict(link_id=ident, target_entity_id=entity, status='resolved')
-    documents, read, other, forms = documents_of(db), index_reader(db), document_reader(db), None
+    documents, read, other, forms, late = documents_of(db), index_reader(db), document_reader(db), None, []
+    # The long form of an acronym gives evidence for its entity: the abbreviation rows come first.
+    expansions = defaultdict(lambda: defaultdict(set))
+    for source, key, entity in db.execute(
+            'SELECT document_id,target_key,target_entity_id FROM src_passage_link JOIN src_source_passage USING(passage_id) '
+            'JOIN document_section USING(section_id) JOIN document_edition USING(edition_id) '
+            "WHERE link_kind='abbreviation' AND src_passage_link.status='resolved'"):
+        expansions[source][short_of(key)].add(entity)
     for ident, kind, key, edition, document, *before in db.execute(
             'SELECT link_id,link_kind,target_key,edition_id,document_id,status,reason,candidates_json FROM src_passage_link '
             'JOIN src_source_passage USING(passage_id) JOIN document_section USING(section_id) '
@@ -573,11 +593,22 @@ def complete(db, held=()):
         elif kind == 'abbreviation':
             if forms is None:
                 forms = entity_forms(db)
-            target = entity_target([key.partition('|')[2]], forms)
+            target = entity_target(names_of(key.partition('|')[2]), forms)
+            if target['target_entity_id']:
+                expansions[document][short_of(key)].add(target['target_entity_id'])
         else:
-            continue            # an entity link keeps its candidates: kb/entity_links.py reads the forms again
+            late.append((ident, kind, key, document, before))
+            continue
         if [target['status'], target['reason'], target['candidates_json']] != before:
             yield dict(link_id=ident, **target)
+    if late:
+        import entity_links
+        forms = entity_links.Forms(db)
+        for ident, kind, key, document, before in late:
+            target = forms.accept(key, document, expansions[document][short_of(key)]) if kind == 'entity' else (
+                forms.definition(key.partition(':')[2], document) if kind == 'definition' else None)
+            if target and [target['status'], target['reason'], target['candidates_json']] != before:
+                yield dict(link_id=ident, **target)
 
 
 def open_counts(db):
