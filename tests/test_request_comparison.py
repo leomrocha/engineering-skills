@@ -111,6 +111,15 @@ class Rules(unittest.TestCase):
                 if role:
                     self.assertIn(role, [row['id'] for row in found['disciplines']])
 
+    def test_the_french_word_ajustement_needs_a_mechanical_context(self):
+        for prompt in ('Quels ajustements faire à mon CV ?', 'Quel ajustement du budget pour le mois de mai ?'):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(suggest(prompt))
+        for prompt in ('Quel ajustement H7/g6 pour cette bague ?', "Vérifie l'ajustement de l'arbre.",
+                       "Un ajustement glissant ou incertain pour l'axe ?"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(suggest(prompt)['disciplines'][0]['id'], 'mechanical-engineer')
+
     def test_a_greeting_alone_and_leisure_give_no_suggestion(self):
         for prompt in ('Thanks for yesterday.', 'Bonjour, merci !', 'Thanks! Which film should we watch?', ''):
             with self.subTest(prompt=prompt):

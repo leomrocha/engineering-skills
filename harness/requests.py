@@ -27,9 +27,9 @@ DISCIPLINES = {
         "conveyor*|convoyeur*|hydraulic*|hydraulique*|pneumatic*|pneumatique*|lubrica*|lubrifi*|graissage|torque wrench|"
         "couple de serrage|centrifugal pump|pompe*|impeller|compressor*|compresseur*|camshaft|shaft*|spindle|broche|"
         "heat exchanger|[ée]changeur|fatigue crack|keyway|clavette|coupling*|accouplement|o-ring*|joint torique|machining|usinage|"
-        "test bench|spring rate|raideur|couple mesur[ée]|nm|palier*|boiler*|chaudi[èe]re*|bearing temperature|ball bearing*|roller bearing*|worn seal|press fit|ajustements?|al[ée]sages?|clearance fit",
+        r"test bench|spring rate|raideur|couple mesur[ée]|nm|palier*|boiler*|chaudi[èe]re*|bearing temperature|ball bearing*|roller bearing*|worn seal|press fit|ajustements? (?:serr[ée]|glissant|incertain|libre|tournant|avec jeu|[a-z]{1,2}\d)*|al[ée]sages?|clearance fit",
         "bearing*|pump*|valve*|vanne*|bolt*|boulon*|vis|screw*|belt*|courroie*|torque|couple|vibrat*|rpm|tr/min|motor*|moteur*|"
-        "seal*|joint*|axle|arbre|spring*|ressort*|clearance|jeu|tolerance*|wear|usure|machine*|mechanical|m[ée]canique*|"
+        "seal*|joint*|axle|arbre|ajustements?|spring*|ressort*|clearance|jeu|tolerance*|wear|usure|machine*|mechanical|m[ée]canique*|"
         "press|presse|weld*|soudure*|leak*|fuite*|cylinder*|v[ée]rin*|chain|friction|frottement|steel|acier|brass|laiton|fan|ventilateur|"
         "lever|levier|bras|thermique|thermal|housing|bo[îi]tier|inox|stainless|aluminium|aluminum|nylon|lid|bore|bar|l/min|mpa|material|alloy|alliage|wear|s'use|rig|frame|supplier|travel|plate|bracket"),
     "electronics-engineer": (
