@@ -367,7 +367,7 @@ class Catalog(unittest.TestCase):
                        check=True, capture_output=True)
         helper = self.root/'.engineering-skills/run.py'
         self.assertFalse(list(self.root.rglob('*.sqlite3')))
-        with client('mcp', launcher=helper) as send:
+        with client('mcp', launcher=helper, cwd=self.root) as send:
             for row in self.call(send, 'list_kbs'):
                 self.assertIn('no designated', row['error'])
         data = self.root/'data'
@@ -378,7 +378,7 @@ class Catalog(unittest.TestCase):
             db.executescript((KB/'schema.sql').read_text())
         owner_file = helper.parent/'data.json'
         owner_file.write_text(json.dumps(dict(data_root=str(data))))
-        with client('mcp', launcher=helper) as send:
+        with client('mcp', launcher=helper, cwd=self.root) as send:
             rows = {row['kb']: row for row in self.call(send, 'list_kbs')}
             self.assertIn('expected ontology', rows['engineering']['error'])
             self.assertIn('missing file', rows['controlled-language']['error'])
@@ -389,7 +389,7 @@ class Catalog(unittest.TestCase):
         self.assertNotEqual(deny.returncode, 0)
         self.assertIn('bound MCP', deny.stderr)
         private_digest = digest(wrong)
-        with client('mcp', launcher=helper) as send:
+        with client('mcp', launcher=helper, cwd=self.root) as send:
             tools = send('tools/list')['tools']
             self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
             listed = {r['kb']: r for r in self.call(send, 'list_kbs')}
