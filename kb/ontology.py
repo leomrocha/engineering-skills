@@ -329,14 +329,6 @@ def _table_sql(script, table, name=None):
     return sql.replace(head, f'CREATE TABLE {name}(', 1) if name else sql
 
 
-
-
-        script = (ROOT / 'ontology.sql').read_text()
-        with db:
-                db.execute(_table_sql(script, table))
-                    db.execute(index)
-
-
 def decision_key_is_old(db):
     """True when tmp_build_form_decision still has the key form_id (a layer before `init` of schema version 5)."""
     return 'form_id' in _columns(db, 'tmp_build_form_decision')
@@ -2905,14 +2897,14 @@ def structure(db, declarations=(), upper=()):
     out['rule_filter_warning'] = dict(count=len(warnings), items=warnings)
     stale = owl2rl_stale(db)
     out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale])
+    circular = reasoning.ungrounded(db)
+    out['ungrounded_proof'] = dict(count=len(circular), items=[[fid] for fid in circular])
     checks_only = {k: v for k, v in out.items() if k != 'status' and k not in OPEN_WORK}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
     out['review'] = review_lists(db)
     if views:
         out['schema_views'] = views
     return out
-    circular = reasoning.ungrounded(db)
-    out['ungrounded_proof'] = dict(count=len(circular), items=[[fid] for fid in circular])
 
 
 def compare_editions(db, old, new):
@@ -3622,12 +3614,6 @@ def command_parser():
     sub.add_parser('value-conflicts')
     sub.add_parser('compare-choices').add_argument('fact_id', help='violation_fact_id of value-conflicts')
     sub.add_parser('missing-premises').add_argument('triple', nargs=3, metavar=('SUBJECT', 'PREDICATE', 'OBJECT'))
-    sub.add_parser('query').add_argument('sql')
-    sub.add_parser('cq').add_argument('file', type=Path)
-    sub.add_parser('definition-coverage').add_argument('file', type=Path)
-    rt = sub.add_parser('retag-definitions')
-    rt.add_argument('--source-list', type=Path, help='JSON Lines source list with the key language (kb/acquire.py); '
-                                                      'default: sources.jsonl in the folder of --db')
     for name in ('answer', 'what-if', 'what-changes'):
         command = sub.add_parser(name)
         command.add_argument('--observations', type=Path, help='JSON file with the observations of one task (kb/consult.py)')
@@ -3640,6 +3626,12 @@ def command_parser():
     sub.choices['answer'].add_argument('--text', action='store_true', help='the key text holds the answer in lines')
     sub.choices['what-changes'].add_argument('--after', type=int, default=0, help='value of next of an earlier result')
     sub.choices['what-changes'].add_argument('--seconds', type=float, help='end the search after this time; default: no end')
+    sub.add_parser('query').add_argument('sql')
+    sub.add_parser('cq').add_argument('file', type=Path)
+    sub.add_parser('definition-coverage').add_argument('file', type=Path)
+    rt = sub.add_parser('retag-definitions')
+    rt.add_argument('--source-list', type=Path, help='JSON Lines source list with the key language (kb/acquire.py); '
+                                                      'default: sources.jsonl in the folder of --db')
     sub.add_parser('list-undetermined-definitions')
     sl = sub.add_parser('set-definition-languages')
     sl.add_argument('--input', type=Path, required=True,
@@ -3814,12 +3806,6 @@ def main():
         sys.exit(1)
 
 
-def _run(a, db, data, as_of, writes, values):
-    """Run the command a.action of main on the connection db and return the result. data: the parsed input file of
-    load and withdraw."""
-    with db:
-        if as_of is not None:
-            use_as_of(db, as_of)
 def case_command(a, db, as_of):
     """The commands of kb/explain.py on the active assertions and the observations of one task."""
     import consult
@@ -3838,6 +3824,12 @@ def case_command(a, db, as_of):
         return dict(result, text=explain.as_text(result)) if a.text else result
 
 
+def _run(a, db, data, as_of, writes, values):
+    """Run the command a.action of main on the connection db and return the result. data: the parsed input file of
+    load and withdraw."""
+    with db:
+        if as_of is not None:
+            use_as_of(db, as_of)
         public_only(db)
         if not writes and not has_layer(db):
             raise ValueError('no ontology layer; run init first')
@@ -3865,14 +3857,14 @@ def case_command(a, db, as_of):
             result = reasoning.compare_choices(db, a.fact_id)
         elif a.action == 'missing-premises':
             result = reasoning.missing_premises(db, a.triple, as_of)
+        elif a.action in ('answer', 'what-if', 'what-changes'):
+            result = case_command(a, db, as_of)
         elif a.action == 'query':
             result = query_command(a, db)
         elif a.action == 'cq':
             result = competency(db, a.file)
         elif a.action == 'closure':
             rules = triage.read_rule_set(a.db, a.rules)
-        elif a.action in ('answer', 'what-if', 'what-changes'):
-            result = case_command(a, db, as_of)
             result = dict(closure(db, rules.pop('rules')), triage_rules=rules)
         elif a.action == 'coverage':
             result = coverage(db)

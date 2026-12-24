@@ -192,8 +192,6 @@ A filter of a pattern rule accepts `<`, `<=`, `>` and `>=` for objects with a nu
 `benchmarks/reasoning_cases.py` holds invented cases with a known answer for these functions, for `weigh` and `next_test` of `harness/decisions.py`, and for the report of claims that disagree. `--json FILE` stores a result and `--compare FILE` names each gained and lost case.
 5. Not implemented: eq-ref (one `owl:sameAs` fact per term; the store compares terms by identity); cls-thing, cls-nothing1 and prp-ap (axiomatic triples without premises); Table 8 rules `dt-type1`, `dt-type2`, `dt-eq`, `dt-diff` and `dt-not-type` (they require datatype value spaces). The Table 8 passage documents the scope. Table 6 cardinality premises require `xsd:nonNegativeInteger` with lexical value `0` or `1`. `owlrl` computes these; its closure is a superset of the SQL closure.
 
-## Commands
-
 ### Answers for one goal
 
 `kb/explain.py` reads the active assertions, the observations of the option `--observations FILE` (the format of `consult.py`) and every proof of the rules. No command writes a row.
@@ -211,6 +209,8 @@ A hand-written SELECT gives the proof that it selects, for example the OWL 2 RL 
 
 `tools/reasoning/equality.py DB --sets N --seed S` compares, read-only, the evaluation with the stored conclusions, the consultation with one evaluation of all rules, and `what-if` with a derivation from the assertions. `--reference` adds a second evaluator that runs the SQL of each rule on every fact in each round.
 
+## Commands
+
     uv run python -B kb/ontology.py --db candidate.sqlite3 init
     uv run python -B kb/ontology.py --db candidate.sqlite3 owl2rl-seed > owl2rl-seed.json
     uv run python -B kb/knowledge.py --db candidate.sqlite3 build --seed seed.json
@@ -218,11 +218,11 @@ A hand-written SELECT gives the proof that it selects, for example the OWL 2 RL 
     uv run python -B kb/ontology.py --db candidate.sqlite3 load-owl2rl
     uv run python -B kb/ontology.py --db candidate.sqlite3 reason --as-of 2026-12-07
     uv run python -B kb/ontology.py --db candidate.sqlite3 explain FACT_ID
-    uv run python -B kb/ontology.py --db candidate.sqlite3 query "SELECT label,domain_id FROM entity_label WHERE label='class'"
-    uv run python -B kb/ontology.py --db candidate.sqlite3 cq questions.sql
     uv run python -B kb/ontology.py --db candidate.sqlite3 answer ex:pump ex:needs ex:Repair --observations case.json --text
     uv run python -B kb/ontology.py --db candidate.sqlite3 what-if --withdraw FACT_ID --add change.json
     uv run python -B kb/ontology.py --db candidate.sqlite3 what-changes ex:pump ex:needs ex:Repair
+    uv run python -B kb/ontology.py --db candidate.sqlite3 query "SELECT label,domain_id FROM entity_label WHERE label='class'"
+    uv run python -B kb/ontology.py --db candidate.sqlite3 cq questions.sql
     uv run python -B kb/ontology.py --db candidate.sqlite3 --as-of 2026-12-07 closure --defects closure-defects.json
     uv run python -B kb/ontology.py --db candidate.sqlite3 coverage --defects coverage-defects.json
     uv run python -B kb/ontology.py --db candidate.sqlite3 --as-of 2026-12-07 definition-coverage definition-list.json
