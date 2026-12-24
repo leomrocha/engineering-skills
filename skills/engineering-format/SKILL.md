@@ -7,6 +7,10 @@ description: Format a requirement, evidence record, engineering decision, verifi
 
 Give the result first. Keep each numbered item to one fact or action. Use the same component name throughout. State scope, conditions and units; mark a qualitative result as such. Cite the issuer and exact locator beside its claim. Label observations, source claims, assumptions, calculations, propositions, owner decisions and executed actions separately. Do not claim acceptance from a calculation. Use relative paths. Use a typed report view when the caller supplies structured result, progress, decision, inspection or diagnostic records. Preserve the legacy template path for records that use a Markdown template. Write "recorded" only for a fact that a named file contains.
 
+## Compare reports when requested
+
+Keep ordinary writing independent. When the owning caller has structured findings, save them once and start the [comparison workflow](../../docs/reporting.md) alongside normal writing. Never reconstruct findings from prose. Show each finished document immediately and then both links with the common revision. Keep a known defect, its consequence and its check visible if the remedy remains unknown. Preserve prior reports and owner edits. If a path fails, identify its error and continue the other path. Leave optional drafting off unless the owner has authorized the disclosed provider, model, input and purpose.
+
 ## Render a typed report view
 
 Call `eng_sk report --view markdown` with a typed report JSON object on standard input. The project launcher reads owner and project visibility settings, validates the report and emits the Markdown view. From the source checkout, run `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown < RECORD.json`. From a bound project, run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/eng_sk.py report --view markdown < RECORD.json`. The command's default `--view json` returns the complete structured result, section gaps and draft review checks.

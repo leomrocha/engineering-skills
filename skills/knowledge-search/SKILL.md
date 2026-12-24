@@ -236,3 +236,13 @@ JOIN current_fact r ON r.subject = s.object AND r.predicate = 'ontolex:reference
 WHERE e.subject = 'ex:lexicon-a' AND e.predicate = 'lime:entry' AND e.origin = 'asserted'
 ORDER BY 1, 3;
 ```
+
+## Hand off the selected investigation
+
+Match the current function and interface to the registered question and
+evidence group. Keep exact identity requests short. For a missed term, inspect
+the [local recovery receipts](../../docs/harness.md) and the original passage
+behind the discovery locator. Keep method review separate from numeric
+transfer. Supply only applicable cited claims to the domain assessment.
+Record the missing original, failed read or remaining coverage on the affected
+decision. Continue independent decisions under the current authority.

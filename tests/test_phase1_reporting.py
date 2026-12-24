@@ -187,6 +187,24 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(len(blocked["delivery"]["gaps"]), 1)
         self.assertIn("method", blocked["markdown"])
 
+
+    def test_numeric_evidence_answer_and_generated_answer_in_typed_report(self):
+        evidence = [{"id": "clearance", "status": "PASS", "provisions": [{
+            "pin": {"edition_id": "drawing-R4", "locator": "Detail 2"},
+            "claim": 0.576, "unit": "mm",
+        }]}]
+        questions = [{"id": "Q-CLEARANCE", "question": "What clearance was measured?",
+                      "evidence_requirement": "clearance"}]
+        result = reporting.report(request(view="result", questions=questions,
+                                           required_evidence=evidence))
+        self.assertIn("0.576 mm", result["markdown"])
+        self.assertEqual(result["question_results"][0]["answer"], "0.576 mm")
+        bad = deepcopy(evidence)
+        bad[0]["provisions"][0]["claim"] = float("inf")
+        blocked = reporting.report(request(view="result", questions=questions,
+                                            required_evidence=bad))
+        self.assertEqual(blocked["question_results"][0]["status"], "UNKNOWN")
+
     def test_report_connects_question_to_exact_evidence_or_gap(self):
         store = Store(self.project)
         evidence = [
@@ -250,6 +268,23 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in result["question_results"]], ["ANSWERED", "UNKNOWN"])
         self.assertEqual(result["question_results"][0]["procedure_revision"], "procedure-R4")
         self.assertEqual(result["question_results"][1]["evidence_requirement"], "brace-material")
+
+
+    def test_delivery_visibility_keeps_consequence_and_check_without_method(self):
+        row = dict(id="O-DELIVERY", subject="Roof contact", function="limit clearance",
+                   scope="roof model", scope_role="target", verdict="FAIL",
+                   evidence_status="complete", action="resolve", identity="internal-contact-id",
+                   conditions="nominal", requirement="Maximum is 0.6 mm", deviation="Observed 0.8 mm",
+                   consequence="The contact exceeds the limit", interfaces="bearing face",
+                   check="Measure clearance", evidence=[dict(source="R2", locator="View 4", claim="0.8 mm")])
+        result = reporting.report(request(delivery=[row], visibility=[rule("identity", "hide"),
+                                                       rule("method", "hide")]))
+        self.assertNotIn("internal-contact-id", result["markdown"])
+        self.assertIn("The contact exceeds the limit", result["markdown"])
+        self.assertIn("Measure clearance", result["markdown"])
+        self.assertIn("method unavailable", result["markdown"])
+        self.assertEqual(result["delivery"]["occurrences"][0]["identity"], "internal-contact-id")
+        self.assertNotIn("identity", result["delivery"]["selected_occurrences"][0])
 
     def test_report_reuses_delivery_from_verified_owned_job(self):
         with patch.dict(os.environ, self.environment):

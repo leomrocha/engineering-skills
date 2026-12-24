@@ -35,6 +35,10 @@ The [installation guide](https://github.com/leomrocha/engineering-skills/blob/ma
 4. **Act within scope.** The tolerance tool can compare the supplied value and limits. The launcher can reuse a matching verified read-only calculation after checking its authority and pinned basis. A review leaves the product unchanged. An authorized operation through the launcher checks its own prerequisites and records an outcome.
 5. **Read the result.** Look for the feature, observed value, applicable rule, result and source. Typed reports group claims by required evidence group and preserve missing groups and conflicts. Completion checks compare typed values with explicit expected values when supplied. If two revisions disagree, check which one governs. If the record omits the unit, the report should say which comparison depends on it. Independent work can continue.
 
+## Compare two reports from one investigation
+
+A caller that supports [report comparison](../reporting.md) can deliver the ordinary report and a separate file such as `README.pipeline.md`. Both use the same findings revision. Compare each decision, its evidence, the next action and any missing input. The owner chooses which wording to keep. If one file is missing, check that path’s error before repeating any engineering work.
+
 ## Inspect controls and recover work
 
 In a project with a binding, run these read-only commands from the project root using its Python environment. Replace `REQUEST_ID` with the identifier of an existing launcher request.

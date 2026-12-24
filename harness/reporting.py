@@ -297,7 +297,9 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
             results.append(dict(base, status="UNKNOWN", reason="evidence provisions are malformed"))
             continue
         claim_rows = [row for row in provisions if row.get("claim") is not None]
-        if any(not isinstance(row["claim"], str) or type(row.get("pin", {})) is not dict
+        if any(type(row["claim"]) not in (str, int, float) or type(row.get("pin", {})) is not dict
+               or (type(row["claim"]) is float and not math.isfinite(row["claim"]))
+               or ("unit" in row and (not isinstance(row["unit"], str) or not row["unit"].strip()))
                for row in claim_rows):
             results.append(dict(base, status="UNKNOWN", reason="evidence claim or pin is malformed"))
             continue
@@ -305,7 +307,9 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
         invalid_claim = False
         for row in claim_rows:
             try:
-                claim_value = text(row["claim"])
+                claim_value = text(str(row["claim"]))
+                if row.get("unit"):
+                    claim_value += " " + text(row["unit"])
             except ValueError:
                 invalid_claim = True
                 continue
@@ -1050,6 +1054,17 @@ for field in APPLICABILITY_FIELDS:
         VIEW_FIELDS["result"].setdefault(f"{group}.{field}", rule)
 ALL_FIELDS = {**COMMON_FIELDS, **{key: rule for fields in VIEW_FIELDS.values() for key, rule in fields.items()}}
 GROUPS = {"assessment", "tolerance"}
+DELIVERY_FIELDS = {
+    "id", "subject", "function", "scope", "scope_role", "verdict", "evidence_status",
+    "action", "identity", "conditions", "uncertainty", "recovery", "requirement",
+    "deviation", "consequence", "method", "interfaces", "check", "alternatives",
+    "recommendation", "conflict_policy", "evidence", "missing_facts", "conflict",
+    "selection_policy", "reason", "retain", "continuation", "administration", "calculations", "notes",
+}
+DELIVERY_RULES = {key: "text" for key in DELIVERY_FIELDS | {"investigation_details"}}
+DELIVERY_RULES["verdict"] = {"PASS", "FAIL", "UNKNOWN", "CONFLICT", "OPEN", "NOT_APPLICABLE"}
+DELIVERY_RULES["scope_role"] = {"target", "deferred", "excluded", "reference"}
+ALL_FIELDS = {**DELIVERY_RULES, **ALL_FIELDS}
 
 
 def at(record, field):
@@ -1610,11 +1625,78 @@ def grouped_delivery(records):
             gaps.append(dict(occurrence=", ".join(ids), fact=", ".join(missing),
                              decision="corrective proposal", impact="the supported defect lacks a complete correction basis"))
             continue
-        proposals.append(dict(occurrences=ids, **{key: row[key] for key in required}, evidence=row["evidence"]))
+        proposal = dict(occurrences=ids, **{key: row[key] for key in required}, evidence=row["evidence"])
+        for optional in ("alternatives", "recommendation", "conflict_policy", "recovery"):
+            if row.get(optional):
+                proposal[optional] = row[optional]
+        proposals.append(proposal)
     return dict(occurrences=occurrences, groups=shared, proposals=proposals, gaps=gaps, conflicts=conflicts)
 
 
-def report(request, *, settings=None, store=None, state=None):
+def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
+    """Render one explanation per full-record group, after visibility selection."""
+    from .drafting import draft_sections
+
+    memberships = {key: group["occurrences"] for group in delivery["groups"] for key in group["occurrences"]}
+    rows = [row for row in delivery["selected_occurrences"]
+            if row["id"] == memberships.get(row["id"], [row["id"]])[0]]
+    prose, receipt = draft_sections(rows, writer=writer, cache=cache, terminology=terminology)
+    proposals = {row["occurrences"][0] for row in delivery["proposals"]}
+    blocks = ["## Findings"]
+    for row in rows:
+        key = row["id"]
+        ids = memberships.get(key, [key])
+        label = ", ".join(ids)
+        if row.get("conflict"):
+            blocks.append(f"**Conflict for {label}** — {row['conflict']}")
+        for field in ("conflict_policy", "selection_policy"):
+            if row.get(field):
+                blocks.append(f"Selection policy — {row[field]}")
+        blocks.append(f"### {row['subject']} — {row['verdict']} ({label})")
+        lines = [f"**Action** — {row['action']}", f"Function — {row['function']}"]
+        for field in ("scope", "scope_role", "conditions", "identity", "evidence_status",
+                      "requirement", "deviation", "uncertainty"):
+            if row.get(field):
+                lines.append(f"{field.replace('_', ' ').capitalize()} — {row[field]}")
+        if key in prose and key not in receipt["fallback"]:
+            lines.append(prose[key])
+        else:
+            for field in ("reason", "consequence"):
+                if row.get(field):
+                    lines.append(f"{field.capitalize()} — {row[field]}")
+        options = row.get("alternatives", [])
+        for option in ([options] if isinstance(options, str) else options):
+            if isinstance(option, dict):
+                status = {True: "Feasible", False: "Infeasible"}.get(option.get("feasible"), "Unresolved")
+                lines.append(f"{status} — {option.get('name', '')} {option.get('reason', '')}".rstrip())
+            elif isinstance(option, str):
+                lines.append(f"Alternative — {option}")
+        suggestion = row.get("recommendation")
+        if isinstance(suggestion, dict):
+            suggestion = " — ".join(str(suggestion[k]) for k in ("alternative", "basis") if suggestion.get(k))
+        if suggestion:
+            lines.append(f"Recommendation — {suggestion}")
+        if row.get("method"):
+            title = "Corrective proposal" if key in proposals else "Method under review"
+            lines.append(f"{title} — {row['method']}")
+        elif row["verdict"] == "FAIL":
+            lines.append("Correction method unavailable.")
+        for field in ("interfaces", "retain", "check", "recovery", "continuation", "notes",
+                      "calculations", "administration"):
+            value = row.get(field)
+            if value:
+                lines.append(f"{field.capitalize()} — " + (", ".join(map(str, value)) if isinstance(value, list) else str(value)))
+        for gap in delivery["gaps"]:
+            if gap["occurrence"] in (key, label):
+                lines.append(f"Missing {gap['fact']} for {gap['decision']}. {gap['impact']}")
+        for item in row["evidence"]:
+            revision = f", revision {item['revision']}" if item.get("revision") is not None else ""
+            lines.append(f"{item['claim']} ({item['source']}{revision}, {item['locator']})")
+        blocks.append("\n".join("- " + line for line in lines))
+    return "\n\n".join(blocks), receipt
+
+
+def report(request, *, settings=None, store=None, state=None, writer=None, cache=None, terminology=None):
     """Render supplied evidence and isolate section failures without retrieving sources."""
     require(type(request) is dict, "request: expected report object")
     request_id = text(request.get("request_id"))
@@ -1626,10 +1708,11 @@ def report(request, *, settings=None, store=None, state=None):
     if typed:
         require(type(view) is str and view in VIEW_FIELDS, "request.view: unknown report view")
     fields = {**VIEW_FIELDS[view], **COMMON_FIELDS} if typed else {}
+    delivery_fields = DELIVERY_FIELDS if ("delivery" in request or store is not None) else set()
     requested = set(unique(request.get("requested_fields", [])))
-    require(not requested - (fields.keys() | ({"assessment", "tolerance"} if view == "result" else set())),
-            f"request.requested_fields: unknown fields {sorted(requested - fields.keys() - GROUPS)!r}")
-    layers = visibility_layers(request, settings, fields)
+    require(not requested - (fields.keys() | delivery_fields | ({"assessment", "tolerance"} if view == "result" else set())),
+            f"request.requested_fields: unknown fields {sorted(requested - fields.keys() - DELIVERY_FIELDS - GROUPS)!r}")
+    layers = visibility_layers(request, settings, {**DELIVERY_RULES, **fields})
     role = request.get("role", "independent-technical-reviewer")
     stored_job = None
     if store is not None:
@@ -1679,6 +1762,13 @@ def report(request, *, settings=None, store=None, state=None):
     require(sections or questions is not None or investigation_result is not None or delivery_records is not None,
             "supply report sections, named questions or an investigation")
     delivery = grouped_delivery(delivery_records) if delivery_records is not None else None
+    if delivery is not None:
+        requested_delivery = requested & DELIVERY_FIELDS
+        optional = {"identity", "scope_role", "evidence_status", "notes", "calculations", "administration"}
+        delivery["selected_occurrences"] = [
+            project_fields(row, DELIVERY_FIELDS, layers, requested_delivery, DELIVERY_FIELDS - optional)
+            for row in delivery["occurrences"]
+        ]
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = []
@@ -1696,13 +1786,17 @@ def report(request, *, settings=None, store=None, state=None):
                 operations.components.require_skills(store, state, "feature-tolerances")
             lookup_gap(section, store, state)
             if typed:
-                require(kind in VIEW_SECTIONS[view], f"{locator}.kind: unsupported {view} section {kind!r}")
+                require(kind in VIEW_SECTIONS[view] or (kind == "answer" and i >= len(raw_sections)), f"{locator}.kind: unsupported {view} section {kind!r}")
                 vocabulary = section.get("vocabulary", {})
                 require(type(vocabulary) is dict, f"{locator}.vocabulary: expected replacement map")
                 for previous, replacement in vocabulary.items():
                     text(previous)
                     text(replacement)
-                result = render_typed(view, section["data"], fields, layers, requested, vocabulary, f"{locator}.data")
+                if kind == "answer":
+                    result = {"markdown": answer(section["data"]), "record": section["data"],
+                              "visible_fields": section["data"], "assessment_gap": None}
+                else:
+                    result = render_typed(view, section["data"], fields, layers, requested, vocabulary, f"{locator}.data")
                 if "quotation" in result["visible_fields"]:
                     quotations.append(result["visible_fields"]["quotation"])
             else:
@@ -1732,54 +1826,24 @@ def report(request, *, settings=None, store=None, state=None):
             errors.append(gap)
             output.append(dict(markdown="", gap=gap["reason"]))
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
+    writing = None
     if delivery is not None:
-        delivery_blocks = ["## Occurrence index"]
-        delivery_blocks.extend(
-            f"{row['id']} — {row['subject']}; function {row['function']}; scope {row['scope']}; "
-            f"scope role {row['scope_role']}; verdict {row['verdict']}; "
-            f"evidence {row['evidence_status']}; action {row['action']}; identity {row['identity']}; "
-            f"conditions {row['conditions']}"
-            + (f"; uncertainty {text(row['uncertainty'])}" if row.get("uncertainty") else "")
-            + (f"; recovery {text(row['recovery'])}" if row.get("recovery") else "")
-            for row in delivery["occurrences"]
-        )
-        delivery_blocks.extend(
-            f"Evidence for {row['id']} — " + "; ".join(
-                f"{item['source']} ({item['locator']}): {item['claim']}" for item in row["evidence"]
-            )
-            for row in delivery["occurrences"] if row["evidence"]
-        )
-        delivery_blocks.extend(
-            "Shared analysis — " + ", ".join(group["occurrences"]) + ": "
-            + f"{group['record']['subject']}; function {group['record']['function']}; "
-            + f"scope {group['record']['scope']} ({group['record']['scope_role']}); "
-            + f"{group['record']['verdict']}; conditions {group['record']['conditions']}"
-            + (f"; uncertainty {text(group['record']['uncertainty'])}"
-               if group["record"].get("uncertainty") else "")
-            + ("; sources " + "; ".join(
-                f"{item['source']} ({item['locator']})" for item in group["record"]["evidence"]
-            ) if group["record"]["evidence"] else "")
-            for group in delivery["groups"]
-        )
-        delivery_blocks.extend(
-            "Corrective proposal — occurrences " + ", ".join(row["occurrences"]) + "; requirement "
-            + row["requirement"] + "; observed deviation "
-            + row["deviation"] + "; consequence " + row["consequence"] + "; method " + row["method"]
-            + "; interfaces " + text(row["interfaces"]) + "; check " + row["check"]
-            + "; sources " + "; ".join(f"{item['source']} ({item['locator']})" for item in row["evidence"])
-            for row in delivery["proposals"]
-        )
-        delivery_blocks.extend(
-            f"Missing fact for {row['occurrence']} — {row['fact']}; affects {row['decision']}: {row['impact']}"
-            for row in delivery["gaps"]
-        )
-        delivery_blocks.extend(
-            f"Conflict for {row['id']} — {row['detail']}" for row in delivery["conflicts"]
-        )
-        markdown = "\n\n".join(filter(None, (markdown, "\n\n".join(delivery_blocks))))
+        rendered, writing = delivery_markdown(delivery, writer=writer, cache=cache, terminology=terminology)
+        markdown = "\n\n".join(filter(None, (rendered, markdown)))
     if investigation_result is not None:
         try:
             investigation_markdown = investigation_summary(investigation_result)
+            disposition = investigation_result.get("disposition", {})
+            show_details = project_fields(dict(investigation_details=True), {"investigation_details"},
+                                          layers, set(), set())
+            if (delivery and not show_details and not disposition.get("conflicts")
+                    and not investigation_result.get("method_conflicts")
+                    and not investigation_result.get("missing_groups")
+                    and not any(gap.get("reason") != "claim applicability or quantity basis differs; interpretation remains open"
+                                for gap in disposition.get("gaps", []))):
+                investigation_markdown = ("The measurements apply to different scopes. "
+                                          "A comparison between scopes remains unresolved."
+                                          if disposition.get("gaps") else "")
             text_notes = investigation_question_notes(question_results)
             markdown = "\n\n".join(filter(None, (markdown, text_notes, investigation_markdown)))
         except (ValueError, TypeError, KeyError, AttributeError) as error:
@@ -1838,6 +1902,7 @@ def report(request, *, settings=None, store=None, state=None):
         question_results=question_results,
         investigation=investigation_result,
         delivery=delivery,
+        **({"writing": writing} if writing is not None else {}),
         markdown=markdown,
         gaps=errors,
         draft=draft,

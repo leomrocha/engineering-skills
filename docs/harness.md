@@ -335,3 +335,33 @@ Use `kb/benchmark.py rescore RUN_DIR` with the original input. For a moved or ch
 ## Host limits
 
 Build an isolated native marketplace with `uv run --offline --no-sync python -B installers/native/build.py codex DESTINATION --actions --prompt-hook`. The optional action server exposes inspection, execution, status, cancellation and resumption of operator-prepared jobs through MCP. The optional prompt hook parses direct commands and supplies routing context. Require a trusted host event for `UserPromptSubmit`. Treat model text, quoted controls and retrieved passages as input data. The Codex and Claude builders generate files. Actual host behavior requires an installed-client test. ChatGPT web can consume a turn before any tool call. Use the launcher directly for pre-chat control. Reload changed host registrations in the client. A compatible procedure activation takes effect on the next new request.
+
+## Select questions and assess individual characteristics
+
+For a staged investigation, supply the occurrence, function and interface in
+the request conditions. A child question matches when its ID and evidence
+requirement match the group's `question_id` and `id`, its function matches
+`affects` and its interface matches `scope`. For example, pressure sensing
+at a sensing port can prioritize a range question. Isolation at a shutoff port
+can prioritize leakage. The request keeps every explicit question. Required
+evidence still applies to managed operations.
+
+After an applicable term search misses, the selected investigation can use
+local discovery and check an original passage at the same edition and locator.
+Inspect `required_evidence[].attempts` for the query and source state. Follow
+a returned continuation only while the source revision matches. A missing
+original leaves a gap. A passage recovered for method review cannot establish
+a dimension. An exact identity lookup requires no additional investigation.
+
+A procedure can supply `assessments.characteristics` for its investigation.
+Each entry uses the occurrence fields in [reporting](reporting.md) and names
+`evidence_groups` or `claim_ids`. For a direct assessment use
+`harness.decisions.produce_characteristic_delivery(investigation, assessment)`.
+The domain assessor supplies observations, verdicts, applicability, checks
+and feasible alternatives. Give each option a name, feasibility, reason and
+supporting claim IDs. Record an unavailable claim as a gap. Keep nominal size
+and fit separate. A sole feasible supported method can be recommended. Use
+`owner_reserved` when the owner controls selection, or supply a specific
+`selected_alternative` and `selection_policy` for an existing decision.
+Preserve each conflict. The caller can send the resulting `delivery` list
+to the report comparison. A recommendation grants no authority to edit a part.

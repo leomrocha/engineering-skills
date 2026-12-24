@@ -40,6 +40,66 @@ def identities(rows):
 
 
 class Phase1Retrieval(unittest.TestCase):
+    def test_discovery_lead_expands_after_literal_miss_without_becoming_evidence(self):
+        calls = []
+        def call(_context, tool, args):
+            calls.append((tool, args))
+            if args.get("kind") == "discovery":
+                return {"outcome": "complete", "page": {"offset": 0, "snapshot": "s1", "has_more": False},
+                        "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                        "matches": [{"kb": "fixture", "kind": "discovery", "id": "page-7",
+                                     "revision": 1, "source_revision": "r1", "metadata": {},
+                                     "expand": {"arguments": {"source_id": "manual", "page": 7}}}]}
+            if args.get("kind") == "passage":
+                return {"outcome": "complete", "page": {"offset": 0, "snapshot": "s2", "has_more": False},
+                        "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
+                        "matches": [{"kb": "fixture", "kind": "passage", "id": "P7", "revision": 1,
+                                     "source_revision": "r1", "metadata": {"edition_id": "ed", "locator": "Page 7"}}]}
+            return {"outcome": "complete", "page": {"offset": 0, "snapshot": "s0", "has_more": False},
+                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []}
+
+        def reader(ctx, tool, args):
+            if tool == "discovery_record":
+                return dict(source_revision="r1", result=dict(source_id="manual", edition_id="ed",
+                            records=[dict(discovery_id="page-7", content="index", locator="Page 7")]))
+            if tool == "passage_source":
+                return dict(source_revision="r1", result=dict(passage_id="P7", edition_id="ed",
+                            locator="Page 7", text="Inspect the pressure port.", scope="applicable"))
+            return call(ctx, tool, args)
+
+        spec = self.item(exact_aliases=["pressure range"], discovery_leads=True, matching={"scope": "applicable"})
+        result = operations.recall_required_item(reader, "range", spec,
+                {"fixture": {"availability": "available", "revision": "r1"}})
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["leads"][0]["pin"]["id"], "P7")
+        self.assertEqual(result["permitted_use"], "method_only")
+        self.assertFalse(result["provisions"])
+        self.assertEqual([args["kind"] for _, args in calls], ["statement", "discovery", "passage"])
+
+    def test_functional_question_selection_uses_declared_duty_and_interface(self):
+        request = {
+            "conditions": {"function": "measure pressure", "interface": "sensing-port",
+                           "occurrence": "instrument-2"},
+            "questions": [
+                {"id": "Q-SENSE", "question": "What pressure range applies?",
+                 "evidence_requirement": "range"},
+                {"id": "Q-ISOLATE", "question": "What leakage limit applies?",
+                 "evidence_requirement": "leakage"},
+            ],
+        }
+        active = {"conditions": {}, "investigation": {"required_groups": [
+            {"question_id": "Q-SENSE", "scope": "sensing-port", "affects": "measure pressure",
+             "id": "range", "permitted_uses": ["numeric"]},
+            {"question_id": "Q-ISOLATE", "scope": "isolation-port", "affects": "isolate flow",
+             "id": "leakage", "permitted_uses": ["numeric"]},
+        ]}}
+        functional, current = operations.prepare_functional_context(request, active, {}, {})
+        self.assertFalse(current)
+        self.assertEqual([row["id"] for row in functional["questions"]], ["Q-SENSE"])
+        self.assertEqual(functional["conditions"]["function"], "measure pressure")
+        self.assertEqual(functional["conditions"]["interface"], "sensing-port")
+        self.assertEqual(len(request["questions"]), 2)
+
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)

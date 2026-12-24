@@ -173,3 +173,73 @@ The JSON view returns `markdown`, individual sections, input gaps and the comple
 For a legacy comparison whose compatibility fields differ, the report body names every differing field with left and right values and available source locators. It also names both observed values, units, stages and locators. Structured gaps retain each differing field with its left and right value. The section remains failed, `gaps` retains the section error, and Markdown CLI output also writes the technical error to standard error. Private absolute paths and `file:` locators do not appear in rendered diagnostics. Compatible sections remain visible. Typed inspection views identify each differing unit, scope or condition and suppress the supplied finding when those facts are incompatible.
 
 Completion reports retain `open_checks`, `missing_outputs`, `outstanding` and `complete`. The existing table distinguishes a missing check record from a recorded non-passing value and names endpoint tasks with no task record. Structured completion fields retain the same reasons. Only an explicit `PASS` completes a prerequisite. Pipeline reports leave outstanding work unknown when the population is `null`.
+
+## Compare two reports from one work revision
+
+The project caller can run its usual writer and a comparison report concurrently.
+The ordinary writer keeps its own inputs and controls its own output. It does
+not need to prepare JSON or use the renderer. The caller supplies the report
+request from the investigation, before either report has been written.
+
+For example, in the bound runtime a project adapter can call the following
+function with an existing private revision directory, an authorized store,
+and a callback for the ordinary writer.
+
+```python
+from harness.comparison import compare_reports, verify_document
+
+receipt = compare_reports(
+    report_request, directory / "README.md", write_current,
+    revision="R2", store=store, on_ready=show_result,
+)
+```
+
+1. The caller's `write_current(path, revision)` writes the ordinary report
+   and returns the revision it used. It must preserve owner edits. The pipeline
+   saves `result.json` before rendering `README.pipeline.md`. The two files
+   reuse identical bytes and reject different existing content. Use a fresh
+   directory for a changed revision. Keep the JSON private because it retains
+   hidden fields. The standalone `eng_sk report` command remains read-only.
+2. The caller's `show_result(name, receipt)` receives each finished path or
+   error. Deliver available output immediately. Show the **Current agent report**
+   and **Writing pipeline report** links together for manual comparison when
+   both succeed. Check the revision and call `verify_document` on each path's
+   receipt before presenting saved output again. This checks file integrity.
+   The owner judges the conclusions and wording.
+3. If a branch returns `error`, correct that input or choose an unused path.
+   Keep the other file. A partial renderer result retains its section gaps.
+   The receipt records elapsed seconds across both writers, each start and
+   finish relative to launch, the saved input size in bytes and file digests.
+   A caller can retain this receipt in its existing private project record.
+   Timing and input bytes do not establish token counts or owner acceptance.
+
+### Optional drafting and visibility
+
+The renderer groups equal records before selecting fields. A rule such as
+`{"field":"identity","action":"hide","when":{"field":"verdict","equals":"FAIL"}}`
+hides the internal identity on failed occurrences. Global, project, named
+report and request rules apply in that order. An explicit field request can
+restore the identity. Conditions, verdicts, conflicts, essential evidence,
+missing facts, consequences and checks remain available. A known defect
+without a method cannot qualify as a complete proposal.
+
+The caller can pass a trusted local `writer` callback to `compare_reports`.
+This release includes no live provider selection. Keep the callback unset
+for template output. Before connecting any model, disclose the model,
+provider, purpose, input and call conditions. Check owner authorization,
+permissions, privacy and spending limits. Never pass model configuration
+or executable callbacks through report JSON.
+
+The callback receives one batch of selected IDs, reasons and consequences
+with writing instructions and an optional approved terminology mapping.
+Return a mapping of IDs to explanations composed from the supplied clauses.
+The renderer rejects new claims and falls back per section. It never retries.
+Persist `receipt["pipeline"]["writing"]["cache"]` privately and pass it as
+`cache` for the next revision. The renderer rechecks cached clauses against
+the selected text and instructions. The receipt gives writer calls, input
+bytes, reuse count, mode and fallback IDs.
+
+When delivery records already describe the individual decisions, hide
+`investigation_details` to omit the repeated investigation trace. Different
+measurement scopes still carry a comparison warning. Conflicts, missing
+groups and other interpretation gaps keep the full trace.

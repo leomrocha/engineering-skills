@@ -399,6 +399,8 @@ def read_provision(call, hit, spec, source_revision):
         key = text(spec["claim_field"])
         require(primary.get(key) is not None, f"exact provision lacks claim field {key}")
         result["claim"] = primary[key]
+        if type(primary[key]) in (int, float) and observed.get("unit"):
+            result["unit"] = observed["unit"]
     return result
 
 
@@ -644,10 +646,48 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                             mode="exact", page_size=10)))
         return required_result(receipt, spec, "all required bibliography provisions verified")
     if complete and queried and (not spec.get("require_bibliography") or spec.get("bibliography")):
+        if spec.get("discovery_leads") and not record_id and spec["kind"] not in {"discovery", "resource"}:
+            return recover_original(call, identity, spec, aliases, shared_call, receipt)
         return dict(receipt, status="ABSENT", reason="complete applicable lookup found no eligible provision")
     return dict(receipt, reason="applicable source coverage is incomplete",
                 next_lookup=next_lookup or dict(tool="search_kbs", arguments=receipt["attempts"][-1]["arguments"])
                 if receipt["attempts"] else None)
+
+
+def recover_original(call, identity, spec, aliases, shared_call, receipt):
+    """Reuse the normal revision, paging and provision checks on each alternate route."""
+    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "synonym", "as_of") if key in spec}
+
+    def lookup(kind, **fields):
+        row = recall_required_item(call, identity, dict(query, kind=kind, **fields),
+                                   aliases, shared_call=shared_call)
+        receipt["attempts"].extend(row["attempts"])
+        receipt["rejected"].extend(row["rejected"])
+        return row
+
+    discovery = lookup("discovery")
+    if discovery["status"] != "PASS":
+        return dict(receipt, status=discovery["status"], reason=discovery["reason"],
+                    next_lookup=discovery.get("next_lookup"))
+    receipt["discovery_pins"] = [item["pin"] for item in discovery["provisions"]]
+    originals = {}
+    for pin in receipt["discovery_pins"]:
+        matching = dict(spec.get("matching", {}))
+        location = {key: pin[key] for key in ("edition_id", "locator")}
+        if any(matching.get(key, value) != value for key, value in location.items()):
+            continue
+        passage = lookup("passage", matching={**matching, **location})
+        if passage["status"] == "UNKNOWN":
+            return dict(receipt, reason=passage["reason"], next_lookup=passage.get("next_lookup"))
+        for original in passage["provisions"]:
+            originals[digest(original["pin"])] = original
+    if not originals:
+        return dict(receipt, reason="discovery match lacks an applicable original passage",
+                    missing_original=receipt["discovery_pins"])
+    # The original is available for method review. It cannot discharge a
+    # different registered obligation, including a dimension or a tolerance.
+    return dict(receipt, leads=list(originals.values()), permitted_use="method_only",
+                reason="original passage inspected for method review only")
 
 
 def recall_required(call, contract, aliases, result):
@@ -968,6 +1008,9 @@ def investigation_result(contract, result, procedure_revision=None):
             coverage=("CONFLICT" if rows[group["id"]].get("status") == "CONFLICT" else
                       "COMPLETE" if group["id"] in {child["id"] for child in children} else "INCOMPLETE"),
             claim_ids=claims_by_group.get(group["id"], {"numeric": [], "method": []}),
+            **({"method_review": [dict(pin=lead["pin"], content_sha256=lead["content_sha256"])
+                                  for lead in rows[group["id"]]["leads"]]}
+               if rows[group["id"]].get("leads") else {}),
             **({"affects": group["affects"]} if group.get("affects") else {}),
             **({"rejected": rejected_by_group[group["id"]]}
                if rejected_by_group.get(group["id"]) else {}),
@@ -1064,6 +1107,9 @@ def investigation_result(contract, result, procedure_revision=None):
     result["investigation"] = parent
     result["evidence_status"] = disposition["status"]
     result["missing_required_evidence"] = [row["id"] for row in missing]
+    if contract.get("assessments") is not None:
+        from .decisions import produce_characteristic_delivery
+        result["delivery"] = produce_characteristic_delivery(parent, contract["assessments"])
 
 
 def catalogue_method(call, hit, scope, data):
@@ -1226,7 +1272,7 @@ def inspect_pages(call, result, retrieval, available, data):
             offset, snapshot = following, page["snapshot"]
 
 
-def evidence(contract, data, *, project=None, store=None, procedure_revision=None):
+def evidence(contract, data, *, project=None, store=None, procedure_revision=None, functional_context=None):
     from mcp_catalog import coordinator
     from resources import query
 
@@ -1272,6 +1318,16 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
         result["relevance"]["records"].extend(
             dict(source="project", **doc) for doc in docs if doc["passages"]
         )
+    if isinstance(functional_context, dict):
+        priorities = [row.get("evidence_requirement") for row in functional_context.get("questions", ())
+                      if isinstance(row, dict) and isinstance(row.get("evidence_requirement"), str)]
+        specifications = contract.get("evidence_requirements")
+        if (isinstance(specifications, dict) and priorities
+                and (contract.get("investigation") or {}).get("decision_type") != "factual"):
+            ordered = {key: dict(specifications[key], discovery_leads=True)
+                       for key in dict.fromkeys(priorities) if isinstance(specifications.get(key), dict)}
+            ordered.update((key, value) for key, value in specifications.items() if key not in ordered)
+            contract = dict(contract, evidence_requirements=ordered)
     try:
         with coordinator(None, query, project=project) as (call, _):
             catalogue_evidence(call, contract, data, result)
@@ -4295,7 +4351,30 @@ def prepare_functional_context(request, active, stage_ref, route_record):
                 continue
             sources.append((f"current.evidence.{pin_id}", {"conditions": declared}))
             pin_ids = sorted(set(pin_ids) | set(pin.get("source_refs", [])))
-    return functional_context(request, sources, required), route_current
+    functional = functional_context(request, sources, required)
+    functional["questions"] = select_functional_questions(request, active, functional)
+    return functional, route_current
+
+
+def select_functional_questions(request, active, functional):
+    """Select mapped investigation questions for the exact prepared duty and interface."""
+    questions = request.get("questions", [])
+    if not isinstance(questions, list):
+        return []
+    conditions = functional.get("conditions", {})
+    duty, interface = conditions.get("function"), conditions.get("interface")
+    if not isinstance(duty, str) or not isinstance(interface, str):
+        return []
+    mappings = (active.get("investigation") or {}).get("required_groups", [])
+    selected_ids = {
+        group.get("question_id"): group.get("id") for group in mappings if isinstance(group, dict)
+        and group.get("affects") == duty and group.get("scope") == interface
+        and isinstance(group.get("question_id"), str)
+    }
+    by_id = {row.get("id"): row for row in questions if isinstance(row, dict)
+             and isinstance(row.get("id"), str)}
+    return [by_id[ident] for ident, key in selected_ids.items()
+            if ident in by_id and by_id[ident].get("evidence_requirement") == key]
 
 
 def prepare(store, op, request):
@@ -4611,6 +4690,7 @@ def prepare(store, op, request):
             job["evidence"] = evidence(
                 dict(contract, prior_evidence=pins, prior_lookups=prior_lookups),
                 data, project=store.project, store=store, procedure_revision=revision,
+                **({"functional_context": functional} if functional.get("questions") else {}),
             )
             if retry_valid:
                 old_rows = {
