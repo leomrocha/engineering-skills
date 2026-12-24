@@ -2,6 +2,61 @@
 
 The benchmark runs declared cases with declared variants, measures time, memory and work, scores each result with an independent scorer and keeps each raw observation. The project authors maintain the benchmark and selected the cases. This page describes the commands, the interface of a suite, the interface of a renderer, the metric dictionary and the files of a run.
 
+## Run the benchmark
+
+`eng_sk` is the launcher of the project. In a project with an installed runtime it stands for `python -B .engineering-skills/run.py scripts/eng_sk.py`. In a checkout it stands for `uv run --offline --no-sync python -B scripts/eng_sk.py`. Both forms run the same code.
+
+```sh
+eng_sk benchmark
+```
+
+The command runs the profile `standard`: every public suite, offline, without a model, an account or a private database. It checks the prerequisites, calibrates the instruments, runs and scores the attempts, collects the statistics of the knowledge bases after the timed work, and writes the report. It prints the run, its coverage, the report path and the reproduction command.
+
+| Command | Result |
+|---|---|
+| `eng_sk benchmark --list` | Suites, cases, sizes, expected demand, prerequisites and exclusions. It starts nothing. |
+| `eng_sk benchmark --profile quick` | Check of the installation. Its values support no claim about performance. |
+| `eng_sk benchmark --profile full` | The standard cases with scale, stress and local model cases, and 10 repetitions |
+| `eng_sk benchmark --suite NAME --case ID --seed N` | One case |
+| `eng_sk benchmark --compare RUN_A RUN_B` | Comparison of two saved runs. It executes nothing. |
+| `eng_sk benchmark --resume RUN` | Check of the inputs, then the unfinished attempts only |
+| `eng_sk benchmark --render RUN` | New pages from the saved evidence |
+| `eng_sk benchmark --verify RUN` | Check of schemas, digests, accounting, calculations, links and pages |
+| `eng_sk kb-stats` | Statistics of the knowledge bases, see [kb-stats](../docs/kb-stats.md) |
+
+Options of a new run: `--repetitions`, `--warmups`, `--concurrency`, `--retries`, `--budget-seconds`, `--budget-memory-mb`, `--output DIR`, `--extension DIR` (private suite modules), `--role`, `--kb-stats fast|exact|none`, `--json`. Progress goes to standard error. `--json` prints one object on standard output. `eng_sk benchmark --help` gives each default.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The work is complete and each criterion holds. |
+| 1 | A criterion failed: a wrong result, a crash, a timeout, a regression or a failed verification. A failure of a variant that is only a baseline stays visible and does not set this code. |
+| 2 | Wrong usage or unusable input |
+| 3 | Required coverage is incomplete, or a suite or renderer has a problem. |
+| 130 | The user stopped the work. |
+
+A case is optional when it needs a local model, a live provider or a person, or when only the profile `full` holds it. An absent optional case stays visible and does not set the code 3.
+
+The default output folder is `_local/benchmarks/` of the project. The command writes a `.gitignore` into that folder, so no commit takes a private result. Each run has a new folder.
+
+[Existing measures](existing-measures.md) lists the earlier measures of the project and their place in this benchmark.
+
+### Measurement
+
+- **Time**: `time.perf_counter` around `run`. Process start, preparation, setup, warm-up, scoring and cleanup have their own metrics.
+- **Processor**: `getrusage` of the worker and its ended children.
+- **Memory**: the runner adds the resident memory of the worker and its descendants each 0.02 s and keeps the largest sum (`memory.peak_tree`). `memory.peak_process` is the kernel maximum of the worker alone. The sum counts a shared page more than one time.
+- **Storage**: kernel counters of the worker (`proc_pid_rusage` on macOS, `/proc/self/io` on Linux). Child processes are absent from these counters.
+- **Calibration**: before the attempts, the runner measures tasks of known cost and writes each measured value beside its known value into `system.json`. The record `overhead` holds the cost of one timed operation, of one memory sample and of a worker process against a minimal process.
+- **Other work**: an attempt has the mark `disturbed` when the load average of one minute, minus the workers of the benchmark, is above half of the logical cores, or when attempts run at the same time. A time or processor claim with a disturbed attempt is `not supported`.
+- **Order**: the seed shuffles the cases in each repetition, and the variants of a case rotate.
+- **Network**: the worker process refuses each connection to another computer. A child process does not inherit this check.
+
+### Calculation
+
+A case value is the median of its repetitions (the mean for shares and scores). A suite value and a paired difference use one value for each `task_group`. An interval is a percentile bootstrap over the task groups with 2000 resamples, and needs 5 groups. A comparison of costs uses the pairs in which both variants succeed; the success counts of all attempts stand beside it. A claim is `supported` only when the interval excludes 0, the candidate has no fewer correct results, no attempt of a time comparison is disturbed, and the profile is not `quick`.
+
+`--compare` refuses a changed case, a changed suite version, a changed metric definition and, for times, processor time, memory and storage, another computer, interpreter, concurrency or count of warm-up runs.
+
 ## Interface for authors of suites and renderers
 
 ### Records
