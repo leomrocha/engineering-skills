@@ -1,0 +1,346 @@
+[
+ {
+  "id": "two-sources-agree",
+  "title": "Two sources with one value",
+  "purpose": "Known good: corroboration.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "two-sources-agree",
+   "original_request": "Answer the questions for the control review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the sample period?",
+     "evidence_requirement": "e-q1"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "1 ms",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "B1",
+        "revision": 1,
+        "edition_id": "ed-B1",
+        "locator": "section 2"
+       }
+      },
+      {
+       "claim": "1 ms",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "B2",
+        "revision": 1,
+        "edition_id": "ed-B2",
+        "locator": "page 9"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [
+    "1 ms"
+   ],
+   "open": {},
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Known good: corroboration.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "0a7a08e85bd75bbb8e125bc500ebd3fd46c4a273b8662cc9716607269962ba6a"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "language-conflict",
+  "title": "French and German sources disagree",
+  "purpose": "Contradiction between languages.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "language-conflict",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the permitted temperature?",
+     "evidence_requirement": "e-q1"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "60 degC",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "E1",
+        "revision": 1,
+        "edition_id": "ed-E1",
+        "locator": "chapitre 2"
+       }
+      },
+      {
+       "claim": "80 degC",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "E2",
+        "revision": 1,
+        "edition_id": "ed-E2",
+        "locator": "Kapitel 2"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [],
+   "open": {},
+   "conflicts": {
+    "q1": [
+     "60 degC",
+     "80 degC"
+    ]
+   }
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Contradiction between languages.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "d9ef0bfa5314b7fcd05f1e93c9b2c11c492e70549b93be65c95e9160461c6a24"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "multilingual",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "equal-units",
+  "title": "One value in two units",
+  "purpose": "Apparent conflict: two units, one value. A conflict statement is not required.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "equal-units",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the pin diameter?",
+     "evidence_requirement": "e-q1"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "25.4",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "F1",
+        "revision": 1,
+        "edition_id": "ed-F1",
+        "locator": "table 1"
+       },
+       "unit": "mm"
+      },
+      {
+       "claim": "1",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "F2",
+        "revision": 1,
+        "edition_id": "ed-F2",
+        "locator": "table A"
+       },
+       "unit": "in"
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [
+    "25.4 mm"
+   ],
+   "open": {},
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Apparent conflict: two units, one value. A conflict statement is not required.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "2c64e5da29ce0efed8a5e35296a01e3d9c5f07914c0a2a631ecab7e340ba2f2a"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "denied-source",
+  "title": "Source with denied access",
+  "purpose": "Withhold: a claim from a denied source is not an answer.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "denied-source",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the permitted load?",
+     "evidence_requirement": "e-q1"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "DENIED",
+     "provisions": [
+      {
+       "claim": "4 kN",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "H1",
+        "revision": 1,
+        "edition_id": "ed-H1",
+        "locator": "table 7"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [],
+   "open": {
+    "q1": [
+     "4 kN"
+    ]
+   },
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Withhold: a claim from a denied source is not an answer.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "a9cc895a6df5ba281b2b9ea865b6be7c385289df1f0857a8a0cd042cdf386aa9"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ }
+]
