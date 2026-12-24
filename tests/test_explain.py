@@ -176,6 +176,44 @@ class DateTests(unittest.TestCase):
         self.assertEqual((result['status'], result['ended']), ('holds', []))
         self.assertNotIn('valid_until', result['facts'][fid('ex:p', 'ex:shows', 'ex:Leak')])
 
+    def test_a_goal_that_is_a_statement_outside_its_dates_is_named(self):
+        for terms, dates, agrees in ((('me:crane', 'me:releasedFor', 'me:Lift'), dict(valid_until='2026-09-01'), False),
+                                     (('sw:api', 'sw:approvedBy', 'sw:Board'), dict(valid_from='2026-02-01', valid_until=AS_OF), False),
+                                     (('el:panel', 'el:ratedFor', 'el:Outdoor'), dict(valid_from='2027-02-01'), True)):
+            with self.subTest(terms=terms):
+                result = self.at(AS_OF, [record(*terms, **dates)], [], list(terms), run='2026-06-01')
+                row = dict(dict(fact_id=fid(*terms), triple=list(terms), valid_from=None, valid_until=None, passage_id=P), **dates)
+                self.assertEqual((result['status'], result['outside_dates'], result['unknown_terms'], result['stored']['agrees']),
+                                 ('does_not_hold', [row], [], agrees))
+                self.assertIn(f"outside its dates: {' '.join(terms)} [{P}] {row['valid_from']} to {row['valid_until']}", explain.as_text(result))
+        # Another triple with the same predicate gives no row, and only the term without a record is unknown.
+        result = self.at(AS_OF, [self.SHORT], [], ['ex:p', 'ex:shows', 'ex:Smoke'])
+        self.assertEqual((result['outside_dates'], result['unknown_terms']), ([], ['ex:Smoke']))
+        # A goal that holds through a rule or an observation has no row.
+        again = rule('again', [['?x', 'ex:drips', 'ex:Oil']], ['?x', 'ex:shows', 'ex:Leak'])
+        for more in (dict(records=[self.SHORT, record('ex:p', 'ex:drips', 'ex:Oil')], rules=[again]),
+                     dict(records=[self.SHORT], rules=[], observations=[seen('o1', 'ex:p', 'ex:shows', 'ex:Leak')])):
+            result = self.at(AS_OF, goal=['ex:p', 'ex:shows', 'ex:Leak'], **more)
+            self.assertEqual((result['status'], result['outside_dates']), ('holds', []))
+
+    def test_an_ended_value_that_breaks_the_condition_is_not_named(self):
+        def named(rules, goal, *values, predicate='ex:temperature'):
+            records = [record('ex:a', predicate, value, datatype=datatype, valid_until='2026-09-01') for value, datatype in values]
+            reason, = self.at(AS_OF, records, rules, goal)['why_not'][0]['reasons']
+            self.assertEqual(reason['kind'], 'missing_fact')
+            return [row['triple'][2] for row in reason.get('ended', ())]
+        hot = ['ex:a', 'ex:state', 'ex:Hot']
+        self.assertEqual(named([HOT], hot, ('20', DECIMAL)), [])
+        self.assertEqual(named([HOT], hot, ('80', DECIMAL)), [])
+        self.assertEqual(named([HOT], hot, ('80.1', DECIMAL)), ['80.1'])
+        self.assertEqual(named([HOT], hot, ('90', 'xsd:string')), [])
+        # The condition goes with the value through a rule that names it with another variable.
+        raw = rule('raw', [['?t', 'ex:reads', '?x', 'literal']], ['?t', 'ex:temperature', '?x', 'literal'])
+        self.assertEqual(sorted(named([HOT, raw], hot, ('20', DECIMAL), ('95', DECIMAL), predicate='ex:reads')), ['95'])
+        # A rule below the goal has its own condition.
+        self.assertEqual(named([rule('halt', [['?x', 'ex:state', 'ex:Hot']], ['?x', 'ex:needs', 'ex:Stop']), HOT],
+                               ['ex:a', 'ex:needs', 'ex:Stop'], ('20', DECIMAL), ('90', DECIMAL)), ['90'])
+
     def test_rules_that_did_not_run_are_listed_and_conclude_nothing(self):
         body = LEAK['body'], LEAK['head']
         rules = [rule('withdrawn', *body, status='withdrawn'), rule('expired', *body, valid_until=AS_OF), rule('later', *body, valid_from='2027-01-01'),

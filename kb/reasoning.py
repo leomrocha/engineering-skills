@@ -576,7 +576,7 @@ class GapSearch:
 
         bound maps a variable to its text. without is the position of a pattern that a fact of premises already meets."""
         values = {term: value if isinstance(value, tuple) else (value, None, None) for term, value in bound.items()}
-        if limit is not None and not limit or not self._holds(values):
+        if limit is not None and not limit or not self.holds(values):
             return None
         todo = tuple(i for i in range(len(self.body)) if i != without)
         if limit is not None and sum(not self._first(i, values) for i in todo) >= len(limit):
@@ -587,7 +587,7 @@ class GapSearch:
         return ([self.body[i] for i in sorted(missing)], list(premises) + [fid for _, fid in sorted(used)],
                 {term: value[0] for term, value in {**values, **more}.items()})
 
-    def _holds(self, bound):
+    def holds(self, bound):
         """False when a condition whose two sides are known does not hold."""
         for left, operator, right in self.filters:
             sides = [bound.get(side) if _is_var(side) else (side, 'literal', NUMERIC[0]) for side in (left, right)]
@@ -636,7 +636,7 @@ class GapSearch:
                         break
                     if earlier is None or position == 2 and earlier[1] is None:
                         more[term] = (value, kind, datatype) if position == 2 else (value, None, None)
-            if same and self._holds(more):
+            if same and self.holds(more):
                 yield fid, more
 
     def _key(self, todo, bound):

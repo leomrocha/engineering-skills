@@ -22,12 +22,17 @@ Result (JSON):
   withdrawn      earlier conclusions the current assertions and observations no longer support. The date of the case can
                  differ from the date of the stored run, stored_as_of.
   left_out       rules with a faulty negation, which did not run
+  ended          the assertions and the rules whose valid_until is not after today and that a row of this result uses: the
+                 shown proof of a conclusion, a check or a possible identity, a value of a contradiction, or a met fact of
+                 a question. used_by holds the triples of the conclusions and the checks. The row holds at the date as_of,
+                 and an entry of ended gives no evidence today. An observation of the task supports its own fact.
   unused_fields  fields of an observation that no rule reads, for example unit: a rule compares the number as it is
 A conclusion of a rule is a claim of the source of that rule. It proves nothing about the task beyond that source. The
 engineer weighs it with the other claims (harness/decisions.py weigh), and the owner decides.
 """
 import argparse
 from contextlib import closing, contextmanager
+from datetime import date
 import json
 from pathlib import Path
 import sys
@@ -98,14 +103,15 @@ class Case:
     enters, because a date and the rules cannot prove that a stored conclusion still holds.
     observations is a list (module text) or nothing. With proofs, the case keeps every proof that the evaluation meets:
     each combination of facts that meets a pattern rule. A hand-written SELECT gives the proofs that it selects.
+    With premises, the case keeps the first proof of each conclusion that holds without an observation.
     own: {fact ID: observations}. active: the observed facts that hold without the observation. base: the conclusions
     that hold without an observation. states: {fact ID: annotations} of the facts that the engine adds for conflicts.
     """
 
-    def __init__(self, db, as_of=None, observations=None, proofs=False):
+    def __init__(self, db, as_of=None, observations=None, proofs=False, premises=False):
         from passages import valid_as_of
 
-        self.db, self.proofs, self.observed = db, proofs, observations or {}
+        self.db, self.proofs, self.premises, self.observed = db, proofs, proofs or premises, observations or {}
         if not isinstance(self.observed, dict):
             self.observed = read_observations(self.observed)
         reasoning.register(db)
@@ -141,7 +147,7 @@ class Case:
             self.further.setdefault(fid, []).append(proof)
 
         run = reasoning.Evaluation(self.db, rules, other_proof=keep if self.proofs else None)
-        run.brief = not self.proofs
+        run.brief = not self.premises
         run.run(self.negating)
         run.brief, run.other_proof, self.base = False, keep, set(run.new)
         for fid, (terms, rows) in self.observed.items():
@@ -315,14 +321,70 @@ def _questions(db, rules, patterns, touched, known, things):
     return sorted(rows, key=lambda row: (len(row['missing']), -len(row['met']), row['rule_id']))
 
 
-def consult(db, observations, as_of=None):
-    """The consultation of the module text on the connection db, which can be read-only."""
-    observations = read_observations(observations)
+def _ended_between(db, as_of, today):
+    """True when an assertion or a rule of the knowledge base ended after the date as_of and not after today."""
+    return any(db.execute(f'SELECT 1 FROM main.{table} WHERE valid_until>? AND valid_until<=? LIMIT 1', (as_of, today)).fetchone()
+               for table in ('kb_fact', 'kb_inference_rule'))
+
+
+def ended_rows(case, facts, rules, today):
+    """The assertions of the fact IDs facts and the rules (rule ID, version) whose valid_until is not after today.
+
+    An observation supports its own fact, and a rule supports its conclusion, so these facts have no row."""
+    rows = []
+    for fid in sorted(facts):
+        if fid in case.own or fid in case.run.new:
+            continue
+        *triple, start, end, passage = case.db.execute(
+            'SELECT subject,predicate,object,valid_from,valid_until,passage_id FROM active_fact WHERE fact_id=?', (fid,)).fetchone()
+        if end and end <= today:
+            rows.append(dict(fact_id=fid, triple=triple, valid_from=start, valid_until=end, passage_id=passage))
+    for rule_id, version in sorted(rules):
+        start, end, passage = case.db.execute(
+            'SELECT valid_from,valid_until,passage_id FROM kb_inference_rule WHERE rule_id=? AND version=?', (rule_id, version)).fetchone()
+        if end and end <= today:
+            rows.append(dict(rule_id=rule_id, version=version, valid_from=start, valid_until=end, passage_id=passage))
+    return rows
+
+
+def _ended_of(case, chosen, shown, others, rules, today):
+    """The key ended of a consultation. shown: {fact ID: triple} of the conclusions and the checks. others: further used
+    facts. chosen: {fact ID: shown proof} of the conclusions of the task; another conclusion has its first proof."""
+    users, facts, rules, todo = {}, set(), {pair: set() for pair in rules}, [*shown, *others]
+    while todo:
+        fid = todo.pop()
+        if fid in facts:
+            continue
+        facts.add(fid)
+        if fid in case.own or fid not in case.run.new:
+            continue
+        premises, rule_id, version = chosen.get(fid) or case.proofs_of(fid)[0]
+        rules.setdefault((rule_id, version), set()).add(fid)
+        for premise in premises:
+            users.setdefault(premise, set()).add(fid)
+        todo += premises
+    rows = ended_rows(case, facts, rules, today)
+    for row in rows:
+        above, todo = set(), [row['fact_id']] if 'fact_id' in row else list(rules[row['rule_id'], row['version']])
+        while todo:
+            fid = todo.pop()
+            if fid not in above:
+                above.add(fid)
+                todo += users.get(fid, ())
+        row['used_by'] = sorted(shown[fid] for fid in above & shown.keys())
+    return rows
+
+
+def consult(db, observations, as_of=None, today=None):
+    """The consultation of the module text on the connection db, which can be read-only. today is the date for the key
+    ended, by default the current date."""
+    observations, today = read_observations(observations), today or date.today().isoformat()
+    since = _ended_between(db, as_of or stored_run(db) or today, today)
     patterns = {(row[0], row[1]): json.loads(row[2]) for row in db.execute(
         "SELECT rule_id,version,body_pattern FROM kb_inference_rule WHERE kind='kb' AND body_pattern IS NOT NULL")}
     texts = {(row[0], row[1]): row[2:] for row in db.execute(
         "SELECT rule_id,version,condition,action,passage_id FROM kb_inference_rule WHERE kind IN ('kb','owl2rl')")}
-    with Case(db, as_of, observations) as case:
+    with Case(db, as_of, observations, premises=since) as case:
         run, own, states, rules = case.run, case.own, case.states, case.rules
         terms_of = {fid: terms for fid, (terms, _) in zip(own, observations.values())}
         proofs = {fid: case.proofs_of(fid) for fid in run.new if fid not in case.base}
@@ -342,7 +404,7 @@ def consult(db, observations, as_of=None):
                 todo += [premise for premise in proof[item][2] if premise in support]
             return steps[::-1]
 
-        conclusions, checks, identities = [], [], []
+        conclusions, checks, identities, shown, others = [], [], [], {}, []
         for fid in proofs:
             if fid not in support or fid in own:
                 continue
@@ -350,9 +412,11 @@ def consult(db, observations, as_of=None):
             if fid in states and terms_of[fid][1] == reasoning.POSSIBLE_IDENTITY:
                 identities.append(dict(subjects=[terms_of[fid][0], terms_of[fid][2]], rule_id=rule_id, version=version,
                                        observations=sorted(support[fid]), assumptions=sorted(support[fid] & assumed)))
+                others.append(fid)
             if states.get(fid) or fid in states and terms_of[fid][1] == reasoning.POSSIBLE_IDENTITY:
                 continue  # contradictions holds the value conflicts
             condition, action, passage_id = texts[rule_id, version]
+            shown[fid] = list(terms_of[fid][:3])
             row = dict(triple=list(terms_of[fid][:3]), rule_id=rule_id, version=version, rule_condition=condition,
                        rule_action=action, passage_id=passage_id, chain=chain(fid), observations=sorted(support[fid]),
                        assumptions=sorted(support[fid] & assumed), other_proofs=len(proofs[fid]) - 1)
@@ -372,6 +436,9 @@ def consult(db, observations, as_of=None):
         named = [term for terms, _ in observations.values() for term in (terms[0], *(terms[2:3] if terms[3] == 'entity' else ()))]
         things = {term for term in named if not db.execute('SELECT 1 FROM main.kb_entity WHERE entity_id=?', (term,)).fetchone()}
         questions = _questions(db, rules, patterns, touched, known, things) if touched else []
+        others += [value['fact_id'] for row in contradictions for value in row['values']]
+        others += [fid for row in questions for fid in row['met']]
+        ended = _ended_of(case, chosen, shown, others, {(row['rule_id'], row['version']) for row in questions}, today) if since else []
         stored = stored_run(db)
         # An assertion outside its dates on the day of the run was a conclusion when it has a trace.
         withdrawn = [dict(fact_id=fid, triple=triple) for fid, *triple in db.execute(
@@ -383,7 +450,7 @@ def consult(db, observations, as_of=None):
     return dict(as_of=as_of, stored_as_of=stored, stored_conclusions_used=False, conclusions=conclusions,
                 conclusions_total=len(conclusions), checks=checks, questions=questions,
                 questions_total=len(questions), contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
-                left_out=sorted(left_out), final_decision='owner', unused_fields=[
+                left_out=sorted(left_out), ended=ended, final_decision='owner', unused_fields=[
                     dict(id=row['id'], fields={key: value for key, value in row.items() if key not in FIELDS})
                     for _, rows in observations.values() for row in rows if set(row) - FIELDS])
 

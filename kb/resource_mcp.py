@@ -39,14 +39,17 @@ CASE_TOOLS = {
                     'reads a stored conclusion. why and facts give every derivation down to the assertions with rule and '
                     'passage. why_not gives for each rule the absent facts, the broken condition or the exception. ended '
                     'names a statement or a rule whose validity is over, and inactive_rules names a rule that did not run: '
-                    'neither is evidence. claims holds the values that disagree. Continue with page.next_offset and '
+                    'neither is evidence. outside_dates gives the dates of the statement itself when it is not valid at '
+                    'the date. claims holds the values that disagree. Continue with page.next_offset and '
                     'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                     'decides. Call facts for the exact terms of a statement; call consult_case for all conclusions of a task.',
                     'triple observations as_of limit offset snapshot', 'triple'),
     'consult_case': ('Apply the rules of the selected KB to the observations of one task at one date. Return the '
                      'conclusions with rule, passage and observations, the checks, the questions that would complete a '
-                     'rule, the contradictions, and the stored conclusions that no longer hold (withdrawn). The call runs '
-                     'the rules again and never reads a stored conclusion. Continue with page.next_offset and '
+                     'rule, the contradictions, and the stored conclusions that no longer hold (withdrawn). ended names '
+                     'each statement or rule in use whose validity is over today, with the conclusions that use it '
+                     '(used_by): it is no current evidence. The call runs the rules again and never reads a stored '
+                     'conclusion. Continue with page.next_offset and '
                      'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                      'decides. Call answer_goal for the reasons of one statement.',
                      'observations as_of limit offset snapshot', 'observations'),
@@ -215,7 +218,7 @@ def case_query(db, name, args, revision, today=None):
             with consult.Case(own, day, args.get('observations') or None, proofs=True) as case:
                 result = explain.answer(case, args['triple'], today)
         else:
-            result = consult.consult(own, args['observations'], day)
+            result = consult.consult(own, args['observations'], day, today)
     if revision() != before:
         raise ValueError('database changed during the call, restart at offset 0 without snapshot')
     return case_page(name, result, limit, offset, snapshot)

@@ -142,6 +142,18 @@ class ServerTests(Folder):
                          [('kb:old-grease', 'active', '2026-01-01'), ('kb:candidate', 'withdrawn', None)])
         self.assertEqual([one['status'] for one in (grease, paint)], ['does_not_hold'] * 2)
 
+    def test_an_earlier_date_names_what_ended_since(self):
+        unit = seen('o1', 'my:unit', 'ex:certifiedBy', 'ex:cert')
+        cover = record('ex:cert', 'ex:covers', 'ex:Overspeed', valid_until='2026-09-01')
+        write(self.path, [*[row for row in FACTS if row['triple'][0] != 'ex:cert'], cover])
+        old, now, goal = self.results(('consult_case', dict(observations=[unit], as_of=RUN)), ('consult_case', dict(observations=[unit])),
+                                      ('answer_goal', dict(triple=cover['triple'])))
+        may = ['my:unit', 'ex:mayRun', 'ex:Overspeed']
+        self.assertEqual([r['triple'] for r in old['conclusions']], [may])
+        self.assertEqual([(r['triple'], r['valid_until'], r['used_by']) for r in old['ended']], [(cover['triple'], '2026-09-01', [may])])
+        self.assertEqual((now['conclusions'], now['ended']), ([], []))
+        self.assertEqual((goal['status'], [r['valid_until'] for r in goal['outside_dates']], goal['unknown_terms']), ('does_not_hold', ['2026-09-01'], []))
+
     def test_refused_input_names_its_cause(self):
         goal = ['ex:pump', 'ex:needs', 'ex:Balance']
         texts = self.refused(
@@ -180,7 +192,7 @@ class PageTests(Folder):
     def full(self, name, **args):
         with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
             if name == 'consult_case':
-                return consult.consult(db, args['observations'], DAY)
+                return consult.consult(db, args['observations'], DAY, DAY)
             with consult.Case(db, DAY, args.get('observations'), proofs=True) as case:
                 return explain.answer(case, args['triple'], DAY)
 
