@@ -236,8 +236,7 @@ class Pages(Temporary):
         folder = self.run_folder()
         (folder / 'metrics.json').unlink()
         written, problems = render(folder)
-        self.assertNotIn('report', problems)
-        self.assertNotIn('site', problems)
+        self.assertEqual(problems, {})
         self.assertIn('comparison.md', written)
 
     def test_long_names_are_complete_and_right_to_left_text_is_isolated(self):

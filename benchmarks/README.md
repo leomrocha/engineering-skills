@@ -38,6 +38,8 @@ A case is optional when it needs a local model, a live provider or a person, or 
 
 The default output folder is `_local/benchmarks/` of the project. The command writes a `.gitignore` into that folder, so no commit takes a private result. Each run has a new folder.
 
+The case files describe their design, their split and their known bias: [evidence](cases/evidence/README.md), [goals](cases/goals/README.md), [judgment](cases/judgment/README.md), [reasoning](cases/reasoning/README.md), [reports](cases/reports/README.md), [reuse](cases/reuse/README.md), [routing](cases/routing/README.md), [search](cases/search/README.md), [software](cases/software/README.md). [Offline comparisons](cases/external/offline_comparisons.json) fixes the external comparisons.
+
 [Existing measures](existing-measures.md) lists the earlier measures of the project and their place in this benchmark.
 
 ### Measurement

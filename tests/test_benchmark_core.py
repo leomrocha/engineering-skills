@@ -413,7 +413,7 @@ class Runs(unittest.TestCase):
         observations.write_text(''.join(json.dumps(row) + '\n' for row in rows))
         self.assertLessEqual({'digests', 'calculations'}, failed())
         runner.checksums(folder)
-        self.assertEqual(failed(), {'calculations'})
+        self.assertEqual(failed(), {'calculations', 'pages'})
         observations.write_text(saved)
         attempts = folder / 'attempts.jsonl'
         text = attempts.read_text()

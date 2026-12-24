@@ -193,6 +193,8 @@ class Text(Renderer):
     id, order = 'text', 0
 
     def render(self, run):
+        if run.json('metrics') is None:     # the report renderer still writes its pages with the reason of each gap
+            return {}
         pages = {'README.md': readme(run), 'failures.md': failures(run), 'system.md': system(run),
                  'methodology.md': methodology(run), 'reproduce.md': reproduction(run)}
         saved = run.json('kb_statistics')

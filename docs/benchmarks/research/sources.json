@@ -4,8 +4,8 @@
   "compiled": "2026-12-24",
   "external_comparison": {
     "status": "incomplete",
-    "reason": "The sources and scorers are read. Three published protocols are reproduced from public data. The matched local runs of offline_comparisons.json and a comparison of agents are open: agents need a model run and its authorization.",
-    "next_step": "Run the families of benchmarks/cases/external/offline_comparisons.json and publish each result with its class."
+    "reason": "The project read the sources and scorers and reproduced three published protocols from public data. The suite external runs the local comparisons of offline_comparisons.json: retrieval, tool use and systems performance on equal inputs. Its agent task comparison checks the scorer with prepared patches only. A comparison of agents is open: it needs a model run and its authorization.",
+    "next_step": "Authorize a model run, then run the same agent on the same tasks with and without Engineering Skills."
   },
   "searched_locally": [
     "BIBLIOGRAPHY.md",

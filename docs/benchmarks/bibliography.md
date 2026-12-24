@@ -5,9 +5,11 @@ title: Benchmark bibliography
 
 # Benchmark bibliography
 
+> The Engineering Skills project authors designed and maintain this benchmark to evaluate their own software. They selected the tasks, baselines and scoring methods. These results describe the versions, data, settings and hardware shown here. Other users can inspect the cases, run the benchmark and report different results.
+
 This page lists the sources of the benchmark methods and metrics. The [source register](research/sources.json) records every field of each source. The [metric cross-reference](research/metric-crosswalk.json) records each external metric, its class and the decision for it.
 
-**The external comparison is incomplete.** The sources and scorers are read. Three published protocols are reproduced from public data. The matched local runs of offline_comparisons.json and a comparison of agents are open: agents need a model run and its authorization.
+**The external comparison is incomplete.** The project read the sources and scorers and reproduced three published protocols from public data. The suite external runs the local comparisons of offline_comparisons.json: retrieval, tool use and systems performance on equal inputs. Its agent task comparison checks the scorer with prepared patches only. A comparison of agents is open: it needs a model run and its authorization.
 
 The reference cases and scorer definitions are in `benchmarks/cases/external/`.
 

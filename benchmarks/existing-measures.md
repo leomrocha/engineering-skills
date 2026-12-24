@@ -22,9 +22,10 @@ The suite `existing-tools` ([existing.py](../harness/benchmark/suites/existing.p
 | `tests/bench_graph_exploration.py`, `tests/bench_graph_ui_controls.py`, `tests/bench_media_ui_browser.py`, `tests/bench_search_ui_browser.py` | separate | They need Chromium. The project environment does not declare it. |
 | `kb/run_depth_cases.py` | separate | It replays the cases of an installed common folder. |
 | `kb/improve.py`, tests and measures of an improvement iteration | separate | It needs an iteration file and a run configuration. It can change a knowledge base. |
-| `kb/request_model.py`: spaCy classifier of the question type and the discipline | separate | `existing-tools` has no adapter. The suites of routing and search decide on the use of the classifier. |
-| `kb/embedding.py`, `kb/vector_index.py`: local vectors | separate | `existing-tools` has no adapter. The models are optional local files. |
-| `kb/detect_languages.py`, `kb/page_columns.py`, `kb/ocr.py`: extraction and language detection | separate | Their tests check behavior on fixtures. They have no saved measure. |
+| `kb/request_model.py`: spaCy classifier of the question type and the discipline | called | Suite `routing`, variant `hook-parser` against `hook-rules`. An absent library gives the state `unsupported`. |
+| `kb/embedding.py`, `kb/vector_index.py`: local vectors | called | Suite `search`, variants `vector` and `joined`, in the profile `full` only. An absent model gives the state `unsupported`. |
+| `kb/page_columns.py`, `kb/ocr.py`: extraction of page text | called | Suite `evidence`, variants `pipeline` and `ocr` |
+| `kb/detect_languages.py`: language detection | separate | Its tests check behavior on fixtures. It has no saved measure. |
 
 ## Results that need attention
 
