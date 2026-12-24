@@ -1,0 +1,616 @@
+{
+ "name": "search",
+ "version": 1,
+ "judgments": "Level 2: the record answers the query. Level 1: the record holds related facts. No entry: not relevant. The project authors wrote the records, the queries and the levels before the first run.",
+ "records": [
+  {
+   "id": "REC-BRG-0101",
+   "text": "Measure the radial clearance of the rolling bearing before assembly. The permitted clearance is 0.020 mm to 0.045 mm.",
+   "scope": "bearing seat of the feed pump",
+   "aliases": [
+    [
+     "bearing play",
+     "en"
+    ],
+    [
+     "jeu radial",
+     "fr"
+    ]
+   ]
+  },
+  {
+   "id": "REC-BRG-0102",
+   "text": "Thermal expansion reduces the radial clearance of the rolling bearing at operating temperature.",
+   "scope": "bearing seat of the feed pump",
+   "aliases": []
+  },
+  {
+   "id": "REC-BRG-0103",
+   "text": "Discoloured raceways show that the lubricant film broke down and the rolling elements overheated.",
+   "scope": "bearing damage",
+   "aliases": [
+    [
+     "blue raceway",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-SEL-0201",
+   "text": "Record the leakage rate of the mechanical seal at rated pressure for ten minutes.",
+   "scope": "shaft seal test",
+   "aliases": [
+    [
+     "gland loss",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-SEL-0202",
+   "text": "Replace the elastomer ring of the mechanical seal after contact with hot oil.",
+   "scope": "shaft seal maintenance",
+   "aliases": [
+    [
+     "O-ring",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-BLT-0301",
+   "text": "Tighten each flange bolt in a cross pattern to the preload of the joint calculation.",
+   "scope": "flange joint",
+   "aliases": [
+    [
+     "stud tension",
+     "en"
+    ],
+    [
+     "Vorspannkraft",
+     "de"
+    ]
+   ]
+  },
+  {
+   "id": "REC-BLT-0302",
+   "text": "A bolt that loses its preload lets the flange joint separate under cyclic load.",
+   "scope": "flange joint",
+   "aliases": []
+  },
+  {
+   "id": "REC-WLD-0401",
+   "text": "Inspect the fillet weld with dye penetrant for surface cracks after heat treatment.",
+   "scope": "frame weld",
+   "aliases": [
+    [
+     "PT check",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-WLD-0402",
+   "text": "Hydrogen that stays in the weld metal causes delayed cracking many hours after the weld cools.",
+   "scope": "frame weld",
+   "aliases": []
+  },
+  {
+   "id": "REC-CTL-0501",
+   "text": "The controller stops the motor when the speed sensor gives no value for 200 ms.",
+   "scope": "drive control",
+   "aliases": [
+    [
+     "watchdog",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-CTL-0502",
+   "text": "A restart after an emergency stop requires a manual reset at the machine.",
+   "scope": "drive control",
+   "aliases": [
+    [
+     "rearm",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-FAT-0601",
+   "text": "Residual tensile stress lowers the fatigue strength of the ground shaft surface.",
+   "scope": "shaft design",
+   "aliases": []
+  },
+  {
+   "id": "REC-FAT-0602",
+   "text": "A generous fillet radius at the shoulder lowers the stress concentration of the shaft.",
+   "scope": "shaft design",
+   "aliases": [
+    [
+     "shoulder rounding",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-COR-0701",
+   "text": "Stainless steel in contact with carbon steel in sea water speeds up the attack of the carbon steel.",
+   "scope": "offshore fasteners",
+   "aliases": []
+  },
+  {
+   "id": "REC-VIB-0801",
+   "text": "Misalignment of the coupling produces vibration at twice the rotational frequency.",
+   "scope": "pump train",
+   "aliases": []
+  },
+  {
+   "id": "REC-HEX-1101",
+   "text": "Clean the tube bundle of the heat exchanger when the pressure drop rises by 30 percent.",
+   "scope": "cooler maintenance",
+   "aliases": [
+    [
+     "bundle wash",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-HEX-1102",
+   "text": "Deposits on the tube wall insulate the surface and lower the heat transfer coefficient.",
+   "scope": "cooler performance",
+   "aliases": []
+  },
+  {
+   "id": "REC-GBX-1201",
+   "text": "Check the backlash of the gear pair with a dial gauge at four positions of the wheel.",
+   "scope": "gearbox assembly",
+   "aliases": [
+    [
+     "tooth play",
+     "en"
+    ],
+    [
+     "Zahnspiel",
+     "de"
+    ]
+   ]
+  },
+  {
+   "id": "REC-GBX-1202",
+   "text": "Small pits near the pitch line show surface fatigue of the gear teeth.",
+   "scope": "gearbox damage",
+   "aliases": []
+  },
+  {
+   "id": "REC-VLV-1301",
+   "text": "The relief valve opens at 110 percent of the design pressure and closes at 95 percent.",
+   "scope": "pressure vessel",
+   "aliases": [
+    [
+     "PSV",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-VLV-1302",
+   "text": "Water hammer after a fast valve closure loads the pipe supports.",
+   "scope": "pipe system",
+   "aliases": []
+  },
+  {
+   "id": "REC-BAT-1401",
+   "text": "Charge the lithium cell only between 0 C and 45 C to prevent metal plating on the anode.",
+   "scope": "battery pack",
+   "aliases": [
+    [
+     "plating limit",
+     "en"
+    ]
+   ]
+  },
+  {
+   "id": "REC-EMC-1501",
+   "text": "Connect the cable screen at both ends to lower the coupling of high frequency noise.",
+   "scope": "signal cable",
+   "aliases": [
+    [
+     "shield bonding",
+     "en"
+    ]
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "id": "identifier",
+   "title": "Lookup of a record identifier",
+   "development": [
+    {
+     "query_id": "id-1",
+     "text": "REC-BRG-0101",
+     "qrels": {
+      "REC-BRG-0101": 2
+     }
+    },
+    {
+     "query_id": "id-2",
+     "text": "REC-CTL-0502",
+     "qrels": {
+      "REC-CTL-0502": 2
+     }
+    },
+    {
+     "query_id": "id-3",
+     "text": "REC-VIB-0801",
+     "qrels": {
+      "REC-VIB-0801": 2
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "id-4",
+     "text": "REC-HEX-1102",
+     "qrels": {
+      "REC-HEX-1102": 2
+     }
+    },
+    {
+     "query_id": "id-5",
+     "text": "REC-VLV-1301",
+     "qrels": {
+      "REC-VLV-1301": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "phrase",
+   "title": "Exact words in their order",
+   "development": [
+    {
+     "query_id": "ph-1",
+     "text": "radial clearance of the rolling bearing",
+     "qrels": {
+      "REC-BRG-0101": 2,
+      "REC-BRG-0102": 2
+     }
+    },
+    {
+     "query_id": "ph-2",
+     "text": "flange joint",
+     "qrels": {
+      "REC-BLT-0301": 2,
+      "REC-BLT-0302": 2
+     }
+    },
+    {
+     "query_id": "ph-3",
+     "text": "manual reset",
+     "qrels": {
+      "REC-CTL-0502": 2
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "ph-4",
+     "text": "tube bundle of the heat exchanger",
+     "qrels": {
+      "REC-HEX-1101": 2
+     }
+    },
+    {
+     "query_id": "ph-5",
+     "text": "surface fatigue",
+     "qrels": {
+      "REC-GBX-1202": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "words",
+   "title": "Words of the record in another order",
+   "development": [
+    {
+     "query_id": "wo-1",
+     "text": "bearing clearance",
+     "qrels": {
+      "REC-BRG-0101": 2,
+      "REC-BRG-0102": 2
+     }
+    },
+    {
+     "query_id": "wo-2",
+     "text": "seal leakage pressure",
+     "qrels": {
+      "REC-SEL-0201": 2
+     }
+    },
+    {
+     "query_id": "wo-3",
+     "text": "weld cracks penetrant",
+     "qrels": {
+      "REC-WLD-0401": 2
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "wo-4",
+     "text": "gear backlash gauge",
+     "qrels": {
+      "REC-GBX-1201": 2
+     }
+    },
+    {
+     "query_id": "wo-5",
+     "text": "screen cable noise",
+     "qrels": {
+      "REC-EMC-1501": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "alias",
+   "title": "Stored other name of the record",
+   "development": [
+    {
+     "query_id": "al-1",
+     "text": "bearing play",
+     "qrels": {
+      "REC-BRG-0101": 2
+     }
+    },
+    {
+     "query_id": "al-2",
+     "text": "watchdog",
+     "qrels": {
+      "REC-CTL-0501": 2
+     }
+    },
+    {
+     "query_id": "al-3",
+     "text": "stud tension",
+     "qrels": {
+      "REC-BLT-0301": 2
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "al-4",
+     "text": "tooth play",
+     "qrels": {
+      "REC-GBX-1201": 2
+     }
+    },
+    {
+     "query_id": "al-5",
+     "text": "PSV",
+     "qrels": {
+      "REC-VLV-1301": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "question",
+   "title": "Question in a full sentence",
+   "development": [
+    {
+     "query_id": "qu-1",
+     "text": "Why does a bolted flange open when the load changes in cycles?",
+     "qrels": {
+      "REC-BLT-0302": 2,
+      "REC-BLT-0301": 1
+     }
+    },
+    {
+     "query_id": "qu-2",
+     "text": "What must the operator do before a restart after an emergency stop?",
+     "qrels": {
+      "REC-CTL-0502": 2
+     }
+    },
+    {
+     "query_id": "qu-3",
+     "text": "How long do I record the leakage of the mechanical seal?",
+     "qrels": {
+      "REC-SEL-0201": 2,
+      "REC-SEL-0202": 1
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "qu-4",
+     "text": "When do I have to clean the tube bundle of the cooler?",
+     "qrels": {
+      "REC-HEX-1101": 2,
+      "REC-HEX-1102": 1
+     }
+    },
+    {
+     "query_id": "qu-5",
+     "text": "At which pressure does the relief valve open and close again?",
+     "qrels": {
+      "REC-VLV-1301": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "paraphrase",
+   "title": "Same meaning in other words",
+   "development": [
+    {
+     "query_id": "pa-1",
+     "text": "galvanic corrosion of dissimilar metals in the ocean",
+     "qrels": {
+      "REC-COR-0701": 2
+     }
+    },
+    {
+     "query_id": "pa-2",
+     "text": "bluish running tracks after too little grease",
+     "qrels": {
+      "REC-BRG-0103": 2
+     }
+    },
+    {
+     "query_id": "pa-3",
+     "text": "cold cracks that appear a day after joining",
+     "qrels": {
+      "REC-WLD-0402": 2
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "pa-4",
+     "text": "fouling makes the cooler less effective",
+     "qrels": {
+      "REC-HEX-1102": 2,
+      "REC-HEX-1101": 1
+     }
+    },
+    {
+     "query_id": "pa-5",
+     "text": "pressure surge when a pipeline is shut off abruptly",
+     "qrels": {
+      "REC-VLV-1302": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "other-language",
+   "title": "Question in French, German or Spanish",
+   "development": [
+    {
+     "query_id": "la-1",
+     "text": "jeu radial du roulement avant le montage",
+     "qrels": {
+      "REC-BRG-0101": 2,
+      "REC-BRG-0102": 1
+     }
+    },
+    {
+     "query_id": "la-2",
+     "text": "Vorspannkraft der Flanschschrauben",
+     "qrels": {
+      "REC-BLT-0301": 2,
+      "REC-BLT-0302": 1
+     }
+    },
+    {
+     "query_id": "la-3",
+     "text": "grietas superficiales en la soldadura",
+     "qrels": {
+      "REC-WLD-0401": 2,
+      "REC-WLD-0402": 1
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "la-4",
+     "text": "Zahnspiel im Getriebe messen",
+     "qrels": {
+      "REC-GBX-1201": 2
+     }
+    },
+    {
+     "query_id": "la-5",
+     "text": "température de charge de la cellule au lithium",
+     "qrels": {
+      "REC-BAT-1401": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "typo",
+   "title": "Query with a spelling error",
+   "development": [
+    {
+     "query_id": "ty-1",
+     "text": "elastomre",
+     "qrels": {
+      "REC-SEL-0202": 2
+     }
+    },
+    {
+     "query_id": "ty-2",
+     "text": "misalignement",
+     "qrels": {
+      "REC-VIB-0801": 2
+     }
+    },
+    {
+     "query_id": "ty-3",
+     "text": "raceways lubricnat",
+     "qrels": {
+      "REC-BRG-0103": 2
+     }
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "ty-4",
+     "text": "backlsh",
+     "qrels": {
+      "REC-GBX-1201": 2
+     }
+    },
+    {
+     "query_id": "ty-5",
+     "text": "lithum",
+     "qrels": {
+      "REC-BAT-1401": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "absent",
+   "title": "Subject that no record holds",
+   "development": [
+    {
+     "query_id": "ab-1",
+     "text": "turbocharger compressor map",
+     "qrels": {}
+    },
+    {
+     "query_id": "ab-2",
+     "text": "REC-BRG-9999",
+     "qrels": {}
+    },
+    {
+     "query_id": "ab-3",
+     "text": "zirconium hydride reactor",
+     "qrels": {}
+    }
+   ],
+   "held_out": [
+    {
+     "query_id": "ab-4",
+     "text": "parachute reefing line",
+     "qrels": {}
+    },
+    {
+     "query_id": "ab-5",
+     "text": "telescope mirror polishing",
+     "qrels": {}
+    }
+   ]
+  }
+ ]
+}
