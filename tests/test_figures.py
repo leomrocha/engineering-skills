@@ -324,6 +324,9 @@ class WholeBorder(unittest.TestCase):
     def test_a_paragraph_does_not_come_in_line_by_line(self):
         self.assertEqual(self.border(*[(100, y, 200, y + 10) for y in range(202, 400, 12)]), (95, 95, 205, 214))
 
+    def test_a_large_text_block_is_no_label(self):
+        self.assertEqual(self.border((100, 202, 200, 400)), (95, 95, 205, 202))
+
     def test_the_border_stays_on_the_page(self):
         self.assertEqual(figures.whole_border((0, 0, 600, 800), [((10, 795, 90, 810), 'text')], set(), 600, 800), (0, 0, 600, 800))
 

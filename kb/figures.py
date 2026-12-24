@@ -578,13 +578,17 @@ def whole_border(box, lines, outside, width, height):
 
     A label that touches the box or its margin moves the border out when it lies in the width or in the height of the
     box, or when a third of it is in the box. A headline that is wider than the figure does not. This happens one time,
-    so that a paragraph below the figure does not come in line by line. Each other line moves the border back: body text, a caption (outside), and
+    so that a paragraph below the figure does not come in line by line. A block of text that reaches further out than half
+    of the box is no label. Each other line moves the border back: body text, a caption (outside), and
     a line that only the new margin touches. A line that already crosses the drawing itself stays as it is."""
     def margin(core):
         return clamp((core[0] - PAD, core[1] - PAD, core[2] + PAD, core[3] + PAD), width, height)
 
     def belongs(line):
+        wide, high = core[2] - core[0], core[3] - core[1]
         return (common(line, touched) > 0
+                and max(core[0] - line[0], line[2] - core[2]) <= wide / 2
+                and max(core[1] - line[1], line[3] - core[3]) <= high / 2
                 and (line[0] >= touched[0] and line[2] <= touched[2] or line[1] >= touched[1] and line[3] <= touched[3]
                      or common(line, core) >= area(line) / 3))
 
