@@ -289,6 +289,20 @@ class Vectors(Folders):
             self.assertEqual(rows[0], ('passage', 'n0', 0, '', 'beam steel page 0'))
         self.assertEqual(len(expected), 5)
 
+    def test_facts_with_a_language_can_give_their_text_alone(self):
+        self.db.execute('CREATE TABLE kb_fact(fact_id TEXT, subject TEXT, predicate TEXT, object TEXT, language TEXT)')
+        self.db.executemany('INSERT INTO kb_fact VALUES(?,?,?,?,?)', [
+            ('f1', 's:1', 'rdfs:label', 'beam', 'en'), ('f2', 's:1', 'rdf:type', 's:2', None),
+            ('f3', 's:2', 'rdfs:label', ' ', 'en'), ('f4', 's:2', 'rdfs:label', 'queue', 'en')])
+        self.db.commit()
+        plain = [(row[0], row[1], row[2] or 0, row[6], row[7]) for row in vector_index.search_index._documents(self.db)]
+        self.assertEqual(list(vector_index.record_texts(self.db, ('fact',))), plain)
+        self.assertEqual([row[1:] for row in vector_index.record_texts(self.db, ('fact',), 'text')],
+                         [('f1', 0, '', 'beam'), ('f4', 0, '', 'queue')])
+        for options, count in ((dict(facts='text'), 2), ({}, 2), (dict(facts='all'), 4), ({}, 4)):
+            with self.subTest(options):
+                self.assertEqual(vector_index.build(self.path, 'small', [4], kinds=('fact',), **options)['parts'], count)
+
     def test_download_with_another_digest_is_refused(self):
         import io
         (embedding.model_folder('small') / 'tokenizer.json').unlink()

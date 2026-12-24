@@ -13,7 +13,7 @@ eng_sk /eng_sk_vectors off
 
 `on` downloads the selected model once, from a fixed commit, and compares each file with the SHA-256 of `kb/vector-models.json`. The search itself uses no network. The settings belong to the user of the computer: `~/.config/engineering-skills/local-models.json`.
 
-The build adds only absent vectors. A stopped build continues at the next call. `--seconds N` stops a build after N seconds. The build writes a cache file in `~/.cache/engineering-skills/kb-vectors/` and reads the knowledge base only.
+The build adds only absent vectors. A stopped build continues at the next call. `--seconds N` stops a build after N seconds. The build reads the records in parts of 50,000, so a large knowledge base needs little memory. `--facts text` gives a vector only to the facts with a language, for example names and definitions, and uses their text alone. The word search still finds the other facts. The cache file keeps this choice for the next build, and `--facts all` ends it. The build writes a cache file in `~/.cache/engineering-skills/kb-vectors/` and reads the knowledge base only.
 
 ## Models and sizes
 
