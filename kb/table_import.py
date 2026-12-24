@@ -12,13 +12,14 @@ each entity. Then the pages of BATCH_ROWS records go to kb/ontology.py load. The
 entity, BATCH_ROWS entities per page.
 
 New import. A changed source edition, a changed map or --rerun import gives a new import of the source. The import
-applies the rules of kb/rdfimport.py write: a fact that the knowledge base holds keeps its stored passage; a meaning
+applies the rules of kb/rdfimport.py write: a fact that the knowledge base holds keeps its stored passage, and a passage
+of sec:ID becomes a further support (src_fact_passage) when no open support of the fact is in this section; a meaning
 that the knowledge base holds takes the new definitions and examples (ontology.merge_meaning_values) and the new forms;
 a meaning without definition of an entity with a current meaning with a definition gives its forms to that meaning
 (kb/rdfimport.py _merge_empty_definitions). Before the load, close_stale sets valid_until (the as-of date of the KB
-folder, else today) on each current asserted fact and each current meaning that cites a passage of sec:ID and that
-the new import gives no more. After the load, withdraw_stale_forms withdraws each form of a current meaning that cites
-a passage of sec:ID and that the new import gives no more (kb/ontology.py withdraw). An entity stays. A current
+folder, else today) on each open support of sec:ID of an asserted fact and on each current meaning that cites a passage
+of sec:ID, when the new import gives the record no more. A fact with an open support of another section stays
+current. After the load, withdraw_stale_forms withdraws each form of a current meaning that cites a passage of sec:ID and that the new import gives no more (kb/ontology.py withdraw). An entity stays. A current
 asserted fact of a passage of sec:ID with other annotations than the new import takes the annotations of the new
 import (update_annotations), and the error document gets one line with the earlier annotations of the fact.
 
@@ -728,9 +729,13 @@ class Staging:
 
 
 def _content(db, table, where, params):
-    """The first BATCH_ROWS rows of table that match where, as dicts of the content columns."""
-    cursor = db.execute(f'SELECT {",".join(ontology.content_columns(db, table))} FROM {table} WHERE {where} '
-                        f'LIMIT {BATCH_ROWS}', params)
+    """The first BATCH_ROWS rows of table that match where, as dicts of the content columns. kb_fact gives one row for
+    each open support of an asserted fact."""
+    if table == 'kb_fact':
+        cursor = db.execute(f'SELECT * FROM {OPEN_SUPPORTS} WHERE {where} LIMIT {BATCH_ROWS}', params)
+    else:
+        cursor = db.execute(f'SELECT {",".join(ontology.content_columns(db, table))} FROM {table} WHERE {where} '
+                            f'LIMIT {BATCH_ROWS}', params)
     names = [column[0] for column in cursor.description]
     return [dict(zip(names, row)) for row in cursor.fetchall()]
 
@@ -743,8 +748,14 @@ def _load(db, data, totals):
 
 
 SECTION_PASSAGES = 'SELECT passage_id FROM src_source_passage WHERE section_id=?'
-STALE_FACTS = (f"valid_until IS NULL AND origin='asserted' AND passage_id IN ({SECTION_PASSAGES}) "
-               'AND fact_id NOT IN (SELECT fact_id FROM temp.import_fact)')
+# The open supports of the asserted facts, one row for each passage that states a fact, with the columns of kb_fact.
+OPEN_SUPPORTS = f"""(SELECT f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.datatype,f.language,f.passage_id,
+      f.valid_from,f.valid_until,f.annotations FROM kb_fact f WHERE f.origin='asserted' AND f.valid_until IS NULL
+      AND NOT EXISTS(SELECT 1 FROM {ontology.SUPPORT_TABLE} s WHERE s.fact_id=f.fact_id AND s.passage_id=f.passage_id)
+    UNION ALL SELECT f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.datatype,f.language,s.passage_id,
+      s.valid_from,s.valid_until,s.annotations FROM {ontology.SUPPORT_TABLE} s JOIN kb_fact f USING(fact_id)
+      WHERE s.status='active' AND s.valid_until IS NULL)"""
+STALE_FACTS = (f"passage_id IN ({SECTION_PASSAGES}) AND fact_id NOT IN (SELECT fact_id FROM temp.import_fact)")
 STALE_MEANINGS = (f'valid_until IS NULL AND passage_id IN ({SECTION_PASSAGES}) '
                   'AND meaning_id NOT IN (SELECT meaning_id FROM temp.import_meaning)')
 
@@ -768,7 +779,8 @@ def _closed_meaning(row, as_of):
 
 def close_stale(db, section_id, as_of, totals):
     """Set valid_until = as_of on each current asserted fact and each current meaning that cites a passage of
-    section_id and that the new import gives no more (module text, New import), BATCH_ROWS rows per load. Result:
+    section_id and that the new import gives no more (module text, New import), BATCH_ROWS rows per load. A fact that a
+    passage of another section states stays current: the close ends the support of section_id only. Result:
     (facts, meanings), the counts of closed rows."""
     counts = []
     for table, where, closed in (('kb_fact', STALE_FACTS, _closed_fact), ('kb_meaning', STALE_MEANINGS,
@@ -780,7 +792,10 @@ def close_stale(db, section_id, as_of, totals):
                 break
             key = 'fact_id' if table == 'kb_fact' else 'meaning_id'
             _load(db, {'facts' if table == 'kb_fact' else 'meanings': [closed(row, as_of) for row in rows]}, totals)
-            if db.execute(f'SELECT valid_until FROM {table} WHERE {key}=?', (rows[0][key],)).fetchone()[0] is None:
+            left = (any(s['passage_id'] == rows[0]['passage_id'] and s['valid_until'] is None
+                        for s in ontology.reasoning.fact_supports(db, rows[0][key])) if table == 'kb_fact' else
+                    db.execute(f'SELECT valid_until FROM {table} WHERE {key}=?', (rows[0][key],)).fetchone()[0] is None)
+            if left:
                 raise ValueError(f'{table} {rows[0][key]}: the load set no valid_until')
             count += len(rows)
         counts.append(count)
@@ -935,6 +950,7 @@ def _import(db_path, out, entry, language, domain_id, records):
         prefixes = dict(connection.execute('SELECT prefix,iri FROM kb_namespace'))
         if not connection.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
             raise ValueError(f'no document_section {section_id}: write the section row before the import')
+        ontology.add_support_table(connection)
         rules = Rules(source_id, language, prefixes)
         staging = Staging(connection, section_id, domain_id)
         failures, count = [], 0
@@ -962,8 +978,10 @@ def _import(db_path, out, entry, language, domain_id, records):
             _load(connection, dict(entities=[dict(entity_id=e, iri=iri, kind=kind) for e, iri, kind in page]), totals)
         changed = []
         for page in staging.pages('import_fact', 'fact_id,record'):
+            # A fact that only another section states loads too: the row of this source is a further support.
             stored = {f for f, in connection.execute(
-                f"SELECT fact_id FROM kb_fact WHERE fact_id IN ({','.join('?' * len(page))})", [f for f, _ in page])}
+                f"SELECT fact_id FROM {OPEN_SUPPORTS} WHERE fact_id IN ({','.join('?' * len(page))}) "
+                f'AND passage_id IN ({SECTION_PASSAGES})', [f for f, _ in page] + [section_id])}
             _load(connection, dict(facts=[json.loads(record) for f, record in page if f not in stored]), totals)
             changed += update_annotations(connection, section_id, [(f, json.loads(record)) for f, record in page
                                                                    if f in stored])
@@ -1002,25 +1020,25 @@ def update_annotations(db, section_id, facts):
         return []
     records = dict(facts)
     rows = db.execute(
-        f"SELECT f.fact_id,f.subject,f.predicate,f.object,f.annotations,p.locator FROM kb_fact f "
+        f"SELECT f.fact_id,f.subject,f.predicate,f.object,f.annotations,p.locator,f.passage_id FROM {OPEN_SUPPORTS} f "
         f"JOIN src_source_passage p USING(passage_id) WHERE f.fact_id IN ({','.join('?' * len(records))}) "
-        f"AND f.valid_until IS NULL AND f.origin='asserted' AND p.section_id=?",
+        f"AND p.section_id=?",
         list(records) + [section_id]).fetchall()
     changes = []
-    for fid, subject, predicate, obj, old, locator in rows:
+    for fid, subject, predicate, obj, old, locator, passage in rows:
         new = ontology.fact_annotations(records[fid])
         if new is None or new == old:
             continue
-        changes.append((fid, new, locator, f'fact {subject} {predicate} {obj}: the new import gives other '
+        changes.append((fid, passage, new, locator, f'fact {subject} {predicate} {obj}: the new import gives other '
                                            f'annotations; the fact takes the new annotations. Earlier annotations: '
                                            f'{old}'))
     if changes:
         db.commit()
         with db:
             db.execute('BEGIN IMMEDIATE')
-            for fid, new, _, _ in changes:
-                ontology.write(db, 'kb_fact', changes={'annotations': new}, where='fact_id=?', params=(fid,))
-    return [(locator, reason) for _, _, locator, reason in changes]
+            for fid, passage, new, _, _ in changes:
+                ontology.change_support(db, fid, passage, {'annotations': new})
+    return [(locator, reason) for *_, locator, reason in changes]
 
 
 def link_candidates(db_path, sections):

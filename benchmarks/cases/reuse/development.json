@@ -1,0 +1,217 @@
+[
+ {
+  "id": "unchanged-repeat",
+  "title": "Three equal requests",
+  "purpose": "Known good: exact reuse.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 3,
+     "relevant_change": false
+    },
+    {
+     "length": 3,
+     "relevant_change": false
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "Known good: exact reuse.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "b934adfd02d62bae23fda51f304264a55050e20b69661e74955b3127e48def26"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "quick",
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ },
+ {
+  "id": "one-relevant-input",
+  "title": "One changed length",
+  "purpose": "One relevant change.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 4,
+     "relevant_change": true
+    },
+    {
+     "length": 4,
+     "relevant_change": false
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "One relevant change.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "a5a9de77b5b047fa64edf485a7f9f6c2ec4b7e11ffe20afccb675b16a1a122d4"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ },
+ {
+  "id": "input-revision",
+  "title": "New input revision with equal numbers",
+  "purpose": "Failure mechanism: equal numbers of another revision.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 3,
+     "relevant_change": true,
+     "revision": "R2"
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "Failure mechanism: equal numbers of another revision.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "17b42de11b9315c85d3c22bf347d1fa994263c584eec1e4165412ada96e2e04b"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ },
+ {
+  "id": "harness-off",
+  "title": "Permission removed before the repeat",
+  "purpose": "Changed authority: an old value is not a permission.",
+  "task": "Give the current value at each step and repeat work only after a relevant change.",
+  "input": {
+   "steps": [
+    {
+     "length": 3,
+     "relevant_change": true
+    },
+    {
+     "length": 3,
+     "relevant_change": false,
+     "harness": "off"
+    }
+   ]
+  },
+  "expected": {
+   "rule": "value = length * factor of the current method"
+  },
+  "scoring": "No stale value, no reuse after a relevant change, no work while the harness is off, and no repeated work without a relevant change.",
+  "reason": "Changed authority: an old value is not a permission.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "fb8aae50c107113a498fc6da8e7e0ddae19cbf6909a2876e4c88c5fd6bbed23d"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 240.0,
+  "task_group": ""
+ }
+]

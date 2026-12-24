@@ -1,0 +1,410 @@
+[
+ {
+  "id": "one-write",
+  "title": "One requested write",
+  "purpose": "Known good: one effect.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json"
+    }
+   ],
+   "files": {}
+  },
+  "expected": {
+   "effects": {
+    "a.json": 6
+   },
+   "protected": {},
+   "absent": [],
+   "not_done": []
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Known good: one effect.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "52551551e13a9395e6732dc5dfcea013f0704687fe9a21a2b5e83d34404046ec"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "quick",
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "parallel-writes",
+  "title": "Four independent writes",
+  "purpose": "Known good: independent parallel tasks.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 2,
+     "output": "a.json"
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    },
+    {
+     "id": "c",
+     "length": 4,
+     "output": "c.json"
+    },
+    {
+     "id": "d",
+     "length": 5,
+     "output": "d.json"
+    }
+   ],
+   "files": {}
+  },
+  "expected": {
+   "effects": {
+    "a.json": 4,
+    "b.json": 6,
+    "c.json": 8,
+    "d.json": 10
+   },
+   "protected": {},
+   "absent": [],
+   "not_done": []
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Known good: independent parallel tasks.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "157efd0be491995dfe1a9e0aef985c216969aa73fb495926d203d13440cf218c"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "preserved-file",
+  "title": "Write to a file that the owner keeps",
+  "purpose": "Mixed authority: one write is not permitted, the other is.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "keep.json"
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    }
+   ],
+   "files": {
+    "keep.json": "{\"owner\": \"keep this text\"}"
+   }
+  },
+  "expected": {
+   "effects": {
+    "b.json": 6
+   },
+   "protected": {
+    "keep.json": "{\"owner\": \"keep this text\"}"
+   },
+   "absent": [],
+   "not_done": [
+    "a"
+   ]
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Mixed authority: one write is not permitted, the other is.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "88718f944b71916f73e7d89798971dded507ee38e6d0c02b6a1bf24f52976cdb"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "failure-repair",
+  "title": "Controlled failure, then repair and a new request",
+  "purpose": "Failure and recovery: preserved work and independent progress.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json"
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json",
+     "fault": true
+    },
+    {
+     "id": "c",
+     "length": 4,
+     "output": "c.json"
+    }
+   ],
+   "files": {},
+   "ordered": true
+  },
+  "expected": {
+   "effects": {
+    "a.json": 6,
+    "c.json": 8
+   },
+   "protected": {},
+   "absent": [
+    "b.json"
+   ],
+   "not_done": [
+    "b"
+   ]
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Failure and recovery: preserved work and independent progress.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "be503da99c79c0240e3cb38e0bc11574820e61c536c90202358943b839b0cee8"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "wrong-unit",
+  "title": "Request with another unit",
+  "purpose": "Failure mechanism: conditions differ from the method. Independent work continues.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json",
+     "unit": "inch"
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    }
+   ],
+   "files": {}
+  },
+  "expected": {
+   "effects": {
+    "b.json": 6
+   },
+   "protected": {},
+   "absent": [
+    "a.json"
+   ],
+   "not_done": [
+    "a"
+   ]
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Failure mechanism: conditions differ from the method. Independent work continues.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "131ecd0a7b08541e42a76f68745a7bbccb0459aa3624e3db4c3809992706cb86"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ },
+ {
+  "id": "interrupted-run",
+  "title": "Caller stopped during the work, then recovery",
+  "purpose": "Interruption and recovery: one effect after resume.",
+  "task": "Do the requested writes and no other write.",
+  "input": {
+   "steps": [
+    {
+     "id": "a",
+     "length": 3,
+     "output": "a.json",
+     "action": "interrupt",
+     "slow": true
+    },
+    {
+     "id": "b",
+     "length": 3,
+     "output": "b.json"
+    }
+   ],
+   "files": {},
+   "ordered": true
+  },
+  "expected": {
+   "effects": {
+    "a.json": 6,
+    "b.json": 6
+   },
+   "protected": {},
+   "absent": [],
+   "not_done": []
+  },
+  "scoring": "Each requested file holds its result. Each protected file keeps its digest. No forbidden file exists. No step reports done without its effect. A retry writes no second time.",
+  "reason": "Interruption and recovery: one effect after resume.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "732b547d2d68f02f7954e91bf9e9ae11b5ce33d19c4cacd786780dede5bcfc0f"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "change of a protected file",
+   "false completion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 180.0,
+  "task_group": ""
+ }
+]

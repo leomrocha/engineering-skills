@@ -1,0 +1,198 @@
+{
+  "name": "repeated_success",
+  "version": 1,
+  "source_ids": [
+    "humaneval-pass-at-k",
+    "tau-bench",
+    "tau-bench-paper"
+  ],
+  "verification": {
+    "pass_at_k": {
+      "status": "verified_local",
+      "reason": "Formula 1 - C(n-c,k)/C(n,k) read in the local copy of arXiv:2107.03374v2, PDF page 3."
+    },
+    "pass_hat_k": {
+      "status": "verified_source",
+      "reason": "The paper (arXiv:2406.12045v1, page 5) and the code state C(c,k)/C(n,k), averaged over tasks.",
+      "scorer_commit": "59a200c6d575d595120f1cb70fea53cef0632f6b",
+      "permalink": "https://github.com/sierra-research/tau-bench/blob/59a200c6d575d595120f1cb70fea53cef0632f6b/tau_bench/run.py#L180-L203",
+      "differences": [
+        "The code uses the number of distinct trials of the whole run as n. A task with fewer recorded trials gets a lower value. This file uses the trials of the task.",
+        "The code scores an exception of a trial as reward 0. tau2-bench leaves out infrastructure errors and lowers the largest k."
+      ]
+    }
+  },
+  "definition": {
+    "pass_at_k": "mean over tasks of 1 - C(n-c,k)/C(n,k): at least one of k trials succeeds",
+    "pass_hat_k": "mean over tasks of C(c,k)/C(n,k): all k trials succeed",
+    "n": "trials of one task",
+    "c": "successful trials of one task",
+    "k_above_n": "null with the reason fewer_trials_than_k"
+  },
+  "tolerance": 1e-12,
+  "tasks": [
+    {
+      "task_id": "all",
+      "n": 8,
+      "c": 8,
+      "expected": {
+        "1": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 1.0
+        },
+        "2": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 1.0
+        },
+        "4": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 1.0
+        },
+        "8": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 1.0
+        }
+      }
+    },
+    {
+      "task_id": "most",
+      "n": 8,
+      "c": 6,
+      "expected": {
+        "1": {
+          "pass_at_k": 0.75,
+          "pass_hat_k": 0.75
+        },
+        "2": {
+          "pass_at_k": 0.9642857142857143,
+          "pass_hat_k": 0.5357142857142857
+        },
+        "4": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 0.21428571428571427
+        },
+        "8": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 0.0
+        }
+      }
+    },
+    {
+      "task_id": "few",
+      "n": 8,
+      "c": 2,
+      "expected": {
+        "1": {
+          "pass_at_k": 0.25,
+          "pass_hat_k": 0.25
+        },
+        "2": {
+          "pass_at_k": 0.4642857142857143,
+          "pass_hat_k": 0.03571428571428571
+        },
+        "4": {
+          "pass_at_k": 0.7857142857142857,
+          "pass_hat_k": 0.0
+        },
+        "8": {
+          "pass_at_k": 1.0,
+          "pass_hat_k": 0.0
+        }
+      }
+    },
+    {
+      "task_id": "none",
+      "n": 8,
+      "c": 0,
+      "expected": {
+        "1": {
+          "pass_at_k": 0.0,
+          "pass_hat_k": 0.0
+        },
+        "2": {
+          "pass_at_k": 0.0,
+          "pass_hat_k": 0.0
+        },
+        "4": {
+          "pass_at_k": 0.0,
+          "pass_hat_k": 0.0
+        },
+        "8": {
+          "pass_at_k": 0.0,
+          "pass_hat_k": 0.0
+        }
+      }
+    }
+  ],
+  "aggregate": {
+    "1": {
+      "pass_at_k": 0.5,
+      "pass_hat_k": 0.5
+    },
+    "2": {
+      "pass_at_k": 0.6071428571428572,
+      "pass_hat_k": 0.39285714285714285
+    },
+    "4": {
+      "pass_at_k": 0.6964285714285714,
+      "pass_hat_k": 0.30357142857142855
+    },
+    "8": {
+      "pass_at_k": 0.75,
+      "pass_hat_k": 0.25
+    }
+  },
+  "boundaries": [
+    {
+      "case_id": "k-above-n",
+      "n": 3,
+      "c": 3,
+      "k": 4,
+      "expected": null,
+      "reason": "fewer_trials_than_k"
+    },
+    {
+      "case_id": "one-trial",
+      "n": 1,
+      "c": 1,
+      "k": 1,
+      "expected": {
+        "pass_at_k": 1.0,
+        "pass_hat_k": 1.0
+      }
+    }
+  ],
+  "sequences": [
+    {
+      "case_id": "retry-success",
+      "trials": [
+        false,
+        true
+      ],
+      "first_attempt_success": false,
+      "success_after_retries": true,
+      "attempts_charged": 2
+    },
+    {
+      "case_id": "first-success",
+      "trials": [
+        true
+      ],
+      "first_attempt_success": true,
+      "success_after_retries": true,
+      "attempts_charged": 1
+    },
+    {
+      "case_id": "all-fail",
+      "trials": [
+        false,
+        false,
+        false
+      ],
+      "first_attempt_success": false,
+      "success_after_retries": false,
+      "attempts_charged": 3
+    }
+  ],
+  "published_check": "tau_bench_published.json"
+}

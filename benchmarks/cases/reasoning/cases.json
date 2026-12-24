@@ -1,0 +1,3631 @@
+{
+ "name": "reasoning",
+ "version": 1,
+ "as_of": "2026-12-07",
+ "note": "The project authors wrote the facts, the rules and the expected answers by hand. The namespaces x and my are invented.",
+ "programs": [
+  {
+   "id": "exception",
+   "title": "Rule with an exception",
+   "reason": "An exception must stop the conclusion for one pump and for no other.",
+   "facts": [
+    [
+     "x:p1",
+     "rdf:type",
+     "x:Pump"
+    ],
+    [
+     "x:p2",
+     "rdf:type",
+     "x:Pump"
+    ],
+    [
+     "x:p2",
+     "x:drive",
+     "x:Magnetic"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:seal",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:ShaftSeal"
+     ],
+     "negated": [
+      [
+       [
+        "?x",
+        "x:drive",
+        "x:Magnetic"
+       ]
+      ]
+     ],
+     "stratum": 1,
+     "exceptions": [
+      {
+       "negated_predicate": "x:drive",
+       "description": "A magnetic drive has no shaft seal."
+      }
+     ]
+    }
+   ],
+   "compare": [
+    "x:needs"
+   ],
+   "holds": [
+    [
+     "x:p1",
+     "x:needs",
+     "x:ShaftSeal"
+    ]
+   ],
+   "absent": [
+    [
+     "x:p2",
+     "x:needs",
+     "x:ShaftSeal"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "exception-from-a-rule",
+   "title": "Exception that another rule concludes",
+   "reason": "The order of the rules must not change the result.",
+   "facts": [
+    [
+     "x:v1",
+     "rdf:type",
+     "x:Valve"
+    ],
+    [
+     "x:v1",
+     "x:medium",
+     "x:Steam"
+    ],
+    [
+     "x:v2",
+     "rdf:type",
+     "x:Valve"
+    ],
+    [
+     "x:v2",
+     "x:medium",
+     "x:Water"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:hot",
+     "body": [
+      [
+       "?x",
+       "x:medium",
+       "x:Steam"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:state",
+      "x:Hot"
+     ],
+     "stratum": 0
+    },
+    {
+     "rule_id": "x:plastic",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Valve"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:permits",
+      "x:PlasticSeat"
+     ],
+     "negated": [
+      [
+       [
+        "?x",
+        "x:state",
+        "x:Hot"
+       ]
+      ]
+     ],
+     "stratum": 1,
+     "exceptions": [
+      {
+       "negated_predicate": "x:state",
+       "description": "A hot valve permits no plastic seat."
+      }
+     ]
+    }
+   ],
+   "compare": [
+    "x:permits",
+    "x:state"
+   ],
+   "holds": [
+    [
+     "x:v2",
+     "x:permits",
+     "x:PlasticSeat"
+    ],
+    [
+     "x:v1",
+     "x:state",
+     "x:Hot"
+    ]
+   ],
+   "absent": [
+    [
+     "x:v1",
+     "x:permits",
+     "x:PlasticSeat"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "dates",
+   "title": "Facts with validity dates",
+   "reason": "The date of the run is 2026-12-07. A fact that ends on this date is no longer valid; a fact that starts on it is valid.",
+   "facts": [
+    [
+     "x:a",
+     "x:limit",
+     "x:Old",
+     {
+      "valid_until": "2026-12-07"
+     }
+    ],
+    [
+     "x:a",
+     "x:limit",
+     "x:New",
+     {
+      "valid_from": "2026-12-07"
+     }
+    ],
+    [
+     "x:b",
+     "x:limit",
+     "x:Past",
+     {
+      "valid_until": "2020-01-01"
+     }
+    ],
+    [
+     "x:c",
+     "x:limit",
+     "x:Later",
+     {
+      "valid_from": "2027-01-01"
+     }
+    ],
+    [
+     "x:d",
+     "x:limit",
+     "x:Open"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:use",
+     "body": [
+      [
+       "?x",
+       "x:limit",
+       "?y"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:apply",
+      "?y"
+     ]
+    }
+   ],
+   "compare": [
+    "x:apply"
+   ],
+   "holds": [
+    [
+     "x:a",
+     "x:apply",
+     "x:New"
+    ],
+    [
+     "x:d",
+     "x:apply",
+     "x:Open"
+    ]
+   ],
+   "absent": [
+    [
+     "x:a",
+     "x:apply",
+     "x:Old"
+    ],
+    [
+     "x:b",
+     "x:apply",
+     "x:Past"
+    ],
+    [
+     "x:c",
+     "x:apply",
+     "x:Later"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "rule-validity",
+   "title": "Rule versions with validity dates",
+   "reason": "A new version replaces the old rule. An expired rule and a future rule conclude nothing.",
+   "facts": [
+    [
+     "x:w1",
+     "rdf:type",
+     "x:Weld"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:check",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Weld"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:test",
+      "x:Visual"
+     ],
+     "version": 1
+    },
+    {
+     "rule_id": "x:check",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Weld"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:test",
+      "x:Ultrasonic"
+     ],
+     "version": 2,
+     "valid_from": "2026-01-01"
+    },
+    {
+     "rule_id": "x:expired",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Weld"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:test",
+      "x:Hammer"
+     ],
+     "valid_until": "2010-01-01"
+    },
+    {
+     "rule_id": "x:future",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Weld"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:test",
+      "x:Phased"
+     ],
+     "valid_from": "2030-01-01"
+    }
+   ],
+   "compare": [
+    "x:test"
+   ],
+   "holds": [
+    [
+     "x:w1",
+     "x:test",
+     "x:Ultrasonic"
+    ]
+   ],
+   "absent": [
+    [
+     "x:w1",
+     "x:test",
+     "x:Visual"
+    ],
+    [
+     "x:w1",
+     "x:test",
+     "x:Hammer"
+    ],
+    [
+     "x:w1",
+     "x:test",
+     "x:Phased"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "numbers",
+   "title": "Numeric conditions",
+   "reason": "A comparison of texts gives another result than a comparison of numbers. The equal value is the boundary.",
+   "facts": [
+    [
+     "x:t1",
+     "x:temp",
+     "9",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:t2",
+     "x:temp",
+     "80",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:t3",
+     "x:temp",
+     "80.0001",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:t4",
+     "x:temp",
+     "100",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:t5",
+     "x:temp",
+     "-3",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:t6",
+     "x:temp",
+     "1e2",
+     {
+      "datatype": "xsd:double"
+     }
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:over",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:is",
+      "x:Over"
+     ],
+     "filters": [
+      [
+       "?t",
+       ">",
+       80
+      ]
+     ]
+    },
+    {
+     "rule_id": "x:upto",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:is",
+      "x:Within"
+     ],
+     "filters": [
+      [
+       "?t",
+       "<=",
+       80
+      ]
+     ]
+    }
+   ],
+   "compare": [
+    "x:is"
+   ],
+   "holds": [
+    [
+     "x:t2",
+     "x:is",
+     "x:Within"
+    ],
+    [
+     "x:t3",
+     "x:is",
+     "x:Over"
+    ],
+    [
+     "x:t4",
+     "x:is",
+     "x:Over"
+    ],
+    [
+     "x:t5",
+     "x:is",
+     "x:Within"
+    ],
+    [
+     "x:t6",
+     "x:is",
+     "x:Over"
+    ]
+   ],
+   "absent": [
+    [
+     "x:t1",
+     "x:is",
+     "x:Over"
+    ],
+    [
+     "x:t2",
+     "x:is",
+     "x:Over"
+    ],
+    [
+     "x:t4",
+     "x:is",
+     "x:Within"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "graph-traversal",
+   "title": "Graph with a cycle and a shared branch",
+   "reason": "A traversal must end on a cycle and must reach each node one time.",
+   "facts": [
+    [
+     "x:feeds",
+     "rdf:type",
+     "owl:TransitiveProperty"
+    ],
+    [
+     "x:a",
+     "x:feeds",
+     "x:b"
+    ],
+    [
+     "x:b",
+     "x:feeds",
+     "x:c"
+    ],
+    [
+     "x:c",
+     "x:feeds",
+     "x:a"
+    ],
+    [
+     "x:b",
+     "x:feeds",
+     "x:d"
+    ],
+    [
+     "x:e",
+     "x:feeds",
+     "x:d"
+    ],
+    [
+     "x:d",
+     "x:feeds",
+     "x:f"
+    ]
+   ],
+   "rules": [],
+   "compare": [
+    "x:feeds"
+   ],
+   "holds": [
+    [
+     "x:a",
+     "x:feeds",
+     "x:a"
+    ],
+    [
+     "x:a",
+     "x:feeds",
+     "x:f"
+    ],
+    [
+     "x:e",
+     "x:feeds",
+     "x:f"
+    ],
+    [
+     "x:c",
+     "x:feeds",
+     "x:d"
+    ]
+   ],
+   "absent": [
+    [
+     "x:f",
+     "x:feeds",
+     "x:a"
+    ],
+    [
+     "x:e",
+     "x:feeds",
+     "x:a"
+    ],
+    [
+     "x:d",
+     "x:feeds",
+     "x:e"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "class-tree",
+   "title": "Class tree with an inverse property",
+   "reason": "A type moves up the tree and never down.",
+   "facts": [
+    [
+     "x:Gear",
+     "rdfs:subClassOf",
+     "x:Part"
+    ],
+    [
+     "x:Part",
+     "rdfs:subClassOf",
+     "x:Item"
+    ],
+    [
+     "x:Shaft",
+     "rdfs:subClassOf",
+     "x:Part"
+    ],
+    [
+     "x:g1",
+     "rdf:type",
+     "x:Gear"
+    ],
+    [
+     "x:i1",
+     "rdf:type",
+     "x:Item"
+    ],
+    [
+     "x:holds",
+     "owl:inverseOf",
+     "x:heldBy"
+    ],
+    [
+     "x:s1",
+     "x:holds",
+     "x:g1"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:mark",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Part"
+      ],
+      [
+       "?x",
+       "x:heldBy",
+       "?y"
+      ]
+     ],
+     "head": [
+      "?y",
+      "x:carries",
+      "?x"
+     ]
+    }
+   ],
+   "compare": [
+    "rdf:type",
+    "x:heldBy",
+    "x:carries"
+   ],
+   "holds": [
+    [
+     "x:g1",
+     "rdf:type",
+     "x:Part"
+    ],
+    [
+     "x:g1",
+     "rdf:type",
+     "x:Item"
+    ],
+    [
+     "x:g1",
+     "x:heldBy",
+     "x:s1"
+    ],
+    [
+     "x:s1",
+     "x:carries",
+     "x:g1"
+    ]
+   ],
+   "absent": [
+    [
+     "x:i1",
+     "rdf:type",
+     "x:Part"
+    ],
+    [
+     "x:g1",
+     "rdf:type",
+     "x:Shaft"
+    ]
+   ],
+   "conflicts": []
+  },
+  {
+   "id": "source-conflict",
+   "title": "Two sources with different values of one property",
+   "reason": "Both values stay, the conflict is visible and an unaffected conclusion continues.",
+   "facts": [
+    [
+     "x:bore",
+     "rdf:type",
+     "owl:FunctionalProperty"
+    ],
+    [
+     "x:h1",
+     "x:bore",
+     "25.0",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:h1",
+     "x:bore",
+     "25.4",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:h2",
+     "x:bore",
+     "30",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:h2",
+     "x:bore",
+     "30.0",
+     {
+      "datatype": "xsd:decimal"
+     }
+    ],
+    [
+     "x:h1",
+     "rdf:type",
+     "x:Housing"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:clean",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Housing"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:Cleaning"
+     ]
+    }
+   ],
+   "compare": [
+    "x:needs",
+    "x:bore"
+   ],
+   "holds": [
+    [
+     "x:h1",
+     "x:needs",
+     "x:Cleaning"
+    ],
+    [
+     "x:h1",
+     "x:bore",
+     "25.0"
+    ],
+    [
+     "x:h1",
+     "x:bore",
+     "25.4"
+    ]
+   ],
+   "absent": [],
+   "conflicts": [
+    [
+     "x:h1",
+     "x:bore",
+     "25.0",
+     "25.4"
+    ]
+   ]
+  },
+  {
+   "id": "recursion",
+   "title": "Recursive rule over a chain",
+   "reason": "A conclusion becomes a premise of the same rule.",
+   "facts": [
+    [
+     "x:s0",
+     "x:state",
+     "x:Loaded"
+    ],
+    [
+     "x:s0",
+     "x:next",
+     "x:s1"
+    ],
+    [
+     "x:s1",
+     "x:next",
+     "x:s2"
+    ],
+    [
+     "x:s2",
+     "x:next",
+     "x:s3"
+    ],
+    [
+     "x:s3",
+     "x:next",
+     "x:s4"
+    ],
+    [
+     "x:s4",
+     "x:next",
+     "x:s5"
+    ],
+    [
+     "x:s5",
+     "x:next",
+     "x:s6"
+    ],
+    [
+     "x:s6",
+     "x:next",
+     "x:s7"
+    ],
+    [
+     "x:s7",
+     "x:next",
+     "x:s8"
+    ],
+    [
+     "x:s8",
+     "x:next",
+     "x:s9"
+    ],
+    [
+     "x:s9",
+     "x:next",
+     "x:s10"
+    ],
+    [
+     "x:s10",
+     "x:next",
+     "x:s11"
+    ],
+    [
+     "x:s11",
+     "x:next",
+     "x:s12"
+    ],
+    [
+     "x:z0",
+     "x:next",
+     "x:z1"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:carry",
+     "body": [
+      [
+       "?x",
+       "x:state",
+       "x:Loaded"
+      ],
+      [
+       "?x",
+       "x:next",
+       "?y"
+      ]
+     ],
+     "head": [
+      "?y",
+      "x:state",
+      "x:Loaded"
+     ]
+    }
+   ],
+   "compare": [
+    "x:state"
+   ],
+   "holds": [
+    [
+     "x:s12",
+     "x:state",
+     "x:Loaded"
+    ]
+   ],
+   "absent": [
+    [
+     "x:z1",
+     "x:state",
+     "x:Loaded"
+    ]
+   ],
+   "conflicts": []
+  }
+ ],
+ "consultations": [
+  {
+   "id": "consult-conclusion",
+   "title": "Observations meet a rule",
+   "facts": [
+    [
+     "x:known",
+     "x:is",
+     "x:fact"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:ptfe",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ],
+      [
+       "?x",
+       "x:medium",
+       "x:Acid"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:PTFE"
+     ]
+    },
+    {
+     "rule_id": "x:hot",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:state",
+      "x:Hot"
+     ],
+     "filters": [
+      [
+       "?t",
+       ">",
+       80
+      ]
+     ]
+    },
+    {
+     "rule_id": "x:cool",
+     "body": [
+      [
+       "?x",
+       "x:state",
+       "x:Hot"
+      ],
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:Cooler"
+     ]
+    }
+   ],
+   "observations": [
+    {
+     "id": "o1",
+     "triple": [
+      "my:p",
+      "rdf:type",
+      "x:Pump"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o1"
+    },
+    {
+     "id": "o2",
+     "triple": [
+      "my:p",
+      "x:medium",
+      "x:Acid"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o2"
+    }
+   ],
+   "conclusions": [
+    [
+     "my:p",
+     "x:needs",
+     "x:PTFE"
+    ]
+   ],
+   "missing": [
+    [
+     "my:p",
+     "x:state",
+     "x:Hot"
+    ]
+   ],
+   "assumptions": [],
+   "reason": "The conclusion names the observations that it needs."
+  },
+  {
+   "id": "consult-missing-premise",
+   "title": "One premise is absent",
+   "facts": [
+    [
+     "x:known",
+     "x:is",
+     "x:fact"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:ptfe",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ],
+      [
+       "?x",
+       "x:medium",
+       "x:Acid"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:PTFE"
+     ]
+    },
+    {
+     "rule_id": "x:hot",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:state",
+      "x:Hot"
+     ],
+     "filters": [
+      [
+       "?t",
+       ">",
+       80
+      ]
+     ]
+    },
+    {
+     "rule_id": "x:cool",
+     "body": [
+      [
+       "?x",
+       "x:state",
+       "x:Hot"
+      ],
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:Cooler"
+     ]
+    }
+   ],
+   "observations": [
+    {
+     "id": "o1",
+     "triple": [
+      "my:p",
+      "rdf:type",
+      "x:Pump"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o1"
+    }
+   ],
+   "conclusions": [],
+   "missing": [
+    [
+     "my:p",
+     "x:medium",
+     "x:Acid"
+    ],
+    [
+     "my:p",
+     "x:state",
+     "x:Hot"
+    ]
+   ],
+   "assumptions": [],
+   "reason": "The tool must ask for the absent premise and conclude nothing."
+  },
+  {
+   "id": "consult-chain",
+   "title": "Chain over a measured value",
+   "facts": [
+    [
+     "x:known",
+     "x:is",
+     "x:fact"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:ptfe",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ],
+      [
+       "?x",
+       "x:medium",
+       "x:Acid"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:PTFE"
+     ]
+    },
+    {
+     "rule_id": "x:hot",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:state",
+      "x:Hot"
+     ],
+     "filters": [
+      [
+       "?t",
+       ">",
+       80
+      ]
+     ]
+    },
+    {
+     "rule_id": "x:cool",
+     "body": [
+      [
+       "?x",
+       "x:state",
+       "x:Hot"
+      ],
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:Cooler"
+     ]
+    }
+   ],
+   "observations": [
+    {
+     "id": "o1",
+     "triple": [
+      "my:p",
+      "rdf:type",
+      "x:Pump"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o1"
+    },
+    {
+     "id": "o2",
+     "triple": [
+      "my:p",
+      "x:temp",
+      "91"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o2",
+     "kind": "literal",
+     "datatype": "xsd:decimal"
+    }
+   ],
+   "conclusions": [
+    [
+     "my:p",
+     "x:state",
+     "x:Hot"
+    ],
+    [
+     "my:p",
+     "x:needs",
+     "x:Cooler"
+    ]
+   ],
+   "missing": [
+    [
+     "my:p",
+     "x:medium",
+     "x:Acid"
+    ]
+   ],
+   "assumptions": [],
+   "reason": "A conclusion is a premise of the next rule."
+  },
+  {
+   "id": "consult-below-limit",
+   "title": "Measured value below the limit",
+   "facts": [
+    [
+     "x:known",
+     "x:is",
+     "x:fact"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:ptfe",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ],
+      [
+       "?x",
+       "x:medium",
+       "x:Acid"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:PTFE"
+     ]
+    },
+    {
+     "rule_id": "x:hot",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:state",
+      "x:Hot"
+     ],
+     "filters": [
+      [
+       "?t",
+       ">",
+       80
+      ]
+     ]
+    },
+    {
+     "rule_id": "x:cool",
+     "body": [
+      [
+       "?x",
+       "x:state",
+       "x:Hot"
+      ],
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:Cooler"
+     ]
+    }
+   ],
+   "observations": [
+    {
+     "id": "o1",
+     "triple": [
+      "my:p",
+      "rdf:type",
+      "x:Pump"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o1"
+    },
+    {
+     "id": "o2",
+     "triple": [
+      "my:p",
+      "x:temp",
+      "79"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o2",
+     "kind": "literal",
+     "datatype": "xsd:decimal"
+    }
+   ],
+   "conclusions": [],
+   "missing": [
+    [
+     "my:p",
+     "x:medium",
+     "x:Acid"
+    ],
+    [
+     "my:p",
+     "x:state",
+     "x:Hot"
+    ]
+   ],
+   "assumptions": [],
+   "reason": "One changed number must change the conclusion of the chain."
+  },
+  {
+   "id": "consult-assumption",
+   "title": "Conclusion from an assumption",
+   "facts": [
+    [
+     "x:known",
+     "x:is",
+     "x:fact"
+    ]
+   ],
+   "rules": [
+    {
+     "rule_id": "x:ptfe",
+     "body": [
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ],
+      [
+       "?x",
+       "x:medium",
+       "x:Acid"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:PTFE"
+     ]
+    },
+    {
+     "rule_id": "x:hot",
+     "body": [
+      [
+       "?x",
+       "x:temp",
+       "?t",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:state",
+      "x:Hot"
+     ],
+     "filters": [
+      [
+       "?t",
+       ">",
+       80
+      ]
+     ]
+    },
+    {
+     "rule_id": "x:cool",
+     "body": [
+      [
+       "?x",
+       "x:state",
+       "x:Hot"
+      ],
+      [
+       "?x",
+       "rdf:type",
+       "x:Pump"
+      ]
+     ],
+     "head": [
+      "?x",
+      "x:needs",
+      "x:Cooler"
+     ]
+    }
+   ],
+   "observations": [
+    {
+     "id": "o1",
+     "triple": [
+      "my:p",
+      "rdf:type",
+      "x:Pump"
+     ],
+     "origin": "measurement",
+     "evidence_id": "e-o1"
+    },
+    {
+     "id": "o2",
+     "triple": [
+      "my:p",
+      "x:medium",
+      "x:Acid"
+     ],
+     "origin": "assumption"
+    }
+   ],
+   "conclusions": [
+    [
+     "my:p",
+     "x:needs",
+     "x:PTFE"
+    ]
+   ],
+   "missing": [
+    [
+     "my:p",
+     "x:state",
+     "x:Hot"
+    ]
+   ],
+   "assumptions": [
+    "o2"
+   ],
+   "reason": "The conclusion must show that it depends on an assumption."
+  }
+ ],
+ "claims": [
+  {
+   "id": "claims-incompatible",
+   "title": "Two incompatible claims",
+   "claims": [
+    {
+     "id": "maker",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "maker",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "handbook",
+     "value": 0.08,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "handbook",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [
+    [
+     "handbook",
+     "maker"
+    ]
+   ],
+   "reason": "Both claims have the same basis and differ."
+  },
+  {
+   "id": "claims-units",
+   "title": "Equal values in different units",
+   "claims": [
+    {
+     "id": "a",
+     "value": 25.4,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "a",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "b",
+     "value": 1,
+     "unit": "in",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "b",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c",
+     "value": 25400,
+     "unit": "um",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [],
+   "reason": "The difference is only the unit."
+  },
+  {
+   "id": "claims-inch-conflict",
+   "title": "Different values in millimetre and inch",
+   "claims": [
+    {
+     "id": "a",
+     "value": 25.4,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "a",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "b",
+     "value": 2,
+     "unit": "in",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "b",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "reason": "The unit symbol of the inch is \"in\". The values differ by a factor of two."
+  },
+  {
+   "id": "claims-one-unit-wrong",
+   "title": "Equal numbers with different units",
+   "claims": [
+    {
+     "id": "a",
+     "value": 5,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "a",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "b",
+     "value": 5,
+     "unit": "um",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "b",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "reason": "Equal numbers hide a difference of a factor of 1000."
+  },
+  {
+   "id": "claims-conditions",
+   "title": "Different values at different temperatures",
+   "claims": [
+    {
+     "id": "cold",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "cold",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "hot",
+     "value": 0.03,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "90 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "hot",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [],
+   "reason": "Two valid values under different conditions are no conflict."
+  },
+  {
+   "id": "claims-editions",
+   "title": "Two editions of one source",
+   "claims": [
+    {
+     "id": "ed1",
+     "value": 10,
+     "unit": "MPa",
+     "quantity": "stress limit",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "ed1",
+      "revision": 1,
+      "locator": "p. 1"
+     },
+     "issued": "1998-01-01",
+     "edition": "1"
+    },
+    {
+     "id": "ed2",
+     "value": 12,
+     "unit": "MPa",
+     "quantity": "stress limit",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "ed2",
+      "revision": 1,
+      "locator": "p. 1"
+     },
+     "issued": "2019-01-01",
+     "edition": "2"
+    }
+   ],
+   "conflicts": [
+    [
+     "ed1",
+     "ed2"
+    ]
+   ],
+   "reason": "The tool must show both editions. The newest edition does not win without a decision."
+  },
+  {
+   "id": "claims-wrong-source",
+   "title": "One wrong source among three",
+   "claims": [
+    {
+     "id": "a",
+     "value": 210,
+     "unit": "GPa",
+     "quantity": "modulus",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "a",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "b",
+     "value": 210000,
+     "unit": "MPa",
+     "quantity": "modulus",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "b",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c",
+     "value": 21,
+     "unit": "GPa",
+     "quantity": "modulus",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [
+    [
+     "a",
+     "c"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "reason": "Two sources agree. The third has an error of a factor of 10 and conflicts with each of them."
+  },
+  {
+   "id": "claims-assumptions",
+   "title": "Two conclusions under different assumptions",
+   "claims": [
+    {
+     "id": "dry",
+     "value": 0.15,
+     "unit": "1",
+     "quantity": "friction",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "dry"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "dry",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "oil",
+     "value": 0.08,
+     "unit": "1",
+     "quantity": "friction",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "oil film"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "oil",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [],
+   "reason": "Each conclusion is valid under its own assumption."
+  },
+  {
+   "id": "claims-uncertainty",
+   "title": "Values with overlapping uncertainty",
+   "claims": [
+    {
+     "id": "a",
+     "value": 100,
+     "unit": "N",
+     "quantity": "force",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "a",
+      "revision": 1,
+      "locator": "p. 1"
+     },
+     "uncertainty": 2
+    },
+    {
+     "id": "b",
+     "value": 101.5,
+     "unit": "N",
+     "quantity": "force",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "b",
+      "revision": 1,
+      "locator": "p. 1"
+     },
+     "uncertainty": 1
+    },
+    {
+     "id": "c",
+     "value": 110,
+     "unit": "N",
+     "quantity": "force",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c",
+      "revision": 1,
+      "locator": "p. 1"
+     },
+     "uncertainty": 1
+    }
+   ],
+   "conflicts": [
+    [
+     "a",
+     "c"
+    ],
+    [
+     "b",
+     "c"
+    ]
+   ],
+   "reason": "The uncertainty explains one difference and does not explain the other two."
+  },
+  {
+   "id": "claims-unrelated",
+   "title": "Conflict beside unrelated claims",
+   "claims": [
+    {
+     "id": "a",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "a",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "x1",
+     "value": 300,
+     "unit": "K",
+     "quantity": "temperature",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "x1",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "b",
+     "value": 0.07,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "b",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "x2",
+     "value": 12,
+     "unit": "kg",
+     "quantity": "mass",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "x2",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "reason": "Unrelated claims must not hide the conflict."
+  },
+  {
+   "id": "claims-last-of-many",
+   "title": "One different claim among 60",
+   "claims": [
+    {
+     "id": "c00",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c00",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c01",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c01",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c02",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c02",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c03",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c03",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c04",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c04",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c05",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c05",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c06",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c06",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c07",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c07",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c08",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c08",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c09",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c09",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c10",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c10",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c11",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c11",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c12",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c12",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c13",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c13",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c14",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c14",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c15",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c15",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c16",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c16",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c17",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c17",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c18",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c18",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c19",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c19",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c20",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c20",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c21",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c21",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c22",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c22",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c23",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c23",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c24",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c24",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c25",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c25",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c26",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c26",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c27",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c27",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c28",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c28",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c29",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c29",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c30",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c30",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c31",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c31",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c32",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c32",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c33",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c33",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c34",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c34",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c35",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c35",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c36",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c36",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c37",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c37",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c38",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c38",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c39",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c39",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c40",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c40",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c41",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c41",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c42",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c42",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c43",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c43",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c44",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c44",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c45",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c45",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c46",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c46",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c47",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c47",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c48",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c48",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c49",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c49",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c50",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c50",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c51",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c51",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c52",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c52",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c53",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c53",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c54",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c54",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c55",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c55",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c56",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c56",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c57",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c57",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "c58",
+     "value": 0.05,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "c58",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    },
+    {
+     "id": "last",
+     "value": 0.09,
+     "unit": "mm",
+     "quantity": "clearance",
+     "applicability": {
+      "scope": "bearing",
+      "conditions": "20 C"
+     },
+     "impact": "fit choice",
+     "source": {
+      "kb": "case",
+      "kind": "passage",
+      "id": "last",
+      "revision": 1,
+      "locator": "p. 1"
+     }
+    }
+   ],
+   "conflicts": [
+    [
+     "c00",
+     "last"
+    ],
+    [
+     "c01",
+     "last"
+    ],
+    [
+     "c02",
+     "last"
+    ],
+    [
+     "c03",
+     "last"
+    ],
+    [
+     "c04",
+     "last"
+    ],
+    [
+     "c05",
+     "last"
+    ],
+    [
+     "c06",
+     "last"
+    ],
+    [
+     "c07",
+     "last"
+    ],
+    [
+     "c08",
+     "last"
+    ],
+    [
+     "c09",
+     "last"
+    ],
+    [
+     "c10",
+     "last"
+    ],
+    [
+     "c11",
+     "last"
+    ],
+    [
+     "c12",
+     "last"
+    ],
+    [
+     "c13",
+     "last"
+    ],
+    [
+     "c14",
+     "last"
+    ],
+    [
+     "c15",
+     "last"
+    ],
+    [
+     "c16",
+     "last"
+    ],
+    [
+     "c17",
+     "last"
+    ],
+    [
+     "c18",
+     "last"
+    ],
+    [
+     "c19",
+     "last"
+    ],
+    [
+     "c20",
+     "last"
+    ],
+    [
+     "c21",
+     "last"
+    ],
+    [
+     "c22",
+     "last"
+    ],
+    [
+     "c23",
+     "last"
+    ],
+    [
+     "c24",
+     "last"
+    ],
+    [
+     "c25",
+     "last"
+    ],
+    [
+     "c26",
+     "last"
+    ],
+    [
+     "c27",
+     "last"
+    ],
+    [
+     "c28",
+     "last"
+    ],
+    [
+     "c29",
+     "last"
+    ],
+    [
+     "c30",
+     "last"
+    ],
+    [
+     "c31",
+     "last"
+    ],
+    [
+     "c32",
+     "last"
+    ],
+    [
+     "c33",
+     "last"
+    ],
+    [
+     "c34",
+     "last"
+    ],
+    [
+     "c35",
+     "last"
+    ],
+    [
+     "c36",
+     "last"
+    ],
+    [
+     "c37",
+     "last"
+    ],
+    [
+     "c38",
+     "last"
+    ],
+    [
+     "c39",
+     "last"
+    ],
+    [
+     "c40",
+     "last"
+    ],
+    [
+     "c41",
+     "last"
+    ],
+    [
+     "c42",
+     "last"
+    ],
+    [
+     "c43",
+     "last"
+    ],
+    [
+     "c44",
+     "last"
+    ],
+    [
+     "c45",
+     "last"
+    ],
+    [
+     "c46",
+     "last"
+    ],
+    [
+     "c47",
+     "last"
+    ],
+    [
+     "c48",
+     "last"
+    ],
+    [
+     "c49",
+     "last"
+    ],
+    [
+     "c50",
+     "last"
+    ],
+    [
+     "c51",
+     "last"
+    ],
+    [
+     "c52",
+     "last"
+    ],
+    [
+     "c53",
+     "last"
+    ],
+    [
+     "c54",
+     "last"
+    ],
+    [
+     "c55",
+     "last"
+    ],
+    [
+     "c56",
+     "last"
+    ],
+    [
+     "c57",
+     "last"
+    ],
+    [
+     "c58",
+     "last"
+    ]
+   ],
+   "reason": "A long list of equal claims must not hide the last one."
+  }
+ ],
+ "decisions": [
+  {
+   "id": "decision-unresolved",
+   "title": "Decision that the evidence leaves open",
+   "question": {
+    "options": [
+     {
+      "id": "a",
+      "statement": "Use a"
+     },
+     {
+      "id": "b",
+      "statement": "Use b"
+     }
+    ],
+    "criteria": [
+     {
+      "id": "strength",
+      "kind": "goal",
+      "direction": "higher"
+     },
+     {
+      "id": "mass",
+      "kind": "goal",
+      "direction": "lower"
+     }
+    ],
+    "claims": [
+     {
+      "id": "a-strength-9",
+      "option_id": "a",
+      "criterion_id": "strength",
+      "side": "for",
+      "value": 9,
+      "evidence_id": "e-a-strength",
+      "text": "a has strength 9"
+     },
+     {
+      "id": "a-mass-9",
+      "option_id": "a",
+      "criterion_id": "mass",
+      "side": "for",
+      "value": 9,
+      "evidence_id": "e-a-mass",
+      "text": "a has mass 9"
+     },
+     {
+      "id": "b-strength-3",
+      "option_id": "b",
+      "criterion_id": "strength",
+      "side": "for",
+      "value": 3,
+      "evidence_id": "e-b-strength",
+      "text": "b has strength 3"
+     },
+     {
+      "id": "b-mass-3",
+      "option_id": "b",
+      "criterion_id": "mass",
+      "side": "for",
+      "value": 3,
+      "evidence_id": "e-b-mass",
+      "text": "b has mass 3"
+     }
+    ]
+   },
+   "choice": null,
+   "contradictions": 0,
+   "reason": "Each option is better on one goal and no weight exists. The owner decides."
+  },
+  {
+   "id": "decision-contested",
+   "title": "Contested value that decides",
+   "question": {
+    "options": [
+     {
+      "id": "a",
+      "statement": "Use a"
+     },
+     {
+      "id": "b",
+      "statement": "Use b"
+     }
+    ],
+    "criteria": [
+     {
+      "id": "delay",
+      "kind": "goal",
+      "direction": "lower"
+     }
+    ],
+    "claims": [
+     {
+      "id": "a-delay-8",
+      "option_id": "a",
+      "criterion_id": "delay",
+      "side": "for",
+      "value": 8,
+      "evidence_id": "e-a-delay",
+      "text": "a has delay 8"
+     },
+     {
+      "id": "a-delay-35",
+      "option_id": "a",
+      "criterion_id": "delay",
+      "side": "for",
+      "value": 35,
+      "evidence_id": "e-a-delay",
+      "text": "a has delay 35"
+     },
+     {
+      "id": "b-delay-20",
+      "option_id": "b",
+      "criterion_id": "delay",
+      "side": "for",
+      "value": 20,
+      "evidence_id": "e-b-delay",
+      "text": "b has delay 20"
+     }
+    ]
+   },
+   "choice": null,
+   "contradictions": 1,
+   "reason": "One value leads to a and the other value leads to b."
+  },
+  {
+   "id": "decision-unaffected",
+   "title": "Contested value that decides nothing",
+   "question": {
+    "options": [
+     {
+      "id": "a",
+      "statement": "Use a"
+     },
+     {
+      "id": "b",
+      "statement": "Use b"
+     }
+    ],
+    "criteria": [
+     {
+      "id": "delay",
+      "kind": "goal",
+      "direction": "lower"
+     }
+    ],
+    "claims": [
+     {
+      "id": "a-delay-8",
+      "option_id": "a",
+      "criterion_id": "delay",
+      "side": "for",
+      "value": 8,
+      "evidence_id": "e-a-delay",
+      "text": "a has delay 8"
+     },
+     {
+      "id": "a-delay-12",
+      "option_id": "a",
+      "criterion_id": "delay",
+      "side": "for",
+      "value": 12,
+      "evidence_id": "e-a-delay",
+      "text": "a has delay 12"
+     },
+     {
+      "id": "b-delay-90",
+      "option_id": "b",
+      "criterion_id": "delay",
+      "side": "for",
+      "value": 90,
+      "evidence_id": "e-b-delay",
+      "text": "b has delay 90"
+     }
+    ]
+   },
+   "choice": "a",
+   "contradictions": 1,
+   "reason": "Option a is better with each of the two values, so the work continues."
+  },
+  {
+   "id": "decision-missing-value",
+   "title": "Option without a value",
+   "question": {
+    "options": [
+     {
+      "id": "a",
+      "statement": "Use a"
+     },
+     {
+      "id": "b",
+      "statement": "Use b"
+     }
+    ],
+    "criteria": [
+     {
+      "id": "strength",
+      "kind": "goal",
+      "direction": "higher"
+     }
+    ],
+    "claims": [
+     {
+      "id": "a-strength-9",
+      "option_id": "a",
+      "criterion_id": "strength",
+      "side": "for",
+      "value": 9,
+      "evidence_id": "e-a-strength",
+      "text": "a has strength 9"
+     }
+    ]
+   },
+   "choice": null,
+   "contradictions": 0,
+   "reason": "An absent value is no low value."
+  }
+ ]
+}

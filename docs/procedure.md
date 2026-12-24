@@ -82,7 +82,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    ```
    `catalogue` lists each stored revision, also an inactive or quarantined one, and each registered capability. Without `--limit` the reply holds every row. With more rows than the limit, `status` is `PARTIAL`, `total` gives the number of rows and `next` gives the command for the next page. A changed catalogue refuses an old cursor. Start again with the command in the message.
 
-   `show` gives one record. Without `--revision` it gives the active revision or the only stored one. An ID that names a procedure and a capability needs `--kind`. `absent` lists the paths that nothing states, and `stated_in` names the origin of each stated field. `availability` keeps four facts apart: `stored`, `active`, `executable` and `applicable`. `executable` is `false` for a changed manifest, a quarantined revision, another host, an invalid definition, the harness off or a missing component, and `reason` names the cause. `applicable` is `not assessed`, because the catalogue has no request. `eng_sk_procedure inspect REQUEST_ID` assesses a request. A row in the catalogue gives no permission to run a procedure.
+   `show` gives one record. Without `--revision` it gives the active revision or the only stored one. An ID that names a procedure and a capability needs `--kind`. `absent` lists the paths that nothing states, and `stated_in` names the origin of each stated field. `availability` keeps four facts apart: `stored`, `active`, `executable` and `applicable`. `executable` is `false` for a changed manifest, a quarantined revision, another host, an invalid definition, the harness off or a missing component, and `reason` names the cause. `applicable` is `not assessed`, because the catalogue has no request. `eng_sk_procedure find GOAL` assesses a goal, and `eng_sk_procedure inspect REQUEST_ID` assesses a stored request. A row in the catalogue gives no permission to run a procedure.
 
 
 7. **Replace a procedure without an unseen interface change**
@@ -94,3 +94,51 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    When no definition of the interface revision itself was active, `activate` uses the last active definition that supports it. A missing output is then no refusal, because it can belong to a later interface revision: compare the outputs in the review. When no active definition stated or supported the interface revision, there is no comparison. A rollback stays possible.
 
    `uv run --offline --no-sync python -B benchmarks/procedure_catalogue.py` in the source checkout shows these cases with invented procedures.
+
+
+8. **Find a procedure by its goal**
+
+   Before you write a helper or register a procedure, search for the goal. The command compares words. It starts no procedure and uses no vector search.
+   ```sh
+   eng_sk_procedure find "find the shim thickness for a measured gap"
+   eng_sk_procedure find - <<'JSON'
+   {"goal":"find the shim thickness for a measured gap","conditions":{"joint":"flange"},"input":{"gap":{"value":3,"unit":"mm"}},
+    "answers":[{"condition":"The faces are clean.","answer":true,"evidence":"inspection note 7"},
+               {"condition":"Use it for two equal shims.","answer":"unknown","question":"Are the two shims equal?"}]}
+   JSON
+   ```
+   `candidates` lists each stored revision and each registered capability, also one that does not fit. `total` gives their number. `matched` counts the candidates with an agreeing word, and `status` is `NO_MATCH` when no candidate has one. A page holds 1,000 candidates. `--limit` accepts another number or `all`, and `next` gives the command for the next page.
+
+   Each candidate keeps these facts apart:
+
+   - `position` is the reading order by words. It is no evidence and does not depend on the other facts. A goal that is an ID, an operation, `ID@REVISION` or a complete revision puts that candidate first. `match` names the agreeing words. A match by one common word can name an unrelated procedure. A goal can hold a restriction or a stop order beside another clause, for example `Do not touch the pump. Find the shim thickness`. Then only the words of the other clause count. A goal without another clause, for example `Avoid cavitation at a pump inlet`, counts completely. The search then also counts the words of a restriction that it cannot separate from the rest of the goal.
+   - `applicability.state` is the state of the conditions. `applies`: the request or an answer confirms each condition, and a word of the goal agrees. `open`: a condition has no answer, and `unknown` gives its text and the question for the owner. `not_judged`: no condition is open or false, and no word agrees. `excluded`: a condition is false, and `differs` gives the evidence.
+   - `missing_inputs` names each required input that the request does not give. The run asks for it. `absent` names what the procedure does not state.
+   - `availability` tells that this revision is active and can run on this computer. `authority` tells that the policy and the user permit its components. `reason` names the cause. `PERMITTED` is no permission for a run: `eng_sk execute` checks the request again.
+
+   The conditions of a procedure are `conditions`, `require_input`, `prerequisites`, `selection` and `limits`. A request value decides `NAME = VALUE`. Only an answer decides a text. When two conditions have the same text, the candidate shows the text one time: a false value stands before an open one, and an open one before a true one. When the request states a condition that the procedure does not state, `ID holds for NAME = VALUE` is open. A procedure with `"conditions": {}` is generic. A run needs the `conditions` that the candidate shows.
+
+   Ask the owner each question in `questions`. Then send the same goal with `answers`. `condition` is the exact text of the candidate, and one answer decides each candidate with this text. `true` and `false` need `evidence`, and `"unknown"` needs `question`. The code does not prove an answer. `usable` lists the candidates that match, apply, are available and are permitted. With two or more, the owner decides.
+
+
+9. **Record the choice and repeat a search**
+
+   ```sh
+   eng_sk_procedure choose "$SEARCH" shim-thickness --reason "It gives the shim for a measured gap."
+   eng_sk_procedure searches
+   eng_sk_procedure find --search "$SEARCH"
+   ```
+   `find` stores the request and its result in the private journal of the session. `search` is its ID. `choose` records the selection of the owner for this search. It activates nothing and permits no run. `searches` gives each stored search with its selection. `alternatives` lists the other usable candidates, and `runs` lists the jobs of the selected revision since the choice. A new candidate never replaces the selection. When the selected revision no longer fits, `usable` is `false` and `problem` names the cause.
+
+   `searches` compares each search with the present catalogue. `CHANGED` names the matched candidates that are new, gone or in another state. `eng_sk stage`, `activate` and `rollback` give the same rows in `affected_searches`. An earlier search without a match is then in the list with its new candidate. Run the command in `repeat` to store the new result. `history` keeps the earlier result and the earlier selection. When `affected_searches` has the status `UNKNOWN`, the change is stored and the read of the searches failed: run `eng_sk_procedure searches`.
+
+   Recovery after a refusal:
+
+   - `open condition`: answer the condition and send the goal again. The answers give a new search ID.
+   - `false condition`: use another candidate, or stage a revision for this condition.
+   - `inactive`: review and activate the revision. `host changed` or `invalid definition`: stage the procedure again.
+   - `required skill is disabled` or `local operation disallowed by policy`: the owner of the setting decides.
+   - `the catalogue changed`: run the command in the message.
+   - `unknown search`: use the session that made the search.
+
+   `uv run --offline --no-sync python -B benchmarks/method_selection.py` in the source checkout shows these cases with invented procedures.

@@ -1,0 +1,158 @@
+{
+  "name": "timing_statistics",
+  "version": 1,
+  "source_ids": [
+    "pyperf"
+  ],
+  "verification": {
+    "status": "verified_source",
+    "reason": "The code of pyperf was read at the commit below. Percentile, MAD, sample standard deviation, outlier range, pooled t and the critical value for df 8 agree with this file. The reduction formula comes from the requirements, section 7.",
+    "scorer_commit": "1bedd093306efb31ff5b1eb0456dbce77e3fcf7e",
+    "permalinks": {
+      "mean, stdev, median, MAD": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_bench.py#L394-L425",
+      "percentile": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_utils.py#L389-L405",
+      "mad": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_utils.py#L383-L386",
+      "t": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_utils.py#L23-L121",
+      "outlier": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_cli.py#L319-L329",
+      "speedup": "https://github.com/psf/pyperf/blob/1bedd093306efb31ff5b1eb0456dbce77e3fcf7e/pyperf/_compare.py#L31-L44"
+    },
+    "differences": [
+      "pyperf refuses unequal sample counts in the t score and then reports the pair as significant without a t score.",
+      "pyperf reports two single values as significant. This file gives no significance for n < 2.",
+      "pyperf accepts only values above 0.",
+      "pyperf reports candidate / baseline and prints the inverse as \"faster\". speedup = baseline / candidate is that inverse.",
+      "The load generator of MLPerf Inference takes the sorted latency at index floor(n * p) and does not interpolate."
+    ]
+  },
+  "definition": {
+    "values": "Seconds or milliseconds of timed values. Warm-up values do not enter the statistics.",
+    "stdev": "sample standard deviation, divisor n - 1; null for n < 2",
+    "percentile": "linear interpolation at position (n - 1) * p / 100 of the sorted values",
+    "mad": "median of the absolute distances from the median",
+    "outlier": "below q1 - 1.5 IQR or above q3 + 1.5 IQR; an outlier stays in the data",
+    "t": "two-sample t with pooled variance, df = na + nb - 2; two-sided 5 percent critical value of df 8 = 2.306",
+    "reduction_percent": "100 * (baseline - candidate) / baseline, baseline > 0",
+    "speedup": "baseline / candidate, both > 0"
+  },
+  "tolerance": 1e-12,
+  "cases": [
+    {
+      "case_id": "five-values",
+      "values": [
+        10.0,
+        11.0,
+        12.0,
+        13.0,
+        14.0
+      ],
+      "expected": {
+        "n": 5,
+        "mean": 12.0,
+        "stdev": 1.5811388300841898,
+        "median": 12.0,
+        "mad": 1.0,
+        "min": 10.0,
+        "max": 14.0,
+        "q1": 11.0,
+        "q3": 13.0,
+        "p95": 13.8,
+        "outliers": []
+      }
+    },
+    {
+      "case_id": "one-outlier",
+      "values": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        100.0
+      ],
+      "expected": {
+        "n": 5,
+        "mean": 20.8,
+        "stdev": 44.274145954495836,
+        "median": 1.0,
+        "mad": 0.0,
+        "min": 1.0,
+        "max": 100.0,
+        "q1": 1.0,
+        "q3": 1.0,
+        "p95": 80.19999999999999,
+        "outliers": [
+          100.0
+        ]
+      }
+    },
+    {
+      "case_id": "one-value",
+      "values": [
+        3.0
+      ],
+      "expected": {
+        "n": 1,
+        "mean": 3.0,
+        "stdev": null,
+        "median": 3.0,
+        "mad": 0.0,
+        "min": 3.0,
+        "max": 3.0,
+        "q1": 3.0,
+        "q3": 3.0,
+        "p95": 3.0,
+        "outliers": []
+      }
+    },
+    {
+      "case_id": "no-value",
+      "values": [],
+      "expected": null,
+      "reason": "no_observation"
+    }
+  ],
+  "comparisons": [
+    {
+      "case_id": "half-time",
+      "baseline": [
+        10.0,
+        11.0,
+        12.0,
+        13.0,
+        14.0
+      ],
+      "candidate": [
+        5.0,
+        6.0,
+        6.0,
+        6.0,
+        7.0
+      ],
+      "expected": {
+        "mean_baseline": 12.0,
+        "mean_candidate": 6.0,
+        "speedup": 2.0,
+        "reduction_percent": 50.0,
+        "t": 7.745966692414833,
+        "df": 8,
+        "significant": true
+      }
+    },
+    {
+      "case_id": "zero-baseline",
+      "baseline": [
+        0.0,
+        0.0
+      ],
+      "candidate": [
+        1.0,
+        1.0
+      ],
+      "expected": {
+        "speedup": null,
+        "reduction_percent": null
+      },
+      "reason": "baseline_not_positive"
+    }
+  ],
+  "published_check": "pyperf_published.json"
+}

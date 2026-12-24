@@ -6,7 +6,7 @@ MERGES holds a JSON list of {"from": ENTITY_ID, "to": ENTITY_ID, "reason": TEXT}
   1. Each meaning of the entity "from" becomes a meaning of the entity "to". The meaning keeps its ID, its source and its
      forms.
   2. Each fact with "from" as subject or object takes "to". The fact ID follows from the new triple. When the new triple
-     already exists, the fact leaves kb_fact.
+     already exists, the fact leaves kb_fact, and the remaining fact takes each passage that states it (src_fact_passage).
   3. Each rule that names "from" in its pattern or its query names "to".
   4. The entity "from" stays with the status deprecated, replaced_by = "to" and valid_until = today.
      The views of the current entities then leave it out.
@@ -28,7 +28,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ontology  # noqa: E402
 import reasoning  # noqa: E402
-from row_write import write  # noqa: E402
+from row_write import has_times, write  # noqa: E402
 
 FACT_COLUMNS = 'fact_id,subject,predicate,object,object_kind,datatype,language'
 
@@ -84,6 +84,20 @@ def rename_in_rules(db, old, new, reason, today):
     return count
 
 
+def give_supports(db, fact, stored):
+    """Give the passages that state the assertion fact to the fact stored, with their dates, status and row times."""
+    for support in reasoning.fact_supports(db, fact):
+        table, where = ('kb_fact', 'fact_id=?1') if ontology._support_row(db, fact, support['passage_id']) is None else (
+            ontology.SUPPORT_TABLE, 'fact_id=?1 AND passage_id=?2')
+        times = db.execute(f'SELECT _created_at,_last_updated_at FROM {table} WHERE {where}',
+                           (fact, support['passage_id'])[:where.count('?')]).fetchone() if has_times(db, table) else None
+        values = support['passage_id'], support['valid_from'], support['valid_until'], support['annotations']
+        if reasoning.fact_supports(db, stored):
+            ontology.add_support(db, stored, *values, status=support['status'], times=times)
+        elif support['status'] == 'active':
+            ontology.state_fact(db, stored, *values)
+
+
 def move_fact(db, row, old, new, reason, today):
     """Give one fact its new triple. Return 'moved' or 'withdrawn'."""
     fact, subject, predicate, obj, kind, datatype, language = row
@@ -96,13 +110,17 @@ def move_fact(db, row, old, new, reason, today):
                           'SELECT 1 FROM kb_fact_premise WHERE premise_fact_id=?1', (fact,)).fetchone()
         if used:
             raise ValueError(f'{old}: a derivation uses the fact {fact}')
+        give_supports(db, fact, stored)
+        if ontology.has_support_table(db):
+            ontology._withdraw_row(db, ontology.SUPPORT_TABLE, 'fact_id=?', [fact], reason, today)
         ontology._withdraw_row(db, 'kb_fact', 'fact_id=?', [fact], reason, today)
         return 'withdrawn'
     ident = reasoning.fact_id(*terms)
     keep_earlier(db, 'kb_fact', 'fact_id=?', (fact,), reason, today)
     write(db, 'kb_fact', changes=dict(fact_id=ident, subject=subject, object=obj), where='fact_id=?', params=(fact,))
     for table, column in (('kb_fact_trace', 'fact_id'), ('kb_fact_premise', 'fact_id'),
-                          ('kb_fact_premise', 'premise_fact_id')):
+                          ('kb_fact_premise', 'premise_fact_id'),
+                          *([(ontology.SUPPORT_TABLE, 'fact_id')] if ontology.has_support_table(db) else [])):
         write(db, table, changes={column: ident}, where=f'{column}=?', params=(fact,))
     return 'moved'
 

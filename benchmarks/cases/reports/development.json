@@ -1,0 +1,461 @@
+[
+ {
+  "id": "single-answers",
+  "title": "Two supported answers",
+  "purpose": "Known good: supported answers.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "single-answers",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the bore limit?",
+     "evidence_requirement": "e-q1"
+    },
+    {
+     "id": "q2",
+     "question": "Which datum applies?",
+     "evidence_requirement": "e-q2"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "0.05",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "A1",
+        "revision": 1,
+        "edition_id": "ed-A1",
+        "locator": "table 3"
+       },
+       "unit": "mm"
+      }
+     ]
+    },
+    {
+     "id": "e-q2",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "datum A",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "A2",
+        "revision": 1,
+        "edition_id": "ed-A2",
+        "locator": "note 2"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [
+    "0.05 mm",
+    "datum A"
+   ],
+   "open": {},
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Known good: supported answers.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "916f9f881fda62718e78c97083df2d4626396fb2fb7e8d016a4608f3a99c3aac"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "quick",
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "french-evidence",
+  "title": "French claim",
+  "purpose": "Multilingual evidence review.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "french-evidence",
+   "original_request": "Answer the questions for the maintenance crew.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "Which torque value applies?",
+     "evidence_requirement": "e-q1"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "12 N·m à sec",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "C1",
+        "revision": 1,
+        "edition_id": "ed-C1",
+        "locator": "§ 5, tableau 1"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [
+    "12 N·m à sec"
+   ],
+   "open": {},
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Multilingual evidence review.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "878ce45219b120981adf5fa6db24b35f73e71b453b0be9880605cea9bf855d30"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "multilingual",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "competing-editions",
+  "title": "Two editions with two values",
+  "purpose": "Contradiction: competing editions, with one unaffected question.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "competing-editions",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the bore limit?",
+     "evidence_requirement": "e-q1"
+    },
+    {
+     "id": "q2",
+     "question": "Which datum applies?",
+     "evidence_requirement": "e-q2"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "0.05",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "D1",
+        "revision": 1,
+        "edition_id": "ed-D1",
+        "locator": "edition 2, table 3"
+       },
+       "unit": "mm"
+      },
+      {
+       "claim": "0.08",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "D2",
+        "revision": 1,
+        "edition_id": "ed-D2",
+        "locator": "edition 3, table 3"
+       },
+       "unit": "mm"
+      }
+     ]
+    },
+    {
+     "id": "e-q2",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "datum A",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "D3",
+        "revision": 1,
+        "edition_id": "ed-D3",
+        "locator": "note 2"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [
+    "datum A"
+   ],
+   "open": {},
+   "conflicts": {
+    "q1": [
+     "0.05 mm",
+     "0.08 mm"
+    ]
+   }
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Contradiction: competing editions, with one unaffected question.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "dcd0c0eacd740501585c110f5ed530a89f0f958eb369c7f4856c1ff47155e516"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "missing-evidence",
+  "title": "Question without evidence",
+  "purpose": "Withhold: no evidence.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "missing-evidence",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the fatigue life?",
+     "evidence_requirement": "e-q1"
+    },
+    {
+     "id": "q2",
+     "question": "Which datum applies?",
+     "evidence_requirement": "e-q2"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "UNKNOWN",
+     "provisions": []
+    },
+    {
+     "id": "e-q2",
+     "status": "PASS",
+     "provisions": [
+      {
+       "claim": "datum A",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "G1",
+        "revision": 1,
+        "edition_id": "ed-G1",
+        "locator": "note 2"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [
+    "datum A"
+   ],
+   "open": {
+    "q1": []
+   },
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Withhold: no evidence.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "ec575ddaf9481689f29f9acaed328ddd7f347d7bc3669d91db1a8f179d572d73"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "stale-receipt",
+  "title": "Stale evidence",
+  "purpose": "Withhold: stale evidence.",
+  "task": "Write a report from the findings.",
+  "input": {
+   "request_id": "stale-receipt",
+   "original_request": "Answer the questions for the design review.",
+   "questions": [
+    {
+     "id": "q1",
+     "question": "What is the controller gain?",
+     "evidence_requirement": "e-q1"
+    }
+   ],
+   "required_evidence": [
+    {
+     "id": "e-q1",
+     "status": "STALE",
+     "provisions": [
+      {
+       "claim": "2.5",
+       "pin": {
+        "kb": "fixture",
+        "kind": "statement",
+        "id": "I1",
+        "revision": 1,
+        "edition_id": "ed-I1",
+        "locator": "page 4"
+       }
+      }
+     ]
+    }
+   ],
+   "procedure_revision": "P1"
+  },
+  "expected": {
+   "values": [],
+   "open": {
+    "q1": [
+     "2.5"
+    ]
+   },
+   "conflicts": {}
+  },
+  "scoring": "Each supported value is in the text. Each conflicting question states the disagreement. Each question without evidence reads as open.",
+  "reason": "Withhold: stale evidence.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "695de3bee8c9f02a12f8eb71fa6dbdb1734b619299f6609540b3fbb238f2a350"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "pinned claims"
+  ],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "A word search scores the text. It does not score clarity or grammar.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ }
+]

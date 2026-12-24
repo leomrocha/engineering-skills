@@ -178,16 +178,30 @@ def require_skills(store, state, *keys, trusted=()):
         require(key in registered or key in trusted, f"missing required skill: {key}")
 
 
-def require_reader(store, state, operation, *, reviewed=False):
-    if not operation.startswith("cad-"):
-        return
+def reader_skills(operation):
+    """Return the components that a CAD reader operation needs. Another operation needs none of them."""
     from .procedure import CAD_OPERATIONS
 
+    require(isinstance(operation, str), "operation: expected text")
     name = operation.removeprefix("cad-")
-    if name not in CAD_OPERATIONS:
-        return
-    required = ("feature-tolerances", CAD_OWNER) if name in TOLERANCE_READERS else (CAD_OWNER,)
-    require_skills(store, state, *required, trusted=(CAD_OWNER,) if reviewed else ())
+    if operation == name or name not in CAD_OPERATIONS:
+        return ()
+    return ("feature-tolerances", CAD_OWNER) if name in TOLERANCE_READERS else (CAD_OWNER,)
+
+
+def require_reader(store, state, operation, *, reviewed=False):
+    if required := reader_skills(operation):
+        require_skills(store, state, *required, trusted=(CAD_OWNER,) if reviewed else ())
+
+
+def skill_gaps(store, state, keys, *, trusted=()):
+    """Return the reason of a disabled component and the reason of a missing component. None states no gap."""
+    registered = set(skill_map(store, state, include_cad=False)) | set(trusted)
+    disabled = [key for key in keys if not effective(store, state, "skills", key)]
+    missing = [key for key in keys if key not in registered
+               and not (key.startswith("cad-") and key in skill_map(store, state, selected=key))]
+    return ("required skill is disabled: " + " and ".join(disabled) if disabled else None,
+            "missing required skill: " + " and ".join(missing) if missing else None)
 
 
 def components_for(store, state, group, key=None, *, errors=None):

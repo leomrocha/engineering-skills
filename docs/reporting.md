@@ -2,7 +2,7 @@
 
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
-The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
+The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records, or names project records, and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
 
 **On this page** — [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)
 
@@ -161,7 +161,15 @@ When a population is known, the report places the exact outstanding identifiers 
 
 ## Section records
 
-Each section supplies a `kind` and a `data` object. The [fixture suite](../tests/test_reporting.py) gives input examples and the [renderer](../harness/reporting.py) defines each check.
+Each section supplies a `kind` and a `data` object. A section can name a JSON file of the project in the place of `data`:
+
+```json
+{"kind": "pipeline", "record": {"path": "evidence/stages.json", "sha256": "OPTIONAL_DIGEST"}}
+```
+
+The reporter reads the file and renders its content as `data`. `path` is relative to the project. The reply then holds `evidence`, one row for each file that the reporter read: `section`, `path`, `sha256` and `bytes`. An absent file, a link, a path out of the project, malformed JSON, a digest that differs from `sha256`, or a section with both `data` and `record` gives a gap of that section. The other sections stay. The digest identifies the bytes that the reporter read; it does not prove that the record is correct.
+
+The [fixture suite](../tests/test_reporting.py) gives input examples and the [renderer](../harness/reporting.py) defines each check.
 
 | Kind | Input and operation |
 |---|---|

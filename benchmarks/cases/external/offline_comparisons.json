@@ -1,0 +1,276 @@
+{
+  "name": "offline_comparisons",
+  "version": 1,
+  "rules": [
+    "Freeze these inputs before a run.",
+    "Participants run on the same inputs on the same computer with the same scorer.",
+    "No participant calls a model provider or a network.",
+    "Expected values below belong to the scorer and the correctness check. Participant results are measured.",
+    "A result of these comparisons is no score of an external suite."
+  ],
+  "families": [
+    {
+      "family": "retrieval",
+      "comparison_class": "matched local run",
+      "scorer": "../ranked_retrieval/reference.json definitions",
+      "participants": [
+        "exact title lookup",
+        "sequential substring scan of title and body",
+        "SQLite FTS5 words with bm25",
+        "the public search of the product (kb.search_index.search), every page followed to the end",
+        "vector and joined search when the local model is present, otherwise unavailable"
+      ],
+      "metrics": [
+        "recall_at_1",
+        "recall_at_5",
+        "MRR",
+        "MAP",
+        "ndcg"
+      ],
+      "documents": [
+        {
+          "docno": "p01",
+          "title": "Bearing clearance",
+          "body": "Measure the radial clearance of the bearing before assembly."
+        },
+        {
+          "docno": "p02",
+          "title": "Shaft tolerance",
+          "body": "The shaft diameter tolerance is h6 for the bearing seat."
+        },
+        {
+          "docno": "p03",
+          "title": "Seal leakage",
+          "body": "Record the leakage rate of the seal at the operating pressure."
+        },
+        {
+          "docno": "p04",
+          "title": "Pump vibration",
+          "body": "Vibration above the limit shows bearing wear or misalignment."
+        },
+        {
+          "docno": "p05",
+          "title": "Bolt preload",
+          "body": "Tighten each bolt to the preload that the joint calculation gives."
+        },
+        {
+          "docno": "p06",
+          "title": "Weld inspection",
+          "body": "Inspect the weld for cracks and porosity."
+        },
+        {
+          "docno": "p07",
+          "title": "Thermal expansion",
+          "body": "Thermal expansion changes the clearance at operating temperature."
+        },
+        {
+          "docno": "p08",
+          "title": "Control timeout",
+          "body": "The controller stops the pump when the sensor gives no value before the timeout."
+        },
+        {
+          "docno": "p09",
+          "title": "Jeu du roulement",
+          "body": "Mesurer le jeu radial du roulement avant le montage."
+        },
+        {
+          "docno": "p10",
+          "title": "Unrelated note",
+          "body": "Order paper for the printer in the office."
+        }
+      ],
+      "queries": [
+        {
+          "query_id": "r1",
+          "text": "bearing clearance",
+          "qrels": {
+            "p01": 2,
+            "p07": 1,
+            "p09": 1
+          }
+        },
+        {
+          "query_id": "r2",
+          "text": "leakage",
+          "qrels": {
+            "p03": 2
+          }
+        },
+        {
+          "query_id": "r3",
+          "text": "pump stops without a sensor value",
+          "qrels": {
+            "p08": 2
+          }
+        },
+        {
+          "query_id": "r4",
+          "text": "bearing wear",
+          "qrels": {
+            "p04": 2
+          }
+        },
+        {
+          "query_id": "r5",
+          "text": "fatigue life of a gear",
+          "qrels": {}
+        }
+      ],
+      "judgments": "Invented by the project authors. r5 has no relevant document: the expected behaviour is an empty result, counted apart from the ranking means.",
+      "scorer_check": "The scorer reproduces every value of ../ranked_retrieval/reference.json before a participant run."
+    },
+    {
+      "family": "tool use",
+      "comparison_class": "adapted workload",
+      "scorer": "../tool_call_matching/reference.json definitions; one call {name: intent, arguments: {}} for each prompt",
+      "participants": [
+        "harness.operations.classify_prompt (result field intent; None = no call)",
+        "keyword baseline: first word of the lower-case prompt in [stop, halt, cancel] gives stop; else the word status gives status; else the word installed gives inventory; else no call"
+      ],
+      "cases": [
+        {
+          "case_id": "global-stop",
+          "prompt": "Stop all work.",
+          "expected_intent": "stop"
+        },
+        {
+          "case_id": "stop-after-please",
+          "prompt": "Please stop everything now.",
+          "expected_intent": "stop"
+        },
+        {
+          "case_id": "negated-stop",
+          "prompt": "Do not stop the tests.",
+          "expected_intent": null
+        },
+        {
+          "case_id": "status",
+          "prompt": "Show the status of the tests.",
+          "expected_intent": "status"
+        },
+        {
+          "case_id": "inventory",
+          "prompt": "List the installed skills.",
+          "expected_intent": "inventory"
+        },
+        {
+          "case_id": "stop-inside-subject",
+          "prompt": "Explain how a stop valve works.",
+          "expected_intent": "not_stop"
+        },
+        {
+          "case_id": "correction",
+          "prompt": "Correct the wording of your answer.",
+          "expected_intent": "correction"
+        }
+      ],
+      "expected_rule": "null: no call. not_stop: any result except intent stop passes.",
+      "scorer_check": "The scorer reproduces every value of ../tool_call_matching/reference.json before a participant run."
+    },
+    {
+      "family": "agent tasks",
+      "comparison_class": "adapted workload",
+      "scorer": "../task_resolution/reference.json definitions",
+      "participants": [
+        "reference patch",
+        "empty patch",
+        "patch that fixes the defect and breaks another behaviour"
+      ],
+      "task": {
+        "function": "area",
+        "defect_source": "def area(width, height):\n    if width < 0 or height < 0:\n        raise ValueError(\"negative\")\n    return width + height\n",
+        "reference_source": "def area(width, height):\n    if width < 0 or height < 0:\n        raise ValueError(\"negative\")\n    return width * height\n",
+        "regressing_source": "def area(width, height):\n    return width * height\n",
+        "empty_source": "the defect source unchanged",
+        "fail_to_pass": [
+          {
+            "test": "t_fix",
+            "args": [
+              3,
+              4
+            ],
+            "returns": 12
+          }
+        ],
+        "pass_to_pass": [
+          {
+            "test": "t_keep",
+            "args": [
+              -1,
+              2
+            ],
+            "raises": "ValueError"
+          }
+        ]
+      },
+      "expected": {
+        "reference_patch": true,
+        "empty_patch": false,
+        "regressing_patch": false
+      },
+      "limit": "These participants are scorer controls, not agents. A comparison of agents needs a model and a separate authorization."
+    },
+    {
+      "family": "systems performance",
+      "comparison_class": "matched local run",
+      "scorer": "../timing_statistics/reference.json definitions",
+      "participants": [
+        "SQLite LIKE scan",
+        "SQLite FTS5 MATCH",
+        "SQLite equality lookup on an indexed column (exact key queries only)"
+      ],
+      "workload": "New temporary database. N rows of invented text for each N of [1000, 10000, 100000]. Row i holds token w{i mod 997}. Queries: w7, w996, and one absent token. Same rows and queries for each participant.",
+      "correctness": "Each participant returns the same set of row ids as the generator rule i mod 997 == token number. An absent token returns an empty set. A participant with a wrong set earns no timing claim.",
+      "expected_counts": {
+        "1000": {
+          "w7": 1,
+          "w996": 1,
+          "absent": 0
+        },
+        "10000": {
+          "w7": 11,
+          "w996": 10,
+          "absent": 0
+        },
+        "100000": {
+          "w7": 101,
+          "w996": 100,
+          "absent": 0
+        }
+      },
+      "measurements": [
+        "build seconds",
+        "database bytes",
+        "query seconds: warm-up 3, values 20, order rotated",
+        "rows returned"
+      ],
+      "scorer_check": "The scorer reproduces every value of ../timing_statistics/reference.json before a participant run."
+    }
+  ],
+  "class_values": {
+    "matched local run": "same workload, inputs, computer, scorer and rules for each participant",
+    "reproduction of a published protocol": "published raw data and the published rule give the published value",
+    "adapted workload": "local cases with an adapted external rule",
+    "published context only": "another task set, model, hardware or scorer; no rank and no ratio"
+  },
+  "published_reproductions": [
+    {
+      "family": "retrieval",
+      "data": "ranked_retrieval/trec_eval_published.json",
+      "comparison_class": "reproduction of a published protocol",
+      "checks": "scorer against published outputs of trec_eval"
+    },
+    {
+      "family": "tool use",
+      "data": "repeated_success/tau_bench_published.json",
+      "comparison_class": "reproduction of a published protocol",
+      "checks": "pass^k against the published table of tau-bench"
+    },
+    {
+      "family": "systems performance",
+      "data": "timing_statistics/pyperf_published.json",
+      "comparison_class": "reproduction of a published protocol",
+      "checks": "statistics against published outputs of pyperf"
+    }
+  ]
+}

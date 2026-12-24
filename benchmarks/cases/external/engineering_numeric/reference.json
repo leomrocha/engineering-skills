@@ -1,0 +1,306 @@
+{
+  "name": "engineering_numeric",
+  "version": 1,
+  "source_ids": [
+    "opensees-primer-truss",
+    "opensees-verification-suite",
+    "beam-deflection-table",
+    "truss-module"
+  ],
+  "verification": {
+    "published_case": {
+      "status": "verified_source",
+      "reason": "The publisher page was read on 2026-12-24. Its bytes equal the local copy. The direct stiffness solution of this file agrees with the published values."
+    },
+    "published_formula": {
+      "status": "verified_source",
+      "commit": "7c26b36b711664930be16e585a7daa82d6a5a918",
+      "permalinks": {
+        "popov-three-bar-truss": "https://github.com/OpenSees/OpenSees/blob/7c26b36b711664930be16e585a7daa82d6a5a918/EXAMPLES/verification/PlanarTruss.tcl#L14-L30",
+        "aisc-dg25-cantilever": "https://github.com/OpenSees/OpenSees/blob/7c26b36b711664930be16e585a7daa82d6a5a918/EXAMPLES/verification/AISC25.tcl#L31-L62",
+        "three-springs-eigenvalues": "https://github.com/OpenSees/OpenSees/blob/7c26b36b711664930be16e585a7daa82d6a5a918/EXAMPLES/verification/SmallEigen.tcl#L2-L17"
+      },
+      "reason": "The verification scripts of OpenSees state the inputs and the exact formula or the exact values. The books that the scripts cite were not read."
+    },
+    "closed_form": {
+      "status": "verified_source",
+      "reason": "The formulas are published: beam-deflection-table entries 20 (tip load) and 11 (uniform load), truss-module page 6 (axial bar). The inputs are inputs of this file. The arithmetic is confirmed."
+    }
+  },
+  "tolerance": {
+    "published": "relative 5e-6, the resolution of 6 printed digits",
+    "closed_form": "relative 1e-12"
+  },
+  "units": "Each value names its unit. A result in another unit converts before the comparison; a result without a unit fails.",
+  "cases": [
+    {
+      "case_id": "opensees-example-1.1-truss",
+      "kind": "published_answer",
+      "inputs": {
+        "units": "kip, inch",
+        "E_ksi": 3000.0,
+        "nodes": {
+          "1": [
+            0.0,
+            0.0
+          ],
+          "2": [
+            144.0,
+            0.0
+          ],
+          "3": [
+            168.0,
+            0.0
+          ],
+          "4": [
+            72.0,
+            96.0
+          ]
+        },
+        "fixed_nodes": [
+          1,
+          2,
+          3
+        ],
+        "elements": [
+          {
+            "id": 1,
+            "from_node": 1,
+            "to_node": 4,
+            "area_in2": 10.0
+          },
+          {
+            "id": 2,
+            "from_node": 2,
+            "to_node": 4,
+            "area_in2": 5.0
+          },
+          {
+            "id": 3,
+            "from_node": 3,
+            "to_node": 4,
+            "area_in2": 5.0
+          }
+        ],
+        "load_node_4_kip": [
+          100.0,
+          -50.0
+        ]
+      },
+      "method": "u = K^-1 P with K = sum of (E A / L) [[c c, c s], [c s, s s]] over the three bars",
+      "expected_published": {
+        "ux_in": 0.530093,
+        "uy_in": -0.177894,
+        "axial_kip_1": 43.9352,
+        "axial_kip_2": -57.5463,
+        "axial_kip_3": -55.3114,
+        "strain_1": 0.00146451,
+        "strain_2": -0.00383642,
+        "strain_3": -0.00368743
+      },
+      "expected_computed": {
+        "ux_in": 0.5300927771322836,
+        "uy_in": -0.17789363846931774,
+        "strain_1": 0.0014645062958659665,
+        "axial_kip_1": 43.935188875978994,
+        "strain_2": -0.003836421475456869,
+        "axial_kip_2": -57.54632213185304,
+        "strain_3": -0.0036874292479250077,
+        "axial_kip_3": -55.31143871887512
+      }
+    },
+    {
+      "case_id": "axial-bar",
+      "kind": "closed_form_derivation",
+      "inputs": {
+        "P_N": 10000,
+        "L_mm": 1000,
+        "A_mm2": 100,
+        "E_MPa": 200000
+      },
+      "formula": "P L / (A E)",
+      "expected": 0.5,
+      "unit": "mm"
+    },
+    {
+      "case_id": "cantilever-tip",
+      "kind": "closed_form_derivation",
+      "inputs": {
+        "P_N": 1000,
+        "L_mm": 1000,
+        "E_MPa": 200000,
+        "I_mm4": 1000000
+      },
+      "formula": "P L^3 / (3 E I)",
+      "expected": 1.6666666666666667,
+      "unit": "mm"
+    },
+    {
+      "case_id": "simply-supported-uniform",
+      "kind": "closed_form_derivation",
+      "inputs": {
+        "w_N_per_mm": 2,
+        "L_mm": 2000,
+        "E_MPa": 200000,
+        "I_mm4": 4000000
+      },
+      "formula": "5 w L^4 / (384 E I)",
+      "expected": 0.5208333333333334,
+      "unit": "mm"
+    },
+    {
+      "case_id": "popov-three-bar-truss",
+      "kind": "published_answer",
+      "source_id": "opensees-verification-suite",
+      "inputs": {
+        "units": "kip, inch (label of this file; the source states no unit)",
+        "E_ksi": 3000.0,
+        "nodes": {
+          "1": [
+            0.0,
+            0.0
+          ],
+          "2": [
+            115.47005383792512,
+            0.0
+          ],
+          "3": [
+            230.94010767585024,
+            0.0
+          ],
+          "4": [
+            115.47005383792512,
+            -200.0
+          ]
+        },
+        "fixed_nodes": [
+          1,
+          2,
+          3
+        ],
+        "elements": [
+          {
+            "id": 1,
+            "from_node": 1,
+            "to_node": 4,
+            "area_in2": 10.0
+          },
+          {
+            "id": 2,
+            "from_node": 2,
+            "to_node": 4,
+            "area_in2": 10.0
+          },
+          {
+            "id": 3,
+            "from_node": 3,
+            "to_node": 4,
+            "area_in2": 10.0
+          }
+        ],
+        "load_node_4_kip": [
+          0.0,
+          -200.0
+        ]
+      },
+      "method": "F_middle = P / (1 + 2 cos^3 30), F_side = F_middle cos^2 30, u = -F_middle L / (A E)",
+      "absolute_tolerance": 1e-06,
+      "expected_published": {
+        "ux_in": 0.0,
+        "uy_in": -0.5799526897971549,
+        "axial_kip_1": 65.24467760217993,
+        "axial_kip_2": 86.99290346957322,
+        "axial_kip_3": 65.24467760217993
+      },
+      "expected_computed": {
+        "ux_in": 0.0,
+        "uy_in": -0.5799526897971549,
+        "axial_kip_1": 65.24467760217993,
+        "axial_kip_2": 86.99290346957322,
+        "axial_kip_3": 65.24467760217993
+      }
+    },
+    {
+      "case_id": "aisc-dg25-cantilever",
+      "kind": "closed_form_derivation",
+      "source_id": "opensees-verification-suite",
+      "inputs": {
+        "P_kip": 10,
+        "L_in": 196,
+        "E_ksi": 29500,
+        "I_in4": 2150
+      },
+      "formula": "P L^3 / (3 E I)",
+      "expected": 0.39571861779004075,
+      "unit": "in"
+    },
+    {
+      "case_id": "three-springs-eigenvalues",
+      "kind": "published_eigenvalues",
+      "source_id": "opensees-verification-suite",
+      "inputs": {
+        "K": [
+          [
+            50,
+            -20,
+            0
+          ],
+          [
+            -20,
+            30,
+            -10
+          ],
+          [
+            0,
+            -10,
+            10
+          ]
+        ],
+        "M_diagonal": [
+          11.1,
+          22.2,
+          33.3
+        ]
+      },
+      "method": "det(K - lambda M) = 0",
+      "expected": [
+        0.139300647653736,
+        1.05865310768512,
+        4.9582024008173
+      ],
+      "relative_tolerance": 1e-12,
+      "unit": "consistent units of K / M"
+    }
+  ],
+  "negative_controls": [
+    {
+      "case_id": "wrong-unit",
+      "case": "axial-bar",
+      "value": 0.5,
+      "unit": "m",
+      "passes": false
+    },
+    {
+      "case_id": "converted-unit",
+      "case": "axial-bar",
+      "value": 0.0005,
+      "unit": "m",
+      "passes": true
+    },
+    {
+      "case_id": "missing-unit",
+      "case": "axial-bar",
+      "value": 0.5,
+      "unit": null,
+      "passes": false
+    },
+    {
+      "case_id": "sign-error",
+      "case": "opensees-example-1.1-truss",
+      "quantity": "uy_in",
+      "value": 0.177894,
+      "unit": "in",
+      "passes": false
+    }
+  ]
+}

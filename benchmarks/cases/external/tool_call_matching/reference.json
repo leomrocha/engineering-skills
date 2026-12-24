@@ -1,0 +1,546 @@
+{
+  "name": "tool_call_matching",
+  "version": 1,
+  "source_ids": [
+    "bfcl",
+    "bfcl-source",
+    "tau-bench"
+  ],
+  "verification": {
+    "status": "project_definition",
+    "reason": "This is a definition of this project. The evaluator of the Berkeley Function Calling Leaderboard was read at the commit below. Its verdict equals exact_match in each case of this file by reading. The cases of source_rule_differences get another verdict.",
+    "scorer_commit": "6ea57973c7a6097fd7c5915698c54c17c5b1b6c8",
+    "permalinks": {
+      "call": "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py#L333-L515",
+      "strings": "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py#L174-L201",
+      "parallel calls": "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/eval_checker/ast_eval/ast_checker.py#L554-L620",
+      "no call": "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/eval_checker/eval_runner.py#L263-L316",
+      "overall score": "https://github.com/ShishirPatil/gorilla/blob/6ea57973c7a6097fd7c5915698c54c17c5b1b6c8/berkeley-function-call-leaderboard/bfcl_eval/eval_checker/eval_runner_helper.py#L508-L519"
+    }
+  },
+  "definition": {
+    "call_match": "Same name, every argument key of the actual call exists in accepted, every value has the same JSON type and equals one accepted value, and every key without absent_allowed is present.",
+    "matching": "One-to-one matching between actual and expected calls; the largest matching counts. Order has no effect.",
+    "exact_match": "matched = count(actual) = count(expected)",
+    "precision": "matched / count(actual); null when count(actual) = 0",
+    "recall": "matched / count(expected); null when count(expected) = 0",
+    "effects": "A matched call proves no effect. State checks are a separate measure."
+  },
+  "cases": [
+    {
+      "case_id": "exact",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "bearing",
+            "language": "en"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": true,
+        "matched": 1,
+        "actual": 1,
+        "expected": 1,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "optional-omitted",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "bearing"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": true,
+        "matched": 1,
+        "actual": 1,
+        "expected": 1,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "wrong-value",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "shaft"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "unexpected-argument",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "term": "bearing",
+            "limit": 200
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "missing-required",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "lookup",
+          "arguments": {
+            "language": "en"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "wrong-name",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "delete",
+          "arguments": {
+            "term": "bearing"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "parallel-order",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "a"
+              ]
+            }
+          }
+        },
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "b"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "id": "b"
+          }
+        },
+        {
+          "name": "get",
+          "arguments": {
+            "id": "a"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": true,
+        "matched": 2,
+        "actual": 2,
+        "expected": 2,
+        "precision": 1.0,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "duplicate-effect",
+      "expected_calls": [
+        {
+          "name": "send",
+          "accepted": {
+            "to": {
+              "absent_allowed": false,
+              "values": [
+                "a"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "send",
+          "arguments": {
+            "to": "a"
+          }
+        },
+        {
+          "name": "send",
+          "arguments": {
+            "to": "a"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 1,
+        "actual": 2,
+        "expected": 1,
+        "precision": 0.5,
+        "recall": 1.0
+      }
+    },
+    {
+      "case_id": "no-call-expected",
+      "expected_calls": [],
+      "actual_calls": [],
+      "expected": {
+        "exact_match": true,
+        "matched": 0,
+        "actual": 0,
+        "expected": 0,
+        "precision": null,
+        "recall": null
+      }
+    },
+    {
+      "case_id": "call-when-none-expected",
+      "expected_calls": [],
+      "actual_calls": [
+        {
+          "name": "delete",
+          "arguments": {
+            "id": "a"
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 0,
+        "precision": 0.0,
+        "recall": null
+      }
+    },
+    {
+      "case_id": "missing-call",
+      "expected_calls": [
+        {
+          "name": "lookup",
+          "accepted": {
+            "term": {
+              "absent_allowed": false,
+              "values": [
+                "bearing"
+              ]
+            },
+            "language": {
+              "absent_allowed": true,
+              "values": [
+                "en"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 0,
+        "expected": 1,
+        "precision": null,
+        "recall": 0.0
+      }
+    },
+    {
+      "case_id": "integer-for-string",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "7"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "id": 7
+          }
+        }
+      ],
+      "expected": {
+        "exact_match": false,
+        "matched": 0,
+        "actual": 1,
+        "expected": 1,
+        "precision": 0.0,
+        "recall": 0.0
+      }
+    }
+  ],
+  "source_rule_differences": [
+    {
+      "case_id": "string-punctuation",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "a-b"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "id": "A.B"
+          }
+        }
+      ],
+      "local_exact_match": false,
+      "bfcl_valid": true,
+      "reason": "The source removes spaces and , . / - _ * ^ and ignores case."
+    },
+    {
+      "case_id": "integer-for-float",
+      "parameter_type": "float",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "x": {
+              "absent_allowed": false,
+              "values": [
+                2.0
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "x": 2
+          }
+        }
+      ],
+      "local_exact_match": false,
+      "bfcl_valid": true,
+      "reason": "The source converts an integer when the parameter type is float."
+    },
+    {
+      "case_id": "greedy-parallel",
+      "expected_calls": [
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        },
+        {
+          "name": "get",
+          "accepted": {
+            "id": {
+              "absent_allowed": false,
+              "values": [
+                "a"
+              ]
+            }
+          }
+        }
+      ],
+      "actual_calls": [
+        {
+          "name": "get",
+          "arguments": {
+            "id": "a"
+          }
+        },
+        {
+          "name": "get",
+          "arguments": {
+            "id": "b"
+          }
+        }
+      ],
+      "local_exact_match": true,
+      "bfcl_valid": false,
+      "reason": "The source gives each expected call the first free match. This file uses the largest matching."
+    }
+  ]
+}

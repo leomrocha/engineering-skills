@@ -45,6 +45,50 @@ class Phase1ReplayTests(unittest.TestCase):
         self.assertEqual(set(expected), required)
         self.assertEqual(len(cases), len(required))
 
+    def test_the_expectations_stay_the_frozen_values(self):
+        rows = json.loads(FIXTURE.read_text(encoding="utf-8"))["expectations"]
+        self.assertEqual(hashlib.sha256(canonical(rows)).hexdigest(),
+                         "52738b98c1fdbc4ea6523f649af6707bfb50a2f6a8f3565db80fc95bb3c06957")
+
+    def test_an_evidence_label_needs_a_read_of_the_named_record(self):
+        def case(records, *sections):
+            return observe({"case_id": "reads", "adapter": "report", "input": {
+                "request_id": "reads", "original_request": "Report the record.", "records": records, "sections": list(sections)}},
+                evidence_reads=(["bibliography"], [], []))["scores"]["evidence_reads"]["O"]
+
+        terms = {"terms": {"Post": "Support."}}
+        named = {"kind": "dictionary", "record": {"path": "bibliography.json"}}
+        self.assertEqual(case({"bibliography.json": terms}, named), ["bibliography"])
+        self.assertEqual(case({"bibliography.json": terms}, {"kind": "dictionary", "data": terms}), [])
+        self.assertEqual(case({}, named), [])
+        original = replay.invoke
+
+        def claim(store, action, payload, **arguments):
+            path = store.project / "bibliography.json"
+            return dict(original(store, action, dict(payload, sections=[{"kind": "dictionary", "data": terms}]), **arguments),
+                        evidence=[dict(section=0, path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), bytes=1)])
+
+        with patch.object(replay, "invoke", side_effect=claim):
+            self.assertEqual(case({"bibliography.json": terms}, named), [])
+
+    def test_a_journal_label_needs_the_digest_of_the_record(self):
+        cases, expected = replay.load_manifest(FIXTURE)
+        case = next(case for case in cases if case["case_id"] == "G03-C12")
+        self.assertEqual(replay.replay_case(case, expected["G03-C12"], REVISION)["state"], "DONE")
+        original = replay.invoke
+
+        def change(store, action, payload, **arguments):
+            reply = original(store, action, payload, **arguments)
+            for row in reply.get("references", ()):
+                row["reference"]["digest"] = "0" * 64
+            return reply
+
+        with patch.object(replay, "invoke", side_effect=change):
+            result = replay.replay_case(case, expected["G03-C12"], REVISION)
+        self.assertEqual((result["state"], result["scores"]["evidence_reads"]["O"]), ("FAILED", []))
+        forged = dict(case, input=dict(case["input"], reads={"failure": "prior.receipts"}))
+        self.assertEqual(replay.replay_case(forged, expected["G03-C12"], REVISION)["failure_kind"], "case-error")
+
     def test_hook_route_observer_reads_json_and_preserves_failures(self):
         cases, expected = replay.load_manifest(FIXTURE)
         p01 = next(case for case in cases if case["case_id"] == "P01")

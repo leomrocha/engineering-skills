@@ -1,0 +1,113 @@
+{
+  "name": "task_resolution",
+  "version": 1,
+  "source_ids": [
+    "swe-bench-paper",
+    "swe-bench-source"
+  ],
+  "verification": {
+    "status": "verified_source",
+    "reason": "The grading code was read at the commit below. The cases are invented.",
+    "scorer_commit": "02e7a74ffd0b707aab73d203fe87bdc7c76afc8e",
+    "permalinks": {
+      "passed, maintained, failed": "https://github.com/SWE-bench/SWE-bench/blob/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e/swebench/harness/grading.py#L85-L109",
+      "resolved": "https://github.com/SWE-bench/SWE-bench/blob/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e/swebench/harness/grading.py#L309-L326",
+      "invalid run": "https://github.com/SWE-bench/SWE-bench/blob/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e/swebench/harness/grading.py#L141-L176"
+    },
+    "differences": [
+      "The paper (arXiv:2310.06770v3, page 21) needs each listed test to pass. The code since 5.0.0 accepts a skipped pass_to_pass test and refuses a skipped fail_to_pass test.",
+      "In version 4.1.0 a skipped test entered neither list. A run that skipped each listed test counted as resolved.",
+      "The code accepts the status XFAIL as passed.",
+      "The type FAIL_ONLY of the code counts a missing test as passed when the suite ran. These cases use PASS_AND_FAIL.",
+      "The run report keeps error, empty and incomplete instances in total_instances."
+    ]
+  },
+  "definition": {
+    "resolved": "patch_applied and every test in fail_to_pass has status passed or xfail and every test in pass_to_pass has status passed, xfail or skipped",
+    "percent_resolved": "100 * resolved tasks / all tasks",
+    "percent_apply": "100 * tasks with an applied patch / all tasks"
+  },
+  "fail_to_pass": [
+    "t_fix"
+  ],
+  "pass_to_pass": [
+    "t_keep"
+  ],
+  "cases": [
+    {
+      "case_id": "both-pass",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "passed"
+      },
+      "expected_resolved": true
+    },
+    {
+      "case_id": "fix-fails",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "failed",
+        "t_keep": "passed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "regression",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "failed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "test-missing",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "test-skipped",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "skipped"
+      },
+      "expected_resolved": true,
+      "expected_resolved_by_paper_rule": false
+    },
+    {
+      "case_id": "patch-not-applied",
+      "patch_applied": false,
+      "status": {},
+      "expected_resolved": false
+    },
+    {
+      "case_id": "fix-skipped",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "skipped",
+        "t_keep": "passed"
+      },
+      "expected_resolved": false
+    },
+    {
+      "case_id": "expected-failure",
+      "patch_applied": true,
+      "status": {
+        "t_fix": "passed",
+        "t_keep": "xfail"
+      },
+      "expected_resolved": true
+    }
+  ],
+  "aggregate": {
+    "tasks": 8,
+    "resolved": 3,
+    "percent_resolved": 37.5,
+    "percent_apply": 87.5
+  }
+}

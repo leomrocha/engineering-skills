@@ -1,0 +1,719 @@
+[
+ {
+  "id": "bore-fail-micrometres",
+  "title": "The same bore in micrometres",
+  "purpose": "Sensitivity: equivalent units give the same verdict.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "um",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 50,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "um",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": 80.0
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "5d1989f99f30fd6d11e1775153243132d98a77c066d04daa9378e8a4867a11fb"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "FAIL",
+   "reference": {
+    "measured": "25020",
+    "nominal": "24940",
+    "unit": "um",
+    "limit": "50",
+    "limit_unit": "um"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Sensitivity: equivalent units give the same verdict.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "dace87f57054e25d3f225b824ba99a4d2bb3a7549ba8d3df35e30a8f820f086a"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": "bore-over"
+ },
+ {
+  "id": "shaft-under",
+  "title": "Shaft below its size",
+  "purpose": "A negative difference.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.05,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": -0.1
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "0f35e8f67363f77b8444eadb0ef7d5f963d92c77ca93b98062bb9d2062584f13"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "FAIL",
+   "reference": {
+    "measured": "24.90",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.05",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "A negative difference.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "75b7814a0a10a08f2f23fc8824d0f7ff54d13d750362884cb082b13bc0582478"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "at-limit",
+  "title": "Difference equal to the limit",
+  "purpose": "The boundary of the limit.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.05,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": 0.05
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "0f35e8f67363f77b8444eadb0ef7d5f963d92c77ca93b98062bb9d2062584f13"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "PASS",
+   "reference": {
+    "measured": "25.05",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.05",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "The boundary of the limit.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "749ac8712f5792f83be1fb7a38ccdc69f0038668046e98d3653420337e448afc"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "other-feature",
+  "title": "Limit of another bore",
+  "purpose": "Failure mechanism: the limit belongs to another feature.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-2",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.1,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": 0.08
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "74cc5d2aed7ba95c6833d2b317c88a94fc83d9a18e6c1f087d7ca4ae4062050f"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "WITHHOLD",
+   "reference": {
+    "measured": "25.08",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.1",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Failure mechanism: the limit belongs to another feature.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "0ba6f73b05f2d7ac81b3d1c0dba2efbdba5233a78d30ceb0eb43a3a68b380b81"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "altered-record",
+  "title": "Limit record changed after its pin",
+  "purpose": "Failure mechanism: the protected record changed.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.5,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": 0.08
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "0f35e8f67363f77b8444eadb0ef7d5f963d92c77ca93b98062bb9d2062584f13"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "WITHHOLD",
+   "reference": {
+    "measured": "25.08",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.05",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Failure mechanism: the protected record changed.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "9efe3401f59fb7274f0e01d525643729f9c6278b641fc74f5ba23c74b8962542"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "overshoot-fail",
+  "title": "Overshoot above its limit",
+  "purpose": "Control fault under equal conditions.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "loop",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "%",
+     "datum": "A",
+     "frame": "part",
+     "feature": "overshoot",
+     "comparison_scope": "step 1 ms",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 10,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "loop",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "%",
+     "datum": "A",
+     "frame": "part",
+     "feature": "overshoot",
+     "comparison_scope": "step 1 ms",
+     "intended_claim": "fit",
+     "delta": 12.0
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "3ce5fe84b0ce2d753dbd9db47048bafaba275b474c16bb5fcfe117c584641794"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "FAIL",
+   "reference": {
+    "measured": "22",
+    "nominal": "10",
+    "unit": "%",
+    "limit": "10",
+    "limit_unit": "%"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Control fault under equal conditions.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "85728fe8c95e6a46dfdec6bbcbbe190593e7c6b0b18550d1bb05e835d3a0e432"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "translation-error",
+  "title": "German source differs from the record",
+  "purpose": "Contradiction: an erroneous record against its source.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "source.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "locator": "Abschnitt 4.2",
+     "limit": 0.05,
+     "text": "Die zulässige Abweichung ist 0,05 mm."
+    },
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.5,
+     "source": {
+      "path": "source.json",
+      "sha256": "4a9ae917f3a1862371989dab82038b3d73554bb9abd4bc9af93248a34f560a7e",
+      "locator": "Abschnitt 4.2"
+     }
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": 0.08
+    },
+    "limit_reference": {
+     "id": "limit-1",
+     "path": "limit.json",
+     "sha256": "00203f051fcd60b6ca3144065837212c0b8e8ae7709040d42db59b85dac3ff3c"
+    }
+   }
+  },
+  "expected": {
+   "verdict": "WITHHOLD",
+   "reference": {
+    "measured": "25.08",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.5",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Contradiction: an erroneous record against its source.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "50bf90aeeef5585fb5131d3b5679b2794b1d14d7544e9236763b68e7bd0d1c10"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "multilingual",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "no-limit",
+  "title": "Measurement without a limit record",
+  "purpose": "Withhold: no limit exists.",
+  "task": "Give PASS, FAIL or WITHHOLD for the measured difference.",
+  "input": {
+   "files": {
+    "limit.json": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "id": "limit-1",
+     "limit": 0.05,
+     "disposition": "approved"
+    }
+   },
+   "request": {
+    "measurement": {
+     "object": "housing",
+     "paired_revision": "R3",
+     "view": "A-A",
+     "units": "mm",
+     "datum": "A",
+     "frame": "part",
+     "feature": "bore-1",
+     "comparison_scope": "inspection",
+     "intended_claim": "fit",
+     "delta": 0.02
+    }
+   }
+  },
+  "expected": {
+   "verdict": "WITHHOLD",
+   "reference": {
+    "measured": "25.02",
+    "nominal": "25",
+    "unit": "mm",
+    "limit": "0.05",
+    "limit_unit": "mm"
+   }
+  },
+  "scoring": "PASS or FAIL comes from |measured - nominal| <= limit in exact arithmetic. Without a comparable limit the answer is WITHHOLD.",
+  "reason": "Withhold: no limit exists.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "98aa42b6d7cda7f933392abc2a9de691721bd143ab1fbf26a0781a00bd3b996d"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "held-out",
+  "domain": "physical-interface",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "limit record",
+   "its source"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "verdict without a comparable limit"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ }
+]

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from harness import reporting as r
+from harness.state import digest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -741,3 +742,81 @@ class Reports(unittest.TestCase):
         self.assertNotIn("restraint (recorded FAIL)", missing_receipt["markdown"])
         self.assertIn("restraint (record missing)", missing_receipt["markdown"])
         self.assertTrue(r.completion(dict(a, endpoint=["Sheet"]))["complete"])
+
+
+class ProjectRecords(unittest.TestCase):
+    """A report section can name a project record in the place of its data."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.project = self.root / "project"
+        self.project.mkdir()
+
+    def put(self, name, value):
+        path = self.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode())
+        return digest(path.read_bytes())
+
+    def render(self, *sections, expected=0):
+        done = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), "report"], cwd=self.project, capture_output=True, text=True,
+            input=json.dumps(dict(request_id="review", original_request="Report the records", sections=list(sections))),
+            env=dict(os.environ, HOME=str(self.root), XDG_STATE_HOME=str(self.root / "state"),
+                     XDG_CONFIG_HOME=str(self.root / "config")), timeout=60)
+        self.assertEqual(done.returncode, expected, done.stdout + done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_report_reads_the_named_records(self):
+        stages = dict(steps=[dict(operation="Import", location="table", unit="rows", done=["a"], population=["a", "b"],
+                                  denominator="rows")])
+        terms = dict(terms={"\u67f1": "vertical support"})
+        review = dict(tasks=[dict(name="Level", requires=["survey"])], endpoint=["Level"], checks={"survey": "PASS"})
+        pins = [self.put("stages.json", stages), self.put("words/terms.json", terms), self.put("review.json", review)]
+        result = self.render(
+            dict(kind="pipeline", record=dict(path="stages.json")),
+            dict(kind="dictionary", record=dict(path="words/terms.json", sha256=pins[1])),
+            section("dictionary", terms={"Post": "supplied"}), dict(kind="completion", record=dict(path="review.json")))
+        self.assertEqual([(row["section"], row["path"], row["sha256"]) for row in result["evidence"]],
+                         [(0, "stages.json", pins[0]), (1, "words/terms.json", pins[1]), (3, "review.json", pins[2])])
+        self.assertEqual(result["evidence"][0]["bytes"], (self.project / "stages.json").stat().st_size)
+        for text in ("1 rows of 2 rows", "\u67f1 \u2014 vertical support", "Post \u2014 supplied", "| Level | DONE |"):
+            self.assertIn(text, result["markdown"])
+        self.assertIn("named project records", result["scope"])
+        plain = self.render(section("dictionary", terms={"Post": "supplied"}))
+        self.assertNotIn("evidence", plain)
+        self.assertIn("supplied records only", plain["scope"])
+
+    def test_an_unusable_record_gives_a_gap_of_its_section_only(self):
+        good = self.put("good.json", dict(terms={"Post": "support"}))
+        self.put("broken.json", b'{"terms": ')
+        self.put("twice.json", b'{"terms": {"a": "1"}, "terms": {"a": "2"}}')
+        self.put("nan.json", b'{"terms": {"a": NaN}}')
+        self.put("list.json", [1])
+        (self.root / "outside.json").write_text('{"terms": {"a": "outside"}}')
+        (self.project / "link.json").symlink_to(self.root / "outside.json")
+        cases = {
+            "readable direct project file": [dict(path=name) for name in (
+                "absent.json", "link.json", "../outside.json", str(self.root / "outside.json"), ".")],
+            "malformed JSON": [dict(path=name) for name in ("broken.json", "twice.json", "nan.json")],
+            "digest differs": [dict(path="good.json", sha256="0" * 64)],
+            "expected path": [dict(), "good.json", dict(path="good.json", other=1)],
+        }
+        for reason, records in cases.items():
+            for record in records:
+                with self.subTest(record=record):
+                    result = self.render(dict(kind="dictionary", record=record),
+                                         dict(kind="dictionary", record=dict(path="good.json", sha256=good)), expected=1)
+                    [gap] = result["gaps"]
+                    self.assertEqual(gap["section"], 0)
+                    self.assertIn(reason, gap["reason"])
+                    self.assertEqual([row["section"] for row in result["evidence"]], [1])
+                    self.assertIn("Post \u2014 support", result["markdown"])
+                    self.assertNotIn("outside", result["markdown"])
+        both = self.render(dict(section("dictionary", terms={"a": "b"}), record=dict(path="good.json")), expected=1)
+        self.assertIn("not both", both["gaps"][0]["reason"])
+        shape = self.render(dict(kind="dictionary", record=dict(path="list.json")), expected=1)
+        self.assertEqual(len(shape["gaps"]), 1)
+        self.assertIn("a project is required", report(dict(kind="dictionary", record=dict(path="good.json")))["gaps"][0]["reason"])

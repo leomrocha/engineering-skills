@@ -39,11 +39,12 @@ A corrected records file replaces its earlier records. The loop compares the fil
 checked/ID.earlier.json and checked/ID.loading.json. After the load of a corrected record, the earlier one ends:
   rule      another text for the rule: the corrected rule gets the next free version, and each earlier version of this source
             that the file lacks gets the status withdrawn and valid_until.
-  fact      a new fact with the subject, the predicate and the passage of a fact that the file lacks: the earlier fact gets
-            valid_until, and its row goes to hist_record_withdrawal. A new fact from another passage can be a statement of
-            its own: both facts stay, and the log names the earlier one (note). A fact that the file of another source of this work folder holds stays and takes the passage of that source. The database names no
-            second source of a fact, so a source that another command loaded does not count. A later file that holds an
-            ended fact makes it current again.
+  fact      a new fact with the subject, the predicate and the passage of a fact that the file lacks, or the same fact with
+            another passage: the support of the earlier passage ends (src_fact_passage, status withdrawn). The fact gets
+            valid_until when no other passage supports it. It stays current while the passage of another source or
+            another passage of this source states it, and the log names that passage (note). hist_record_withdrawal keeps
+            each changed row. A new fact from another passage can be a statement of its own: both facts stay, and the log
+            names the earlier one (note). A later file that holds an ended fact makes it current again.
   meaning   another definition or passage for the same meaning and entity: the earlier row goes to hist_record_withdrawal,
             and the meaning takes the corrected definition and passage.
   form      a new written form with the meaning, the language and the form type of a form that the file lacks: the earlier
@@ -144,7 +145,8 @@ def rule_text(rule):
 
 
 def record_key(name, record):
-    return fact_terms(record) if name == 'facts' else check_records.record_id(name, record)
+    """The key of a record. Each passage that states a fact gives one record."""
+    return (*fact_terms(record), record['passage_id']) if name == 'facts' else check_records.record_id(name, record)
 
 
 def is_reordered(line):
@@ -896,17 +898,17 @@ class Loop:
             data['rules'] = rules
         return names
 
-    def stored_fact(self, fact):
-        """(fact_id, passage_id, valid_until) of the assertion with the terms of a fact, or None."""
-        return self.db.execute(
-            "SELECT fact_id,passage_id,valid_until FROM kb_fact WHERE subject=? AND predicate=? AND object=? AND object_kind=? "
-            "AND datatype IS ? AND language IS ? AND origin='asserted'", fact_terms(fact)).fetchone()
+    def stored_support(self, fact):
+        """(fact ID, support) of the assertion with the terms and the passage of a fact, or (None, None)."""
+        ident = ontology.reasoning.stored_fact_id(self.db, fact_terms(fact))
+        return next(((ident, s) for s in ontology.reasoning.fact_supports(self.db, ident)
+                     if s['passage_id'] == fact['passage_id']), (None, None)) if ident else (None, None)
 
     def is_stored(self, name, record):
         """True when the database holds the record of an earlier load as a current record."""
         if name == 'facts':
-            row = self.stored_fact(record)
-            return bool(row) and row[1:] == (record['passage_id'], None)
+            _, support = self.stored_support(record)
+            return support is not None and (support['status'], support['valid_until']) == ('active', None)
         if name == 'rules':
             return self.db.execute("SELECT condition,action,passage_id FROM kb_inference_rule WHERE rule_id=? AND version=? AND "
                                    "status='active' AND valid_until IS NULL", (record['rule_id'], record['version'])
@@ -934,6 +936,13 @@ class Loop:
                 listed.setdefault(name, {})[record_key(name, record)] = record
             except (KeyError, TypeError, AttributeError):    # a refused record without the fields of its key
                 continue
+        for entry in open_entries:
+            # A fact that did not load with its new passage still stands in the file: its earlier passage stays.
+            if entry['list'] == 'facts' and entry['status'] in OPEN:
+                try:
+                    listed.setdefault('facts', {})[fact_terms(entry['record'])] = entry['record']
+                except (KeyError, TypeError, AttributeError):
+                    continue
         steps = [*self.rule_steps(accepted, known, listed), *self.fact_steps(source_id, accepted, known, listed),
                  *self.meaning_steps(accepted, known), *self.form_steps(accepted, known, listed)]
         lines, failed = [], []
@@ -986,7 +995,7 @@ class Loop:
     def stored_row(self, table, where, params):
         cursor = self.db.execute(f'SELECT * FROM {table} WHERE {where}', params)
         names = [column[0] for column in cursor.description]
-        return {k: v for k, v in zip(names, cursor.fetchone()) if k not in ('_created_at', '_last_updated_at')}
+        return {k: v for k, v in zip(names, cursor.fetchone() or ()) if k not in ('_created_at', '_last_updated_at')}
 
     def rule_steps(self, accepted, known, listed):
         texts = {}
@@ -1013,76 +1022,77 @@ class Loop:
             yield 'note', 'derived facts used the replaced rule: run kb/ontology.py reason again'
 
     def fact_steps(self, source_id, accepted, known, listed):
-        before = {fact_terms(f): f for f in known.get('facts', ())}
-        now_listed, new = listed.get('facts', {}), {}
+        before = {record_key('facts', f): f for f in known.get('facts', ())}
+        now_listed, new, moved, ended = listed.get('facts', {}), {}, {}, []
         for f in accepted.get('facts', ()):
-            old, place = before.get(fact_terms(f)), (*f['triple'][:2], f['passage_id'])
-            stored = self.stored_fact(f) if old is None else None
-            if stored and stored[2] is None:    # another source can hold the corrected fact with its own passage
-                new[place] = f
-            elif old and old['passage_id'] != f['passage_id'] and self.is_stored('facts', old):
-                yield 'kb_fact', check_records.record_id('facts', f), (
-                    lambda f=f: self.move_fact(f, f['passage_id'], 'the corrected passage takes the place of the earlier one', 'replaced'))
-        ended = []
-        for terms, f in before.items():
-            place = *f['triple'][:2], f['passage_id']
-            if place in new and terms not in now_listed and self.is_stored('facts', f):
-                ended.append((f, new[place]))
+            if record_key('facts', f) not in before and self.is_stored('facts', f):
+                new[(*f['triple'][:2], f['passage_id'])] = f
+                moved[fact_terms(f)] = f
+        for key, f in before.items():
+            corrected = moved.get(fact_terms(f)) or new.get((*f['triple'][:2], f['passage_id']))
+            if corrected and key not in now_listed and fact_terms(f) not in now_listed and self.is_stored('facts', f):
+                ended.append((f, corrected))
         others = self.other_holders(source_id, [f for f, _ in ended]) if ended else {}
         for f, corrected in ended:
             yield 'kb_fact', check_records.record_id('facts', f), (
-                lambda f=f, corrected=corrected: self.end_fact(f, corrected, others.get(fact_terms(f))))
+                lambda f=f, corrected=corrected: self.end_fact(f, corrected, others.get(fact_terms(f), ())))
 
-    def move_fact(self, fact, passage, text, status):
-        """Write another passage into a stored fact."""
-        ident = self.stored_fact(fact)[0]
-        self.keep_history('kb_fact', self.stored_row('kb_fact', 'fact_id=?', (ident,)), self.last_day())
-        write(self.db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(ident,))
-        yield status, text
+    def end_fact(self, fact, corrected, others):
+        """End the support of the passage of an earlier fact. The fact ends when no other support is current."""
+        (ident, _), day, passage = self.stored_support(fact), self.last_day(), fact['passage_id']
+        for _, other in others:         # a work folder of an earlier version holds supports that the database lacks
+            ontology.add_support(self.db, ident, other['passage_id'], other.get('valid_from'), other.get('valid_until'),
+                                 ontology.fact_annotations(other))
 
-    def end_fact(self, fact, corrected, other):
-        if other:
-            yield from self.move_fact(fact, other[1], f'the records file of {other[0]} holds this fact: it stays with the '
-                                      f'passage {other[1]}', 'note')
-            return
-        ident, day = self.stored_fact(fact)[0], self.last_day()
-        self.keep_history('kb_fact', self.stored_row('kb_fact', 'fact_id=?', (ident,)), day)
-        write(self.db, 'kb_fact', changes=dict(valid_until=day), where='fact_id=?', params=(ident,))
-        yield 'replaced', f"the corrected fact {check_records.record_id('facts', corrected)} takes the place of this fact"
-        if ident in self.used_facts:
-            yield 'note', 'derived facts used the replaced fact: run kb/ontology.py reason again'
+        def rows():
+            return dict(kb_fact=self.stored_row('kb_fact', 'fact_id=?', (ident,)), **{
+                ontology.SUPPORT_TABLE: self.stored_row(ontology.SUPPORT_TABLE, 'fact_id=? AND passage_id=?', (ident, passage))})
+        earlier = rows()
+        keeper = ontology.end_support(self.db, ident, passage, day)
+        for table, row in rows().items():
+            if earlier[table] and earlier[table] != row:
+                self.keep_history(table, earlier[table], day)
+        if keeper and fact_terms(corrected) == fact_terms(fact):
+            yield 'replaced', 'the corrected passage takes the place of the earlier one'
+        elif keeper:
+            source = next((f'the records file of {name} holds this fact' for name, other in others
+                           if other['passage_id'] == keeper), 'another passage states this fact')
+            yield 'note', f'{source}: it stays with the passage {keeper}'
+        else:
+            yield 'replaced', f"the corrected fact {check_records.record_id('facts', corrected)} takes the place of this fact"
+            if ident in self.used_facts:
+                yield 'note', 'derived facts used the replaced fact: run kb/ontology.py reason again'
 
     def other_holders(self, source_id, facts):
-        """Terms of a fact -> (source ID, passage) of another loaded records file that holds it."""
+        """Terms of a fact -> [(source ID, fact)] of the other loaded records files that hold it."""
         found, aliases, wanted = {}, self.aliases(), {fact_terms(f) for f in facts}
         for other in sorted(name for name, state in self.state.items() if state.get('records') and name != source_id):
             path = self.work / 'checked' / f'{other}.accepted.json'
             for fact in json.loads(path.read_text(encoding='utf-8')).get('facts', ()) if path.is_file() else ():
                 fact = merge_labels.rewrite('facts', fact, aliases)
-                terms = fact_terms(fact)
-                if terms in wanted and terms not in found and self.db.execute(
+                if fact_terms(fact) in wanted and fact.get('status') != 'withdrawn' and self.db.execute(
                         'SELECT 1 FROM src_source_passage WHERE passage_id=?', (fact['passage_id'],)).fetchone():
-                    found[terms] = other, fact['passage_id']
-            if len(found) == len(wanted):
-                break
+                    found.setdefault(fact_terms(fact), []).append((other, fact))
         return found
 
     def reopen_facts(self, source_id, path, accepted):
-        """Make a fact of this load current again when an earlier correction ended it."""
-        ended = {}
+        """Make a support of this load current again when an earlier correction of a records file ended it."""
+        ended = []
         for fact in accepted.get('facts', ()):
-            row = self.stored_fact(fact)
-            if row and row[2] is not None and not fact.get('valid_until'):
-                ended[row[0]] = fact, row[2]
+            ident, support = self.stored_support(fact)
+            if support and support['valid_until'] is not None and not fact.get('valid_until') and fact.get('status') != 'withdrawn':
+                ended.append((ident, support))
         if not ended:
             return
-        corrected = {(json.loads(record)['fact_id'], day) for record, day in self.db.execute(
-            "SELECT record,withdrawn_on FROM hist_record_withdrawal WHERE table_name='kb_fact' AND reason=?", (CORRECTED,))}
+        corrected = {(json.loads(record)['fact_id'], json.loads(record)['passage_id'], day) for record, day in self.db.execute(
+            'SELECT record,withdrawn_on FROM hist_record_withdrawal WHERE table_name IN (?,?) AND reason=?',
+            ('kb_fact', ontology.SUPPORT_TABLE, CORRECTED))}
         with self.db:
-            for ident, (fact, day) in ended.items():
-                if (ident, day) in corrected:
-                    write(self.db, 'kb_fact', changes=dict(valid_until=None, passage_id=fact['passage_id']), where='fact_id=?',
-                          params=(ident,))
+            for ident, support in ended:
+                if (ident, support['passage_id'], support['valid_until']) in corrected:
+                    # Only a row of src_fact_passage has a status: a correction of an earlier version changed kb_fact alone.
+                    changes = dict(valid_until=None, **({'status': 'active'} if support['status'] == 'withdrawn' else {}))
+                    ontology.change_support(self.db, ident, support['passage_id'], changes)
 
     def meaning_steps(self, accepted, known):
         before = {}
@@ -1525,10 +1535,11 @@ def main(argv=None):
                 args.parts, args.hold)
     print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
     try:
-        print(json.dumps(loop.run(args.once, args.poll)), flush=True)
+        result = loop.run(args.once, args.poll)
     finally:
         loop.db.close()
         os.close(own)
+    print(json.dumps(dict(result, file_checked=ontology.keep_file_check(args.db))), flush=True)
     return 0
 
 

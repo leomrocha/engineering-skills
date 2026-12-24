@@ -40,7 +40,7 @@ The public MCP `impact` tool also accepts `detail: "references"`. The compact re
 
 ## Results, explanations and pages
 
-The result list highlights query tokens in the title and excerpt using text nodes and `<mark>`. It displays `bm25` and `rank_score` when the API returns those fields. “How this matched” shows `match_explanation.mode`, `method`, `matched_fields` and `source_rank`. Each result offers `Open graph`, which selects the stored result node in the graph and expands its neighbors.
+The result list highlights query tokens in the title and excerpt using text nodes and `<mark>`. It displays `bm25` and `rank_score` when the API returns those fields. “How this matched” shows `match_explanation.mode`, `method`, `matched_fields` and `source_rank`. The API also returns `match_explanation.warnings`, sentences on a unit in another case than the request, and `match_explanation.quantities`, the symbol, the full name and the text of each quantity of a fact. The compact reply keeps both fields. See “Quantities, sound marks and long terms” in `docs/kb-search-backend.md`. Each result offers `Open graph`, which selects the stored result node in the graph and expands its neighbors.
 
 The API response page object contains `offset`, `page_size`, `total`, `has_more` and `next_offset`. The result page shows Previous results and Next results controls and preserves the query, filters and page offsets in an in-memory navigation trail.
 

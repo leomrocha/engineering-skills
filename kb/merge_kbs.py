@@ -38,6 +38,12 @@ command reads the rows of each table through one SQLite cursor: no table loads w
      it (facts). Each other constraint failure is a conflict, and the from row stays out.
 The rules of the rows delete no row.
 
+A fact that both databases assert keeps every passage that states it (src_fact_passage): the passage of the from
+database enters as a further support with its dates, its annotations and its row times, and a difference of the passage
+is no conflict. For a passage that both databases name, rule 3 compares its dates and its annotations. A fact
+that the into database derived and the from database asserts becomes an assertion. After the rows, ontology.settle_fact writes the passage, the
+dates and the annotations of kb_fact from the supports.
+
 Records that need a link (result list links). The command writes no link: the user or a link agent reads the list
 and writes each link or each change.
   - kb_entity, reason same_iri: rule 4.
@@ -74,6 +80,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import marks  # noqa: E402
 import ontology  # noqa: E402
+import reasoning  # noqa: E402
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, has_times, time_tables, write  # noqa: E402
 from update_kbs import _rebuild_indexes, _sync_schema, _upgrade_marks  # noqa: E402
 
@@ -178,6 +185,9 @@ def _combine(table, mine, theirs):
     """Rule 3: the changes of the output row (mine) from the from row (theirs), and the columns in conflict."""
     if all(mine.get(c) == v for c, v in theirs.items() if c in mine):
         return {}, []
+    if table == ontology.SUPPORT_TABLE and mine['status'] != theirs['status']:
+        # The end of a withdrawn support is no value for an active one.
+        return {}, [c for c, v in theirs.items() if mine[c] != v]
     changes, conflicts, handled = _language_columns(table, mine, theirs)
     fillable = ontology.FILLABLE.get(table, ((), ()))[1]
     for column, value in theirs.items():
@@ -190,6 +200,40 @@ def _combine(table, mine, theirs):
             continue
         conflicts.append(column)
     return changes, conflicts
+
+
+def _share_fact(db, source_fact, passage, mine, theirs, times):
+    """Store the from passage of a fact that both databases hold. source_fact, passage: the IDs in the from database.
+    mine, theirs: the kb_fact rows. Return (mine, theirs, stored) for rule 3: the values of the passage that both name,
+    or equal values for a passage that is stored now. stored: True when the step wrote a support."""
+    if theirs['origin'] != 'asserted' or not {'passage_id', 'annotations'} <= mine.keys():
+        return mine, theirs, False
+    fact, place = mine['fact_id'], theirs['passage_id']
+    dates = [theirs.get(c) for c in ('valid_from', 'valid_until', 'annotations')]
+    listed, table = set(), f'{SOURCE}.{ontology.SUPPORT_TABLE}'
+    if content_columns(db, table):
+        listed = {row[0] for row in db.execute(f'SELECT passage_id FROM {table} WHERE fact_id=?', (source_fact,))}
+    if mine['origin'] == 'derived':
+        ontology.state_fact(db, fact, place, *dates)
+        return theirs, theirs, True
+    if listed or place != mine['passage_id']:
+        ontology.keep_first_support(db, fact)
+    if passage in listed:
+        # The merge of src_fact_passage compares this row.
+        same = {c: mine[c] for c in ('passage_id', 'valid_from', 'valid_until', 'annotations')}
+        return mine, {**theirs, **same}, False
+    held = next((s for s in reasoning.fact_supports(db, fact) if s['passage_id'] == place), None)
+    if held is None:
+        ontology.add_support(db, fact, place, *dates, times=times)
+        return mine, mine, True
+    return {**mine, **{c: v for c, v in held.items() if c != 'status'}}, theirs, False
+
+
+def _write_changes(db, table, mine, changes, where, params):
+    if table == 'kb_fact' and mine.get('origin') == 'asserted':
+        ontology.change_support(db, mine['fact_id'], mine['passage_id'], changes)
+    else:
+        write(db, table, changes=changes, where=where, params=params)
 
 
 def _conflict(result, table, key, mine, theirs, columns, reason):
@@ -207,6 +251,9 @@ def _merge_table(db, table, remap, result):
     counts = dict(added=0, unchanged=0, merged=0, remapped=0, conflicts=0, links=0)
     times = ',' + ','.join(TIME_COLUMNS) if timed else ''
     where = ' AND '.join(f'{k} IS ?' for k in key)
+
+    def source_ids(row):
+        return row[columns.index('fact_id')], row[columns.index('passage_id')]
     # The reads come from the attached from database and the writes go to main: the cursor streams the rows while
     # the loop writes.
     for row in db.cursor().execute(f'SELECT {",".join(columns)}{times} FROM {SOURCE}.{table}'):
@@ -237,10 +284,15 @@ def _merge_table(db, table, remap, result):
                     result['remapped'].append(dict(table=table, column=key[0], **{'from': key_values[0],
                                                                                   'into': target}))
                     # Rule 3 holds for the output record of the mapped key.
-                    changes, differences = _combine(table, match, {c: v for c, v in theirs.items() if c != key[0]})
+                    given = theirs
+                    if table == 'kb_fact':
+                        match, given, stored = _share_fact(db, *source_ids(row), match, theirs,
+                                                           tuple(row[len(columns):]) or None)
+                        counts['merged'] += stored
+                    changes, differences = _combine(table, match, {c: v for c, v in given.items() if c != key[0]})
                     if changes:
                         try:
-                            write(db, table, changes=changes, where=f'{key[0]} IS ?', params=(target,))
+                            _write_changes(db, table, match, changes, f'{key[0]} IS ?', (target,))
                             counts['merged'] += 1
                         except sqlite3.IntegrityError:
                             differences = sorted(set(differences) | set(changes))
@@ -257,11 +309,14 @@ def _merge_table(db, table, remap, result):
             if table in LINK_TABLES:
                 db.execute('INSERT INTO temp.merge_added(table_name,record) VALUES(?,?)', (table, key_values[0]))
             continue
-        mine = dict(zip(names, found))
+        mine, stored = dict(zip(names, found)), False
+        if table == 'kb_fact':
+            mine, theirs, stored = _share_fact(db, *source_ids(row), mine, theirs, tuple(row[len(columns):]) or None)
+            counts['merged'] += stored
         changes, differences = _combine(table, mine, theirs)
         if changes:
             try:
-                write(db, table, changes=changes, where=where, params=key_values)
+                _write_changes(db, table, mine, changes, where, key_values)
                 counts['merged'] += 1
             except sqlite3.IntegrityError as error:
                 differences = sorted(set(differences) | set(changes))
@@ -272,7 +327,7 @@ def _merge_table(db, table, remap, result):
             counts['conflicts'] += 1
             _conflict(result, table, key_record, mine, theirs, differences,
                       'the output row keeps the value of the into database')
-        elif not changes:
+        elif not changes and not stored:
             counts['unchanged'] += 1
     if any(counts[k] for k in counts if k != 'unchanged'):
         result['tables'][table] = counts
@@ -363,6 +418,10 @@ def merge(into_db, from_db, output):
                 remap['kb_entity'] = {}
             for table in _table_order(db, tables):
                 _merge_table(db, table, remap, result)
+            if ontology.has_support_table(db):
+                for fact, in db.execute(f"SELECT DISTINCT fact_id FROM main.{ontology.SUPPORT_TABLE} JOIN main.kb_fact "
+                                        "USING(fact_id) WHERE origin='asserted'").fetchall():
+                    ontology.settle_fact(db, fact)
             _links(db, result)
             if result['totals'].get('added') or result['totals'].get('merged'):
                 result['indexes_rebuilt'] = _rebuild_indexes(db)

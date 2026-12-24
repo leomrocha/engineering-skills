@@ -156,6 +156,17 @@ Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the proje
 
 When a client cannot invoke a command entry, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the project root in the trusted terminal, enter the requested slash line, inspect the displayed target and scope, and type the confirmation shown by the terminal. The local handler makes zero model requests. A client may spend a chat turn on an attachment, free-text planning or an unhandled prompt.
 
+### Run the benchmark and count the knowledge bases
+
+Both commands need full project setup, no network, no account and no model. Run them from the project root:
+
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py benchmark
+python -B .engineering-skills/run.py scripts/eng_sk.py kb-stats
+```
+
+`benchmark` writes a new folder below `_local/benchmarks/` and prints the path of its `README.md`. Start with `benchmark --profile quick` to check the installation in one repetition. `benchmark --profile full` adds scale, stress and local model cases. If a run stops, continue it with `benchmark --resume RUN`. Exit code 1 means that a criterion failed, and `failures.md` of the run names each case. `kb-stats` opens each configured knowledge base read only. A missing or locked store gets a label, and the command continues with the other stores. See [benchmark commands](../benchmarks/README.md) and [knowledge base statistics](../docs/kb-stats.md).
+
 ### Update or disable project setup
 
 Stage and apply a project runtime update with the [project upgrade adapter](../installers/multiclient/README.md#update-or-roll-back-an-installed-project). Review the update plan before applying it. Keep the stage directory for recovery and rollback.

@@ -2220,7 +2220,7 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
 
 
 def report(request, *, settings=None, store=None, state=None, writer=None, cache=None, terminology=None):
-    """Render supplied evidence and isolate section failures without retrieving sources."""
+    """Render supplied evidence and the project records that the sections name. Isolate section failures."""
     require(type(request) is dict, "request: expected report object")
     request_id = text(request.get("request_id"))
     original_request = request.get("original_request")
@@ -2318,11 +2318,16 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
             _reader_details(record, errors)
     report_diagnostics = []
     quotations = []
+    reads = []
     for i, section in enumerate(sections):
         kind = kinds[i]
         locator = f"sections[{i}]"
         try:
             require(type(section) is dict and type(kind) is str, f"{locator}.kind: expected section kind")
+            if "record" in section:
+                data, read = operations.evidence_record(store, section)
+                section = dict(section, data=data)
+                reads.append(dict(section=i, **read))
             section_data = section.get("data")
             tolerance = section_data.get("tolerance") if type(section_data) is dict else None
             if (store is not None and typed and view == "result" and type(tolerance) is dict
@@ -2370,6 +2375,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
             errors.append(gap)
             output.append(dict(markdown="", gap=gap["reason"]))
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
+    named = any(type(section) is dict and "record" in section for section in sections)
     writing = None
     if delivery is not None:
         survey = request.get("survey") or {}
@@ -2471,7 +2477,9 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         gaps=errors,
         draft=draft,
         receipt_conflicts=conflicts,
-        scope="Checks supplied records only. Review sources, engineering interpretation and prose separately.",
+        **({"evidence": reads} if named else {}),
+        scope=("Checks supplied records and the named project records only." if named else "Checks supplied records only.")
+        + " Review sources, engineering interpretation and prose separately.",
     )
 
 

@@ -13,8 +13,10 @@ import threading
 import time
 import re
 import secrets
+import unicodedata
 
-from catalog_ranking import candidates as partial_candidates, rank
+from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, candidates as partial_candidates, explain, joined_points,
+                             rank)
 from external_sources import PROVIDERS, query_edition
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
@@ -170,7 +172,10 @@ def _page_receipt(result, databases, catalog, args, before):
         # A page of the joined search continues only with the same vectors.
         versions.append(version if semantic is None else (*version, [semantic.get(key) for key in (
             'index', 'model', 'size', 'full_size', 'source')]))
-    snapshot = _token([query, versions]) if stable and versions else None
+    term = query.get('term')
+    # The order of these requests depends on the source text, so a page of an earlier order does not continue.
+    order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
+    snapshot = _token([query, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
         raise ValueError(SNAPSHOT_MISMATCH)
     result['page']['snapshot'] = snapshot
@@ -198,7 +203,7 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
-    'subject_words_omitted', 'rules',
+    'subject_words_omitted', 'rules', 'vectors',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
@@ -360,9 +365,34 @@ def count_rules(db):
         return None
 
 
+def ordered_rules(db, term, revision, day):
+    """Every rule of the day in the reading order for a term, and 'on' or the reason why the order uses words only.
+
+    The rules, the vectors and the encoder are those of find_rules. Vector search is OFF until the user turns it on.
+    """
+    import rule_search
+    settings = option_settings().settings()
+    file = db.execute('PRAGMA database_list').fetchone()[2]
+    if count_rules(db) == 0:
+        return [], 'no rules'
+    if not settings['vectors'] or not revision or not file or not term.strip():
+        rules = rule_search.read_rules(db, day)
+        return [rules[number] for number in rule_search.reading_order(rules, term)], (
+            'vector search is OFF' if not settings['vectors'] else 'the request or the source gives no vector order')
+    name = rule_search._model(settings['model'])[0]
+    rules, vectors, _ = rule_search._prepared(db, file, revision, day, name)
+    reason = vectors if isinstance(vectors, str) else 'on'
+    if reason == 'on':
+        try:
+            encoder = rule_search._LoadedModel(name)
+            return [rules[number] for number in rule_search.reading_order(rules, term, vectors, encoder, name)], reason
+        except (ImportError, OSError, ValueError) as error:
+            reason = f'{type(error).__name__}: {error}'
+    return [rules[number] for number in rule_search.reading_order(rules, term)], reason
+
+
 def search_rules(databases, catalog, args, dispatch, records, providers, observe):
     """Page through every active text rule of the selected sources, in the reading order of kb/rule_search.py for the term."""
-    from rule_search import read_rules, reading_order
     if kinds_of(args) != ['rule'] or args.get('kind') not in {None, 'rule'}:
         raise ValueError('kind rule needs a search without another kind')
     filters = sorted({'mode', 'language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id',
@@ -374,8 +404,8 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
         raise ValueError('page_size must be a positive integer')
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
-    if not isinstance(term, str) or len(term) > 512:
-        raise ValueError('term must be a string of at most 512 characters')
+    if not isinstance(term, str):
+        raise ValueError('term must be a string')
     day, states, ranked = time.strftime('%Y-%m-%d', time.gmtime()), [], []
     selected = args.get('sources') or list(catalog)
     for alias in selected:
@@ -387,15 +417,15 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
         state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules of ' + day])
         try:
             revision, _ = catalog_revision(databases[alias], info)
-            key = _token(['text rules', alias, revision, day, term])
+            key = _token(['text rules', alias, revision, day, term, _vector_stamp(databases[alias])])
             ordered = _known_ranking(key) if revision else None
             if ordered is None:
-                rules = read_rules(databases[alias], day) if count_rules(databases[alias]) != 0 else []
-                ordered = [rules[number] for number in reading_order(rules, term)]
-                if revision:
-                    _keep_ranking(key, (ordered, {}))
+                ordered, vectors = ordered_rules(databases[alias], term, revision, day)
+                if revision and vectors in ('on', 'no rules', 'vector search is OFF'):
+                    _keep_ranking(key, (ordered, vectors))
             else:
-                ordered = ordered[0]
+                ordered, vectors = ordered
+            state.update(vectors=vectors, indexes=[*state['indexes'], 'vectors on' if vectors == 'on' else 'words only'])
             ranked += [(place, alias, rule) for place, rule in enumerate(ordered, 1)]
             state.update(outcome='complete_with_results' if ordered else 'complete_no_match', match_count=len(ordered),
                          rules=len(ordered), _repeatable=True)
@@ -403,12 +433,14 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
             state.update(outcome='incomplete', match_count=0, reason=str(error))
         states.append(state)
     ranked.sort(key=lambda row: (row[0], row[1]))
+    wanted = asked(term)
+    notes = [explain(dict(kind='rule'), wanted, [rule['condition'], rule['action']])[1] for _, _, rule in ranked[offset:offset + size]]
     matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
                            {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source')}),
                     rank_score=1.0 / (RANK_BASE + place),
                     match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
-                                           method='reading order of the text rules', source_rank=place))
-               for place, alias, rule in ranked[offset:offset + size]]
+                                           method='reading order of the text rules', source_rank=place, **note))
+               for (place, alias, rule), note in zip(ranked[offset:offset + size], notes)]
     more = offset + len(matches) < len(ranked)
     for state in states:
         state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
@@ -504,8 +536,8 @@ def add_media_matches(result,databases,catalog,args):
 
 def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
     """Return the media records that hold a text, in the order of the title. limit=None gives all of them."""
-    if not isinstance(term,str) or len(term)>512:
-        raise ValueError('term must be a string of at most 512 characters')
+    if not isinstance(term,str):
+        raise ValueError('term must be a string')
     if limit is not None and (type(limit) is not int or not 1<=limit<=100):
         raise ValueError('media result limit must be from 1 to 100')
     if type(offset) is not int or offset<0:
@@ -555,6 +587,7 @@ INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering
                'kb/search_index.py build --db "$KB_PATH"')
 INDEX_ACTIONS = {
     'cancelled': 'Repeat the same query.',
+    'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
     'deadline-exceeded': ('Repeat the query with one alias in sources and with one record kind in kinds. The matches of '
                           'this source are incomplete.'),
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
@@ -664,6 +697,88 @@ def vector_search(db, text, kinds):
     return [(*names[number], similarity) for number, similarity in zip(numbers, similarities)], state
 
 
+# The version of the order that puts the matches with an exact quantity or with the typed sound marks first.
+EXACT_ORDER = 'exact order 1'
+# Kana and Thai have marks that change the word. The word index removes them, so the source text decides.
+SOUND_MARKS = re.compile('[\u0e00-\u0e7f\u3040-\u30ff]')
+
+
+def exact_first(term):
+    """The quantities of a request and its runs of kana or Thai, or None when no source text changes the order."""
+    wanted = asked(term)
+    marked = [run for run in re.findall(f'{UNSPACED_SCRIPT.pattern}+', unicodedata.normalize('NFKC', term)) if SOUND_MARKS.search(run)]
+    return (wanted, marked) if wanted or marked else None
+
+
+def quantity_match(wanted):
+    """A full-text match for the records that can hold an asked quantity: its number and its unit, apart or as one word."""
+    from search_index import _normalize
+    parts = []
+    for numbers, key in wanted:
+        unit = re.findall(r'[^\W_]+', _normalize(key.replace('N·m', 'Nm')))
+        values = [abs(value) for number in numbers for value in (number if isinstance(number, tuple) else (number,))]
+        values = [value for value in values if value < 10 ** 40]
+        whole = ' OR '.join(sorted({f'"{int(value)}"' for value in values}))
+        apart = ' AND '.join(f'"{word}"' for word in unit)
+        if whole and unit:
+            # '7MΩ' is one word of the index. '2.4bar' has the words 2 and 4bar.
+            parts += sorted({f'"{re.split("[.]", str(value if value.denominator == 1 else float(value)))[-1]}{unit[0]}"'
+                             for value in values})
+            parts.append(f'(({whole}) AND {apart})')
+        else:
+            parts.append(f'({whole or apart})')
+    return ' OR '.join(part for part in parts if part != '()')
+
+
+def _texts(value):
+    """Every text inside a record."""
+    if isinstance(value, str):
+        return [value]
+    parts = value.values() if isinstance(value, dict) else value if isinstance(value, (list, tuple)) else ()
+    return [text for part in parts for text in _texts(part)]
+
+
+def exact_matches(db, exact, lexical, match, vectors):
+    """Read the source text of the matches that can hold an asked quantity or a typed run.
+
+    Return for each of them the count of the exact quantities and the entries of its match_explanation.
+    """
+    from discovery import TYPED_TIER, WORD_COLUMNS
+    from search_index import _documents, records_with
+    wanted, marked = exact
+    query = quantity_match(wanted)
+    found = records_with(db, query) if query else None
+    found = found and {record_key(*key) for key in found}
+    keys = {key for key, _, _ in lexical if marked or found is None or key in found}
+    if found:
+        keys |= {key for kind, ident, revision, _ in vectors or () if (key := record_key(kind, ident, revision)) in found}
+    result, only = {}, {}
+    for kind, ident, _ in keys:
+        only.setdefault(kind, set()).add(ident)
+    for row in _documents(db, only) if only else ():
+        key = record_key(*row[:3])
+        if key in keys:
+            texts = ['\n'.join((row[6], row[7], *(label for label, _ in row[10])))]
+            texts += annotation_texts(json.loads(row[12]) if len(row) > 12 and row[12] else None)
+            count, notes = explain(dict(kind=key[0]), wanted, texts)
+            holds = bool(marked) and all(run in unicodedata.normalize('NFKC', texts[0]) for run in marked)
+            result[key] = count + holds, notes
+    pages = {rowid: (ident, score) for rowid, score, ident in match['rows']} if match else {}
+    if query and pages:
+        numbers = pages.keys() & {row[0] for row in db.execute(
+            'SELECT rowid FROM discovery_fts WHERE discovery_fts MATCH ?', (f'{WORD_COLUMNS} : ({query})',))}
+        for rowid, *texts in db.execute(
+                'SELECT rowid,title,metadata_text,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
+                (json.dumps(sorted(numbers)),)):
+            result['discovery', pages[rowid][0], None] = explain(dict(kind='discovery'), wanted, [text for text in texts if text])
+    if marked:
+        # The page search keeps the sound marks, so each row of the typed words holds them.
+        for ident, score in pages.values():
+            count, notes = result.get(('discovery', ident, None), (0, {}))
+            result['discovery', ident, None] = count + (score >= TYPED_TIER / 4), notes
+    return result
+
+
 # The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
 RANK_BASE = 60
 # States of a source that repeat for the same query and the same files.
@@ -677,11 +792,15 @@ class Ranking:
 
     keys holds (kind, ID, revision) in the order of the points. The role of a page needs its text, so the class reads
     the roles only as far as a caller asks. A contents page or an index page then gets a quarter of its points.
+    exact holds (count, entries of match_explanation) by key. A match with a higher count of exact quantities comes first.
     """
 
-    def __init__(self, points, pages, private=()):
-        self.order = sorted((-value, key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
-        self.order += [(0.0, 'private', str(key[1]), key[2] or 0, key) for key in private]
+    def __init__(self, points, pages, private=(), exact=None):
+        self.explained = exact or {}
+        count = lambda key: self.explained.get(key, (0,))[0]
+        self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
+        self.first = sum(row[0][0] < 0 for row in self.order)       # the matches with an exact quantity
+        self.order += [((0, 0.0), 'private', str(key[1]), key[2] or 0, key) for key in private]
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
@@ -711,7 +830,7 @@ class Ranking:
                         found = page_roles(db, rowids)      # an interruption here leaves the ranking as it is
                         self.roles.update(dict.fromkeys(rowids, '') | found)
                     if self.roles[rowid]:
-                        heappush(self.later, (row[0] * 0.25, *row[1:]))
+                        heappush(self.later, ((row[0][0], row[0][1] * 0.25), *row[1:]))
                         self.position += 1
                         continue
                 self.final.append(row)
@@ -755,27 +874,24 @@ def record_key(kind, ident, revision):
     return kind, ident, None if kind == 'media' else revision
 
 
-def rank_source(db, lexical, match, vectors, filters, private, weight):
+def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None):
     """Join the ordered lists of one source. Each list has its own ranks, because the scales of the scores differ.
 
     lexical holds (key, score, detail), match the pages of the word search, vectors (kind, ID, revision, similarity) or
-    None. weight is the weight of a word rank beside the weight 1 of a vector rank.
+    None. weight is the weight of a word rank beside the weight 1 of a vector rank. exact comes from exact_matches.
     """
-    points, pages, words, similarity, copies = {}, {}, {}, {}, {}
-    for place, (key, score, detail) in enumerate(lexical, 1):
-        if key not in words:
-            words[key] = score, detail
-            points[key] = weight / (RANK_BASE + place)
+    pages, words, similarity, copies = {}, {}, {}, {}
+    for key, score, detail in lexical:
+        words.setdefault(key, (score, detail))
     known = None
     if vectors is not None and (match and match['rows'] or any(row[0] == 'discovery' for row in vectors)):
         from discovery import page_keys
         known = page_keys(db, filters)
-    for place, (rowid, score, ident) in enumerate(match['rows'] if match else (), 1):
+    for rowid, score, ident in match['rows'] if match else ():
         pages[ident] = rowid, score
-        points['discovery', ident, None] = weight / (RANK_BASE + place)
         if known is not None and ident in known and known[ident][2] is not None:
             copies.setdefault(known[ident][2], ident)
-    place = 0
+    lists = [(weight, [key for key, _, _ in lexical]), (weight, [('discovery', ident, None) for ident in pages])]
     for kind, ident, revision, value in vectors or ():
         key = record_key(kind, ident, revision)
         if kind == 'discovery':
@@ -786,12 +902,8 @@ def rank_source(db, lexical, match, vectors, filters, private, weight):
                 ident = copies.setdefault(page[2], ident)
                 key = kind, ident, None
             pages.setdefault(ident, (known[ident][0], 0.0))
-        if key in similarity:
-            continue
-        place += 1
-        similarity[key] = round(value, 6)
-        points[key] = points.get(key, 0) + 1 / (RANK_BASE + place)
-    ranking = Ranking(points, pages, private)
+        similarity.setdefault(key, round(value, 6))
+    ranking = Ranking(joined_points([*lists, (1, similarity)], RANK_BASE + 1), pages, private, exact)
     ranking.words, ranking.similarity = words, similarity
     return ranking
 
@@ -808,8 +920,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if type(value) is not int or value<0:
             raise ValueError(name+' must be a nonnegative integer')
     term=args.get('term','')
-    if not isinstance(term,str) or len(term)>512:
-        raise ValueError('term must be a string of at most 512 characters')
+    if not isinstance(term,str):
+        raise ValueError('term must be a string')
     mode=args.get('mode') or ('hybrid' if vectors_wanted(term) else 'auto')
     if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
         raise ValueError('unsupported search mode')
@@ -962,7 +1074,20 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 # A query that names no mode gets the word search. The state semantic keeps the reason.
                 skip(semantic_state['index'],semantic_state['reason'])
         with limited([db],source_stopped):
-            ranking=rank_source(db,lexical,match,vectors,filters,private,WORD_WEIGHT if mode in {'semantic','hybrid'} else 1)
+            exact=None
+            if exact_first(term) and (lexical or vectors or match and match['rows']):
+                # The order without the source text stays when this step reaches its part of the time.
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                db.set_progress_handler(lambda:int(source_stopped() or time.monotonic()>=step_end),1000)
+                try:
+                    exact=exact_matches(db,exact_first(term),lexical,match,vectors)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            ranking=rank_source(db,lexical,match,vectors,filters,private,WORD_WEIGHT if mode in {'semantic','hybrid'} else 1,
+                                exact)
         ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip())
         ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None else lexical_state.get('index')
         names=[name for name,_ in parts]
@@ -1051,16 +1176,22 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc)))
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.
     total=sum(map(len,rankings.values()))
-    page=[];seen=0;place=0
-    while seen<min(total,offset+page_size):
-        row=sorted((ranking.final[place][0],alias,*ranking.final[place][1:]) for alias,ranking in rankings.items()
-                   if len(ranking)>place)
-        page+=[(item[1],item[5],place+1) for number,item in enumerate(row,seen) if offset<=number<offset+page_size]
-        seen+=len(row);place+=1
+    # The matches with an exact quantity of all sources come before the other matches of all sources.
+    end=min(total,offset+page_size)
+    page=[];seen=0;read=dict.fromkeys(rankings,0)
+    for limits in ({alias:ranking.first for alias,ranking in rankings.items()},{alias:len(ranking) for alias,ranking in rankings.items()}):
+        while seen<end:
+            row=sorted((rankings[alias].final[place][0],alias,*rankings[alias].final[place][1:],place+1)
+                       for alias,place in read.items() if place<limits[alias])
+            if not row:break
+            for number,item in enumerate(row[:end-seen],seen):
+                if number>=offset:page.append((item[1],item[5],item[6]))
+                read[item[1]]=item[6]
+            seen+=len(row)
     has_more=total>offset+len(page)
     texts={};rows={}
     connections=list({id(db):db for db in databases.values()}.values())
-    known={};matches=[];hydrate_gaps=[]
+    known={};matches=[];hydrate_gaps=[];wanted=asked(term)
     with limited(connections,stopped):
         for alias,ranking in rankings.items():
             own=[key for name,key,_ in page if name==alias]
@@ -1114,6 +1245,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                      'SQLite FTS5 BM25' if ranking.index in {'ready','stale-with-changes'} else
                                                      'bounded read-only fallback'),
                                            'source_rank':local_rank}
+                notes=ranking.explained.get(found,(0,None))[1]
+                if notes is None and (wanted or kind=='fact'):
+                    parts=[record.get(name) for name in ('subject','predicate','object')] if kind=='fact' else _texts(record)
+                    notes=explain(item,wanted,[*map(str,parts),*annotation_texts(record.get('annotations'))])[1]
+                item['match_explanation'].update(notes or {})
                 if kind=='discovery' and record.get('added_forms'):
                     item['match_explanation']['added_forms']=record['added_forms']
                 matches.append(item);known[key]=record
@@ -1133,10 +1269,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         edge['outcome']=='resolved' for edge in links)
     for state in states:
         if state['kb'] in rankings:
-            # The sources alternate, so the count of the matches before this page needs the ranks of the source.
-            ranking=rankings[state['kb']]
-            last=max((rank for name,_,rank in page if name==state['kb']),default=None)
-            state['has_more']=has_more and (last if last is not None else min(len(ranking),place))<len(ranking)
+            state['has_more']=has_more and read[state['kb']]<len(rankings[state['kb']])
             if interrupted_page:
                 state['_repeatable']=False
         action=index_action(state)

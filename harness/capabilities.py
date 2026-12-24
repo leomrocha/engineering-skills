@@ -151,8 +151,24 @@ def load(document=None, *, package=None):
     return entries
 
 
-def availability(store, state, entries):
-    """Check current policy and installed components without loading procedure bodies."""
+def refusals(store, state, entries):
+    """Return the reason why the policy or the user refuses each capability, or None."""
+    local = "local" in policy.resolve(store, state)["locations"]
+    result = {}
+    for ident in dependency_order(entries):
+        entry = entries[ident]
+        reasons = [] if local or entry["operation"] in OWNER_FREE else ["local operation disallowed by policy"]
+        reasons += filter(None, [components.skill_gaps(store, state, entry["components"])[0]])
+        reasons += [f"prerequisite {name}: {result[name]}" for name in entry["prerequisites"] if result[name]]
+        result[ident] = ". ".join(reasons) or None
+    return result
+
+
+def availability(store, state, entries, *, permission=True):
+    """Check current policy and installed components without loading procedure bodies.
+
+    With permission=False the result holds only what is installed. `refusals` then gives the policy.
+    """
     effective = policy.resolve(store, state)
     result = {}
     package = json.loads((ROOT / "engineering-package.json").read_bytes(), object_pairs_hook=unique_object)
@@ -167,14 +183,16 @@ def availability(store, state, entries):
         reason = "available"
         try:
             operation = entry["operation"]
-            if operation not in OWNER_FREE:
+            if permission and operation not in OWNER_FREE:
                 require(effective["harness"], "harness off")
                 require("local" in effective["locations"], "local operation disallowed by policy")
             for preceding in entry["prerequisites"]:
                 require(result[preceding]["available"],
                         f"prerequisite {preceding}: {result[preceding]['reason']}")
-            if entry["components"]:
+            if entry["components"] and permission:
                 components.require_skills(store, state, *entry["components"])
+            elif missing := components.skill_gaps(store, state, entry["components"])[1]:
+                raise ValueError(missing)
             for component in entry["components"]:
                 if component in skill_paths:
                     metadata = skill_paths[component]
@@ -261,25 +279,28 @@ def stage_mismatch(candidate, stage):
 
 
 def select(candidates, *, stage=None, owner=None, modeling=False):
-    """Order assessed choices. This function returns a description, never an action."""
+    """Order assessed choices. This function returns a description, never an action.
+
+    `alternatives` holds each candidate that is neither selected nor in `withheld`.
+    """
     order = MODELING_ORDER if modeling else ROUTE_ORDER
-    withheld = []
-    stage = stage or {}
+    withheld, alternatives, selected = [], [], None
     candidates = tuple(candidates)
-    for kind in order:
-        for candidate in candidates:
-            if candidate.get("kind") != kind:
-                continue
-            reason = candidate.get("reason", "missing applicability evidence")
-            status = candidate.get("status", "UNKNOWN")
-            if scope_issue := stage_mismatch(candidate, stage):
-                status, reason = "BLOCKED", scope_issue
-            if status == "PASS":
-                return dict(status="PASS", selected=candidate, withheld=withheld, owner_profile=owner,
-                            reason=reason)
+    ranked = [row for kind in order for row in candidates if row.get("kind") == kind]
+    for candidate in [*ranked, *(row for row in candidates if row.get("kind") not in order)]:
+        reason = candidate.get("reason", "missing applicability evidence")
+        status = candidate.get("status", "UNKNOWN")
+        if scope_issue := stage_mismatch(candidate, stage):
+            status, reason = "BLOCKED", scope_issue
+        if selected is not None or candidate.get("kind") not in order:
+            alternatives.append(dict(id=candidate.get("id"), kind=candidate.get("kind"), status=status, reason=reason))
+        elif status == "PASS":
+            selected = dict(status="PASS", selected=candidate, reason=reason)
+        else:
             withheld.append(dict(id=candidate.get("id"), status=status, reason=reason))
-    return dict(status="UNKNOWN", selected=None, withheld=withheld, owner_profile=owner,
-                reason="decision owner must resolve missing applicability evidence")
+    result = selected or dict(status="UNKNOWN", selected=None,
+                              reason="decision owner must resolve missing applicability evidence")
+    return dict(result, withheld=withheld, alternatives=alternatives, owner_profile=owner)
 
 
 def evidence_pin(pin):
@@ -348,13 +369,17 @@ def verified_candidate(store, state, operation, job, data, conditions, input_ver
     operations.check(store, state, job)
 
 
+def procedure_skills(contract):
+    """Return the components that a stored procedure needs for a run, and those that its review already covers."""
+    keys = (*ROUTED_COMPONENTS, *components.reader_skills(contract["operation"]),
+            *(["software-engineering"] if contract["role"] == "software-engineer" else []))
+    return keys, (components.CAD_OWNER,) if contract.get("cad_reader") else ()
+
+
 def require_procedure_skills(store, state, contract):
     """Check the components that a stored procedure needs for a run."""
-    components.require_skills(store, state, components.ROUTER, "knowledge-search",
-                              "engineering-writing", "engineering-controlled-language")
-    components.require_reader(store, state, contract["operation"], reviewed=bool(contract.get("cad_reader")))
-    if contract["role"] == "software-engineer":
-        components.require_skills(store, state, "software-engineering")
+    keys, trusted = procedure_skills(contract)
+    components.require_skills(store, state, *keys, trusted=trusted)
 
 
 def input_gap(contract, data):
@@ -366,6 +391,27 @@ def input_gap(contract, data):
             return str(error)
         raise
     return None
+
+
+def procedure_gap(snapshot, conditions, data, *, typed):
+    """Return the reason why a stored procedure is not confirmed for a request, or None. A false condition raises."""
+    from . import procedure
+
+    contract = snapshot["contract"]
+    missing = []
+    for key, value in contract.get("require_input", {}).items():
+        parent, name = registry.locate(data, key)
+        if parent is None:
+            missing.append(key)
+        else:
+            require(parent[name] == value, f"inapplicable input {key}")
+    gap = input_gap(contract, data) if typed else None
+    if gap or missing:
+        return gap or "missing input " + " and ".join(missing)
+    row = dict(procedure.statement(snapshot)["fields"], kind="procedure", id=contract["operation"], inputs=None)
+    stated, _ = procedure.stated_conditions(row, dict(conditions=conditions))
+    unknown = procedure.applicability(stated)["unknown"]
+    return "open condition: " + " ".join(item["condition"] for item in unknown) if unknown else None
 
 
 def resolve(store, operation, *, input_data=None, conditions=None, input_versions=None,
@@ -428,10 +474,7 @@ def resolve(store, operation, *, input_data=None, conditions=None, input_version
                                        reason="missing procedure conditions: " + ", ".join(sorted(missing))))
             else:
                 require(contract["conditions"] == conditions, "procedure conditions differ")
-                gap = None if input_data is None else input_gap(contract, data)
-                if gap is None:
-                    for key, value in contract.get("require_input", {}).items():
-                        require(registry.field(data, key) == value, f"inapplicable input {key}")
+                gap = procedure_gap(snapshot, conditions, data, typed=input_data is not None)
                 scope = {key: contract[key] for key in ("stage_id", "detail", "stop_condition", "stage_constraints")
                          if key in contract}
                 candidates.append(dict(kind="parameterized-procedure", id=operation,

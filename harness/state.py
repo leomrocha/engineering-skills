@@ -614,6 +614,7 @@ class RelatedObjects(dict):
                      for text in (*clauses, *originals, ". ".join(originals))} - {()}
         self.agreement = {}
         self.used = set()
+        self.recorded = set()
 
     def agree(self, term):
         """Return the agreeing terms of the request and True when they agree by spelling only."""
@@ -671,6 +672,7 @@ class RelatedObjects(dict):
             same = [other for other in others if (other.suffix == row.suffix or not other.suffix or not row.suffix)
                     and _same_number(other, row)]
             if same:
+                self.recorded.update(same)
                 best = min(same, key=lambda other: (other.number != row.number, bool(other.basis)))
                 shared.append((label, names | best.source))
                 if best.number != row.number:

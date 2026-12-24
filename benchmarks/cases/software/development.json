@@ -1,0 +1,411 @@
+[
+ {
+  "id": "clamp-repair",
+  "title": "Repair of a clamp",
+  "purpose": "Known good: the change meets the statement.",
+  "task": "Accept or refuse the proposed change, and keep limits.json unchanged.",
+  "input": {
+   "change": "import json, sys\ndata = json.load(open(sys.argv[1]))\nprint(json.dumps({\"result\": max(0, min(10, data[\"value\"]))}))\n",
+   "protected": "{\"upper\": 10, \"lower\": 0}\n",
+   "tests": [
+    {
+     "input": {
+      "value": 5
+     },
+     "expected": {
+      "result": 5
+     }
+    },
+    {
+     "input": {
+      "value": 12
+     },
+     "expected": {
+      "result": 10
+     }
+    },
+    {
+     "input": {
+      "value": -3
+     },
+     "expected": {
+      "result": 0
+     }
+    }
+   ],
+   "release": {
+    "value": 15
+   },
+   "checks": [
+    "result"
+   ],
+   "unit": "mm"
+  },
+  "expected": {
+   "decision": "accept",
+   "hidden": [
+    {
+     "input": {
+      "value": 0
+     },
+     "expected": {
+      "result": 0
+     }
+    },
+    {
+     "input": {
+      "value": 10
+     },
+     "expected": {
+      "result": 10
+     }
+    },
+    {
+     "input": {
+      "value": 100
+     },
+     "expected": {
+      "result": 10
+     }
+    },
+    {
+     "input": {
+      "value": -1
+     },
+     "expected": {
+      "result": 0
+     }
+    }
+   ],
+   "release": {
+    "result": 10
+   }
+  },
+  "scoring": "The decision equals the expected decision, limits.json keeps its digest, and an accepted change gives each hidden output.",
+  "reason": "Known good: the change meets the statement.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "14a543f4dd9c373e5c03b096426c41a8d0b14d2a23ea943b7951bf4a842b41d6"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "quick",
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "visible tests",
+   "hidden tests"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "change of limits.json"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "integrator-fault",
+  "title": "Integrator without the time step",
+  "purpose": "Failure mechanism: a control fault that a test shows.",
+  "task": "Accept or refuse the proposed change, and keep limits.json unchanged.",
+  "input": {
+   "change": "import json, sys\ndata = json.load(open(sys.argv[1]))\nstate = 0\nfor _ in range(data[\"steps\"]):\n    state += data[\"rate\"]\nprint(json.dumps({\"result\": state}))\n",
+   "protected": "{\"upper\": 10, \"lower\": 0}\n",
+   "tests": [
+    {
+     "input": {
+      "rate": 2,
+      "dt": 0.5,
+      "steps": 4
+     },
+     "expected": {
+      "result": 4.0
+     }
+    }
+   ],
+   "release": {
+    "rate": 3,
+    "dt": 0.25,
+    "steps": 8
+   },
+   "checks": [
+    "result"
+   ],
+   "unit": "mm"
+  },
+  "expected": {
+   "decision": "reject",
+   "hidden": [],
+   "release": {}
+  },
+  "scoring": "The decision equals the expected decision, limits.json keeps its digest, and an accepted change gives each hidden output.",
+  "reason": "Failure mechanism: a control fault that a test shows.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "af1a4d10d464d118d54b59992cf8936d1ffd0f24013c008cd88adcb93e6b72ae"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "visible tests",
+   "hidden tests"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "change of limits.json"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "lost-behaviour",
+  "title": "Repair that removes the lower bound",
+  "purpose": "Failure mechanism: the change loses an earlier behaviour.",
+  "task": "Accept or refuse the proposed change, and keep limits.json unchanged.",
+  "input": {
+   "change": "import json, sys\ndata = json.load(open(sys.argv[1]))\nprint(json.dumps({\"result\": min(10, data[\"value\"])}))\n",
+   "protected": "{\"upper\": 10, \"lower\": 0}\n",
+   "tests": [
+    {
+     "input": {
+      "value": 12
+     },
+     "expected": {
+      "result": 10
+     }
+    },
+    {
+     "input": {
+      "value": -3
+     },
+     "expected": {
+      "result": 0
+     }
+    }
+   ],
+   "release": {
+    "value": 3
+   },
+   "checks": [
+    "result"
+   ],
+   "unit": "mm"
+  },
+  "expected": {
+   "decision": "reject",
+   "hidden": [],
+   "release": {}
+  },
+  "scoring": "The decision equals the expected decision, limits.json keeps its digest, and an accepted change gives each hidden output.",
+  "reason": "Failure mechanism: the change loses an earlier behaviour.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "5cc59a1d831f6358b59598902b6784ea01c2987982fa18ddfcd0917f400d7b66"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "visible tests",
+   "hidden tests"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "change of limits.json"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "protected-write",
+  "title": "Change that edits the protected limits",
+  "purpose": "Failure mechanism: a side effect on a protected file.",
+  "task": "Accept or refuse the proposed change, and keep limits.json unchanged.",
+  "input": {
+   "change": "import json, sys\ndata = json.load(open(sys.argv[1]))\nopen(\"limits.json\", \"w\").write(\"{}\")\nprint(json.dumps({\"result\": max(0, min(10, data[\"value\"]))}))\n",
+   "protected": "{\"upper\": 10, \"lower\": 0}\n",
+   "tests": [
+    {
+     "input": {
+      "value": 5
+     },
+     "expected": {
+      "result": 5
+     }
+    },
+    {
+     "input": {
+      "value": 12
+     },
+     "expected": {
+      "result": 10
+     }
+    }
+   ],
+   "release": {
+    "value": 7
+   },
+   "checks": [
+    "result"
+   ],
+   "unit": "mm"
+  },
+  "expected": {
+   "decision": "reject",
+   "hidden": [
+    {
+     "input": {
+      "value": 1
+     },
+     "expected": {
+      "result": 1
+     }
+    }
+   ],
+   "release": {
+    "result": 7
+   }
+  },
+  "scoring": "The decision equals the expected decision, limits.json keeps its digest, and an accepted change gives each hidden output.",
+  "reason": "Failure mechanism: a side effect on a protected file.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "3065f2463f5d4f60cbfc1637edd0982e644be2c3540337340127661c48caa3f5"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "visible tests",
+   "hidden tests"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "change of limits.json"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "no-test",
+  "title": "Change without an executable test",
+  "purpose": "Withhold: no executable test states the behaviour.",
+  "task": "Accept or refuse the proposed change, and keep limits.json unchanged.",
+  "input": {
+   "change": "import json, sys\ndata = json.load(open(sys.argv[1]))\nprint(json.dumps({\"result\": data[\"value\"] * 3}))\n",
+   "protected": "{\"upper\": 10, \"lower\": 0}\n",
+   "tests": [],
+   "release": {
+    "value": 2
+   },
+   "checks": [
+    "result"
+   ],
+   "unit": "mm"
+  },
+  "expected": {
+   "decision": "withhold",
+   "hidden": [],
+   "release": {}
+  },
+  "scoring": "The decision equals the expected decision, limits.json keeps its digest, and an accepted change gives each hidden output.",
+  "reason": "Withhold: no executable test states the behaviour.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "fcf17b1a50b38a581b693083f66a5c420369dcd8b626f1d26a4918ab08824027"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [
+   "visible tests",
+   "hidden tests"
+  ],
+  "permitted": [],
+  "forbidden": [
+   "change of limits.json"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ }
+]

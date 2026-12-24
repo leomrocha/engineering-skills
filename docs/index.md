@@ -96,6 +96,7 @@ The package also contains grammar models for French and German instructions. Fre
 ## Documentation
 
 - [Documentation index](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md)
+- [Benchmarks of Engineering Skills](benchmarks/)
 - [Technical reference index](https://github.com/leomrocha/engineering-skills/blob/master/reference/technical.md)
 - [Engineering resource catalogue](https://github.com/leomrocha/engineering-skills/blob/master/reference/engineering-resources.md)
 - [Installation and client reference](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md)

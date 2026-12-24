@@ -544,6 +544,7 @@ def procedure_routes(request, evidence):
             )
             continue
         if procedure.get("purpose", request["purpose"]) != request["purpose"]:
+            unavailable.append(dict(id=ident, prerequisite=f"Procedure purpose differs: {procedure['purpose']}"))
             continue
         context = procedure.get("conditions", {})
         declared = dict(context) if isinstance(context, dict) else {}

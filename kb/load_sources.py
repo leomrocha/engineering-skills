@@ -1466,12 +1466,30 @@ def _contributions(db, phase, source, spans, section, data, media, media_root):
                 yield 'media_segment', (segment['segment_id'],)
 
 
+def _stated_fact(db, columns, row, passages):
+    """The kb_fact row as the batch stated it: with the passage, the dates and the annotations of each support of the
+    batch. A row with one passage keeps the form of a receipt without supports. None: a passage is no support."""
+    supports = {s['passage_id']: s for s in ontology.reasoning.fact_supports(db, row[columns.index('fact_id')])}
+    if not all(passage in supports for passage in passages):
+        return None
+    rows = [[supports[p].get(column, value) if column != 'status' else value for column, value in zip(columns, row)]
+            for p in passages]
+    return rows[0] if len(rows) == 1 else rows
+
+
 def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
-    """Check all saved contributions before any replay. A conflict always prevents restoration."""
+    """Check all saved contributions before any replay. A conflict always prevents restoration.
+
+    Another source can state a fact of the batch too: the check reads the support of the batch only."""
     if phase not in ('source-loaded', 'records-loaded', 'complete'):
         raise ValueError('target_invalid: unknown saved import phase')
-    queries, hashes, missing = {}, {}, []
-    for table, key in _contributions(db, phase, *inputs):
+    queries, hashes, missing, passages = {}, {}, [], {}
+    contributions = list(_contributions(db, phase, *inputs))
+    # _contributions gives one key for each fact record, in the order of the records.
+    for (_, key), record in zip((c for c in contributions if c[0] == 'kb_fact'), inputs[3].get('facts', [])):
+        if record['passage_id'] not in passages.setdefault(key, []):
+            passages[key].append(record['passage_id'])
+    for table, key in contributions:
         source_span = table == 'src_source_passage' and key[0] in inputs[1]
         query_key = table, source_span
         if query_key not in queries:
@@ -1486,6 +1504,8 @@ def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
                               ' AND '.join(k + '=?' for k in keys)) if keys else None
         row = db.execute(queries[query_key], key).fetchone() if queries[query_key] else None
         ident = hashlib.sha256(_canonical_json([table, key]).encode()).hexdigest()
+        if row is not None and table == 'kb_fact':
+            row = _stated_fact(db, ontology._columns(db, table), row, passages[key])
         if row is None:
             missing.append(table)
             continue

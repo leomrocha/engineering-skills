@@ -1,16 +1,18 @@
 """Ontology layer: passages, entities, meanings, lexical forms, facts, rules, reasoning and export.
 
-Commands (JSON output):
+Commands (JSON output). load and reason end with a full check of the file and keep the passed check for the server
+(function keep_file_check, reply key file_checked):
   init                       create the database file at --db (kb/schema.sql, the ontology tables)
                              and migrate the statement layer; --overwrite --archive DIR archives an existing
                              file first. An existing file without --overwrite is an error
   load FILE [--per-record --error-log LOG]
                              import ontology records from a JSON file. --per-record: a wrong record writes nothing and
                              gives one line of LOG; the other records load
-  correct-literal FILE       correct one exact asserted literal, preserving its fact ID and passage citation
+  correct-literal FILE       correct one exact asserted literal of one passage. The fact keeps its ID, except when another
+                             passage states the earlier value: that value keeps the ID (reply key kept_fact_id)
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
   reason [--as-of DATE]      recompute the derived facts to a fixed point at the as-of date
-  explain FACT_ID            derivation trace of one fact
+  explain FACT_ID            derivation trace of one fact, with every passage that states an asserted step
   value-conflicts            claims that disagree on a property with one value, with their sources
   compare-choices FACT_ID    what follows from each claim of one value conflict; the person decides
   missing-premises S P O     the facts that each rule needs to conclude the triple
@@ -334,17 +336,32 @@ def _table_sql(script, table, name=None):
 
 
 LINK_TABLES = ('src_document_item', 'src_passage_link')
+SUPPORT_TABLE = 'src_fact_passage'
+
+
+def _add_tables(db, tables):
+    script = (ROOT / 'ontology.sql').read_text()
+    for table in tables:
+        db.execute(_table_sql(script, table))
+        for index in re.findall(rf'CREATE INDEX IF NOT EXISTS \w+ ON {table}\([^;]*', script):
+            db.execute(index)
 
 
 def add_link_tables(db):
     """Create the tables of LINK_TABLES and their indexes in a layer of an earlier version."""
     if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='src_passage_link'").fetchone():
-        script = (ROOT / 'ontology.sql').read_text()
         with db:
-            for table in LINK_TABLES:
-                db.execute(_table_sql(script, table))
-                for index in re.findall(rf'CREATE INDEX IF NOT EXISTS \w+ ON {table}\([^;]*', script):
-                    db.execute(index)
+            _add_tables(db, LINK_TABLES)
+
+
+def has_support_table(db):
+    return db.execute(f"SELECT 1 FROM main.sqlite_schema WHERE name='{SUPPORT_TABLE}'").fetchone() is not None
+
+
+def add_support_table(db):
+    """Create src_fact_passage in a layer of an earlier version. An open transaction of the caller stays open."""
+    if not has_support_table(db):
+        _add_tables(db, (SUPPORT_TABLE,))
 
 
 def decision_key_is_old(db):
@@ -997,7 +1014,8 @@ def upgrade(db, sources=None):
                 for old, s, p, o, kind, datatype, language in changed:
                     new = reasoning.fact_id(s, p, o, kind, datatype, language)
                     for table_name, column in (('kb_fact', 'fact_id'), ('kb_fact_trace', 'fact_id'), ('kb_fact_premise', 'fact_id'),
-                                               ('kb_fact_premise', 'premise_fact_id')):
+                                               ('kb_fact_premise', 'premise_fact_id'),
+                                               *(((SUPPORT_TABLE, 'fact_id'),) if has_support_table(db) else ())):
                         write(db, table_name, changes={column: new}, where=f'{column}=?', params=(old,),
                               times=(None, None))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
@@ -1215,6 +1233,7 @@ FILLABLE = {'src_source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'kb_meaning': (('meaning_id',), ('valid_until',)),
             'kb_entity': (('entity_id',), ('replaced_by', 'valid_until')),
             'kb_fact': (('fact_id',), ('valid_until', 'annotations')),
+            SUPPORT_TABLE: (('fact_id', 'passage_id'), ('valid_until', 'annotations')),
             'kb_inference_rule': (('rule_id', 'version'), ('valid_until',))}
 # JSON columns of language-tagged values that take new values of an existing row (merge_language_values): column ->
 # True when the column holds one value for each language.
@@ -1292,17 +1311,18 @@ def merge_meaning_values(db, record):
     return bool(changes)
 
 
-def insert_or_fill(db, table, values, defaults=()):
+def insert_or_fill(db, table, values, defaults=(), counted=None):
     """Insert a row. For an existing key, set the fillable columns that are null.
 
     Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, fact.valid_until and annotations, and kb_inference_rule.valid_until. An entity status can change
+    entity.replaced_by and valid_until, valid_until and annotations of a fact and of a row of src_fact_passage, and
+    kb_inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only. The columns of MERGEABLE (meaning.definitions and examples) take the new
     language values of the call after the stored values (merge_language_values); the stored values stay. A new
     definition of a language with a stored definition is another change.
     Another change of an existing row: a plain connection refuses it (ValueError). A connection of open_db in mode
     load keeps the stored value; it counts the row as skipped (db.skipped) when the call fills no column. Mode
-    update writes the values (insert). defaults: see insert.
+    update writes the values (insert). defaults: see insert. counted: the table name for db.skipped, default table.
     """
     keys, fillable = FILLABLE[table]
     columns = _columns(db, table)
@@ -1337,7 +1357,169 @@ def insert_or_fill(db, table, values, defaults=()):
             raise ValueError(f'{table} {"/".join(map(str, key_values))}: column {column} holds a different value; '
                              'add a new record')
     if mode == 'load' and not filled:
-        _skip(db, table)
+        _skip(db, counted or table)
+
+
+# Supports of a fact: the passages that state it (reasoning.fact_supports)
+def _drop_trace(db, fact_id):
+    """Remove the stored proof of an assertion whose dates hold the as-of date of the run: the assertion is active by
+    itself, and a reader takes an assertion with a trace as inactive. The next run of reason writes a proof again."""
+    row = db.execute('SELECT u.as_of,f.valid_from,f.valid_until FROM kb_fact_trace t JOIN kb_fact f USING(fact_id) '
+                     'LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id WHERE t.fact_id=?', (fact_id,)).fetchone()
+    if row and (row[0] is None or (row[1] is None or row[1] <= row[0]) and (row[2] is None or row[2] > row[0])):
+        for table in ('kb_fact_premise', 'kb_fact_trace'):
+            write(db, table, delete=True, where='fact_id=?', params=(fact_id,))
+
+
+def _joined_dates(supports):
+    """(valid_from, valid_until) of the last interval of the supports, after the join of the intervals that overlap
+    or touch. None is an open end."""
+    last = None
+    for start, end in sorted(((s['valid_from'], s['valid_until']) for s in supports), key=lambda i: (i[0] is not None, i[0] or '')):
+        if last is None or last[1] is not None and start is not None and start > last[1]:
+            last = [start, end]
+        elif last[1] is not None:
+            last[1] = None if end is None else max(last[1], end)
+    return tuple(last)
+
+
+def settle_fact(db, fact_id, times=None):
+    """Write the passage, the dates and the annotations of an asserted fact from its supports, when a value differs.
+
+    The dates are those of the last interval of the active supports (_joined_dates). The passage stays when its support
+    reaches the end of that interval. Else the first support that reaches it gives the passage and the annotations.
+    Without an active support the fact keeps its passage and gets the last valid_until. times: see row_write.write."""
+    supports = reasoning.fact_supports(db, fact_id)
+    if not supports:
+        return
+    active = [s for s in supports if s['status'] == 'active']
+    if active:
+        start, end = _joined_dates(active)
+        keeper = next(s for s in active if s['valid_until'] == end)
+    else:
+        keeper = supports[0]
+        start, end = keeper['valid_from'], max((s['valid_until'] for s in supports if s['valid_until']), default=None)
+    values = dict(passage_id=keeper['passage_id'], valid_from=start, valid_until=end, annotations=keeper['annotations'])
+    stored = db.execute(f"SELECT {','.join(values)} FROM kb_fact WHERE fact_id=?", (fact_id,)).fetchone()
+    if tuple(stored) != tuple(values.values()):
+        write(db, 'kb_fact', changes=values, where='fact_id=?', params=(fact_id,), times=times)
+        if active:
+            _drop_trace(db, fact_id)
+
+
+def _support_row(db, fact_id, passage_id):
+    """The row (status, valid_until, annotations) of src_fact_passage, or None."""
+    return db.execute(f'SELECT status,valid_until,annotations FROM {SUPPORT_TABLE} WHERE fact_id=? AND passage_id=?',
+                      (fact_id, passage_id)).fetchone() if has_support_table(db) else None
+
+
+def keep_first_support(db, fact_id):
+    """Write the row of src_fact_passage of the passage in kb_fact, with the row times of kb_fact, when it is absent."""
+    add_support_table(db)
+    columns = '_created_at,_last_updated_at' if has_times(db, 'kb_fact') else 'NULL,NULL'
+    row = db.execute(f"SELECT passage_id,valid_from,valid_until,annotations,{columns} FROM kb_fact WHERE fact_id=? AND "
+                     "origin='asserted'", (fact_id,)).fetchone()
+    if row is None:
+        raise ValueError(f'{fact_id} is no stored asserted fact')
+    if _support_row(db, fact_id, row[0]) is None:
+        write(db, SUPPORT_TABLE, (fact_id, row[0], 'active', *row[1:4]), times=row[4:])
+
+
+def change_support(db, fact_id, passage_id, changes, times=None):
+    """Write column values of one support, then settle_fact. The only passage of a fact keeps its values in kb_fact."""
+    if _support_row(db, fact_id, passage_id) is not None:
+        write(db, SUPPORT_TABLE, changes=changes, where='fact_id=? AND passage_id=?', params=(fact_id, passage_id), times=times)
+        settle_fact(db, fact_id, times)
+    elif not write(db, 'kb_fact', changes=changes, where="fact_id=? AND passage_id=? AND origin='asserted'",
+                   params=(fact_id, passage_id), times=times).rowcount:
+        raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
+
+
+def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, status='active', times=None):
+    """Store a passage that states an asserted fact, then settle_fact. annotations: JSON text or None. Return True when
+    the call wrote a row.
+
+    A support that the database holds keeps its values: an active one takes valid_until and annotations when they are
+    null, and a withdrawn one takes nothing. The first call for a fact also writes the row of the passage in kb_fact."""
+    held = next((s for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id), None)
+    if held:
+        changes = {name: value for name, value in (('valid_until', valid_until), ('annotations', annotations))
+                   if held['status'] == 'active' and held[name] is None and value is not None}
+        if changes:
+            change_support(db, fact_id, passage_id, changes, times)
+        return bool(changes)
+    keep_first_support(db, fact_id)
+    write(db, SUPPORT_TABLE, (fact_id, passage_id, status, valid_from, valid_until, annotations), times=times)
+    settle_fact(db, fact_id, times)
+    return True
+
+
+def end_support(db, fact_id, passage_id, day, status='withdrawn'):
+    """End one support of a fact on day, then settle_fact. status withdrawn: the passage does not state the fact.
+    status active: the source gives the end. Return the passage that keeps the fact current after day, or None."""
+    held = next((s for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id), None)
+    if held is None:
+        raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
+    until = min(day, held['valid_until'] or day)
+    if status == 'withdrawn':
+        keep_first_support(db, fact_id)
+        change_support(db, fact_id, passage_id, dict(status=status, valid_until=until))
+    else:
+        change_support(db, fact_id, passage_id, dict(valid_until=until))
+    supports = reasoning.fact_supports(db, fact_id)
+    ends = db.execute('SELECT valid_until FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()[0]
+    return supports[0]['passage_id'] if supports[0]['status'] == 'active' and (ends is None or ends > day) else None
+
+
+def state_fact(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None):
+    """Make an assertion of a stored derived fact: a source states what a rule concluded."""
+    write(db, 'kb_fact', changes=dict(origin='asserted', passage_id=passage_id, run_id=None, valid_from=valid_from,
+                                      valid_until=valid_until, annotations=annotations),
+          where="fact_id=? AND origin='derived'", params=(fact_id,))
+    _drop_trace(db, fact_id)
+
+
+def _load_fact(db, fact_id, terms, record):
+    """Write one fact record: a new fact, a further support of a stored fact, or values of a stored support."""
+    passage, status = record['passage_id'], record.get('status')
+    dates = record.get('valid_from'), record.get('valid_until'), fact_annotations(record)
+    if status not in (None, 'active', 'withdrawn'):
+        raise ValueError(f'fact status {status!r}: use active or withdrawn')
+    withdrawn = status == 'withdrawn'
+    if withdrawn and not dates[1]:
+        raise ValueError('a withdrawn fact record needs valid_until')
+    row, mode = (fact_id, *terms, 'asserted', passage, None, *dates), getattr(db, 'write_mode', None)
+    stored = db.execute('SELECT origin,passage_id FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()
+    if stored is None:
+        insert(db, 'kb_fact', row)
+        if withdrawn:
+            end_support(db, fact_id, passage, dates[1])
+        return
+    if stored[0] == 'derived':
+        if not withdrawn:
+            state_fact(db, fact_id, passage, *dates)
+        elif mode == 'load':
+            _skip(db, 'kb_fact')
+        return
+    held = _support_row(db, fact_id, passage)
+    if held is None and passage == stored[1]:
+        if not withdrawn:
+            return insert_or_fill(db, 'kb_fact', row)
+        if mode == 'load':
+            return _skip(db, 'kb_fact')
+        keep_first_support(db, fact_id)
+        held = _support_row(db, fact_id, passage)
+    if held and status not in (None, held[0]) and mode == 'load':
+        return _skip(db, 'kb_fact')
+    if held is None:
+        add_support(db, fact_id, passage, *dates, status=status or 'active')
+    else:
+        # A record without a status keeps the stored one, so a repeated load reopens no withdrawn support.
+        insert_or_fill(db, SUPPORT_TABLE, (fact_id, passage, status or held[0], *dates),
+                       () if status else ('status',), counted='kb_fact')
+    if mode == 'update' and passage != stored[1] and _support_row(db, fact_id, passage)[0] == 'active':
+        write(db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(fact_id,))
+    settle_fact(db, fact_id)
 
 
 def _absent(record, **columns):
@@ -1384,10 +1566,11 @@ def _literal_correction_index(db):
             fact_id = old['fact_id']
             old_key = tuple(old[key] for key in columns)
             after_key = tuple(old[key] if key != 'object' else correction['after'] for key in columns)
+            corrected_id = event.get('corrected_fact_id', fact_id)
         except (TypeError, KeyError, json.JSONDecodeError) as error:
             raise ValueError(f'kb_fact_correction history is invalid: {error}') from error
         by_tuple.setdefault(old_key, set()).add(fact_id)
-        by_tuple.setdefault(after_key, set()).add(fact_id)
+        by_tuple.setdefault(after_key, set()).add(corrected_id)
     return by_tuple
 
 
@@ -1504,9 +1687,7 @@ def _load_record(db, field, record, correction_index):
                 raise ValueError(f'fact {fact_id}: load input matches a corrected historical triple, not the current typed triple')
         else:
             fact_id = reasoning.fact_id(*terms)
-        insert_or_fill(db, 'kb_fact', (fact_id, s, p, o, kind, f.get('datatype'), f.get('language'), 'asserted',
-                                       f['passage_id'], None, f.get('valid_from'), f.get('valid_until'),
-                                       fact_annotations(f)))
+        _load_fact(db, fact_id, terms, f)
     elif field == 'rules':
         load_rules(db, [record])
     elif field == 'extractions':
@@ -1914,7 +2095,10 @@ def _literal_correction_data(data):
 
 
 def correct_asserted_literal(db, record):
-    """Correct one cited asserted literal in place, retaining its fact ID and full before-state history."""
+    """Correct one cited asserted literal in place, retaining its fact ID and full before-state history.
+
+    When another passage also states the earlier value, that fact keeps its value and its ID (key kept_fact_id), and the
+    support of the cited passage ends. The corrected value becomes a fact of its own with the cited passage."""
     record = _literal_correction_data(record)
     if isinstance(db, OntologyConnection) and db.write_mode is None:
         raise ValueError('correct-literal requires a writable database connection')
@@ -1933,25 +2117,56 @@ def correct_asserted_literal(db, record):
     return result
 
 
+def _moved_literal(db, record, history, supports):
+    """The ID of the fact with the corrected value, when an earlier run of this correction moved the passage to it."""
+    try:
+        event = json.loads(history[1]) if history and history[0] == 'kb_fact_correction' else None
+    except (TypeError, json.JSONDecodeError):
+        return None
+    target = event.get('corrected_fact_id') if isinstance(event, dict) and event.get('correction') == record else None
+    if target is None or supports.get(record['passage_id']) != 'withdrawn':
+        return None
+    held = any(s['passage_id'] == record['passage_id'] for s in reasoning.fact_supports(db, target))
+    return target if held else None
+
+
+def _support_literal(db, fact_id, terms, passage_id, dates):
+    """Give the fact of a corrected literal the cited passage: a new fact, or one more support of a stored fact."""
+    stored = db.execute('SELECT origin FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()
+    if stored is None:
+        write(db, 'kb_fact', (fact_id, *terms, 'asserted', passage_id, None, *dates))
+    elif stored[0] == 'derived':
+        state_fact(db, fact_id, passage_id, *dates)
+    else:
+        add_support(db, fact_id, passage_id, *dates)
+
+
 def _correct_asserted_literal_in_transaction(db, record, as_of):
     fact_columns = _columns(db, 'kb_fact')
     row = db.execute(f"SELECT {','.join(fact_columns)} FROM kb_fact WHERE fact_id=?", (record['fact_id'],)).fetchone()
     if row is None:
         raise ValueError(f"fact {record['fact_id']}: no such fact")
     before = dict(zip(fact_columns, row))
-    if not db.execute('SELECT 1 FROM current_fact WHERE fact_id=?', (record['fact_id'],)).fetchone():
-        raise ValueError(f"fact {record['fact_id']}: fact is not current at {as_of}")
-    if before['origin'] != 'asserted' or before['object_kind'] != 'literal':
-        raise ValueError(f"fact {record['fact_id']}: correction requires a current asserted literal")
-    if before['passage_id'] is None or before['passage_id'] != record['passage_id']:
-        raise ValueError(f"fact {record['fact_id']}: passage_id differs from the fact's citation")
-    if not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', (record['passage_id'],)).fetchone():
-        raise ValueError(f"passage {record['passage_id']}: no source passage")
-
     history_id = identity('wd', 'kb_fact_correction', record['fact_id'], record['before'], record['after'],
                           record['passage_id'], record['reason'], record['source_evidence'])
     history = db.execute('SELECT table_name,record,reason FROM hist_record_withdrawal WHERE withdrawal_id=?',
                          (history_id,)).fetchone()
+    result = dict(fact_id=record['fact_id'], passage_id=record['passage_id'], before=record['before'], after=record['after'],
+                  correction_id=history_id, as_of=as_of)
+    supports = {s['passage_id']: s['status'] for s in reasoning.fact_supports(db, record['fact_id'])}
+    moved = _moved_literal(db, record, history, supports)
+    if moved:
+        kept = {'kept_fact_id': record['fact_id']} if 'active' in supports.values() else {}
+        return dict(result, status='already_corrected', fact_id=moved, **kept)
+    if not db.execute('SELECT 1 FROM current_fact WHERE fact_id=?', (record['fact_id'],)).fetchone():
+        raise ValueError(f"fact {record['fact_id']}: fact is not current at {as_of}")
+    if before['origin'] != 'asserted' or before['object_kind'] != 'literal':
+        raise ValueError(f"fact {record['fact_id']}: correction requires a current asserted literal")
+    if supports.get(record['passage_id']) != 'active':
+        raise ValueError(f"fact {record['fact_id']}: passage_id differs from the fact's citation")
+    if not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', (record['passage_id'],)).fetchone():
+        raise ValueError(f"passage {record['passage_id']}: no source passage")
+
     if before['object'] == record['after']:
         if history is None or history[0] != 'kb_fact_correction' or history[2] != record['reason']:
             raise ValueError(f"fact {record['fact_id']}: current after-value has no matching correction history")
@@ -1968,8 +2183,7 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
         for column in fact_columns:
             if column not in ('object', '_last_updated_at') and before[column] != fact_before.get(column):
                 raise ValueError(f"fact {record['fact_id']}: current row differs from the correction history")
-        return dict(status='already_corrected', fact_id=record['fact_id'], passage_id=record['passage_id'],
-                    before=record['before'], after=record['after'], correction_id=history_id, as_of=as_of)
+        return dict(result, status='already_corrected')
     if before['object'] != record['before']:
         raise ValueError(f"fact {record['fact_id']}: stale before-value; current value differs")
     if history is not None:
@@ -1978,7 +2192,14 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
     columns = ('subject', 'predicate', 'object', 'object_kind', 'datatype', 'language')
     target = tuple(record['after'] if key == 'object' else before[key] for key in columns)
     historical_ids = _literal_correction_index(db).get(target, set())
-    if len(historical_ids) > 1 or (historical_ids and historical_ids != {record['fact_id']}):
+    target_id = reasoning.stored_fact_id(db, target)
+    others = [p for p, status in supports.items() if status == 'active' and p != record['passage_id']]
+    # An earlier correction of another source gave the corrected value its own fact.
+    joins = target_id is not None and historical_ids == {target_id} and db.execute(
+        "SELECT 1 FROM hist_record_withdrawal WHERE table_name='kb_fact_correction' AND "
+        "json_extract(record,'$.corrected_fact_id')=?", (target_id,)).fetchone() is not None
+    own = set() if others else {record['fact_id']}
+    if len(historical_ids) > 1 or (historical_ids and historical_ids != own and not joins):
         raise ValueError(f"fact {record['fact_id']}: corrected typed literal conflicts with historical fact identity")
 
     dependent = db.execute("""WITH RECURSIVE dependent(fact_id) AS (
@@ -1987,27 +2208,37 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
           SELECT p.fact_id FROM kb_fact_premise p JOIN dependent d ON p.premise_fact_id=d.fact_id)
         SELECT 1 FROM kb_fact_trace WHERE fact_id=? UNION SELECT 1 FROM dependent LIMIT 1""",
                            (record['fact_id'], record['fact_id'])).fetchone()
-    if dependent:
+    if dependent and not others:
         raise ValueError(f"fact {record['fact_id']}: derived facts depend on this assertion; correction cannot proceed")
 
     conflict = db.execute("""SELECT fact_id FROM kb_fact WHERE subject=? AND predicate=? AND object=?
           AND object_kind='literal' AND datatype IS ? AND language IS ? AND fact_id<>? LIMIT 1""",
                           (before['subject'], before['predicate'], record['after'], before['datatype'],
                            before['language'], record['fact_id'])).fetchone()
-    if conflict:
+    if conflict and not others and not joins:
         raise ValueError(f"fact {record['fact_id']}: corrected typed literal conflicts with fact {conflict[0]}")
 
     event = {'fact_before': before, 'correction': record}
+    if others or joins:
+        event['corrected_fact_id'] = result['fact_id'] = target_id or reasoning.fact_id(*target)
+        if others:
+            result['kept_fact_id'] = record['fact_id']
     insert(db, 'hist_record_withdrawal', (history_id, 'kb_fact_correction',
           json.dumps(event, sort_keys=True, ensure_ascii=False, separators=(',', ':')), record['reason'],
           date.today().isoformat()))
+    if 'corrected_fact_id' in event:
+        held, = db.execute(f'SELECT valid_from,valid_until,annotations FROM {SUPPORT_TABLE} WHERE fact_id=? AND passage_id=?',
+                           (record['fact_id'], record['passage_id'])).fetchall() or [(
+                               before['valid_from'], before['valid_until'], before['annotations'])]
+        _support_literal(db, result['fact_id'], target, record['passage_id'], held)
+        end_support(db, record['fact_id'], record['passage_id'], min(as_of, date.today().isoformat()))
+        return dict(result, status='corrected')
     cursor = write(db, 'kb_fact', changes={'object': record['after']},
                    where='fact_id=? AND object=? AND passage_id=? AND origin=\'asserted\' AND object_kind=\'literal\'',
                    params=(record['fact_id'], record['before'], record['passage_id']))
     if cursor.rowcount != 1:
         raise ValueError(f"fact {record['fact_id']}: correction did not update exactly one row")
-    return dict(status='corrected', fact_id=record['fact_id'], passage_id=record['passage_id'],
-                before=record['before'], after=record['after'], correction_id=history_id, as_of=as_of)
+    return dict(result, status='corrected')
 
 
 def _withdraw_row(db, table, where, params, reason, today):
@@ -2952,6 +3183,8 @@ def compare_editions(db, old, new):
         rows = []
         for pid in affected_ids:
             rows += [r[0] for r in db.execute(f'SELECT {column} FROM {table} WHERE passage_id=?', (pid,))]
+            if table == 'kb_fact' and has_support_table(db):
+                rows += [r[0] for r in db.execute(f'SELECT fact_id FROM {SUPPORT_TABLE} WHERE passage_id=?', (pid,))]
         affected[table] = sorted(set(rows))
     old_passages = {loc: dict(passage_id=a[loc][0], statement_id=a[loc][2]) for loc in removed + changed}
     unavailable = {}
@@ -2977,7 +3210,8 @@ def _record(names, row, skip_null=True):
 def export_records(db):
     """The curated records of the layer as two load files: records (every list of `load` except occurrences)
     and occurrences. A `load` of both files into a new layer gives the same curated rows. Derived facts, traces,
-    reasoning runs, OWL 2 RL rules (`load-owl2rl`) and withdrawal rows are not exported. Rows are
+    reasoning runs, OWL 2 RL rules (`load-owl2rl`) and withdrawal rows are not exported. A fact gives one record for each
+    supporting passage, the passage of kb_fact first; a withdrawn support has the key status. Rows are
     sorted by key, so two exports of one state are equal byte for byte.
     """
     def rows(sql, params=()):
@@ -3009,15 +3243,19 @@ def export_records(db):
     out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM kb_meaning_form mf "
                          "JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id NOT IN "
                          "(SELECT 'mng:'||statement_id FROM source_statement) ORDER BY 1,2,3,4")
-    names, data = rows("SELECT subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until,"
+    names, data = rows("SELECT fact_id,subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until,"
                        "annotations FROM kb_fact WHERE origin='asserted' "
                        "ORDER BY subject,predicate,object,object_kind,datatype,language")
+    shared = {fid for fid, in db.execute(f'SELECT DISTINCT fact_id FROM {SUPPORT_TABLE}')} if has_support_table(db) else ()
     out['facts'] = []
-    for row in data:
-        record = _record(names[3:], row[3:])
-        if 'annotations' in record:
-            record['annotations'] = json.loads(record['annotations'])
-        out['facts'].append(dict(triple=list(row[:3]), **record))
+    for fact_id, *row in data:
+        record = _record(names[4:], row[3:])
+        for support in reasoning.fact_supports(db, fact_id) if fact_id in shared else (record,):
+            support = {**{k: v for k, v in record.items() if k not in reasoning.SUPPORT_COLUMNS},
+                       **{k: v for k, v in support.items() if v is not None and (k, v) != ('status', 'active')}}
+            if 'annotations' in support:
+                support['annotations'] = json.loads(support['annotations'])
+            out['facts'].append(dict(triple=list(row[:3]), **support))
     out['rules'] = []
     names, data = rows("SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
                        "passage_id,status,valid_from,valid_until FROM kb_inference_rule WHERE kind='kb' ORDER BY rule_id,version")
@@ -3217,6 +3455,7 @@ def check_owl(path):
 LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review',
                 'kb_vocabulary_gap')
 LATER_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap', 'src_document_item', 'src_passage_link')
+LATER_TABLES += (SUPPORT_TABLE,)
 
 
 def rows_digest(db):
@@ -3708,7 +3947,33 @@ def query_command(args, db):
 def explain_command(args, db):
     if args.action != 'explain' or args.update or args.overwrite or args.archive:
         raise ValueError('expected a read-only ontology proof query')
-    return reasoning.explain(db, args.fact_id)
+    result = reasoning.explain(db, args.fact_id)
+    for step in result['steps']:
+        supports = reasoning.fact_supports(db, step['fact_id'])
+        if len(supports) > 1:
+            step['supports'] = [{k: json.loads(v) if k == 'annotations' else v for k, v in s.items() if v is not None}
+                                for s in supports]
+        if step['fact_id'] == args.fact_id and supports:
+            import explain
+            documents = explain._documents(db, [s['passage_id'] for s in supports if s['status'] == 'active'])
+            result.update(source_documents=len(documents), documents=documents,
+                          original_documents=explain._original_documents(db, documents))
+    return result
+
+
+def keep_file_check(path):
+    """Store the passed file check of the written database at path (mcp_catalog.store_file_check), so that the first answer
+    of a server needs no full read. Call it one time at the end of a run, without an open connection. A failed check is one
+    line on stderr and changes no result. Return True when the store holds a passed check of the present file."""
+    try:
+        import mcp_catalog
+        path = Path(path).resolve()
+        if mcp_catalog.read_passed_check(path) == mcp_catalog.passed_check(mcp_catalog.catalog_file_stamp(path)):
+            return True
+        return mcp_catalog.store_file_check(path)
+    except Exception as error:
+        print(json.dumps({'file_check': f'{type(error).__name__}: {error}'}), file=sys.stderr)
+        return False
 
 
 def main():
@@ -3805,6 +4070,8 @@ def main():
         raise ValueError(f'{error}. load wrote nothing: {a.db} holds the content of before the command again '
                          f'(archive copy {copy})') from error
     db.close()
+    if a.action in ('load', 'reason'):
+        result['file_checked'] = keep_file_check(a.db)
     if a.action in check_parsers:
         check = f'source.{a.group}' if a.action == 'sql-checks' else a.action
         result = write_defects(result, a.defects, check, as_of)

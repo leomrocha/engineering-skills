@@ -564,7 +564,18 @@ def stage(store, contract, *, bundle=None):
         receipt["absent"] = statement(snapshot)["absent"]
     if "counterexamples" in stated:
         receipt["counterexamples"] = refusals
-    return receipt
+    return with_searches(store, receipt)
+
+
+def with_searches(store, receipt):
+    """Add the stored searches of the session whose result differs now. The stored change stays when this read fails."""
+    from . import procedure
+
+    try:
+        found = procedure.affected(store, store.snapshot())
+    except (ValueError, KeyError, TypeError, OSError, AttributeError) as error:
+        found = dict(status="UNKNOWN", reason=str(error))
+    return dict(receipt, affected_searches=found) if found else receipt
 
 
 def snapshot_for(state, op, revision=None):
@@ -641,4 +652,4 @@ def activate(
         else:
             state["active"][op] = revision
         state["history"].append(receipt)
-        return receipt
+    return with_searches(store, receipt)

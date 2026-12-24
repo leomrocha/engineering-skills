@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,10 +17,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from benchmarks import phase1_replay
 from harness import cli, operations, session_start
-from harness.state import Store
+from harness.state import RelatedObjects, Store
 from installers.native import activate_local
 import test_phase1_intent
+import test_phase1_recall
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -772,3 +775,293 @@ class Phase1Context(unittest.TestCase):
         self.assertTrue(self.hook("/eng_sk_status")["reason"])
         cli.control(self.store, "/eng_sk_hook session on")
         self.assertEqual(self.lifecycle(pins, "compact"), valid)
+
+
+class ProjectContext(test_phase1_recall.RecallProject):
+    """Give the subject, goal, limits, instructions, failures, earlier work and changed sources of a short request."""
+
+    approve = test_phase1_recall.SourceRecallTests.approve
+    LISTS = ("exclusions", "instructions", "failures", "earlier_work", "changed_sources")
+
+    def journal_of(self, *jobs):
+        """Each job is (ID, object, status, extra conditions, changed job fields)."""
+        state = self.store.empty()
+        state["active"]["audit"] = "method-A"
+        for number, (ident, name, status, conditions, fields) in enumerate(jobs):
+            scope = dict(test_phase1_recall.SCOPE, object=name, **conditions)
+            state["jobs"][ident] = dict(self.job(ident, scope=scope, status=status, clock=10 + number), **fields)
+        self.write(state)
+        return state
+
+    def context(self, text, *options):
+        return self.cli("recall", text, *options)["context"]
+
+    def hook(self, prompt):
+        reply = self.cli("hook", event=prompt_event(prompt))
+        self.assertLessEqual(operations.hook_size(reply), WIRE_CAP)
+        text = reply.get("hookSpecificOutput", {}).get("additionalContext", "")
+        return next((json.loads(text.split(lead, 1)[1]) for lead in ("Earlier work: ", "Routing decision: ")
+                     if lead in text), {})
+
+    def gaps(self, context, field):
+        return [row["reason"] for row in context["gaps"] if row["field"] == field]
+
+    def test_a_short_request_gets_its_context(self):
+        subjects = (
+            ("Price table import", "Repair the price table import. Do not change the archive.", "Do not change the archive",
+             "columns after K", "currency column has two formats", {"delimiter": "semicolon"}),
+            ("Gearbox GX-12", "Audit the gearbox GX12 again and propose fixes. Leave the housing unchanged.",
+             "Leave the housing unchanged", "bearing seats", "bolt preload has no source", {"backlash": 0.2}),
+            ("Humidity sensor H7", "Explain the drift of the humidity sensor H7. Never edit the raw log.",
+             "Never edit the raw log", "samples before 09:00", "reference instrument unavailable", {"points": ["dry", "wet"]}),
+        )
+        jobs = []
+        for number, (name, _, _, limit, cause, finding) in enumerate(subjects):
+            jobs += [(f"valid-{number}", name, "VERIFIED", dict(finding, exclusions=[limit]), {}),
+                     (f"changed-{number}", name, "VERIFIED", {}, {}),
+                     (f"failed-{number}", name, "FAILED", {}, {"gap": cause})]
+        self.journal_of(*jobs, ("other", "Fan 9", "FAILED", {"exclusions": "motor"}, {"gap": "other work"}))
+        (self.project / "AGENTS.md").write_text("Keep the raw data.\n")
+        for number, (name, *_) in enumerate(subjects):
+            (self.project / f"changed-{number}.json").write_text('{"value":2}')
+            self.approve(f"rule-{number}", conditions={"object": name}, rationale=f"Use the metric unit for {name}.")
+        for number, (name, request, own, limit, cause, finding) in enumerate(subjects):
+            with self.subTest(name=name):
+                found = self.context(request)
+                self.assertEqual((found["subject"]["state"], found["subject"]["objects"]), ("named", [name]))
+                self.assertEqual(found["goal"]["text"], request.split(". ")[0])
+                self.assertEqual([(row["text"], row["origin"], row["memory"], row.get("task")) for row in found["exclusions"]["items"]],
+                                 [(own, "request", "working", None), (limit, "task", "episodic", f"valid-{number}")])
+                files, rules = found["instructions"]["items"]
+                self.assertEqual((files["path"], files["sha256"], files["origin"]),
+                                 ("AGENTS.md", sha(b"Keep the raw data.\n"), "file"))
+                self.assertEqual((rules["text"], rules["memory"]), (f"Use the metric unit for {name}.", "decision"))
+                self.assertIn("does not give", rules["reason"])
+                self.assertEqual([(row["task"], row["cause"], row["memory"]) for row in found["failures"]["items"]],
+                                 [(f"failed-{number}", cause, "episodic")])
+                [work] = found["earlier_work"]["items"]
+                self.assertEqual((work["task"], work["conditions"], work["authority"]),
+                                 (f"valid-{number}", dict(finding, exclusions=[limit]), "NONE"))
+                self.assertIn("check the scope", work["reason"])
+                self.assertEqual([(row["task"], row["state"], row["reason"]) for row in found["changed_sources"]["items"]],
+                                 [(f"changed-{number}", "changed", "result artifact digest differs")])
+                self.assertEqual({row["field"] for row in found["gaps"]} - {"goal.operation"}, {"sources"})
+                self.assertNotIn(test_phase1_recall.SECRET, json.dumps(found))
+                self.assertNotIn("other work", json.dumps(found))
+                rows = self.cli("recall", request)["references"]
+                self.assertEqual({row["eligibility"] for row in rows if row["reference"]["id"] == f"valid-{number}"}, {"UNKNOWN"})
+
+    def test_each_failed_check_of_earlier_work_is_named(self):
+        cases = {
+            "result": ({}, "changed", "result artifact digest differs"),
+            "absent": ({}, "unknown", "result artifact missing or unavailable"),
+            "method": ({"revision": "method-0"}, "changed", "active method revision differs"),
+            "input": ({"input_digest": "0" * 64}, "changed", "input digest differs"),
+            "pin": ({"output_digest": None}, "unknown", "missing artifact, method or comparison pin"),
+            "stage": ({"stage_ref": dict(route_id="r", route_revision=1, stage_id="s", project="p", artifact_revision="A",
+                                         authorization_event_id="e")}, "unknown", "stage dependency verification unavailable"),
+        }
+        self.journal_of(*((ident, "Pump 7", "VERIFIED", {"head": "12 m"}, fields) for ident, (fields, *_) in cases.items()))
+        (self.project / "result.json").write_text("changed")
+        (self.project / "absent.json").unlink()
+        found = self.context("Review pump 7.")
+        self.assertEqual({row["task"]: (row["state"], row["reason"]) for row in found["changed_sources"]["items"]},
+                         {ident: row[1:] for ident, row in cases.items()})
+        self.assertEqual({row["conditions"]["head"] for row in found["changed_sources"]["items"]}, {"12 m"})
+        self.assertEqual(found["earlier_work"], {"total": 0, "items": []})
+        self.assertEqual(self.gaps(found, "earlier_work"), ["the searched sources hold no record: tasks"])
+
+    def test_a_malformed_policy_stops_the_search_and_a_repair_restores_it(self):
+        self.journal_of(("one", "Pump 7", "VERIFIED", {}, {}))
+        policy = self.project / ".engineering-skills/policy.json"
+        policy.parent.mkdir()
+        policy.write_text('{"unknown": true}')
+        self.assertIsNone(self.cli("recall", "Review pump 7.", success=False))
+        policy.write_text("{}")
+        found = self.context("Review pump 7.")
+        self.assertEqual(found["earlier_work"]["total"], 1)
+        self.assertEqual([row["path"] for row in found["instructions"]["items"]], [".engineering-skills/policy.json"])
+
+    def test_the_state_of_the_subject(self):
+        cases = (
+            ("Audit Bay 04.", ["Bay 04", "Bay 04 floor"], "named", ""),
+            ("Audit Bay 04 and Bay 05.", ["Bay 04"], "named", "Bay 05"),
+            ("Audit Bay 04 and pump P-7.", ["Bay 04"], "named", "P-7"),
+            ("Audit pumps 1 and 2.", ["Pump 1", "Pump 2"], "named", ""),
+            ("Audit the pumps 1, 2; 3. Do not touch the frame.", ["Pump 1", "Pump 3"], "named", "2"),
+            ("Audit Bay 04 and Bay 05.", ["Bay 04 model", "Bay 05 model"], "named", ""),
+            ("Audit Bay 04.", ["Bay 04 roof", "Bay 04 floor"], "ambiguous", "Bay 04 roof; Bay 04 floor"),
+            ("Audit Bay 04 and the pump.", ["Bay 04", "Pump 1", "Pump 2"], "ambiguous", "Pump 1; Pump 2"),
+            ("Audit Bay 77.", ["Bay 04"], "not_recorded", "Bay 77"),
+            ("Audit Bay 77.", [], "not_recorded", "Bay 77"),
+            ("Review the drawing.", ["Bay 04"], "not_named", "names no object"),
+            ("Do not touch Bay 04.", ["Bay 04"], "not_named", "names no object"),
+        )
+        for text, recorded, state, gap in cases:
+            with self.subTest(text=text, recorded=recorded):
+                goals, limits = operations.request_parts(text)
+                objects = RelatedObjects(*operations.request_names(text))
+                for name in recorded:
+                    objects[name]
+                asked = operations.asked_objects(objects, goals, limits)
+                found, gaps = operations.named_subject(goals, asked, recorded)
+                self.assertEqual(found, state)
+                self.assertEqual(bool(gaps), bool(gap), gaps)
+                self.assertIn(gap, " ".join(row["reason"] for row in gaps))
+        self.journal_of(("one", "Bay 04", "VERIFIED", {}, {}))
+        found = self.context("Audit Bay 77 again.")
+        self.assertEqual((found["subject"]["state"], found["subject"]["objects"]), ("not_recorded", []))
+        self.assertEqual([found[name]["total"] for name in self.LISTS], [0] * 5)
+        self.assertLessEqual(set(self.LISTS), {row["field"] for row in found["gaps"]})
+
+    def test_the_goal_and_the_restrictions_keep_the_words_of_the_request(self):
+        cases = {
+            "Review bay 5, do not touch bay 4": (["Review bay 5"], ["do not touch bay 4"]),
+            "Review bay 5 without touching bay 4 and check the level": (
+                ["Review bay 5 and check the level"], ["without touching bay 4"]),
+            "Do not touch bay 4, review bay 5": (["review bay 5"], ["Do not touch bay 4"]),
+            "Audit Bay 04 (excluding the roof) again.": (["Audit Bay 04 again"], ["excluding the roof"]),
+            "Audit Bay 04 and exclude the roof.": (["Audit Bay 04"], ["exclude the roof"]),
+            "Exclude Bay 05 and audit Bay 04.": (["audit Bay 04"], ["Exclude Bay 05"]),
+            'Review bay 5, do not touch "Bay 04".': (["Review bay 5"], ['do not touch "Bay 04"']),
+            'Explain the label "do not touch bay 4".': (['Explain the label "do not touch bay 4"'], []),
+            "V\u00e9rifie la trav\u00e9e 4. Ne modifie pas le mod\u00e8le.": (
+                ["V\u00e9rifie la trav\u00e9e 4"], ["Ne modifie pas le mod\u00e8le"]),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(operations.request_parts(text), expected)
+        self.journal_of(("four", "Bay 04", "FAILED", {}, {"gap": "g4"}), ("five", "Bay 05", "FAILED", {}, {"gap": "g5"}))
+        for text in ("Review bay 5 without touching bay 4.", "Review bay 5 excluding bay 4."):
+            self.assertEqual([row["task"] for row in self.context(text)["failures"]["items"]], ["five"])
+        found = self.context("Do not touch bay 4.")
+        self.assertEqual((found["goal"]["text"], found["exclusions"]["total"]), (None, 1))
+        self.assertTrue(self.gaps(found, "goal.text"))
+        self.assertTrue(self.gaps(found, "goal.operation"))
+
+    def test_an_exclusion_gives_its_origin(self):
+        self.journal_of(
+            ("text", "Bay 04", "FAILED", {"Exclusions": "underground parts"}, {}),
+            ("list", "Bay 04", "PENDING", {"constraints": ["north wall", "south wall"]}, {}),
+            ("odd", "Bay 04", "FAILED", {"excluded": {"part": "roof"}}, {}))
+        (self.project / "SITE.md").write_text(
+            "- Do not include the cellar of Bay 04.\nBay 04 roof is out of scope.\nBay 04 has 6 posts.\nDo not paint Bay 05.\n")
+        found = self.context("Audit Bay 04.", "--source", "tasks", "--source", "documents")
+        rows = {(row["text"], row["origin"], row["memory"], row.get("locator"), row.get("task")) for row in found["exclusions"]["items"]}
+        self.assertEqual(rows, {
+            ("underground parts", "task", "episodic", None, "text"),
+            ("north wall", "task", "working", None, "list"), ("south wall", "task", "working", None, "list"),
+            ("- Do not include the cellar of Bay 04.", "document", "semantic", "SITE.md#L1", None),
+            ("Bay 04 roof is out of scope.", "document", "semantic", "SITE.md#L2", None)})
+        [gap] = [row for row in found["gaps"] if row["field"] == "exclusions"]
+        self.assertIn("excluded of task odd", gap["reason"])
+        self.assertIn("roof", json.dumps(self.cli(*shlex.split(gap["search"])[1:], success=False)))
+
+    def test_a_failure_gives_its_cause_and_the_stages_that_wait(self):
+        with patch.object(sys, "stdin", io.StringIO("")):
+            route = phase1_replay.choose_route(self.store, [], {
+                "measure": [], "design": ["measure"], "report": ["design"], "survey": []}, scope="Bay 04")
+        ref = dict(route, stage_id="measure", authorization_event_id="none")
+        with self.store.transaction() as state:
+            for number, (ident, fields) in enumerate({
+                    "stage": dict(status="BLOCKED", gap="limit, \u00e9paisseur 3 mm, has no source", stage_ref=ref),
+                    "lost": dict(status="FAILED", gap="g", stage_ref=dict(ref, route_id="unknown")),
+                    "silent": dict(status="FAILED"),
+                    "private": dict(status="FAILED", gap="file /Users/example/a.txt is absent"),
+                    "repaired": dict(status="VERIFIED", failed_attempts=[
+                        dict(status="FAILED", failure_code="first", gap="first cause", time=1),
+                        dict(status="FAILED", failure_code="second", gap="second cause", time=2)])}.items()):
+                state["jobs"][ident] = dict(self.job(ident, scope=dict(object="Bay 04"), clock=number + 1), **fields)
+        found = self.context("Audit Bay 04.")
+        rows = {row["task"]: row for row in found["failures"]["items"]}
+        self.assertEqual({ident: row["cause"] for ident, row in rows.items()}, {
+            "stage": "limit, \u00e9paisseur 3 mm, has no source", "lost": "g", "silent": None, "private": None,
+            "repaired": "second cause"})
+        self.assertEqual((rows["stage"]["blocks"], rows["stage"]["independent"]), (["design", "report"], ["survey"]))
+        self.assertNotIn("blocks", rows["lost"])
+        self.assertIn("lost", self.gaps(found, "failures.blocks")[0])
+        self.assertEqual({row["task"] for row in found["gaps"] if row["field"] == "failures.cause"}, {"silent", "private"})
+        self.assertEqual((rows["repaired"]["status"], rows["repaired"]["failed_status"]), ("VERIFIED", "FAILED"))
+        self.assertNotIn("/Users/example", json.dumps(found))
+
+    def test_a_list_gives_200_items_the_total_and_the_command_for_all(self):
+        self.journal_of(*((f"run-{number:03}", "Bay 04", "FAILED", {"exclusions": f"part {number}"}, {"gap": "g"})
+                          for number in range(205)))
+        first = self.cli("recall", "Audit Bay 04.")
+        found = first["context"]
+        for name in ("exclusions", "failures"):
+            self.assertEqual((found[name]["total"], len(found[name]["items"])), (205, 200))
+            everything = self.cli(*shlex.split(found[name]["more"])[1:])["context"][name]
+            self.assertEqual((len(everything["items"]), "more" in everything), (205, False))
+        self.assertEqual(self.cli(*shlex.split(first["next"])[1:])["context"], found)
+        self.assertEqual(self.cli("recall", "Audit Bay 04.", "--after", "old:3", success=False)["context"], found)
+        few = self.context("Audit Bay 04.", "--limit", "2")
+        self.assertEqual((len(few["failures"]["items"]), few["failures"]["total"]), (2, 205))
+        reply = self.hook("Audit Bay 04.")
+        self.assertEqual(reply["recall_exclusions_omitted"] + len(reply["exclusions"]), 205)
+        self.assertIn("eng_sk recall", reply["recall_next"])
+
+    def test_the_hook_gives_exclusions_causes_and_roles(self):
+        self.journal_of(("one", "Bay 04", "FAILED", {"exclusions": "underground parts"}, {"gap": "photograph unreadable"}),
+                        ("two", "Bay 04", "VERIFIED", {"exclusions": "underground parts"}, {}))
+        for prompt in ("Audit Bay 04 again.", "The state of Bay 04 is unclear to me."):
+            with self.subTest(prompt=prompt):
+                reply = self.hook(prompt)
+                self.assertEqual(reply["exclusions"], ["underground parts"])
+                self.assertNotIn("recall_exclusions_omitted", reply)
+                rows = {row["reference"]["kind"]: row for row in reply["recall"]}
+                self.assertEqual(rows["failure"]["cause"], "photograph unreadable")
+                self.assertEqual({kind: row["memory"] for kind, row in rows.items()},
+                                 {"failure": "episodic", "case-memory": "episodic", "working-state": "working"})
+        self.assertNotIn("exclusions", self.hook("Audit Bay 77 again."))
+        self.journal_of(("long", "Bay 04", "FAILED", {"exclusions": ["x" * 5000, "roof"]}, {"gap": "y" * 5000}))
+        reply = self.hook("Audit Bay 04 again.")
+        self.assertEqual((reply["exclusions"], reply["recall_exclusions_omitted"]), (["roof"], 1))
+        self.assertTrue(reply["recall"][0]["cause"].endswith("..."))
+        cli.control(self.store, "/eng_sk_hook off")
+        self.assertEqual(self.hook("Audit Bay 04 again."), {})
+
+    def test_each_reference_names_its_memory_role(self):
+        self.assertEqual(set(operations.MEMORY_ROLES.values()), {"working", "episodic", "semantic", "procedural", "decision"})
+        self.assertLessEqual(set(operations.RELATED_KINDS), operations.MEMORY_ROLES.keys())
+        self.journal_of(("one", "Bay 04", "VERIFIED", {}, {}))
+        self.approve("rule", conditions={"object": "Bay 04"}, purpose="audit")
+        (self.project / "SITE.md").write_text("Bay 04 has 6 posts.\n")
+        (self.project / "scripts").mkdir()
+        (self.project / "scripts/bay_04.py").write_text("x = 1\n")
+        page = self.cli("recall", "Audit Bay 04.", "--source", "tasks", "--source", "documents", "--source", "helpers")
+        expected = {"decision-rule": "decision", "case-memory": "episodic", "working-state": "working",
+                    "document": "semantic", "helper": "procedural"}
+        self.assertEqual({row["reference"]["kind"]: row["memory"] for row in page["references"]}, expected)
+        self.assertTrue(all(row["memory"] == "decision" for row in page["required"]))
+        status = self.cli("status", "one", "--detail", "task")
+        self.assertEqual({row["memory"] for row in status["references"]}, {"decision", "episodic", "working"})
+
+    def test_an_old_journal_and_records_of_another_owner(self):
+        state = self.journal_of(("mine", "Bay 04", "VERIFIED", {}, {}), ("theirs", "Bay 04", "FAILED", {}, {"gap": "hidden"}))
+        state["jobs"]["theirs"]["actor"] = "another"
+        old = dict(status="FAILED", session=None, operation="audit", request={"input": {"object": "Bay 04"}})
+        state["jobs"] |= {"old": old, "broken": dict(old, request=[1])}
+        for name in ("phase1", "decision_preferences", "conflict_events", "decision_goals"):
+            state.pop(name, None)
+        self.write(state)
+        before = self.journal.read_bytes()
+        reply = self.cli("recall", "Audit Bay 04.")
+        found = reply["context"]
+        self.assertEqual([row["task"] for row in found["failures"]["items"]], ["old"])
+        self.assertEqual([row["task"] for row in found["earlier_work"]["items"]], ["mine"])
+        self.assertEqual(reply["diagnostics"], ["malformed task record"])
+        self.assertIn("malformed task record", self.gaps(found, "sources"))
+        self.assertEqual(self.journal.read_bytes(), before)
+
+    def test_a_source_without_a_search_gives_its_command(self):
+        self.journal_of(("one", "Bay 04", "VERIFIED", {}, {}))
+        (self.project / "BAD.md").write_bytes(b"\xff\xfe Bay 04")
+        found = self.context("Audit Bay 04.")
+        rows = {row["source"]: row for row in found["gaps"] if row["field"] == "sources"}
+        self.assertEqual(set(rows), {"documents", "helpers", "procedures", "preferences", "knowledge"})
+        found = self.cli(*shlex.split(rows["documents"]["search"])[1:])["context"]
+        rows = {row["source"]: row for row in found["gaps"] if row["field"] == "sources"}
+        self.assertIn("BAD.md", rows["documents"]["reason"])
+        self.assertNotIn("search", rows["documents"])
+        self.assertEqual(found["earlier_work"]["total"], 1)

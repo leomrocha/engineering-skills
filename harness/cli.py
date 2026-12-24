@@ -671,6 +671,15 @@ def invoke(store, args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["benchmark"]:
+        from .benchmark.commands import main as benchmark
+
+        return benchmark(argv[1:])
+    if argv[:1] == ["kb-stats"]:
+        from .benchmark.kb import main as kb_stats
+
+        return kb_stats(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session")
     commands = parser.add_subparsers(dest="action", required=True)
@@ -679,6 +688,8 @@ def main(argv=None):
     usage_filter = usage_cmd.add_mutually_exclusive_group()
     usage_filter.add_argument("--request-id")
     usage_filter.add_argument("--goal-id")
+    commands.add_parser("benchmark", help="run, compare and verify the benchmark: eng_sk benchmark --help")
+    commands.add_parser("kb-stats", help="read-only statistics of the knowledge bases: eng_sk kb-stats --help")
     cmd = commands.add_parser("control")
     cmd.add_argument("command")
     cmd.add_argument(
@@ -696,7 +707,7 @@ def main(argv=None):
         "stage-result",
     ):
         commands.add_parser(action)
-    cmd = commands.add_parser("report", help="check and render supplied evidence on stdin")
+    cmd = commands.add_parser("report", help="check and render supplied evidence and named project records on stdin")
     cmd.add_argument("--view", choices=("json", "markdown"), default="json")
     commands.add_parser(
         "plan", help="compare decision routes from JSON on stdin"
@@ -738,7 +749,7 @@ def main(argv=None):
     view = status.add_mutually_exclusive_group()
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
-    recall = commands.add_parser("recall", help="find earlier work on the object that a request names")
+    recall = commands.add_parser("recall", help="find earlier work on the object that a request names, with its context")
     recall.add_argument("text", help="request text, or - for standard input")
     recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
                         help="source to search; repeat the option for several. The default is tasks")

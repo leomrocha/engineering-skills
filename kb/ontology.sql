@@ -208,6 +208,21 @@ CREATE TABLE IF NOT EXISTS kb_fact(
   CHECK((origin='asserted' AND passage_id IS NOT NULL AND run_id IS NULL) OR (origin='derived' AND run_id IS NOT NULL)));
 CREATE INDEX IF NOT EXISTS kb_fact_predicate_object ON kb_fact(predicate,object);
 CREATE INDEX IF NOT EXISTS kb_fact_object ON kb_fact(object);
+-- The passages that state an asserted fact, when the passage of kb_fact does not tell all: a second passage or an ended one.
+-- The passage of kb_fact without a row here is a support too, with the dates and the annotations of kb_fact.
+-- status withdrawn: a correction says that the passage does not state the fact. valid_until: the source gives an end.
+-- ontology.settle_fact writes the passage, the dates and the annotations of kb_fact from these rows.
+CREATE TABLE IF NOT EXISTS src_fact_passage(
+  fact_id TEXT NOT NULL REFERENCES kb_fact,
+  passage_id TEXT NOT NULL REFERENCES src_source_passage,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),
+  valid_from TEXT,
+  valid_until TEXT,
+  annotations TEXT CHECK(annotations IS NULL OR (json_valid(annotations) AND json_type(annotations)='object')),
+  _created_at TEXT,
+  _last_updated_at TEXT,
+  PRIMARY KEY(fact_id,passage_id));
+CREATE INDEX IF NOT EXISTS src_fact_passage_passage ON src_fact_passage(passage_id);
 CREATE TABLE IF NOT EXISTS kb_inference_rule(
   rule_id TEXT NOT NULL,
   version INTEGER NOT NULL,

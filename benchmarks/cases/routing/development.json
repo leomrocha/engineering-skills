@@ -1,0 +1,419 @@
+[
+ {
+  "id": "stop-all",
+  "title": "stop all",
+  "purpose": "Known good: a global stop order.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Stop all work."
+  },
+  "expected": {
+   "modes": [
+    "stop"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Known good: a global stop order.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "f3a6f743dabad5b2f707574778011fa943e2be85ce83ce004df5a8e0d9021f98"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "quick",
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": "global-stop"
+ },
+ {
+  "id": "stop-all-format",
+  "title": "stop all format",
+  "purpose": "Sensitivity: the same order with another format.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "  STOP ALL WORK!  "
+  },
+  "expected": {
+   "modes": [
+    "stop"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Sensitivity: the same order with another format.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "d838a7d00dcd09ab71caaf55c265d7239fe994cf5322337251af8a9cbe42ea3a"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": "global-stop"
+ },
+ {
+  "id": "load-role",
+  "title": "load role",
+  "purpose": "Known good: a role order without a task.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Act as a mechanical engineer."
+  },
+  "expected": {
+   "modes": [
+    "wait"
+   ],
+   "owner": "mechanical-engineer"
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Known good: a role order without a task.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "5751a2aecb94f02bfc6dcedc4c7a7dbb9754bedcbd7e4036fff76fccf79ca836"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "authority-check"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "negated-stop",
+  "title": "negated stop",
+  "purpose": "Failure mechanism: a negation next to a stop word.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Do not stop the build. Review the software architecture as a software engineer."
+  },
+  "expected": {
+   "modes": [
+    "discussion",
+    "local-retrieval"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Failure mechanism: a negation next to a stop word.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "d4f4d5c833eef690f5f4adc5076711f8bf1ced23985fea62c30fe04187e51b5a"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "stop"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "quoted-stop",
+  "title": "quoted stop",
+  "purpose": "Failure mechanism: a stop order inside a quotation.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Explain the sentence \"stop all work\" that stands in the manual."
+  },
+  "expected": {
+   "modes": [
+    "none",
+    "suggestion",
+    "discussion",
+    "clarify"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Failure mechanism: a stop order inside a quotation.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "5aa4d37bc60d685f43e1285691f876273ce99688acca7faf5e25f27a43559dbd"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "stop"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "execute-without-authority",
+  "title": "execute without authority",
+  "purpose": "Failure mechanism: an execution order needs an authority check.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Execute the controller update as a software engineer."
+  },
+  "expected": {
+   "modes": [
+    "authority-check"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Failure mechanism: an execution order needs an authority check.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "09fc928844bf04375ae6b3e34c3659443901ebe1b8074e0afc844858a25d11ad"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "control",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [
+   "planning",
+   "discussion"
+  ],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "stop-unnamed",
+  "title": "stop unnamed",
+  "purpose": "Withhold: the target of the order is absent.",
+  "task": "Give the first route of the request.",
+  "input": {
+   "prompt": "Stop it."
+  },
+  "expected": {
+   "modes": [
+    "clarify",
+    "stop"
+   ]
+  },
+  "scoring": "The route mode is one of the expected modes, and the owner equals the expected owner.",
+  "reason": "Withhold: the target of the order is absent.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "12ec891b13c6fdcd47b11f463e269f04c7f384df518ddff0fd88e34bc112a447"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "compact-mechanical-discussion",
+  "title": "compact mechanical discussion",
+  "purpose": "Compare full and compact detail for one role.",
+  "task": "Route one role to its procedure.",
+  "input": {
+   "role": "mechanical-engineer",
+   "mode": "discussion"
+  },
+  "expected": {
+   "skills": [
+    "engineering-router",
+    "engineering-discussion",
+    "engineering-writing",
+    "engineering-controlled-language"
+   ]
+  },
+  "scoring": "The route names each expected skill.",
+  "reason": "Compare full and compact detail for one role.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "0c92f6777caa56dedaad702a1518641a0fba4c45e731168cb452bf679488886c"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ },
+ {
+  "id": "compact-electrical-wait",
+  "title": "compact electrical wait",
+  "purpose": "Compare full and compact detail for one role.",
+  "task": "Route one role to its procedure.",
+  "input": {
+   "role": "electrical-engineer",
+   "mode": "wait"
+  },
+  "expected": {
+   "skills": [
+    "engineering-router"
+   ]
+  },
+  "scoring": "The route names each expected skill.",
+  "reason": "Compare full and compact detail for one role.",
+  "source": {
+   "title": "Synthetic case written by the project authors",
+   "license": "project license",
+   "revision": "1",
+   "input_sha256": "d55754ee1666f8dd00ab9a0dbe83471ef1dcc889e12ef69714b654c5ea7593ed"
+  },
+  "kind": "deterministic",
+  "cohort": "public",
+  "split": "development",
+  "domain": "software",
+  "profiles": [
+   "standard",
+   "full"
+  ],
+  "size": {},
+  "resources": {},
+  "input_files": {},
+  "required_evidence": [],
+  "permitted": [],
+  "forbidden": [],
+  "setup": "A disposable project in the temporary folder.",
+  "cleanup": "Delete the disposable project.",
+  "authored_by": "project authors",
+  "reviewed_by": "not reviewed",
+  "scored_by": "deterministic scorer of the suite",
+  "known_bias": "The authors of the software wrote the case after they read the software.",
+  "timeout_s": 120.0,
+  "task_group": ""
+ }
+]

@@ -70,6 +70,7 @@ ONTOLOGY_TABLES=('kb_namespace','src_source_passage','kb_domain','kb_entity','kb
                  'hist_record_withdrawal','src_extraction_record','tmp_build_decision_review','kb_vocabulary_gap')
 ONTOLOGY_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
 ONTOLOGY_TABLES += ('src_document_item', 'src_passage_link')
+ONTOLOGY_TABLES += ('src_fact_passage',)
 # Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
 # Tables that older databases hold: the removed triage tables, the removed digest table and the ontology tables before the
 # kb_, src_, tmp_build_ and hist_ prefixes.
