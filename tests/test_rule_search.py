@@ -65,7 +65,10 @@ class RuleSearch(unittest.TestCase):
 
     def test_many_rules_stay_complete(self):
         many = [rule(f'r{n:05}', f'Case {n} of a plant.', 'Act.', f's{n}') for n in range(3000)]
-        self.assertEqual(len(names(rule_search.search(many, 'A plant.'))), 3000)
+        first = rule_search.search(many, 'A plant.')
+        self.assertEqual((len(names(first)), first['total'], first['next_from']), (1000, 3000, 1001))
+        self.assertEqual(len(names(rule_search.search(many, 'A plant.', page_size=None))), 3000)
+        self.assertEqual(len(names(rule_search.search(many, 'A plant.', page_size=2500))), 2500)
 
     def test_pages_continue_to_the_end_without_a_gap(self):
         whole, start, seen = names(rule_search.search(RULES, TASK)), 1, []

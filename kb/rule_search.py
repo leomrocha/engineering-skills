@@ -1,7 +1,7 @@
 """Rank all text rules of a knowledge base for one task, and record which conditions the task meets.
 
 Usage: rule_search.py DB TASK.txt [--answers ANSWERS.json] [--vectors auto|on|off] [--as-of DATE]
-                      [--show NAME ...] [--from POSITION] [--page-size N] [--conditions]
+                      [--show NAME ...] [--from POSITION] [--page-size N|all] [--conditions]
        rule_search.py DB --build-vectors
 TASK.txt holds the task as its writer wrote it, in any language. The knowledge base does not change.
 
@@ -17,7 +17,9 @@ Result (JSON):
   rules       the count of the rules for each state: applies, open (the answer is unknown), not_judged, excluded
   entries     the rules in the reading order. Rules of several sources that state the same share one entry.
   questions   the open questions, the question that decides the most rules first
-  next_from   the position of the next page, or null at the end. Without --page-size the result has one page.
+  total       the count of all entries (or conditions) of the request
+  next_from   the position of the next page, or null at the end. A page has 1,000 entries by default. --page-size asks
+              for another size, and --page-size all gives everything in one page.
   vectors     on, or the reason why the ranking used words only
 --conditions lists the conditions without an answer in place of the entries, the condition with the most rules first.
 --show selects states. Without it the result shows all states.
@@ -38,6 +40,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+# The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
+PAGE = 1000
 STATES = ('applies', 'open', 'not_judged', 'excluded')
 # Two rules of different sources state the same when their full texts and their conditions reach these similarities.
 SAME_RULE, SAME_CONDITION = .94, .85
@@ -241,9 +245,9 @@ def read_answers(rows, rules):
     return result
 
 
-def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=STATES, start=1, page_size=None,
+def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=STATES, start=1, page_size=PAGE,
            conditions=False):
-    """The result that the module text describes."""
+    """The result that the module text describes. page_size=None gives every entry."""
     if not isinstance(task, str) or not task.strip():
         raise ValueError('the task is empty')
     if start < 1 or page_size is not None and page_size < 1:
@@ -277,6 +281,7 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
         rows = [dict(position=position, state=min((rule['state'] for rule in members), key=STATES.index), rules=members)
                 for position, members in enumerate(groups.values(), 1)]
         rows = [row for row in rows if row['state'] in show]
+    result['total'] = len(rows)
     rows = [row for row in rows if row['position'] >= start]
     page = rows if page_size is None else rows[:page_size]
     result['conditions' if conditions else 'entries'] = page
@@ -298,7 +303,7 @@ def main(argv=None):
     parser.add_argument('--as-of', default=datetime.date.today().isoformat())
     parser.add_argument('--show', nargs='+', choices=STATES, default=STATES)
     parser.add_argument('--from', dest='start', type=int, default=1)
-    parser.add_argument('--page-size', type=int)
+    parser.add_argument('--page-size', type=lambda text: None if text == 'all' else int(text), default=PAGE)
     parser.add_argument('--conditions', action='store_true')
     a = parser.parse_args(argv)
     with closing(open_db(a.db, 'read')) as db:
