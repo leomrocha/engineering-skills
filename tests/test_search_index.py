@@ -256,6 +256,7 @@ class SearchIndexTests(unittest.TestCase):
         batch = self.root/'discovery-batch'
         discovery.prepare_batch(source_list,'src-japanese',batch,edition_id='rev-1',page_records=page_file,
             source_kind='pdf',text_status='metadata_only',ocr_status='not_applicable')
+        (self.root/'checks.json').write_text(json.dumps({'as_of':'2026-01-01'}),encoding='utf-8')
         discovery.import_batch(self.db_path,batch)
 
         metadata_source=self.root/'metadata-only.txt'
