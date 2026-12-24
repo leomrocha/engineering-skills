@@ -5,11 +5,12 @@ import hashlib
 import argparse
 import difflib
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
 from fnmatch import fnmatchcase
@@ -83,6 +84,8 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE INDEX IF NOT EXISTS search_alias_target ON search_alias(kind,ident,revision,normalized);
       CREATE VIRTUAL TABLE IF NOT EXISTS search_vocab USING fts5vocab(search_fts,'row');
       CREATE TABLE IF NOT EXISTS search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS search_source_row(source_table TEXT NOT NULL,value TEXT NOT NULL,time TEXT NOT NULL,
+        count INTEGER NOT NULL,PRIMARY KEY(source_table,value,time)) WITHOUT ROWID;
     """)
     columns={row[1] for row in db.execute('PRAGMA table_info(search_meta)')}
     if 'media_type' not in columns:
@@ -317,6 +320,12 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
             if any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
             return dict(source=str(source_path),index=str(target),changed_documents=0,status='current')
+        # The row times come before the documents, so a row that changes during the build differs from its stored time.
+        index.execute('DELETE FROM search_source_row')
+        for table,column in SOURCE_ROWS:
+            index.executemany('INSERT INTO search_source_row VALUES(?,?,?,?)',
+                              ((table,*row) for row in _row_times(source,table,column)))
+        index.execute("INSERT OR REPLACE INTO search_state VALUES('source_rows','1')")
         changed=_index_rows(index,_documents(source))
         index.execute('DELETE FROM search_term')
         index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
@@ -428,9 +437,8 @@ def _vocabulary(index: sqlite3.Connection) -> list:
     return [(term, len(term), _letters(term)) for term, in index.execute('SELECT term FROM search_term ORDER BY term')]
 
 
-def _typo_query(indexes, term: str, cancel_event=None) -> str:
-    """Map each query word to its nearest spellings in the whole vocabulary of the indexes."""
-    vocabularies = [file_value(index, 'search_vocabulary', _vocabulary) for index in indexes]
+def _typo_query(vocabularies, term: str, cancel_event=None) -> str:
+    """Map each query word to its nearest spellings in the whole vocabularies of the indexes."""
     alternatives = []
     for word in dict.fromkeys(re.findall(r"[^\W_]+", _normalize(term), re.UNICODE)):
         if len(word) < 4:
@@ -482,13 +490,36 @@ def _columns(db, table):
     return {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
 
 
-def _changed_values(source, tables, table, column, cutoff):
-    """Return the values of a column in the rows of a table that changed after cutoff, or that carry no time."""
+# The tables that a search document reads, each with the column that names the changed records.
+SOURCE_ROWS = (('source_statement', 'statement_id'), ('src_source_passage', 'passage_id'), ('kb_fact', 'fact_id'),
+               ('resource_revision', 'resource_id'), ('resource_detail', 'resource_id'),
+               ('media_reference', 'media_reference_id'), ('media_segment', 'media_reference_id'),
+               ('term_alias', 'statement_id'), ('statement_subject', 'statement_id'), ('subject', 'subject_id'),
+               ('subject_alias', 'subject_id'), ('kb_meaning', 'entity_id'), ('kb_meaning_form', 'meaning_id'),
+               ('kb_lexical_form', 'form_id'))
+
+
+def _row_times(source, table, column):
+    """Return (value of the column, time, count of rows) for a table with row times. A row without a time has ''."""
+    if '_last_updated_at' not in _columns(source, table):
+        return set()
+    return {tuple(row) for row in source.execute(
+        f"SELECT {column},coalesce(_last_updated_at,''),count(*) FROM {table} WHERE {column} IS NOT NULL GROUP BY 1,2")}
+
+
+def _changed_values(source, tables, table, column, cutoff, built=None):
+    """Return the values of a column in the rows of a table that changed after cutoff, or that carry no time.
+
+    built holds the result of _row_times at the build. Each value with another time or another count of rows then counts
+    as changed, for example after the removal of a row or after the write of a row with an earlier time.
+    """
     if table not in tables:
         return set()
-    timed = '_last_updated_at' in _columns(source, table)
-    where = ' WHERE _last_updated_at IS NULL OR _last_updated_at>=?' if timed else ''
-    return {row[0] for row in source.execute(f'SELECT {column} FROM {table}{where}', (cutoff,) if timed else ())} - {None}
+    if '_last_updated_at' not in _columns(source, table):
+        return {row[0] for row in source.execute(f'SELECT {column} FROM {table}')} - {None}
+    current = _row_times(source, table, column)
+    changed = {value for value, changed_at, _ in current if not changed_at or changed_at >= cutoff}
+    return changed if built is None else changed | {row[0] for row in current ^ built}
 
 
 def _related(source, sql, values):
@@ -501,12 +532,40 @@ RECORD_KEYS = {'statement': ('source_statement', 'statement_id,NULL'), 'passage'
                'media': ('media_reference', 'media_reference_id,revision')}
 
 
+class Changes:
+    """The records that changed after the build of an index.
+
+    memory is their index, gone holds the keys that the older index must not answer for, and count is their number.
+    exact is False for an index without the row times of its build: it cannot show a removed alias, subject or written
+    form, and a row that was written with an earlier time.
+    """
+
+    def __init__(self, memory, gone, count, exact):
+        self.memory, self.gone, self.count, self.exact, self.lock = memory, gone, count, exact, threading.Lock()
+
+    @contextmanager
+    def reader(self, stopped=None):
+        """The index in memory for one thread, or None when stopped() ends the wait.
+
+        All requests share this connection. A progress handler needs the interpreter lock while another thread can hold it
+        and wait for the connection, so two threads never use the connection at the same time."""
+        while not self.lock.acquire(timeout=.05):
+            if stopped is not None and stopped():
+                yield None
+                return
+        try:
+            if stopped is not None:
+                self.memory.set_progress_handler(lambda: int(stopped()), 1000)
+            yield self.memory
+        finally:
+            self.memory.set_progress_handler(None, 0)
+            self.lock.release()
+
+
 def _read_changes(source, index, token):
     """Index the records that changed after the build of an index, in memory.
 
-    Return the index in memory, the keys that the older index must not answer for, and the count of the changed records.
-    Return None when the file is another file or when too many records changed. A removed alias, subject or written form
-    leaves no trace in its table: the older words of its record stay until the next build.
+    Return a Changes object, or None when the file is another file or when too many records changed.
     """
     parts = token.removeprefix('stale:').split(':')
     if parts[:2] != _source_token(source).split(':')[:2]:
@@ -515,8 +574,12 @@ def _read_changes(source, index, token):
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(built / 1e9 - CHANGE_MARGIN))
     tables = {row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
 
+    rows = index.execute("SELECT 1 FROM search_state WHERE key='source_rows'").fetchone() is not None
+
     def changed(table, column):
-        return _changed_values(source, tables, table, column, cutoff)
+        built = {tuple(row) for row in index.execute(
+            'SELECT value,time,count FROM search_source_row WHERE source_table=?', (table,))} if rows else None
+        return _changed_values(source, tables, table, column, cutoff, built)
 
     named = changed('term_alias', 'statement_id') | changed('statement_subject', 'statement_id')
     if 'statement_subject' in tables:
@@ -548,7 +611,7 @@ def _read_changes(source, index, token):
                for row in map(tuple, source.execute(f'SELECT {columns} FROM {table}'))}
     for kind, ident, _ in current - indexed:
         only[kind].add(ident)
-    count = sum(map(len, only.values()))
+    count = len({(kind, ident) for kind, idents in only.items() for ident in idents} | {key[:2] for key in indexed - current})
     if count > CHANGED_RECORDS:
         return None
     memory = sqlite3.connect(':memory:', check_same_thread=False)
@@ -558,7 +621,7 @@ def _read_changes(source, index, token):
     memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
     memory.commit()
     gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
-    return memory, frozenset(gone), count + len(indexed - current)
+    return Changes(memory, frozenset(gone), count, rows)
 
 
 def _open_layers(source):
@@ -602,8 +665,9 @@ class Hits:
             for layer, rowid, kind, ident, revision, _ in rows:
                 if layer and changes is None:
                     continue
-                values = (changes[0] if layer else index).execute(
-                    'SELECT identifier,title,body,alias,subject FROM search_fts WHERE rowid=?', (rowid,)).fetchone()
+                with changes.reader() if layer else nullcontext(index) as texts:
+                    values = texts.execute(
+                        'SELECT identifier,title,body,alias,subject FROM search_fts WHERE rowid=?', (rowid,)).fetchone()
                 if values is None:
                     continue
                 matched = []
@@ -677,14 +741,16 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     cancel_event=args.get('_cancel_event')
     stopped=lambda: bool((deadline is not None and time.monotonic()>deadline) or
                          (cancel_event is not None and cancel_event.is_set()))
-    layers=[index] if changed is None else [index,changed[0]]
     def failed(reason=None):
         cancelled=cancel_event is not None and cancel_event.is_set()
         return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'unavailable' if reason else 'deadline-exceeded',
                            outcome='incomplete',count=0,has_more=False,
                            reason='search cancelled' if cancelled else reason or 'search deadline reached',
                            elapsed_ms=(time.monotonic()-started)*1000)
-    for layer in layers: layer.set_progress_handler(lambda: int(stopped()),1000)
+    index.set_progress_handler(lambda: int(stopped()),1000)
+    def reader(number):
+        return changed.reader(stopped) if number else nullcontext(index)
+    layers=[0] if changed is None else [0,1]
     try:
         if stopped(): return failed()
         mode=args.get('mode','auto');term=args.get('term','')
@@ -701,7 +767,12 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         if len(subject)>256: raise ValueError('subject must be at most 256 characters')
         channel,query=_fts_query(term,mode)
         if mode=='typo':
-            channel='fts';query=_typo_query(layers,term,cancel_event)
+            vocabularies=[]
+            for number in layers:
+                with reader(number) as layer:
+                    if layer is None: return failed()
+                    vocabularies.append(file_value(layer,'search_vocabulary',_vocabulary))
+            channel='fts';query=_typo_query(vocabularies,term,cancel_event)
         if stopped(): return failed()
         filters,params=_conditions(args,kinds,language,subject)
         annotation_filters=args.get('annotation_filters') or {}
@@ -750,10 +821,12 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                      'FROM hits JOIN search_meta m ON m.rowid=hits.rowid'+texts)
             if clauses: sql+=' WHERE '+' AND '.join(clauses)
         found=[]
-        for number,layer in enumerate(layers):
-            rows=[(number,*row) for row in layer.execute(*(scan if number and scan else (sql,values)))]
+        for number in layers:
+            with reader(number) as layer:
+                if layer is None: return failed()
+                rows=[(number,*row) for row in layer.execute(*(scan if number and scan else (sql,values)))]
             if number==0 and changed is not None:
-                rows=[row for row in rows if tuple(row[2:5]) not in changed[1]]
+                rows=[row for row in rows if tuple(row[2:5]) not in changed.gone]
             rows.sort(key=lambda row:(row[5],row[2],row[3],type(row[4]) is str,row[4] or 0))
             found.append(rows)
         if len(found)==1: rows=found[0]
@@ -767,13 +840,14 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         result=dict(kb=alias,index='ready' if changed is None else 'stale-with-changes',count=len(rows),has_more=False,
                     elapsed_ms=(time.monotonic()-started)*1000)
         if changed is not None:
-            result.update(outcome='complete',index_cause='stale',changed_records=changed[2])
+            result.update(outcome='complete',index_cause='stale',changed_records=changed.count,
+                          changes_exact=changed.exact)
         return Hits(rows,mode,term,[value for token in tokens if (value:=_normalize(token))]),result
     except sqlite3.Error as exc:
         timed_out=deadline is not None and time.monotonic()>deadline
         return failed(None if timed_out else str(exc))
     finally:
-        for layer in layers: layer.set_progress_handler(None,0)
+        index.set_progress_handler(None,0)
         index.close()
 
 
@@ -941,8 +1015,10 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
         text=[_normalize(v) for v in values if v]
         if mode=='exact':return _normalize(ident)==needle or any(_normalize(a)==needle for a in aliases)
         if mode=='phrase':return any(needle in v for v in text)
-        if mode=='prefix':return all(any(word.startswith(q) for word in re.findall(r"[^\W_]+",v))
-                                      for q in needle.split())
+        if mode=='prefix':
+            starts=re.findall(r"[^\W_]+",needle)
+            words=[word for v in text for word in re.findall(r"[^\W_]+",v)] if starts else []
+            return bool(starts) and all(any(word.startswith(start) for word in words) for start in starts)
         if mode=='substring':return any(needle in v for v in text)
         if mode=='wildcard':
             parts=term.split()

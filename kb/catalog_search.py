@@ -614,8 +614,8 @@ class Ranking:
                     if rowid not in self.roles:
                         ahead = self.order[self.position:self.position + max(20, min(200, count - len(self.final)))]
                         rowids = [self.pages[item[4][1]][0] for item in ahead if self.movable(item)]
-                        self.roles.update(dict.fromkeys(rowids, ''))
-                        self.roles.update(page_roles(db, rowids))
+                        found = page_roles(db, rowids)      # an interruption here leaves the ranking as it is
+                        self.roles.update(dict.fromkeys(rowids, '') | found)
                     if self.roles[rowid]:
                         heappush(self.later, (row[0] * 0.25, *row[1:]))
                         self.position += 1
@@ -885,7 +885,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             state['reason']='search deadline reached'
         if 'stale-with-changes' in names:
             state['reason']=(f"the search index is older than the source; {lexical_state['changed_records']} changed records "
-                             'come from the source. A removed alias, subject or written form stays until the next build')
+                             'come from the source'+('' if lexical_state['changes_exact'] else
+                             '. A removed alias, subject or written form, and a row that was written with an earlier time, '
+                             'stay as they were until the next build'))
         elif causes:
             state['reason']=f'search index is {causes[0]}; bounded read-only fallback used'
             if fallback_reasons:
@@ -1196,8 +1198,14 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
                         queue.append(target)
                     link['outcome'] = 'resolved'
                 except ERRORS as problem:
+                    if interrupted(problem) and stopped():
+                        links.pop()     # the next page starts at this link
+                        raise
                     link.update(outcome='unavailable',reason=str(problem))
         except ERRORS as problem:
+            if interrupted(problem) and stopped():
+                queue.appendleft(key)
+                continue                # the start of the loop reports the stop
             links.append(dict(source=key,outcome='incomplete',reason=str(problem)))
         finally:
             if deadline is not None or cancel_event is not None:

@@ -2,6 +2,7 @@
 from contextlib import closing
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -13,7 +14,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import catalog_search
+import row_write
 import search_index
+import update_kbs
 from discovery import _ngram_text
 from mcp_catalog import catalog_dispatch
 from search_index import build_index, _cache_path
@@ -168,6 +171,32 @@ class Pages(Case):
         self.assertEqual({int(row[1:]) % 4 for row in rows[-15:]}, {0})
         self.assertEqual(rows, [row[2] for row in self.union('steel bearing', page_size=50)])
 
+    def test_an_interrupted_read_of_the_page_roles_keeps_the_order(self):
+        import discovery
+        points = {('discovery', f'd{n:02}', None): 1 / (60 + n) for n in range(60)}
+        pages = {f'd{n:02}': (n, .5) for n in range(60)}
+        roles = {n: 'contents' if n % 4 == 0 else '' for n in range(60)}
+
+        def read(db, rowids):
+            return {rowid: roles[rowid] for rowid in rowids}
+        whole, ranking = (catalog_search.Ranking(points, pages) for _ in range(2))
+        with patch.object(discovery, 'page_roles', read):
+            whole.advance(None, 60)
+            ranking.advance(None, 10)
+            with patch.object(discovery, 'page_roles', side_effect=sqlite3.OperationalError('interrupted')), \
+                    self.assertRaises(sqlite3.OperationalError):
+                ranking.advance(None, 40)
+            ranking.advance(None, 60)
+        self.assertEqual(ranking.final, whole.final)
+        self.assertEqual([int(row[4][1][1:]) % 4 for row in whole.final[-15:]], [0] * 15)
+
+    def test_a_prefix_without_an_index_reaches_each_match(self):
+        self.add('one', index=False, facts=30, pages=0)
+        self.assertEqual(len(self.union('bear ste', mode='prefix', kinds=['fact'])), 30)
+        self.assertEqual(self.union('number17', mode='prefix', kinds=['fact']), [('one', 'fact', 'f00017')])
+        for term in ('earing', '*', '???'):
+            self.assertEqual(self.union(term, mode='prefix', kinds=['fact']), [])
+
     def test_a_question_mark_is_no_pattern(self):
         self.add('one')
         for mode in ('auto', 'hybrid', 'phrase'):
@@ -225,6 +254,35 @@ class Pages(Case):
         self.assertEqual((len(linked), len(set(linked))), (700, 700))
         self.assertGreaterEqual(links, 700)
         self.assertEqual(calls, -(-links // 200))
+
+
+    def test_a_time_limit_inside_a_link_loses_no_link(self):
+        self.add('one', facts=0, pages=0)
+        self.write('one', *(("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,"
+                             "limits,status,acquisition) VALUES(?,'sec','definition',?,'t','','active','fixture')",
+                             (f's{n:04}', 'hub' if n == 0 else 'spoke')) for n in range(301)),
+                   *(("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) "
+                      "VALUES('s0000','uses',?,'t')", (f's{n:04}',)) for n in range(1, 301)))
+        resolve, clock, late, reads = catalog_search.resolve, time.monotonic, [False], [0]
+
+        def interrupted(key, *args):
+            reads[0] += 1
+            if reads[0] == 50:
+                late[0] = True
+                raise sqlite3.OperationalError('interrupted')
+            return resolve(key, *args)
+        linked, offset = [], 0
+        with patch.object(catalog_search, 'resolve', interrupted), \
+                patch.object(catalog_search.time, 'monotonic', lambda: clock() + 1000 * late[0]):
+            while offset is not None:
+                page = self.call('hub', link_offset=offset, kinds=['statement'])
+                if late[0]:
+                    self.assertEqual(page['outcome'], 'incomplete')
+                    self.assertEqual(page['link_page']['next_offset'], len(page['linked']))
+                late[0] = False
+                linked += [row['id'] for row in page['linked'] if row['kind'] == 'statement']
+                offset = page['link_page']['next_offset']
+        self.assertEqual(sorted(linked), [f's{n:04}' for n in range(1, 301)])
 
 
 class StaleIndex(Case):
@@ -293,6 +351,94 @@ class StaleIndex(Case):
                              WHERE fact_id='f00002'""")
         rows = self.union('', annotation_filters={'quantity_name': 'width', 'unit': 'mm', 'minimum': 2}, kinds=['fact'])
         self.assertEqual(rows, [('one', 'fact', 'f00002')])
+
+    def times(self, alias, time_text):
+        """Give every row one time that is earlier than the build of the index."""
+        with closing(sqlite3.connect(self.paths[alias])) as db:
+            for table in row_write.time_tables(db):
+                if '_last_updated_at' in search_index._columns(db, table):
+                    db.execute(f'UPDATE {table} SET _created_at=?,_last_updated_at=?', (time_text, time_text))
+            db.commit()
+
+    def test_a_row_written_with_an_earlier_time_counts_as_changed(self):
+        """update-kbs writes a package row with the time of the package, which is before the build of the index."""
+        self.add('one', index=False, facts=20, pages=0)
+        self.write('one', 'DROP TABLE discovery_record', 'DROP TABLE discovery_source')
+        self.times('one', '2026-01-01T00:00:00.000000Z')
+        package = self.root / 'package.sqlite3'
+        shutil.copyfile(self.paths['one'], package)
+        with closing(sqlite3.connect(package)) as db:
+            db.execute("UPDATE kb_fact SET object='turquoise gasket',_last_updated_at='2026-07-01T00:00:00.000000Z' "
+                       "WHERE fact_id='f00003'")
+            db.commit()
+        build_index(self.paths['one'])
+        update_kbs.update(self.paths['one'], package, '2026-06-01T00:00:00Z', now='2026-08-01T00:00:00.000000Z')
+        self.assertEqual(self.union('gasket', kinds=['fact']), [('one', 'fact', 'f00003')])
+        self.assertEqual(len(self.union('bearing', kinds=['fact'])), 19)
+
+    def test_a_file_with_other_rows_in_the_same_place(self):
+        self.add('one', facts=20, pages=0)
+        other = self.root / 'other.sqlite3'
+        create(other, facts=25, pages=0, word='gasket')
+        self.paths['other'] = other
+        self.times('other', '2026-01-01T00:00:00.000000Z')
+        self.paths['one'].write_bytes(self.paths.pop('other').read_bytes())
+        self.assertEqual(len(self.union('gasket', kinds=['fact'])), 25)
+        self.assertEqual(self.union('bearing', kinds=['fact']), [])
+
+    def test_a_removed_written_form_leaves_the_search_at_once(self):
+        self.add('one', index=False, facts=3, pages=0)
+        moment = '2026-01-01T00:00:00.000000Z'
+        self.write('one', "PRAGMA foreign_keys=OFF",
+                   ("INSERT INTO kb_lexical_form(form_id,written_form,normalized,language,_last_updated_at) "
+                    "VALUES('form','spindle','spindle','en',?)", (moment,)),
+                   ("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id,_last_updated_at) "
+                    "VALUES('m','part','d','A part.','domain_passage','p',?)", (moment,)),
+                   ("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type,_last_updated_at) "
+                    "VALUES('m','form','canonical',?)", (moment,)))
+        self.times('one', moment)
+        build_index(self.paths['one'])
+        self.assertEqual(len(self.union('spindle', kinds=['fact'])), 3)
+        self.write('one', "DELETE FROM kb_meaning_form")
+        self.assertEqual(self.union('spindle', kinds=['fact']), [])
+        self.assertNotIn('until the next build', self.state(self.call('steel'))['reason'])
+
+    def test_an_index_without_row_times_states_its_limit(self):
+        self.add('one', facts=5, pages=0)
+        with closing(sqlite3.connect(_cache_path(self.paths['one']))) as index:
+            index.execute('DROP TABLE search_source_row')
+            index.execute("DELETE FROM search_state WHERE key='source_rows'")
+            index.commit()
+        self.write('one', "UPDATE kb_fact SET object='gasket' WHERE fact_id='f00002'")
+        self.assertEqual(self.union('gasket'), [('one', 'fact', 'f00002')])
+        self.assertIn('stay as they were until the next build', self.state(self.call('gasket'))['reason'])
+
+    def test_requests_at_the_same_time_share_the_changed_records(self):
+        """A cancelled request stops no other request, and no two threads wait for each other."""
+        self.add('one', facts=1300, pages=0)
+        self.write('one', "UPDATE kb_fact SET object=object||' gasket'")
+        self.assertEqual(self.call('gasket', kinds=['fact'])['page']['total'], 1300)
+        wrong, answers = [], []
+
+        def search(cancelled):
+            with closing(sqlite3.connect(self.paths['one'].as_uri() + '?mode=ro', uri=True)) as db:
+                for number in range(25):
+                    args = dict(term='gask', mode='substring') if number % 2 else dict(term='steel gasket')
+                    if cancelled:
+                        args['_cancel_event'] = event = threading.Event()
+                        threading.Timer(.002, event.set).start()
+                    hits, state = search_index.match_keys(db, 'one', dict(args, kinds=['fact']), time.monotonic() + 60, changes=True)
+                    if not cancelled:
+                        answers.append(len(hits.rows))
+                        if state['index'] != 'stale-with-changes' or len(hits.fields(db, hits.rows[:9])) != 9:
+                            wrong.append(state)
+        threads = [threading.Thread(target=search, args=(number % 2 == 1,), daemon=True) for number in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertFalse(any(thread.is_alive() for thread in threads), 'the threads wait for each other')
+        self.assertEqual((wrong, set(answers), len(answers)), ([], {1300}, 75))
 
     def test_search_never_writes_the_index(self):
         self.add('one', facts=4, pages=0)
