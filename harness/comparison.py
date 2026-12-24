@@ -58,8 +58,11 @@ def select_report_choice(use, decisions=(), lookup=None):
     for decision in decisions:
         if decision.get("scope") != scope:
             continue
-        if decision.get("status") != "adopted" or not decision.get("rationale"):
-            result["rejected"].append(dict(id=decision["id"], reason="no applicable adopted decision"))
+        if (decision.get("status") != "adopted" or not decision.get("rationale")
+                or decision.get("current", True) is not True or decision.get("permitted", True) is not True
+                or any(not isinstance(pin, dict) or pin.get("current", True) is not True
+                       or pin.get("permitted", True) is not True for pin in decision.get("sources", []))):
+            result["rejected"].append(dict(reason="no applicable adopted decision"))
             continue
         matches.append(decision)
     if len(matches) == 1:
@@ -78,8 +81,9 @@ def select_report_choice(use, decisions=(), lookup=None):
         result["discovery"] = text(response["status"])
         ideas = []
         for example in response["examples"]:
-            if (example.get("permitted") is not True or example.get("current") is not True
-                    or not all(example.get(k) for k in ("source", "revision", "locator", "benefit",
+            if (not isinstance(example, dict) or example.get("scope", scope) != scope
+                    or example.get("permitted") is not True or example.get("current") is not True
+                    or not all(example.get(k) for k in ("id", "source", "revision", "locator", "benefit",
                                                         "requires", "limitations", "cost"))):
                 result["rejected"].append(dict(reason="missing rights, source pin or applicability"))
                 continue

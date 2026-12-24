@@ -260,6 +260,7 @@ def event_context(row, state, store):
         "caller": row.get("caller", "UNKNOWN"),
         "work_revision": row.get("work_revision"),
         "target": row.get("target"),
+        "evidence_digest": row.get("evidence_digest"),
     }
 
 

@@ -225,7 +225,7 @@ The project caller can preview `operations.retire_intermediates(store, lifetimes
 
 Read the eligible paths, byte counts and exact approval records. Only pass specific records in `authorized` when project cleanup authority covers those exact outputs. This separate call removes only verified, newly created, singly linked temporary JSON outputs for the same project, actor and session after checking their target, method revision, file identity and digest. A changed output requires a new review. Ordinary execution and preview preserve the files.
 
-Workflow usage counts unique timed attempts separately from recorded transitions. Status and caller counts describe transitions. A verified retry must match the failed target, caller, request, operation and revisions.
+Workflow usage counts unique timed attempts separately from recorded transitions. Status and caller counts describe transitions. A direct verification records the comparison status and a digest of its evidence locator. The operation retains the original locator. A verified retry must match the failed target, caller, request, operation and revisions.
 
 ### Verify the requested effect
 

@@ -4003,7 +4003,9 @@ def record_direct_result(store, request, observed, *, elapsed_s=None, retry_of=N
                   caller="direct", target=expected["target"], work_revision=expected["artifact_revision"],
                   input_digest=digest(expected), output_digest=digest(observed),
                   attempt_id=text(request["attempt_id"]), status=check["status"])
-    if check["status"] != "VERIFIED":
+    if check["status"] == "VERIFIED":
+        fields.update(expected="VERIFIED", actual=check["status"], evidence_digest=digest(check["evidence"]))
+    else:
         fields.update(failure_code="effect_mismatch", affected_field=check["field"],
                       expected=encode(check.get("expected")).decode(), actual=encode(check.get("actual")).decode())
     if retry_of:

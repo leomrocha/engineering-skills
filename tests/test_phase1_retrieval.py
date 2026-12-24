@@ -848,6 +848,98 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual([attempt["method"] for attempt in result["attempts"]], ["exact-id", "related-term"])
         self.assertEqual(calls[1][1]["term"], "bearing method")
 
+    def test_project_reporting_lookup_recovers_original_and_applies_pinned_order(self):
+        from harness import comparison, workflow_usage
+        from time import perf_counter
+        (self.project / ".engineering-skills").mkdir(mode=0o700)
+        (self.project / "_local").mkdir(mode=0o700)
+        config = self.project / ".engineering-skills/capture.json"
+        config.write_text('{"enabled":true,"path":"_local/events.md"}')
+        config.chmod(0o600)
+        (self.project / "_local/events.md").touch(mode=0o600)
+        for alias, project, reader, purpose, locator, first, second in (
+            ("testbook","firmware","developer","Diagnose the regression","Test checklist 6","log","impact"),
+            ("handover","station","operator","Hand over the pump","Handover form 8","result","next"),
+            ("service","station","technician","Locate the pump fault","Service guide 4","next","result")):
+            with self.subTest(case=alias):
+                source = self.database(alias, 0, locator=locator)
+                self.catalog({alias:source})
+                form = json.dumps([first,second])
+                scope = dict(project=project, reader=reader, purpose=purpose, medium="markdown",
+                             procedure_revision="R1")
+                request = dict(request_id=alias, report_use=dict(scope, delegated=True), original_request=purpose)
+                lookup_calls = []
+                started = []
+                def lookup(selected):
+                    self.assertEqual(selected, scope)
+                    started.append(perf_counter())
+                    spec = self.item(kb=alias, bibliography=["original"], require_bibliography=True,
+                                     claim_field="statement_text")
+                    response, calls = self.measured_evidence("search", {"source-scope":spec}, aliases=(alias,))
+                    lookup_calls.append(calls)
+                    row, = response["required_evidence"]
+                    if row["status"] != "PASS":
+                        self.assertFalse(row["provisions"])
+                        return dict(status="missing original",examples=[])
+                    provision, = row["provisions"]
+                    pin = provision["pin"]
+                    self.assertEqual((pin["id"],pin["locator"],pin["edition_id"]), ("original",locator,"edition"))
+                    self.assertEqual(provision["claim"],form)
+                    idea = dict(id=alias,source=pin["kb"],revision=pin["source_revision"],locator=pin["locator"],
+                                current=True,permitted=True,benefit="prioritize the reader's first check",
+                                requires="two recorded observations",limitations="this procedure only",
+                                cost="no new measurement",section_order=json.loads(provision["claim"]))
+                    return dict(status="complete",examples=[idea],preferred=alias,rationale=purpose)
+
+                step = dict(operation="read-provision",request_id=alias,attempt_id="original",
+                            expected_effect=dict(target=alias,artifact_revision="R1",checks={"location":locator}))
+                self.assertEqual(build_index(source)["status"],"ready")
+                missing = comparison.select_report_choice(request["report_use"],lookup=lookup)
+                self.assertEqual(missing["discovery"],"missing original")
+                self.assertNotIn("choice",missing)
+                fault = operations.record_direct_result(self.store,step,None,elapsed_s=perf_counter()-started[-1])
+                self.assertEqual(fault["status"],"UNKNOWN")
+                with closing(sqlite3.connect(source)) as db:
+                    db.execute(STATEMENT,("original","section",form,"applicable"))
+                    db.commit()
+                self.assertEqual(build_index(source)["status"],"ready")
+                facts = (dict(log="Build 8 rejected the input.",impact="Import stopped.") if project=="firmware"
+                         else dict(result="Gauge 2 read 5 bar.",next="Check the intake."))
+                def investigate(task):
+                    return dict(task,work_revision="R1",sections=[
+                        dict(id=k,kind="answer",data=dict(question=k+"?",answers=[v],locator="test record"))
+                        for k,v in facts.items()])
+                def ordinary(path,revision,work):
+                    path.write_text("\n".join(facts[k] for k in work["report_choice"]["section_order"]))
+                    return dict(scope=scope,revision=revision)
+                directory = self.project / alias
+                directory.mkdir()
+                receipt = comparison.investigate_and_compare(request,directory/"report.md",investigate,ordinary,
+                                                              revision="R1",lookup=lookup)
+                chosen = receipt["report_choice"]
+                self.assertEqual(chosen["basis"],"trial",receipt)
+                self.assertTrue(receipt["comparable"],receipt)
+                self.assertEqual(len(lookup_calls),2)
+                for key in ("current","pipeline"):
+                    body = Path(receipt[key]["path"]).read_text()
+                    self.assertLess(body.index(facts[first]),body.index(facts[second]))
+                observed = dict(target=alias,artifact_revision="R1",values=dict(location=chosen["ideas"][0]["locator"]),
+                                evidence=chosen["ideas"][0]["revision"])
+                done = operations.record_direct_result(self.store,dict(step,attempt_id="restored"),observed,
+                    elapsed_s=receipt["preparation_s"],retry_of=fault["event_id"])
+                self.assertEqual(done["status"],"VERIFIED")
+                metrics = workflow_usage.report(self.store,self.store.snapshot(),request_id=alias)
+                self.assertEqual(metrics["diagnostic_coverage"]["completion"],"observed")
+                self.assertEqual(metrics["diagnostic_coverage"]["interventions"],"UNKNOWN")
+                self.assertEqual(metrics["event_links"][-1]["evidence_digest"],digest(observed["evidence"]))
+                self.assertEqual(metrics["operations"]["recoveries"],1)
+                self.assertEqual(metrics["operations"]["attempts"],2)
+                adopted = dict(id=alias,scope=scope,status="adopted",rationale=purpose,
+                               section_order=chosen["section_order"],sources=chosen["ideas"])
+                again = comparison.select_report_choice(scope,[adopted],lookup)
+                self.assertEqual(again["basis"],"project")
+                self.assertEqual(len(lookup_calls),2)
+
     def test_inventory_mappings_and_later_sources_through_the_local_catalog(self):
         for alias, topic, original, later, location in (
             ("manual", "revision", "Edition 7", "Correction sheet 4", "Title page"),

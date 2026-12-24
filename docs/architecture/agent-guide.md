@@ -94,7 +94,7 @@ The caller selects the [comparison entry point](../reporting.md#run-one-investig
 flowchart TD
     A[Duty, reader and scope] --> B[Expected checks and questions]
     A --> P{Applicable project choice}
-    P -->|No| Q[Review permitted examples]
+    P -->|Absent, stale or restricted| Q[Check examples against permitted original sources]
     P -->|Yes| C[Assess evidence against the requested checks]
     Q --> C
     B --> C

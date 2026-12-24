@@ -404,6 +404,11 @@ class ProjectChoices(unittest.TestCase):
                  ("site", "operator", "handover", "record index"), ("lab", "operator", "handover", "test sheet")):
             scope = dict(project=project, reader=reader, purpose=purpose, medium="markdown", source_revision="A")
             decision = dict(id=layout, scope=scope, status="adopted", rationale="requested record order")
+            for invalid in [dict(current=False),dict(permitted=False),dict(sources=[dict(current=False)]),
+                            dict(sources=[dict(permitted=False)]),dict(status="superseded")]:
+                rejected = comparison.select_report_choice(scope, [dict(decision, **invalid)])
+                self.assertNotIn("choice", rejected)
+                self.assertNotIn(layout, json.dumps(rejected))
             selected = comparison.select_report_choice(scope, [decision], lambda _: self.fail("repeated lookup"))
             self.assertEqual(selected["choice"], layout)
             exact = comparison.select_report_choice(dict(scope, instruction="ordered submission"), [decision])
@@ -422,6 +427,11 @@ class ProjectChoices(unittest.TestCase):
             return comparison.select_report_choice(dict(scope, delegated=delegated), [],
                 lambda _: dict(examples=[item], status=status, preferred="estimate", rationale="supports this use"))
         self.assertEqual(select(idea)["basis"], "trial")
+        for bad in (None, {}, dict(idea, scope=dict(scope, reader="unrelated"))):
+            selected = comparison.select_report_choice(dict(scope, delegated=True), lookup=lambda _:dict(
+                status="complete",examples=[bad,idea],preferred="estimate",rationale="paired"))
+            self.assertEqual(selected["basis"], "trial")
+            self.assertEqual(len(selected["rejected"]), 1)
         for changed in (dict(permitted=False), dict(current=False), dict(locator=""), dict(revision=None),
                         dict(cost=""), dict(benefit="")):
             result = select(dict(idea, **changed))
