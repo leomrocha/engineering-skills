@@ -36,7 +36,7 @@ class Context:
         return self._local.stack
 
     def observe(self, metric, value, *, state=OBSERVED, reason='', method='', numerator=None, denominator=None,
-                evidence='', process='worker'):
+                evidence='', process='worker', operation=''):
         """Record one value. The runner drops no observation; warm-up values stay out of the results."""
         need(self.metrics is None or metric in self.metrics, f'metric {metric} has no entry in the metric dictionary')
         if self.phase == 'warmup':
@@ -44,7 +44,7 @@ class Context:
         self.observations.append(Observation(
             metric=metric, value=value, state=state, reason=reason, method=method, numerator=numerator,
             denominator=denominator, evidence=evidence, process=process,
-            operation=self._stack[-1] if self._stack else self.phase,
+            operation=operation or (self._stack[-1] if self._stack else self.phase),
             parent=self._stack[-2] if len(self._stack) > 1 else ''))
 
     def missing(self, metric, reason, state=UNAVAILABLE):

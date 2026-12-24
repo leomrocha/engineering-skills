@@ -6,6 +6,11 @@ from .statistics import MIN_GROUPS, Data, bootstrap, center, change, load_inputs
 from .system import fingerprint
 
 MACHINE_KINDS = ('duration', 'cost', 'size')
+MACHINE_METRICS = ('time.', 'cpu.', 'memory.', 'io.')
+
+
+def depends_on_machine(spec):
+    return spec['kind'] in MACHINE_KINDS or spec['id'].startswith(MACHINE_METRICS)
 
 
 def open_run(folder):
@@ -91,9 +96,10 @@ def metric_rows(left, right, cases, machine):
             reason = 'one run does not define the metric'
         elif (spec['version'], spec['formula'], spec['unit']) != (other['version'], other['formula'], other['unit']):
             reason = 'the definition of the metric changed'
-        elif spec['kind'] in MACHINE_KINDS and machine:
+        elif depends_on_machine(spec) and machine:
             reason = '; '.join(machine)
-        elif spec['kind'] in MACHINE_KINDS and len({side['run']['suites'][suite]['warmups'] for side in (left, right)}) > 1:
+        elif depends_on_machine(spec) and len(
+                {side['run']['suites'][suite]['warmups'] for side in (left, right)}) > 1:
             reason = 'the count of warm-up runs differs'
         if reason:
             rows.append(dict(row, status='refused', reason=reason))

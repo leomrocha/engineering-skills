@@ -88,11 +88,17 @@ def attempt_seed(seed, suite, case_id, repetition):
     return int(model.digest([seed, suite, case_id, repetition])[:8], 16)
 
 
+def module_digest(suite):
+    path = sys.modules[type(suite).__module__].__file__
+    return model.digest(Path(path).read_bytes())
+
+
 class Clean:
     """Replace private paths in a stored value."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, loaded=()):
         pairs = [(str(folder), '<run>'), (str(ROOT), '<root>'), (str(Path.home()), '~')]
+        pairs += [(str(Path(item.module).parent), '<extension>') for item in loaded if item.private]
         pairs += [(os.path.realpath(old), new) for old, new in pairs]
         self.pairs = sorted({pair for pair in pairs if len(pair[0]) > 1}, key=lambda pair: -len(pair[0]))
 
@@ -192,7 +198,7 @@ class Runner:
         self.halted, self.write_lock = threading.Event(), threading.Lock()
         self.prepare_locks, self.prepare_guard = {}, threading.Lock()
         self.work = self.folder / '.work'
-        self.clean = Clean(self.folder)
+        self.clean = Clean(self.folder, loaded.values())
         self.metrics = {row.id for row in suites.load_metrics(suites.METRICS / 'core.json')}
         self.metrics |= {row.id for item in loaded.values() for row in item.metrics}
         self.done = 0
@@ -247,6 +253,7 @@ class Runner:
             finished_utc=None, revision=system.revision(), options=self.options, sample_interval_s=INTERVAL_S,
             suites={item.id: dict(
                 title=item.title, question=item.question, version=item.version, private=item.private,
+                module_digest=module_digest(item),
                 repetitions=self.value(item, 'repetitions'), warmups=self.value(item, 'warmups'),
                 variants=[row.to_json() for row in item.variants], metrics=[row.to_json() for row in item.metrics],
                 comparisons=[row.to_json() for row in item.comparisons]) for item in self.suites.values()},
@@ -269,6 +276,9 @@ class Runner:
         saved = {(row['suite'], row['case']['id']): row['digest'] for row in read_lines(self.folder / RUN_FILES['cases'])}
         if saved != {key: case.digest() for key, case in self.cases.items()}:
             changes.append('cases')
+        if {name: row['module_digest'] for name, row in self.run['suites'].items()} != {
+                name: module_digest(item) for name, item in self.suites.items()}:
+            changes.append('suite modules')
         if fresh != self.rows:
             changes.append('plan')
         need(not changes, f'the run cannot continue, because these inputs changed: {", ".join(changes)}. '

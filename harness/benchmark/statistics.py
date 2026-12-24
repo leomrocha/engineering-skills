@@ -424,16 +424,16 @@ def comparison_csv(rows):
 def load_inputs(folder):
     """Arguments of summarize from the files of a run."""
     from .runner import read_lines
-    from .suite import METRICS
+    from .suite import METRICS, load_metrics
 
     folder = Path(folder)
     run = json.loads((folder / RUN_FILES['run']).read_text(encoding='utf-8'))
     plan = json.loads((folder / RUN_FILES['plan']).read_text(encoding='utf-8'))
     saved = folder / RUN_FILES['metrics']
-    core = json.loads((METRICS / 'core.json').read_text(encoding='utf-8'))
     if saved.is_file():      # a saved run keeps the definitions of its time
         definitions = json.loads(saved.read_text(encoding='utf-8'))['definitions']
     else:
+        core = [row.to_json() for row in load_metrics(METRICS / 'core.json')]
         known = {row['id'] for row in core}
         definitions = core + [row for item in run['suites'].values() for row in item['metrics'] if row['id'] not in known]
     return run, plan, *(read_lines(folder / RUN_FILES[name]) for name in ('cases', 'attempts', 'observations')), definitions
