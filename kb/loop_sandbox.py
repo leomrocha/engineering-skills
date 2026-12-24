@@ -246,7 +246,9 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=()):
         path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin'
         return [*profile, '--', '/usr/bin/env', '-i', f'PATH={path}', 'LANG=C.UTF-8',
                 f'HOME={home}', f'TMPDIR={scratch}', f'PYTHONPATH={site}', *python]  # -I ignores it; a child reads it.
-    return [*args, *runtime, '--bind', str(tree), '/trial', '--chdir', '/trial', '--remount-ro', '/', '--', *python]
+    # The isolated parent uses the bootstrap. Children need the same mounted site directory.
+    return [*args, *runtime, '--setenv', 'PYTHONPATH', site, '--bind', str(tree), '/trial',
+            '--chdir', '/trial', '--remount-ro', '/', '--', *python]
 
 
 def has_private_name(path):

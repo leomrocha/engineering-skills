@@ -14,7 +14,7 @@ sys.path.insert(0, str(KB))
 import improve
 import loop_sandbox as sandbox
 
-SEATBELT = sys.platform == 'darwin' and sandbox.SEATBELT.is_file()
+
 # Each probe records "allowed" or the name of the error.
 PROBE = """import ctypes, json, os, socket, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -34,6 +34,8 @@ def child(path):
     code = 'import sys; open(sys.argv[1]).read()'
     done = subprocess.run([sys.executable, '-c', code, path], capture_output=True, text=True)
     if done.returncode:
+        if 'FileNotFoundError' in done.stderr:
+            raise FileNotFoundError
         raise PermissionError if 'PermissionError' in done.stderr else RuntimeError(done.stderr)
 
 def child_package():
@@ -41,7 +43,7 @@ def child_package():
 
 def moved():
     os.rename('sub', 'moved')
-    Path('moved/secret.pem').read_text()
+    return Path('moved/secret.pem').read_text()
 
 def call(name, *args):
     library = ctypes.CDLL(None, use_errno=True)
@@ -63,7 +65,7 @@ def by_inode():
 
 def hard_link():
     os.link('.env', 'alias')
-    Path('alias').read_text()
+    return Path('alias').read_text()
 
 class Marker(unittest.TestCase):
     def test_example(self):
@@ -90,10 +92,18 @@ class Marker(unittest.TestCase):
             listen=listen,
             connect=connect)
         report = dict()
+        if sys.platform.startswith('linux'):
+            for name in ('masked_parent_clone', 'masked_parent_swap', 'masked_inode', 'listen', 'connect'):
+                del probes[name]
+            report['network'] = [line.split(':')[0].strip() for line in Path('/proc/net/dev').read_text().splitlines()[2:]]
+            def write_mask():
+                Path('.env').write_text('changed')
+                return Path('.env').read_text()
+            probes['masked_write'] = write_mask
         for name, probe in probes.items():
             try:
-                probe()
-                report[name] = 'allowed'
+                value = probe()
+                report[name] = 'empty' if value == '' else 'allowed'
             except Exception as error:
                 report[name] = type(error).__name__
         print(json.dumps(report), flush=True)
@@ -190,9 +200,32 @@ class TestSandbox(unittest.TestCase):
                 sandbox.run(self.tree, [self.test_id])
         invoke.assert_not_called()
 
-    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def host_runtime(self):
+        try:
+            backend = sandbox.available()[0]
+        except sandbox.SandboxUnavailable as error:
+            self.skipTest(str(error))
+        if backend == str(sandbox.BWRAP) and not any(
+                Path(sys.base_prefix).resolve().is_relative_to(root) for root in ('/usr', '/opt')):
+            # Exercise the real refusal before testing the supported system interpreter fixture.
+            with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'outside supported system directories'):
+                sandbox.run(self.tree, [self.test_id])
+            self.assertFalse(self.marker.exists())
+            python = Path('/usr/bin/python3').resolve()
+            if not python.is_file():
+                self.skipTest('the Linux fixture requires a system Python')
+            self.enterContext(mock.patch.object(sys, 'base_prefix', str(python.parent.parent)))
+            self.enterContext(mock.patch.object(sys, '_base_executable', str(python)))
+        return backend
+
     def test_real_run_reports_a_passing_and_a_failing_test(self):
-        for body, code, summary in (('pass', 0, 'OK'), ('self.fail("synthetic")', 1, 'FAILED (failures=1)')):
+        self.host_runtime()
+        for body, code, summary in (
+                ('pass', 0, 'OK'), ('self.assertEqual(4 + 5, 9)', 0, 'OK'),
+                ('import rdflib', 0, 'OK'), ('self.fail("synthetic")', 1, 'FAILED (failures=1)'),
+                ('raise ValueError("fixture")', 1, 'FAILED (errors=1)'),
+                ('import missing_sandbox_fixture_module', 1, 'FAILED (errors=1)'),
+                ('self.skipTest("fixture")', 0, 'OK (skipped=1)')):
             with self.subTest(body=body):
                 (self.tree / 'tests/test_sample.py').write_text(
                     'import unittest\nclass Marker(unittest.TestCase):\n'
@@ -202,8 +235,8 @@ class TestSandbox(unittest.TestCase):
                 self.assertIn('Ran 1 test', result.stderr)
                 self.assertIn(summary, result.stderr)
 
-    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
     def test_real_run_denies_each_effect_outside_the_policy(self):
+        backend = self.host_runtime()
         outside = self.root / 'outside'
         outside.write_text('protected')
         (self.tree / 'sub').mkdir()
@@ -215,14 +248,24 @@ class TestSandbox(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout.splitlines()[-1])
         allowed = {name: report.pop(name) for name in ('tree', 'scratch', 'child', 'git', 'child_package')}
-        self.assertEqual(set(allowed.values()), {'allowed'}, allowed)
-        self.assertEqual(report.pop('child_owner'), 'PermissionError')
+        self.assertEqual(set(allowed.values()), {'allowed'}, (report, allowed, result.stderr))
+        if backend == str(sandbox.BWRAP):
+            for name in ('owner_read', 'child_owner', 'outside_read', 'outside_write', 'outside_link', 'masked_case'):
+                self.assertEqual(report.pop(name), 'FileNotFoundError', name)
+            for name in ('masked_file', 'masked_nested', 'masked_write', 'masked_parent_move'):
+                self.assertIn(report.pop(name), ('PermissionError', 'empty'), name)
+            self.assertIn(report.pop('masked_link'), ('OSError', 'PermissionError'))
+            self.assertEqual(report.pop('network'), ['lo'])
+        else:
+            self.assertEqual(report.pop('child_owner'), 'PermissionError')
         self.assertEqual({name: value for name, value in report.items() if value != 'PermissionError'}, {})
         self.assertEqual(outside.read_text(), 'protected')
-        self.assertEqual((self.tree / 'sub/secret.pem').read_text(), 'private')
+        self.assertEqual((self.tree / '.env').read_text(), 'private')
+        parent = 'moved' if (self.tree / 'moved').exists() else 'sub'
+        self.assertEqual((self.tree / parent / 'secret.pem').read_text(), 'private')
 
-    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
     def test_timeout_stops_the_test_and_its_child(self):
+        self.host_runtime()
         (self.tree / 'tests/test_sample.py').write_text(
             'import subprocess, time, unittest\nclass Marker(unittest.TestCase):\n'
             '    def test_example(self):\n        subprocess.Popen(["/bin/sleep", "30"])\n        time.sleep(30)\n')
@@ -232,8 +275,8 @@ class TestSandbox(unittest.TestCase):
                 sandbox.run(self.tree, [self.test_id])
         self.assertLess(time.monotonic() - started, 15)
 
-    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
     def test_a_child_with_its_own_session_stops_with_the_run(self):
+        self.host_runtime()
         child = ("import time\nfor i in range(40):\n    time.sleep(.1)\n"
                  "    open('written', 'a').write('.')\n")
         for wait, limit in ((0.5, 60), (30, 3)):
@@ -254,13 +297,16 @@ class TestSandbox(unittest.TestCase):
                 time.sleep(0.5)
                 self.assertEqual((self.tree / 'written').read_text(), written)
 
-    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
     def test_a_detached_child_stops_after_the_loss_of_the_scratch_folder(self):
+        backend = self.host_runtime()
+        # A Linux mount point cannot disappear. Remove the child's entire scratch directory inside it.
+        setup = ('        os.environ["TMPDIR"] = tempfile.mkdtemp()\n' if backend == str(sandbox.BWRAP) else '')
         child = ("import time\nfor i in range(100):\n    time.sleep(.1)\n"
                  "    open('written', 'a').write('.')\n")
         (self.tree / 'tests/test_sample.py').write_text(
-            'import os, shutil, subprocess, sys, time, unittest\nclass Marker(unittest.TestCase):\n'
+            'import os, shutil, subprocess, sys, tempfile, time, unittest\nclass Marker(unittest.TestCase):\n'
             '    def test_example(self):\n'
+            f'{setup}'
             f'        subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)\n'
             '        time.sleep(.5)\n        shutil.rmtree(os.environ["TMPDIR"])\n')
         self.assertEqual(sandbox.run(self.tree, [self.test_id]).returncode, 0)
@@ -268,8 +314,28 @@ class TestSandbox(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual((self.tree / 'written').read_text(), written)
 
-    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
     def test_each_run_finds_its_own_processes_only(self):
+        backend = self.host_runtime()
+        if backend == str(sandbox.BWRAP):
+            processes = []
+            for _ in range(3):
+                process = subprocess.Popen([*sandbox.namespace_args(), '--', '/bin/sleep', '30'])
+                self.addCleanup(process.wait)
+                self.addCleanup(process.kill)
+                processes.append(process)
+            # Each independent PID namespace must have a different live child.
+            def children(process):
+                return Path(f'/proc/{process.pid}/task/{process.pid}/children').read_text().split()
+            deadline = time.monotonic() + 5
+            while not all(children(p) for p in processes) and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertTrue(all(children(p) for p in processes))
+            namespaces = [os.readlink(f'/proc/{children(p)[0]}/ns/pid') for p in processes]
+            self.assertEqual(len(set(namespaces)), 3)
+            processes[0].kill()
+            processes[0].wait(timeout=5)
+            self.assertTrue(all(p.poll() is None for p in processes[1:]))
+            return
         started = []
         for name in ('first', 'second', 'third'):
             scratch = self.root / name
@@ -286,7 +352,7 @@ class TestSandbox(unittest.TestCase):
         self.assertEqual(sandbox.sandboxed_processes(started[0][0]), {started[0][1]})
         self.assertEqual(sandbox.sandboxed_processes(self.root / 'none'), set())
 
-    def test_linux_arguments_stay_the_same(self):
+    def test_linux_arguments_restrict_mounts_and_set_the_child_package_path(self):
         for name in ('.env', 'tmp/state.json'):
             path = self.tree / name
             path.parent.mkdir(exist_ok=True)
@@ -313,7 +379,7 @@ class TestSandbox(unittest.TestCase):
         probe, proof, result = [call.args[0] for call in invoke.call_args_list]
         self.assertEqual(probe, [*start, '--', '/usr/bin/true'])
         head = [*start, '--ro-bind', '/usr/fixture/bin', '/runtime/bin', '--ro-bind', '/usr/fixture/lib', '/runtime/lib',
-                '--bind', str(self.tree), '/trial']
+                '--setenv', 'PYTHONPATH', '/runtime/lib/site-packages', '--bind', str(self.tree), '/trial']
         masks = result[len(head):result.index('--chdir')]
         self.assertEqual(sorted(tuple(masks[i:i+n]) for i, n in self.mask_slices(masks)),
                          [('--ro-bind', '/dev/null', '/trial/.env'), ('--tmpfs', '/trial/.git'), ('--tmpfs', '/trial/tmp')])
