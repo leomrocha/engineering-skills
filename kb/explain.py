@@ -24,6 +24,12 @@ answer        status holds, contested or does_not_hold.
                         dates or version. They give no conclusion and no reason.
               stored    the state of the goal in the last stored run: as_of, holds, and agrees with this answer. The
                         answer never reads it. None without a run.
+              sources   for each passage of the answer: the publication (title, issuer, edition, edition_id, document_id),
+                        the locators, and the statement of the knowledge base with its kind, scope and limits. statement
+                        and summary are texts of the knowledge base and no quotation of the publication.
+              original_documents  the count of the publications behind documents: two editions or two records of one
+                        publication count once. The premises and the rule of one derivation support the goal together, so
+                        the count is no count of independent proofs.
 what_if       the conclusions and the conflicts that a change adds and removes.
 what_changes  changes that give the goal another status, each one checked with the rules.
 
@@ -39,6 +45,7 @@ import re
 import time
 
 import consult
+import lineage
 import reasoning
 from reasoning import SAME, VIOLATION, _is_var, unify
 
@@ -140,6 +147,8 @@ class _Texts:
             row.update({key: value for key, value in zip(('valid_from', 'valid_until'), dates) if value})
         if fid in self.case.own:
             row['observations'] = sorted(item['id'] for item in self.case.own[fid])
+            row['observed'] = [dict(id=item['id'], origin=item.get('origin'), evidence_id=item.get('evidence_id'))
+                               for item in sorted(self.case.own[fid], key=lambda item: item['id'])]
         return row
 
 
@@ -148,6 +157,63 @@ def _documents(db, passages):
     return sorted({row[0] for passage in passages if passage for row in db.execute(
         """SELECT e.document_id FROM src_source_passage p JOIN document_section s USING(section_id)
            JOIN document_edition e USING(edition_id) WHERE p.passage_id=?""", (passage,))})
+
+
+def _original_documents(db, documents):
+    """The count of the publications behind the document IDs. A successor edition has the original of the earlier one."""
+    if len(documents) < 2:
+        return len(documents)
+    records = [dict(zip(('document_id', 'title', 'issuer'), db.execute(
+        'SELECT document_id,title,issuer FROM source_document WHERE document_id=?', (document,)).fetchone())) for document in documents]
+    place, links = {document: index for index, document in enumerate(documents)}, []
+    if db.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='edition_successor'").fetchone():
+        # A chain of editions connects two documents when an edition between them belongs to a third document.
+        root = {}
+
+        def find(document):
+            while root.get(document, document) != document:
+                document = root[document]
+            return document
+
+        for one, other in db.execute("""SELECT p.document_id,n.document_id FROM edition_successor s
+                JOIN document_edition p ON p.edition_id=s.previous_edition_id
+                JOIN document_edition n ON n.edition_id=s.next_edition_id ORDER BY 1,2"""):
+            root[find(one)] = find(other)
+        chains = {}
+        for document, index in place.items():
+            links.append((chains.setdefault(find(document), index), index, 'successor edition'))
+    return len(lineage.originals(records, [link for link in links if link[0] != link[1]]))
+
+
+def _passages_of(value):
+    """Every passage ID below value."""
+    found, todo = set(), [value]
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            if value.get('passage_id'):
+                found.add(value['passage_id'])
+            todo += value.values()
+        elif isinstance(value, (list, tuple)):
+            todo += value
+    return found
+
+
+def _publications(db, passages):
+    """{passage ID: the publication, the locators and the stored statement}. A row omits each absent value."""
+    names = ('title', 'issuer', 'edition', 'edition_id', 'document_id', 'locator', 'section_locator', 'statement', 'statement_kind',
+             'scope', 'limits', 'summary')
+    found = {}
+    for passage in sorted(passages):
+        row = db.execute(
+            """SELECT d.title,d.issuer,e.revision,e.edition_id,d.document_id,p.locator,s.locator,t.statement_text,t.statement_kind,
+                      t.scope,t.limits,p.summary
+               FROM src_source_passage p LEFT JOIN document_section s ON s.section_id=p.section_id
+               LEFT JOIN document_edition e ON e.edition_id=s.edition_id LEFT JOIN source_document d ON d.document_id=e.document_id
+               LEFT JOIN source_statement t ON t.statement_id=p.statement_id WHERE p.passage_id=?""", (passage,)).fetchone()
+        if row:
+            found[passage] = {name: value for name, value in zip(names, row) if value not in (None, '')}
+    return found
 
 
 def _claims(case, texts, facts):
@@ -188,7 +254,8 @@ def why(case, goal):
     documents = _documents(case.db, passages)
     return dict(status='contested' if contested else 'holds', fact_ids=roots,
                 why=[dict(row, fact_id=fid) for fid in roots for row in shown[fid]['derivations']],
-                facts=dict(sorted(shown.items())), source_documents=len(documents), documents=documents, claims=claims)
+                facts=dict(sorted(shown.items())), source_documents=len(documents), documents=documents,
+                original_documents=_original_documents(case.db, documents), claims=claims)
 
 
 def _met(case, group):
@@ -388,9 +455,11 @@ def answer(case, goal, today=None):
     part = why(case, goal) if holds else why_not(case, goal)
     facts = part.get('facts', {})
     rules = {(row['rule_id'], row['version']) for fact in facts.values() for row in fact['derivations']}
-    return dict(dict(goal=goal, as_of=case.as_of, why=[], why_not=[], facts={}, claims=[], outside_dates=[], source_documents=0,
-                     search_incomplete=False, final_decision='owner'), **part, ended=consult.ended_rows(case, facts, rules, today),
-                inactive_rules=_inactive_rules(case, goal), stored=_stored(case, goal, holds))
+    result = dict(dict(goal=goal, as_of=case.as_of, why=[], why_not=[], facts={}, claims=[], outside_dates=[], source_documents=0,
+                       original_documents=0, search_incomplete=False, final_decision='owner'), **part,
+                  ended=consult.ended_rows(case, facts, rules, today), inactive_rules=_inactive_rules(case, goal),
+                  stored=_stored(case, goal, holds))
+    return dict(result, sources=_publications(case.db, _passages_of(result)))
 
 
 def as_text(result):
@@ -432,6 +501,10 @@ def as_text(result):
         lines.append(f"  inactive rule: {row['rule_id']} version {row['version']}, {row['status']}, {row['valid_from']} to {row['valid_until']}")
     for row in result['claims']:
         lines.append(f"  {row['status']}: {row['subject']} {row['property']} = " + ' | '.join(v['triple'][2] for v in row['values']))
+    for passage, row in result.get('sources', {}).items():
+        edition = f"edition: {row['edition']}" if 'edition' in row else None
+        lines.append(f'  source {passage}: ' + ', '.join(filter(None, (
+            row.get('title'), edition, row.get('section_locator'), row.get('locator')))))
     return '\n'.join(lines)
 
 

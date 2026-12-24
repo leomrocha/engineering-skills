@@ -155,6 +155,34 @@ def _excluded_causes(options, tests, observations):
     return excluded, [dict(test_id=key, values=seen) for key, seen in results.items() if any(v != seen[0] for v in seen)]
 
 
+def _sources(rows):
+    """The kinds of the claims, and the count of the originals behind the claims that are a source of a fact.
+
+    independent_sources counts an original publication once for each of its editions and copies. repeated lists the
+    evidence IDs with one original. lineage_unknown lists the evidence IDs whose claims name no publication."""
+    from .reporting import lineage
+
+    kinds, facts = {}, []
+    for row in rows:
+        origin = row.get("origin")
+        name = "unstated" if origin is None else lineage.kind(origin) or origin.strip()
+        kinds.setdefault(name, []).append(row["id"])
+        if name not in lineage.NO_SOURCE:
+            facts.append(row)
+    first = {}
+    links = [(first.setdefault(row["evidence_id"], index), index, "same evidence_id") for index, row in enumerate(facts)]
+    groups = lineage.originals([row.get("source") for row in facts], [link for link in links if link[0] != link[1]])
+    repeated = []
+    for group in groups:
+        idents = list(dict.fromkeys(facts[index]["evidence_id"] for index in group["members"]))
+        if len(idents) > 1:
+            repeated.append(dict(evidence_ids=idents, uncertain=group["uncertain"],
+                                 reasons=[reason for reason in group["reasons"] if reason != "same evidence_id"]))
+    named = {row["evidence_id"] for row in facts if lineage.states_identity(row.get("source"))}
+    return dict(independent_sources=len(groups), kinds=kinds, repeated=repeated,
+                lineage_unknown=[ident for ident in first if ident not in named])
+
+
 def _owner_set(row):
     return row.get("set_by") == "owner"
 
@@ -208,7 +236,9 @@ def _weigh(question):
     claims, tests and observations.
     criteria: a string, or id, kind ("goal" or "constraint"), direction ("higher" or "lower") and weight [low, high].
     claims: id, option_id, side ("for" or "against"), text, evidence_id, and optionally criterion_id, value with unit
-    and uncertainty, grade (1 is the strongest) with grade_basis, and attacks (the claim IDs that it refutes).
+    and uncertainty, grade (1 is the strongest) with grade_basis, attacks (the claim IDs that it refutes), origin (the
+    kind of the statement, kb/lineage.py) and source (title, issuer or author, edition, revision, locator, document_id,
+    sha256, derived_from).
     observations: test_id, result, evidence_id, and optionally origin ("assumption" excludes nothing).
     An accepted claim against a constraint excludes the option. A disputed constraint gives no recommendation for the
     option. Only an observation excludes a cause, and a cause question always keeps the option "other".
@@ -231,6 +261,9 @@ def _weigh(question):
         _check(row.get("evidence_id"), f"claim {ident}: evidence_id is absent")
         _check("grade" not in row or type(row["grade"]) is int and row["grade"] > 0 and row.get("grade_basis"),
                f"claim {ident}: a grade is a positive integer with a grade_basis")
+        _check(row.get("source") is None or type(row["source"]) is dict, f"claim {ident}: source is a record")
+        _check(row.get("origin") is None or isinstance(row["origin"], str) and row["origin"].strip(),
+               f"claim {ident}: origin is a text")
     margin = question.get("margin", MARGIN)
     _check(type(margin) in (int, float) and 0 <= margin < 1, "margin is a number from 0 to below 1")
     state, attackers = _states(claims)
@@ -261,7 +294,7 @@ def _weigh(question):
     for option in viable:
         rows = [c for c in claims.values() if c["option_id"] == option and c["side"] == "for" and state[c["id"]] != "defeated"]
         support.append(dict(option_id=option, best_grade=min((c["grade"] for c in rows if "grade" in c), default=None),
-                            independent_sources=len({c["evidence_id"] for c in rows})))
+                            **_sources(rows)))
     selected, reason = None, None
     named = [option for option in close if option != "other"] if kind == "cause" else close
     if kind == "value" and len(close) > 1:
@@ -673,9 +706,9 @@ def produce_characteristic_delivery(investigation, assessment):
                 "source": ":".join(str(source.get(key, "")) for key in ("kb", "kind", "id")),
                 "locator": str(locator), "revision": source.get("revision"),
                 "unit": claim.get("unit"), "claim": value, "claim_id": claim_id,
-                **{k: source[k] for k in ("title", "author", "date", "link", "edition", "reference", "origin")
-                   if k in source},
-                **{k: claim[k] for k in ("origin", "use", "reference", "permitted_use", "datum",
+                **{k: source[k] for k in ("title", "author", "issuer", "date", "link", "edition", "reference", "origin",
+                                          "document_id", "derived_from") if k in source},
+                **{k: claim[k] for k in ("origin", "quotation", "use", "reference", "permitted_use", "datum",
                                          "applicability", "derivation", "assumptions", "warning", "limits",
                                          "reason", "applicability_note") if k in claim},
                 **({"reference_issue": issue, "applicability_note": f"Reference mismatch. {issue}."} if issue else {}),

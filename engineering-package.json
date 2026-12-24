@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "e635f7805c9f9039992685f321c89293dbb5f7615d6669b0fdbfd14498e9e5cb"
+    "sha256": "6bd068eb79570d0677a3bea5b1ca739bae46dcee99464b25658e1d755dff07eb"
   },
   "files": [
     ".env",
@@ -198,6 +198,7 @@
     "kb/request-examples.jsonl",
     "kb/request_model.py",
     "kb/rule_search.py",
+    "kb/lineage.py",
     "kb/units.py",
     "kb/vector-models.json",
     "kb/vector_index.py",
@@ -2625,6 +2626,7 @@
     "tests/test_rule_evaluation.py",
     "tests/test_consult_fresh.py",
     "tests/test_evaluation_equality.py",
+    "tests/test_evidence_lineage.py",
     "tests/test_explain.py",
     "tests/test_gap_search.py",
     "tests/test_grounded_proofs.py",

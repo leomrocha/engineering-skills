@@ -37,7 +37,7 @@
       "proposed_method",
       "edit"
     ],
-    "question": "A request can hold only the field question: id, options (id, statement), and optionally object, question_type (design, value or cause), criteria, claims, tests and observations. The response weighs the options, keeps the claims that disagree and names what is open. The owner decides.",
+    "question": "A request can hold only the field question: id, options (id, statement), and optionally object, question_type (design, value or cause), criteria, claims, tests and observations. The response weighs the options, keeps the claims that disagree and names what is open. A claim can state its origin (the kind of the statement) and its source (title, issuer, edition, locator, derived_from): editions and copies of one publication count as one independent source. The owner decides.",
     "revision": "Exact artifact revision as a string.",
     "evidence": "Records with id, applicable and revision or sha256. Optional scope and artifact_revision limit use. Retain the source locator with the pin.",
     "edit": "route_id and previous_revision with optional merge, omit, order or purpose."

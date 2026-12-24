@@ -213,6 +213,12 @@ A hand-written SELECT gives the proof that it selects, for example the OWL 2 RL 
 2. **`inactive_rules`.** The rules with a pattern that can conclude the goal and that did not run: a rule with the status `withdrawn`, a rule outside its validity dates, or a version that a later version replaces. They give no conclusion. A text rule (kind `case`) has no pattern, so the list omits it.
 3. **`stored`.** The state of the goal in the last stored run (`as_of`, `holds`), and `agrees` with the present answer. The answer never reads the stored state. An observation, another date or a later load can cause a difference.
 
+`answer` names the evidence below a statement:
+
+1. **`sources`.** For each `passage_id` of the answer: `title`, `issuer`, `edition`, `edition_id`, `document_id`, `locator`, `section_locator`, and `statement` (the text that the knowledge base states for the passage) with `statement_kind`, `scope`, `limits` and `summary`. A row omits an absent value. `statement` and `summary` are texts of the knowledge base. The tool `passage_source` reads the text of the publication.
+2. **`observed`.** For each observation of a fact: `id`, `origin` and `evidence_id`.
+3. **`original_documents`.** The count of the publications behind `documents`. Two records of one publication, and two editions that `edition_successor` connects, count once (`kb/lineage.py`). `source_documents` counts the document records. The premises and the rule of one derivation support the goal together, so neither count is a count of independent proofs.
+
 The MCP tools `answer_goal` and `consult_case` give the same results for the current date ([knowledge reader](RESOURCES.md)).
 
 ### Proofs that end in assertions

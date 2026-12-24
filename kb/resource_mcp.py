@@ -55,7 +55,7 @@ CASE_TOOLS = {
                      'observations as_of limit offset snapshot', 'observations'),
 }
 # The rows of these lists form one sequence in this order, and a page holds a part of it. Each other key is in every page.
-CASE_ROWS = {'answer_goal': ('why', 'why_not', 'facts'), 'consult_case': ('conclusions', 'questions', 'withdrawn')}
+CASE_ROWS = {'answer_goal': ('why', 'why_not', 'facts', 'sources'), 'consult_case': ('conclusions', 'questions', 'withdrawn')}
 CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for any count
 
 
