@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,11 +93,49 @@ class OriginalTests(unittest.TestCase):
 
     def test_edition_marks_of_a_title(self):
         for title in ('Seal handbook (Second Edition)', 'Seal handbook, 2nd ed.', 'Seal handbook Rev. B', 'Seal handbook version 4.0',
-                      'Seal handbook v2', 'Seal handbook - revised edition', 'Seal handbook (2nd ed., 2019)'):
-            self.assertEqual(lineage.title_key(title), 'seal handbook', title)
+                      'Seal handbook - revised edition', 'Seal handbook (2nd ed., 2019)', 'Seal handbook, 2nd Edn',
+                      'Seal handbook (2019 edition)', 'Seal handbook, 2nd revised edition', 'Seal handbook 2/e',
+                      'Seal handbook, edition II', 'Seal handbook, twenty-first edition', 'Seal handbook, 2. Auflage',
+                      'Seal handbook, 2., überarbeitete und erweiterte Auflage', 'Seal handbook, 2e édition',
+                      'Seal handbook (2ª edición)', 'Seal handbook, seconda edizione', 'Seal handbook, 2-е издание',
+                      'Seal handbook 第2版', 'Seal handbook（第二版）'):
+            self.assertEqual(lineage.title_key(title, exact=True), 'seal handbook', title)
+            self.assertEqual(groups(book(), book(title)), [([0, 1], False)], title)
         for title in ('Critical editions', 'Version 4.0', 'Henry V', 'Vitamin C', 'Annual report 2019'):
             self.assertEqual(lineage.title_key(title), title.casefold())
         self.assertEqual(lineage.title_key('ISO 9001:2015'), 'iso 9001')
+        for one, other in (('Tolerances, part 1, 2nd edition', 'Tolerances, part 2, 2nd edition'),
+                           ('Tolerances, part 1. Revised edition', 'Tolerances, part 2. Revised edition'),
+                           ('Steel, volume 1 student edition', 'Steel, volume 2 student edition')):
+            self.assertEqual(len(groups(book(one), book(other))), 2)
+
+    def test_an_end_that_can_be_a_part_of_the_name_counts_once_and_stays_open(self):
+        for one, other in (('Repair of the V6', 'Repair of the V8'), ('Seal handbook', 'Seal handbook v2'),
+                           ('Seal handbook', 'Seal handbook (2024)'), ('IEEE 802.3-2018', 'IEEE 802.3-2022'),
+                           ('Seal handbook', 'Seal handbook, student edition'), ('Seal handbook', 'Seal handbook, issue 4')):
+            for pair in ((one, other), (other, one)):
+                self.assertEqual(groups(*map(book, pair)), [([0, 1], True)], pair)
+            self.assertEqual(groups(book(one), book('Joints', 'Press', derived_from=other)), [([0, 1], True)])
+        self.assertEqual(groups(book('Repair of the V6'), book('Repair of the V6')), [([0, 1], False)])
+
+    def test_one_title_with_another_identity_counts_once_and_stays_open(self):
+        for one, other in ((dict(document_id='REG-317'), dict(document_id='TIM-555')), (dict(edition='run 9'), dict(edition='run 10')),
+                           (dict(kind='datasheet', id='REG-317'), dict(kind='datasheet', id='TIM-555'))):
+            for pair in ((one, other), (other, one)):
+                self.assertEqual(groups(*(book(**fields) for fields in pair)), [([0, 1], True)], pair)
+        one, other = dict(document_id='d1', sha256='f' * 64), dict(document_id='d2', sha256='F' * 64)
+        self.assertEqual(groups(book(**one), book(**other)), [([0, 1], False)])  # the same file ends the doubt
+        for order in ((one, {}, dict(document_id='d3')), ({}, one, dict(document_id='d3')), (one, dict(document_id='d3'), {})):
+            self.assertEqual(groups(*(book(**fields) for fields in order)), [([0, 1, 2], True)])
+        for one, other in ((dict(id='b1', edition='1'), dict(id='b2', edition='2')), (dict(kind='passage', id='p1'), dict(kind='passage', id='p2'))):
+            self.assertEqual(groups(book(**one), book(**other)), [([0, 1], False)])
+
+    def test_a_long_title_takes_no_long_time(self):
+        started = time.process_time()
+        for title in ('a' + '(' * 50000 + 'x', 'a ' * 50000 + '(2nd ed', 'a' + ' ' + '1' * 50000):
+            lineage.title_key(title)
+        self.assertLess(time.process_time() - started, 2)
+        self.assertEqual(lineage.title_key('long ' * 5000 + 'title, 2nd edition'), 'long ' * 5000 + 'title')
 
     def test_kinds(self):
         for text, name in (('Owner-decision', 'owner_decision'), ('owner decision', 'owner_decision'), ('source-claim', 'source'),
@@ -144,11 +183,18 @@ class PlanTests(unittest.TestCase):
         for origin, selected in (('assumption', None), ('inference', None), ('observation', 'wear')):
             self.assertEqual(weigh(dict(question, claims=[dict(claim, origin=origin)]))['recommendation']['option_id'], selected)
 
-    def test_a_malformed_source_or_origin_is_refused(self):
-        for claim, message in ((dict(source='Seal handbook'), 'source is a record'), (dict(source=[]), 'source is a record'),
-                               (dict(origin=3), 'origin is a text'), (dict(origin=' '), 'origin is a text')):
-            with self.subTest(claim=claim), self.assertRaisesRegex(ValueError, 'claim c1: ' + message):
-                self.support(claim)
+    def test_command_accepts_a_source_and_an_origin_in_another_form(self):
+        forms = [dict(source='Seal handbook, Table 3'), dict(source=['Seal handbook']), dict(origin=['log']), dict(origin=' ')]
+        claims = [dict(dict(id=f'c{i}', option_id='a', side='for', evidence_id=f'e{i}', text='4 bar'), **form) for i, form in enumerate(forms, 1)]
+        reply = eng_sk('plan', dict(question=dict(id='seal', question_type='value', options=[dict(id='a', statement='4 bar')], claims=claims)))
+        row, = reply['weighing']['support']
+        self.assertEqual(reply['question']['claims'], claims)
+        self.assertEqual((row['independent_sources'], row['lineage_unknown']), (4, ['e1', 'e2', 'e3', 'e4']))
+        self.assertEqual((row['kinds'], row['kind_unknown']), ({'unstated': ['c1', 'c2', 'c4'], '["log"]': ['c3']}, ['c3']))
+
+    def test_an_unknown_kind_counts_and_has_a_notice(self):
+        row = self.support(dict(origin='assumed'), dict(origin='hypothèse'), dict(origin='measurement'), {})
+        self.assertEqual((row['independent_sources'], row['kind_unknown']), (4, ['c1', 'c2']))
 
 
 class ReportTests(unittest.TestCase):
@@ -170,6 +216,30 @@ class ReportTests(unittest.TestCase):
         row, = reply['question_results']
         self.assertEqual((row['corroboration'], len(row['supporting_pins'])), (2, 3))
         self.assertEqual(row['repeated_sources'], [dict(pins=[0, 1], reasons=['same record'], uncertain=False)])
+
+    def test_pins_without_a_publication_have_a_notice(self):
+        def result(*publications):
+            rows = [dict(claim='3 mm', pin=dict(kb='rig', kind='statement', id=f's-{i}', edition_id=f'ed-{i}', locator='Table 3'), **more)
+                    for i, more in enumerate(publications)]
+            (row,), _ = reporting.answers_from_evidence([dict(id='q', question='Which gap?', evidence_requirement='e')],
+                                                        [dict(id='e', status='PASS', provisions=rows)])
+            return row['corroboration'], row.get('lineage_unknown'), [group['pins'] for group in row.get('repeated_sources', [])]
+        handbook = dict(publication=dict(book(), document_id='doc:1'))
+        self.assertEqual(result({}, {}), (2, [0, 1], []))
+        self.assertEqual(result(handbook, {}), (2, [1], []))
+        self.assertEqual(result(handbook, handbook), (1, None, [[0, 1]]))
+        self.assertEqual(result(handbook, dict(publication=dict(book('Pump study'), document_id='doc:2'))), (2, None, []))
+
+    def test_numeric_comparison_reads_the_publication_of_a_pin(self):
+        def compare(*publications):
+            return reporting.compare_investigation_claims([dict(
+                id=f'c{i}', value=3, unit='mm', quantity='gap', applicability=dict(scope='s', conditions='c'),
+                source=dict(kb='rig', kind='statement', id=f's{i}', revision='1', locator='p. 1', **more))
+                for i, more in enumerate(publications)])['disposition']
+        row = compare({}, {})
+        self.assertEqual((row['independent_source_count'], row['lineage_unknown']), (2, ['c0', 'c1']))
+        row = compare(*[dict(publication=dict(document_id='doc:1'))] * 2)
+        self.assertEqual((row['independent_source_count'], 'lineage_unknown' in row), (1, False))
 
     def test_numeric_comparison_counts_originals(self):
         def compare(*sources):

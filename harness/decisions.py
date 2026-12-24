@@ -4,6 +4,7 @@ weigh and next_test are pure functions. They give a recommendation with its reas
 decide: each result states final_decision "owner". Claims that disagree stay in the result.
 """
 from itertools import product
+import json
 import math
 import re
 
@@ -159,13 +160,18 @@ def _sources(rows):
     """The kinds of the claims, and the count of the originals behind the claims that are a source of a fact.
 
     independent_sources counts an original publication once for each of its editions and copies. repeated lists the
-    evidence IDs with one original. lineage_unknown lists the evidence IDs whose claims name no publication."""
+    evidence IDs with one original. lineage_unknown lists the evidence IDs whose claims name no publication.
+    kind_unknown lists the claims whose origin is no known kind: each of them counts as a source."""
     from .reporting import lineage
 
-    kinds, facts = {}, []
+    kinds, facts, kind_unknown = {}, [], []
     for row in rows:
         origin = row.get("origin")
-        name = "unstated" if origin is None else lineage.kind(origin) or origin.strip()
+        known = lineage.kind(origin)
+        written = origin.strip() if isinstance(origin, str) else "" if origin is None else json.dumps(origin, ensure_ascii=False)
+        name = known or written or "unstated"
+        if written and not known:
+            kind_unknown.append(row["id"])
         kinds.setdefault(name, []).append(row["id"])
         if name not in lineage.NO_SOURCE:
             facts.append(row)
@@ -180,7 +186,7 @@ def _sources(rows):
                                  reasons=[reason for reason in group["reasons"] if reason != "same evidence_id"]))
     named = {row["evidence_id"] for row in facts if lineage.states_identity(row.get("source"))}
     return dict(independent_sources=len(groups), kinds=kinds, repeated=repeated,
-                lineage_unknown=[ident for ident in first if ident not in named])
+                lineage_unknown=[ident for ident in first if ident not in named], kind_unknown=kind_unknown)
 
 
 def _owner_set(row):
@@ -238,7 +244,7 @@ def _weigh(question):
     claims: id, option_id, side ("for" or "against"), text, evidence_id, and optionally criterion_id, value with unit
     and uncertainty, grade (1 is the strongest) with grade_basis, attacks (the claim IDs that it refutes), origin (the
     kind of the statement, kb/lineage.py) and source (title, issuer or author, edition, revision, locator, document_id,
-    sha256, derived_from).
+    sha256, derived_from). A source in another form, such as a text, stays in the claim and names no publication.
     observations: test_id, result, evidence_id, and optionally origin ("assumption" excludes nothing).
     An accepted claim against a constraint excludes the option. A disputed constraint gives no recommendation for the
     option. Only an observation excludes a cause, and a cause question always keeps the option "other".
@@ -261,9 +267,6 @@ def _weigh(question):
         _check(row.get("evidence_id"), f"claim {ident}: evidence_id is absent")
         _check("grade" not in row or type(row["grade"]) is int and row["grade"] > 0 and row.get("grade_basis"),
                f"claim {ident}: a grade is a positive integer with a grade_basis")
-        _check(row.get("source") is None or type(row["source"]) is dict, f"claim {ident}: source is a record")
-        _check(row.get("origin") is None or isinstance(row["origin"], str) and row["origin"].strip(),
-               f"claim {ident}: origin is a text")
     margin = question.get("margin", MARGIN)
     _check(type(margin) in (int, float) and 0 <= margin < 1, "margin is a number from 0 to below 1")
     state, attackers = _states(claims)

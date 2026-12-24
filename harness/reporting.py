@@ -232,11 +232,17 @@ def answer(data):
 def _original_sources(sources):
     """The count of the original publications behind the pins, and each group of distinct pins with one original.
 
-    A passage and its original provision, two revisions and two editions have one original."""
+    A passage and its original provision, two revisions and two editions have one original. The count can separate two
+    editions only by a stated publication: _without_publication gives the pins that name none."""
     exact = [digest(source) for source in sources]
     links = [(exact.index(key), index, "same record") for index, key in enumerate(exact) if exact.index(key) != index]
     groups = lineage.originals(sources, links)
     return len(groups), [group for group in groups if len({exact[index] for index in group["members"]}) > 1]
+
+
+def _without_publication(sources):
+    """The positions of the pins that name no publication. Two of them can be editions of one publication."""
+    return [index for index, source in enumerate(sources) if not lineage.states_publication(source)]
 
 
 def answers_from_evidence(questions, evidence, *, procedure_revision=None):
@@ -350,7 +356,8 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
                     not isinstance(v, str) or not v.strip() or not v.isprintable()) for v in values)):
                 break
             pins.append(pin)
-            sources.append(dict(pin, provision_pin=linked))
+            publication = provision.get("publication")
+            sources.append(dict(pin, provision_pin=linked, **({"publication": publication} if publication else {})))
             locators.append(", ".join(v for v in values if v))
         if len(pins) != len(provisions):
             results.append(dict(base, status="UNKNOWN", reason="verified claim lacks an edition or locator"))
@@ -363,6 +370,9 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
             if repeated:
                 support["repeated_sources"] = [dict(pins=group["members"], reasons=group["reasons"],
                                                     uncertain=group["uncertain"]) for group in repeated]
+            unknown = _without_publication(sources)
+            if unknown and count > 1:
+                support["lineage_unknown"] = unknown
         results.append(dict(base, status="ANSWERED", answer=claim, source=locator, pin=pins[0],
                             **support))
         sections.append(dict(kind="answer", data=dict(question=wording, locator=locator, answers=[claim])))
@@ -560,12 +570,14 @@ def compare_investigation_claims(claims):
                                             units=[first["unit"], other["unit"]],
                                             uncertainties=[row.get("uncertainty", 0) for row in (first, other)]))
     independent, repeated = _original_sources([row["source"] for row in normalized])
+    unknown = _without_publication([row["source"] for row in normalized]) if independent > 1 else []
     disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
                        conflicts=conflicts, gaps=gaps,
                        independent_source_count=independent,
                        **({"repeated_sources": [dict(claim_ids=[normalized[index]["id"] for index in group["members"]],
                                                      reasons=group["reasons"], uncertain=group["uncertain"])
                                                 for group in repeated]} if repeated else {}),
+                       **({"lineage_unknown": [normalized[index]["id"] for index in unknown]} if unknown else {}),
                        **({"differences": differences} if differences else {}),
                        action=[dict(claim_id=row["id"], impact=row["impact"]) for row in normalized])
     return dict(typed_values=normalized,
