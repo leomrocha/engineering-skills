@@ -138,6 +138,49 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("After", result["markdown"])
         self.assertEqual(result["sections"][1]["markdown"], "")
 
+    def test_first_glance_and_local_evidence_follow_reader_intent(self):
+        cases = [
+            ("Reproduce a parser error", "Parser", "Read a tab.", "Build 6 stopped at a tab.",
+             "The importer skipped the next record.", "rerun.png", "parser log"),
+            ("Inspect the water circuit", "Inlet", "Supply the pump.", "Pressure measured 2 bar.",
+             "The valve could not open.", "inlet.png", "pressure chart"),
+            ("Check installation", "Beam", "Support the ceiling.", "The end missed the seat.",
+             "The beam lacks end support.", "seat.jpg", "station 3")]
+        for purpose, subject, duty, observed, effect, figure, locator in cases:
+            with self.subTest(subject=subject):
+                record = dict(id="internal-001", subject=subject, function=duty, requirement=duty,
+                              scope="trial", scope_role="target", verdict="FAIL", evidence_status="complete",
+                              action="Repeat the check.", identity="internal-location",
+                              conditions="as tested", figure=figure, observation=observed, consequence=effect,
+                              evidence=[dict(source="Inspection", locator=locator, claim=observed)])
+                task = dict(request_id="review", original_request=purpose, delivery=[record],
+                            survey=dict(images={figure:"a"*64}, assumptions="See trial record."))
+                result = reporting.report(task)
+                markdown = result["markdown"]
+                opening, detail = markdown.split("### ", 1)
+                self.assertIn(purpose, opening)
+                self.assertIn(subject, opening)
+                self.assertIn("defects", opening)
+                self.assertIn(subject, detail)
+                for fact in (duty, observed, effect, locator, f"![{subject}]({figure})"):
+                    self.assertEqual(detail.count(fact), 1)
+                for key in ("internal-001", "internal-location", "Function —", "Evidence status", "Action —"):
+                    self.assertNotIn(key, markdown)
+                self.assertEqual(result["writing"]["calls"], 0)
+                for key in ("figure", "images", "survey"):
+                    restricted = reporting.report(dict(task, visibility=[rule(key, "hide")]))
+                    self.assertNotIn(figure, restricted["markdown"])
+                    self.assertIn(effect, restricted["markdown"])
+                with self.subTest(failure="vague limit"):
+                    rejected = reporting.report(dict(task, delivery=[dict(record, notes="Fit remains provisional.")]))
+                    self.assertEqual(rejected["status"], "BLOCKED")
+                    self.assertNotIn("remains provisional", rejected["markdown"])
+                    self.assertIn(effect, rejected["markdown"])
+                    self.assertEqual(rejected["delivery"]["occurrences"][0]["notes"], "Fit remains provisional.")
+                wrong = reporting.report(dict(task, survey=dict(images={figure:"not a digest"})))
+                self.assertNotIn(figure, wrong["markdown"])
+                self.assertIn(locator, wrong["markdown"])
+
     def test_grouped_delivery_preserves_occurrences_and_requires_supported_correction(self):
         evidence = [dict(source="inspection-R2", locator="View 4, contact A", claim="Measured contact exceeds limit.")]
         base = dict(subject="Roof contact A", function="support contact", scope="roof model",
@@ -282,7 +325,8 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertNotIn("internal-contact-id", result["markdown"])
         self.assertIn("The contact exceeds the limit", result["markdown"])
         self.assertIn("Measure clearance", result["markdown"])
-        self.assertIn("method unavailable", result["markdown"])
+        self.assertIn("needs evidence for method", result["markdown"])
+        self.assertNotIn("method unavailable", result["markdown"])
         self.assertEqual(result["delivery"]["occurrences"][0]["identity"], "internal-contact-id")
         self.assertNotIn("identity", result["delivery"]["selected_occurrences"][0])
 

@@ -1059,9 +1059,9 @@ DELIVERY_FIELDS = {
     "action", "identity", "conditions", "uncertainty", "recovery", "requirement",
     "deviation", "consequence", "method", "interfaces", "check", "alternatives",
     "recommendation", "conflict_policy", "evidence", "missing_facts", "conflict",
-    "selection_policy", "reason", "retain", "continuation", "administration", "calculations", "notes",
+    "observation", "figure", "selection_policy", "reason", "retain", "continuation", "administration", "calculations", "notes",
 }
-DELIVERY_RULES = {key: "text" for key in DELIVERY_FIELDS | {"investigation_details"}}
+DELIVERY_RULES = {key: "text" for key in DELIVERY_FIELDS | {"investigation_details", "survey", "images", "assumptions", "assembly_sequence", "units", "frame_definition", "hits_definition", "exclude"}}
 DELIVERY_RULES["verdict"] = {"PASS", "FAIL", "UNKNOWN", "CONFLICT", "OPEN", "NOT_APPLICABLE"}
 DELIVERY_RULES["scope_role"] = {"target", "deferred", "excluded", "reference"}
 ALL_FIELDS = {**DELIVERY_RULES, **ALL_FIELDS}
@@ -1633,8 +1633,64 @@ def grouped_delivery(records):
     return dict(occurrences=occurrences, groups=shared, proposals=proposals, gaps=gaps, conflicts=conflicts)
 
 
-def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
-    """Render one explanation per full-record group, after visibility selection."""
+def _sentences(*values):
+    """Preserve each supplied clause once, without paraphrasing quantities or claims."""
+    parts = []
+    for value in values:
+        if isinstance(value, list):
+            value = _sentences(*value)
+        if not isinstance(value, str) or not value.strip():
+            continue
+        value = value.strip()
+        if not value.endswith((".", "!", "?", "。")):
+            value += "."
+        if value not in parts:
+            parts.append(value)
+    return " ".join(parts)
+
+
+def _overview(rows):
+    if not rows:
+        return "The investigation supplied no findings."
+    failed = [r for r in rows if r["verdict"] == "FAIL" and r["scope_role"] == "target"]
+    other = [r for r in rows if r["verdict"] == "FAIL" and r["scope_role"] != "target"]
+    passed = [r for r in rows if r["verdict"] == "PASS" and not r.get("conflict")]
+    disputed = [r for r in rows if r.get("conflict") or r["verdict"] == "CONFLICT"]
+    pending = [r for r in rows if r["verdict"] in {"UNKNOWN", "OPEN"}]
+    lines = []
+    if failed:
+        names = list(dict.fromkeys(r["subject"] for r in failed))
+        if len(names) <= 3:
+            lines.append("The checks found defects in " + ", ".join(names))
+        else:
+            lines.append(f"{len(failed)} checks found defects within scope")
+    if other:
+        lines.append(f"{len(other)} additional " + ("check failed" if len(other) == 1 else "checks failed")
+                     + " outside the target scope")
+    if passed:
+        lines.append(f"{len(passed)} other checks passed" if len(passed) > 1 and failed else
+                     f"{len(passed)} checks passed" if len(passed) > 1 else
+                     f"{passed[0]['subject']} passed its check")
+    if disputed:
+        lines.append(f"Evidence conflicts affect {len(disputed)} " +
+                     ("finding" if len(disputed) == 1 else "findings"))
+    if pending:
+        lines.append(f"{len(pending)} " + ("question needs" if len(pending) == 1 else "questions need") +
+                     " more evidence")
+    return _sentences(*lines) or "The recorded checks do not apply to this scope."
+
+
+def _figure(name, images):
+    if (isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-]+[.](png|jpg|jpeg)", name)
+            and isinstance(images, dict) and isinstance(images.get(name), str)
+            and re.fullmatch("[0-9a-f]{64}", images[name])):
+        return name
+    return None
+
+
+def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
+                      intention=None, survey=None, requested=()):
+    """Lead with the result, then explain each distinct finding at its evidence."""
     from .drafting import draft_sections
 
     memberships = {key: group["occurrences"] for group in delivery["groups"] for key in group["occurrences"]}
@@ -1642,71 +1698,99 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None):
             if row["id"] == memberships.get(row["id"], [row["id"]])[0]]
     prose, receipt = draft_sections(rows, writer=writer, cache=cache, terminology=terminology)
     proposals = {row["occurrences"][0] for row in delivery["proposals"]}
-    targets = {r["id"] for r in delivery["occurrences"] if r["scope_role"] == "target"}
-    blocks = ["## Findings"]
-    if len(rows) > 1:
-        blocks.append("\n".join(f"- **{r['subject']} ({r['verdict']})** — {r['action']}" for r in rows))
+    survey = survey or {}
+    images = survey.get("images", {})
+    shown = set()
+    blocks = [f"## {intention}" if intention else "## Findings", _overview(delivery["occurrences"])]
+    common = {key: rows[0][key] for key in ("scope", "conditions") if rows and rows[0].get(key)
+              and all(r.get(key) == rows[0][key] for r in rows)}
+    if common:
+        blocks.append(" · ".join(common.values()))
+    if survey.get("assumptions"):
+        blocks.append(_sentences(survey["assumptions"]))
     for row in rows:
         key = row["id"]
         ids = memberships.get(key, [key])
         label = ", ".join(ids)
+        title = row["subject"]
+        if len(ids) > 1 or "id" in requested:
+            title += f" ({label})"
+        blocks.append(f"### {title} · {row['verdict']}")
         if row.get("conflict"):
             blocks.append(f"**Conflict for {label}** — {row['conflict']}")
-        for field in ("conflict_policy", "selection_policy"):
-            if row.get(field):
-                blocks.append(f"Selection policy — {row[field]}")
-        blocks.append(f"### {row['subject']} — {row['verdict']} ({label})")
-        lines = [f"**Action** — {row['action']}", f"Function — {row['function']}"]
-        for field in ("scope", "scope_role", "conditions", "identity", "evidence_status",
-                      "requirement", "deviation", "uncertainty"):
-            if field == "requirement" and row.get(field) == row["function"]:
-                continue
-            if row.get(field):
-                lines.append(f"{field.replace('_', ' ').capitalize()} — {row[field]}")
-        if key in prose and key not in receipt["fallback"]:
-            lines.append(prose[key])
-        else:
-            for field in ("reason", "consequence"):
-                if row.get(field):
-                    lines.append(f"{field.capitalize()} — {row[field]}")
+        if row.get("scope_role") not in (None, "target"):
+            blocks.append({"excluded": "The request excludes this item.",
+                           "deferred": "The request defers this item.",
+                           "reference": "This item supplies reference evidence.",
+                           "control": "This check constrains the work outside the correction scope."}
+                          .get(row["scope_role"], row["scope_role"]))
+        local = [row[k] for k in ("scope", "conditions") if k not in common and row.get(k)]
+        if local:
+            blocks.append(" · ".join(local))
+        explanation = (prose[key] if key in prose and key not in receipt["fallback"]
+                       else _sentences(row.get("reason"), row.get("consequence")))
+        purpose = row.get("requirement") or row["function"]
+        observation = row.get("deviation") or row.get("observation")
+        blocks.append(_sentences(purpose, None if key in receipt["composed"] else observation,
+                                 row.get("uncertainty"), explanation))
+        if row.get("requirement") and row["function"] != purpose:
+            blocks.append(_sentences(row["function"]))
+        for item in row["evidence"]:
+            revision = f", revision {item['revision']}" if item.get("revision") is not None else ""
+            claim = "" if item["claim"] in (observation, purpose, row.get("consequence")) else _sentences(item["claim"]) + " "
+            blocks.append(f"{claim}*{item['source']}{revision}, {item['locator']}*")
+        name = _figure(row.get("figure"), images)
+        if name and name not in shown:
+            blocks.append(f"![{row['subject']}]({name})")
+            shown.add(name)
+        elif name:
+            blocks.append(f"[View {row['subject']}]({name})")
+        for gap in delivery["gaps"]:
+            if gap["occurrence"] in ids or gap["occurrence"] == label:
+                fact = gap["fact"].rstrip(". ")
+                decision = gap["decision"].rstrip(". ")
+                blocks.append(_sentences(f"The {decision} needs evidence for {fact}", gap["impact"]))
+        action = row.get("action")
+        if action == "retain":
+            action = "Keep " + row["subject"]
+        if action in {"resolve", "deferred", "excluded"}:
+            action = None
+        if row.get("method"):
+            title = "Proposed correction" if key in proposals else "Method to investigate"
+            blocks.append(f"**{title}.** " + _sentences(action, row["method"]))
+        elif action:
+            blocks.append(_sentences(action))
+        suggestion = row.get("recommendation")
+        selected = suggestion.get("alternative") if isinstance(suggestion, dict) else suggestion
+        if selected:
+            basis = suggestion.get("basis") if isinstance(suggestion, dict) else None
+            blocks.append(_sentences(f"**Recommendation.** {selected}", basis))
         options = row.get("alternatives", [])
         for option in ([options] if isinstance(options, str) else options):
             if isinstance(option, dict):
-                status = {True: "Feasible", False: "Infeasible"}.get(option.get("feasible"), "Unresolved")
-                reason = option.get("reason") or ""
-                chosen = row.get("recommendation")
-                if (isinstance(chosen, dict) and chosen.get("alternative") == option.get("name")
-                        and chosen.get("basis") == reason):
-                    reason = ""
-                lines.append(f"{status} — {option.get('name', '')}" + (f" — {reason}" if reason else ""))
+                if selected and selected == option.get("name"):
+                    continue
+                method = option.get("method") if option.get("method") != row.get("method") else None
+                label = "Rejected alternative" if option.get("feasible") is False else "Alternative"
+                blocks.append(_sentences(f"**{label}.** {option.get('name', '')}", method, option.get("reason")))
             elif isinstance(option, str):
-                lines.append(f"Alternative — {option}")
-        suggestion = row.get("recommendation")
-        if isinstance(suggestion, dict):
-            suggestion = " — ".join(str(suggestion[k]) for k in ("alternative", "basis") if suggestion.get(k))
-        if suggestion:
-            lines.append(f"Recommendation — {suggestion}")
-        if row.get("method"):
-            title = "Corrective proposal" if key in proposals else "Method under review"
-            lines.append(f"{title} — {row['method']}")
-        elif row["verdict"] == "FAIL" and key in targets:
-            lines.append("Correction method unavailable.")
-        for field in ("interfaces", "retain", "check", "recovery", "continuation", "notes",
-                      "calculations", "administration"):
-            value = row.get(field)
-            if value:
-                lines.append(f"{field.capitalize()} — " + (", ".join(map(str, value)) if isinstance(value, list) else str(value)))
-        for gap in delivery["gaps"]:
-            if gap["occurrence"] in (key, label):
-                fact = gap["fact"].rstrip(". ")
-                decision = gap["decision"].rstrip(". ")
-                lines.append(f"Missing evidence — {fact}. Decision — {decision}. {gap['impact']}")
-        for item in row["evidence"]:
-            revision = f", revision {item['revision']}" if item.get("revision") is not None else ""
-            claim = "Source for deviation" if item["claim"] == row.get("deviation") else item["claim"]
-            lines.append(f"{claim} ({item['source']}{revision}, {item['locator']})")
-        blocks.append("\n".join("- " + line for line in lines))
-    return "\n\n".join(blocks), receipt
+                blocks.append(_sentences(option))
+        blocks.append(_sentences(row.get("conflict_policy"), row.get("selection_policy"),
+                                 row.get("interfaces"), row.get("retain")))
+        blocks.append(_sentences(row.get("check"), row.get("recovery"), row.get("continuation")))
+        blocks.append(_sentences(row.get("notes"), row.get("calculations"), row.get("administration")))
+        for field in ("identity", "evidence_status"):
+            if row.get(field):
+                blocks.append(str(row[field]))
+    context = [_sentences(survey.get(k)) for k in ("units", "frame_definition", "exclude",
+                                                    "hits_definition", "assembly_sequence")]
+    if any(context):
+        blocks.extend(["### Scope and measurement conditions", *context])
+    assigned = {r["figure"] for r in delivery["occurrences"] if isinstance(r.get("figure"), str)}
+    for name in images if isinstance(images, dict) else ():
+        if name not in assigned and _figure(name, images):
+            blocks.append(f"[{name}]({name})")
+    return "\n\n".join(filter(None, blocks)), receipt
 
 
 def report(request, *, settings=None, store=None, state=None, writer=None, cache=None, terminology=None):
@@ -1777,9 +1861,10 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     delivery = grouped_delivery(delivery_records) if delivery_records is not None else None
     if delivery is not None:
         requested_delivery = requested & DELIVERY_FIELDS
-        optional = {"identity", "scope_role", "evidence_status", "notes", "calculations", "administration"}
+        optional = {"identity", "figure", "evidence_status", "notes", "calculations", "administration"}
         delivery["selected_occurrences"] = [
-            project_fields(row, DELIVERY_FIELDS, layers, requested_delivery, DELIVERY_FIELDS - optional)
+            project_fields(row, DELIVERY_FIELDS, layers, requested_delivery, DELIVERY_FIELDS - optional,
+                           hidden={"identity", "evidence_status", "administration"})
             for row in delivery["occurrences"]
         ]
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
@@ -1841,22 +1926,17 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     markdown = "\n\n".join(x["markdown"] for x in output if x["markdown"])
     writing = None
     if delivery is not None:
-        rendered, writing = delivery_markdown(delivery, writer=writer, cache=cache, terminology=terminology)
-        survey = request.get("survey")
-        if isinstance(survey, dict):
-            context = [f"- {key.replace('_', ' ').capitalize()} — {survey[key]}"
-                       for key in ("units", "frame_definition", "assumptions", "exclude",
-                                   "hits_definition", "assembly_sequence")
-                       if isinstance(survey.get(key), str) and survey[key]]
-            images = survey.get("images", {})
-            if isinstance(images, dict):
-                import re
-                for name, fingerprint in images.items():
-                    if (isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-]+[.](png|jpg|jpeg)", name)
-                            and isinstance(fingerprint, str) and re.fullmatch("[0-9a-f]{64}", fingerprint)):
-                        context.append(f"- [{name}]({name}) · SHA-256 `{fingerprint}`")
-            if context:
-                rendered += "\n\n## Inspection conditions and figures\n\n" + "\n".join(context)
+        survey = request.get("survey") or {}
+        use = request.get("report_choice") or {}
+        intention = (use.get("scope") or {}).get("purpose") or original_request
+        selected = {}
+        if isinstance(survey, dict) and project_fields({"survey": True}, {"survey"}, layers, set(), set()):
+            selected = project_fields(survey, {"units", "frame_definition", "assumptions", "exclude",
+                                                "hits_definition", "assembly_sequence", "images"},
+                                      layers, set(), set())
+        rendered, writing = delivery_markdown(
+            delivery, writer=writer, cache=cache, terminology=terminology,
+            intention=intention, survey=selected, requested=requested)
         markdown = "\n\n".join(filter(None, (rendered, markdown)))
     if investigation_result is not None:
         try:
@@ -1870,7 +1950,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
                     and not any(gap.get("reason") != "claim applicability or quantity basis differs; interpretation remains open"
                                 for gap in disposition.get("gaps", []))):
                 investigation_markdown = ("The measurements apply to different scopes. "
-                                          "A comparison between scopes remains unresolved."
+                                          "Compare values only within the same scope."
                                           if disposition.get("gaps") else "")
             text_notes = investigation_question_notes(question_results)
             markdown = "\n\n".join(filter(None, (markdown, text_notes, investigation_markdown)))
@@ -1903,6 +1983,11 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
                                   status_command=f"eng_sk status {request_id} --detail task"))
             markdown = "## Receipt conflict\n\n" + notice + ("\n\n" + markdown if markdown else "")
     draft = None
+    if markdown and re.search(r"\bremains\s+provisional\b", markdown, re.I):
+        errors.append(dict(section="wording", kind="unsupported qualification",
+                           reason="Name the missing evidence, affected decision and next check."))
+        markdown = "\n\n".join(block for block in markdown.split("\n\n")
+                                if not re.search(r"\bremains\s+provisional\b", block, re.I))
     if markdown:
         language = runpy.run_path(
             str(operations.ROOT / "skills/engineering-controlled-language/check.py")

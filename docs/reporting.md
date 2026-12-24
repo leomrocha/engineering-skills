@@ -234,10 +234,10 @@ provider, purpose, input and call conditions. Check owner authorization,
 permissions, privacy and spending limits. Never pass model configuration
 or executable callbacks through report JSON.
 
-The callback receives one batch of selected IDs, reasons and consequences
+The callback receives one batch of selected IDs, observations, reasons and consequences
 with writing instructions and an optional approved terminology mapping.
 Return a mapping of IDs to explanations composed from the supplied clauses.
-The renderer rejects new claims and falls back per section. It never retries.
+For an observation the callback can instead return `{"order":"evidence_first"}` or `{"order":"impact_first"}` for its ID. The renderer composes the section from the exact observation and explanation. The renderer rejects new claims and falls back per section. It never retries.
 Persist `receipt["pipeline"]["writing"]["cache"]` privately and pass it as
 `cache` for the next revision. The renderer rechecks cached clauses against
 the selected text and instructions. The receipt gives writer calls, input
@@ -256,7 +256,7 @@ Call `harness.comparison.investigate_and_compare(request, path, investigate, wri
 
 Review each branch separately. Preserve edits and retry in a new directory after a failure. The receipt measures elapsed seconds including investigation and worker overlap. Literal omissions can include paraphrases. Check them manually. Reported reuse and intervention counts come from supplied measurements. Missing counters remain unknown.
 
-Survey records can supply units, frame_definition, assumptions, exclude, hits_definition, assembly_sequence and images keyed by local PNG or JPEG filenames with SHA-256 values. The renderer lists supplied references. Verify the files independently before relying on them.
+Survey records can supply units, frame_definition, assumptions, exclude, hits_definition, assembly_sequence and images keyed by local PNG or JPEG filenames with SHA-256 values. The renderer places a matching `figure` at its first finding and links the same file at later findings. It lists other supplied references separately. A `hide` rule for `survey` suppresses the entire survey. Use `images` to hide just the images or `figure` for an occurrence. Verify file contents, revision, location and permission at the project caller. The renderer checks the reference syntax only. A scope statement and the result open an occurrence report. The renderer keeps internal identity, evidence status and administration in the work record unless a display rule or field request selects them.
 
 ### Select a report for the reader
 
