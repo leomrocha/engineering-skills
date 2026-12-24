@@ -195,7 +195,7 @@
   "resolution": "1 microsecond in the counter",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason",
-  "known_bias": "a child process that still runs at the end is absent"
+  "known_bias": "a child process that still runs at the end is absent; the value holds the cost of the counter reads, which counts for a task below 1 ms"
  },
  {
   "id": "cpu.system",
@@ -213,7 +213,7 @@
   "resolution": "1 microsecond in the counter",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason",
-  "known_bias": "a child process that still runs at the end is absent"
+  "known_bias": "a child process that still runs at the end is absent; the value holds the cost of the counter reads, which counts for a task below 1 ms"
  },
  {
   "id": "cpu.total",
@@ -231,7 +231,7 @@
   "resolution": "1 microsecond in the counter",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason",
-  "known_bias": "a child process that still runs at the end is absent"
+  "known_bias": "a child process that still runs at the end is absent; the value holds the cost of the counter reads, which counts for a task below 1 ms"
  },
  {
   "id": "cpu.utilization",
@@ -249,7 +249,7 @@
   "resolution": "ratio of two measured values",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason when time.run is 0",
-  "known_bias": "short tasks reach the resolution of the counter"
+  "known_bias": "the processor counters cover some microseconds more than the clock, so a task below 1 ms can show more than its real use"
  },
  {
   "id": "memory.peak_tree",

@@ -65,7 +65,7 @@ def change(baseline, candidate, kind, direction):
         row['percentage_points'] = 100 * (candidate - baseline)
     elif direction == 'lower' and baseline > 0:
         row['percent_reduction'] = 100 * (baseline - candidate) / baseline
-    if kind == 'duration' and baseline > 0 and candidate > 0:
+    if kind == 'duration' and direction == 'lower' and baseline > 0 and candidate > 0:
         row['speedup'] = baseline / candidate
     gain = row['difference'] if direction == 'higher' else -row['difference']
     row['effect'] = 'none' if direction == 'none' else 'equal' if gain == 0 else 'better' if gain > 0 else 'worse'

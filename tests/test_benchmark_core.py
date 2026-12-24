@@ -223,6 +223,54 @@ class Instruments(unittest.TestCase):
         self.assertGreaterEqual(counters.user + counters.system, 0.1)
 
 
+class Adapters(unittest.TestCase):
+    """The adapters keep the definitions and the scoring of the existing measures."""
+
+    def setUp(self):
+        self.suite = suite.discover()[0]['existing-tools']
+        self.cases = {case.id: case for case in self.suite.cases('standard')}
+
+    def score(self, name, output):
+        return self.suite.score(None, self.cases[name], self.suite.variants[0], output)
+
+    def test_measure_titles_equal_the_original_ones(self):
+        from harness.benchmark.suites import existing
+        original = existing.tool('benchmark', 'kb').MEASURES
+        self.assertEqual({code: row[1] for code, row in existing.MEASURES.items()},
+                         {code: row[1] for code, row in original.items()})
+        self.assertEqual({code: row[0].partition('_')[2] for code, row in existing.MEASURES.items()},
+                         {code: row[0] for code, row in original.items()})
+
+    def test_workflow_usage_gives_the_known_counts(self):
+        from harness.benchmark.suites import existing
+        with tempfile.TemporaryDirectory() as folder:
+            output = existing.usage_report(folder)
+        self.assertTrue(self.score('workflow-usage', output).passed, output)
+        verdict = self.score('workflow-usage', dict(output, retries=0, actual_tokens={}))
+        self.assertEqual((verdict.passed, len(verdict.failures)), (False, 2))
+
+    def test_scores_name_each_failed_case(self):
+        rows = [dict(name='a', passed=True, error=None), dict(name='b', passed=False, error=None)]
+        verdict = self.score('reasoning-cases', rows)
+        self.assertEqual((verdict.passed, verdict.observations[0].value, verdict.failures[0].summary),
+                         (False, 0.5, 'b: wrong result'))
+        self.assertTrue(self.score('reasoning-cases', rows[:1]).passed)
+        self.assertFalse(self.score('reasoning-cases', []).passed)
+
+    def test_unknown_replay_cases_are_no_success(self):
+        rows = [dict(case_id='a', state='DONE', failure_kind=None), dict(case_id='b', state='UNKNOWN', failure_kind='x')]
+        verdict = self.score('phase1-replay', rows)
+        self.assertEqual([(row.metric, row.value) for row in verdict.observations],
+                         [('outcome.correct_answers', 1.0), ('existing.unknown_cases', 1)])
+        self.assertFalse(self.score('phase1-replay', rows[1:]).passed)
+
+    def test_absent_measures_are_null_with_a_reason(self):
+        verdict = self.score('kb-measures-fixture', dict(version=9, measures={}))
+        self.assertFalse(verdict.passed)
+        self.assertEqual(len(verdict.observations), 11)
+        self.assertTrue(all(row.value is None and row.reason for row in verdict.observations))
+
+
 class Runs(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

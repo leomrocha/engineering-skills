@@ -151,6 +151,8 @@ def methodology(run):
         f'Spread: {method["spread"]}. The 95th percentile needs {method["minimum_values_for_percentile_95"]} values.',
         'Percent reduction = 100 x (baseline - candidate) / baseline, for a positive baseline and a lower-is-better '
         'metric. Speedup = baseline time / candidate time. A rate difference stands in percentage points.',
+        *([] if any(row['case']['kind'] == 'human' for row in run.cases) else
+          ['No person rated a result of this run, so human quality is not measured.']),
         'An attempt has the mark disturbed when the load average of one minute, minus the workers of the benchmark, is '
         'above half of the logical cores, or when attempts run at the same time.')),
         '## Suites\n', table(('Suite', 'Question', 'Version', 'Repetitions', 'Warm-up runs'), [

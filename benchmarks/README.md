@@ -57,6 +57,10 @@ A case value is the median of its repetitions (the mean for shares and scores). 
 
 `--compare` refuses a changed case, a changed suite version, a changed metric definition and, for times, processor time, memory and storage, another computer, interpreter, concurrency or count of warm-up runs.
 
+### Report a reproduction
+
+Run the command of `reproduce.md` with `--role outside`, or with `--role independent` when the evaluation is independent of the project. Then check the run with `--verify`. Send the run directory without `kb/`, or `run.json`, `system.json`, `cases.jsonl`, `attempts.jsonl`, `observations.jsonl`, `metrics.json` and `checksums.sha256`. State the differences from `reproduce.md`. The command uploads nothing.
+
 ## Interface for authors of suites and renderers
 
 ### Records
