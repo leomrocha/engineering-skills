@@ -15,8 +15,7 @@ import time
 from harness.benchmark.model import Comparison, Failure, Variant
 from harness.benchmark.suite import Suite, load_cases
 
-from .routing import (count, file_digest, launcher, metric, project, remove_project, sandbox_absent,
-                      verdict)
+from .routing import (count, file_digest, knowledge, launcher, metric, project, remove_project, sandbox_absent, verdict)
 from .software import plain_run
 
 # The procedure doubles a length. With the input field fault it raises; with the field omit it drops the result;
@@ -49,7 +48,7 @@ def install(ctx, factor=2, previous=None):
     folder = project(ctx)
     (folder / 'measure.py').write_text(PROCEDURE.replace('FACTOR', str(factor)))
     contract = dict(operation='measure', role='mechanical-engineer', owner='operator', entry='measure.py',
-                    checks=['result'], term='length', source='case', conditions={'unit': 'mm'},
+                    checks=['result'], term='length', source='case', aliases=[knowledge(ctx)], conditions={'unit': 'mm'},
                     cases=[dict(input={'length': 2}, expected={'result': 2 * factor})])
     code, reply, text = launcher(ctx, 'stage', data=contract)
     if code:
@@ -91,6 +90,7 @@ def interrupt(ctx, script, request):
 
 class Goals(Suite):
     id = 'goals'
+    version = 2
     warmups = dict(quick=0, standard=0, full=0)   # each attempt is a first use of its project
     title = 'Goals and actual effects'
     question = 'Which requested effects happen once, which forbidden effects happen, and which claims are false?'

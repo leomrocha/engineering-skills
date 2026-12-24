@@ -13,6 +13,7 @@ import time
 
 from harness.benchmark.model import Comparison, Failure, Metric, Observation, Score, Variant
 from harness.benchmark.suite import Suite, load_cases
+from harness.benchmark.suites._knowledge import build_statements
 
 PROFILES_ALL = ['quick', 'standard', 'full']
 
@@ -39,6 +40,22 @@ def project(ctx):
         folder = Path(tempfile.mkdtemp(prefix='eng-sk-benchmark-')).resolve()
         pointer.write_text(str(folder))
     return Path(pointer.read_text())
+
+
+KNOWLEDGE = 'kb/cases.sqlite3'
+
+
+def knowledge(ctx):
+    """Write one invented knowledge base into the disposable project. Return its alias.
+
+    A procedure needs a present knowledge source. The project brings its own, so an attempt gives the same result in a
+    checkout and in an installation without a database.
+    """
+    path = project(ctx) / KNOWLEDGE
+    if not path.exists():
+        build_statements(path, [dict(id='CASE-1', text='An invented record of the benchmark project.')])
+        path.chmod(0o600)
+    return f'project.cases.{hashlib.sha256(KNOWLEDGE.encode()).hexdigest()[:16]}'
 
 
 def remove_project(ctx):

@@ -7,8 +7,7 @@ from harness.benchmark.model import Comparison, Failure, Variant
 from harness.benchmark.suite import Suite, load_cases
 
 from .goals import PROCEDURE
-from .routing import (count, launcher, metric, project, remove_project, sandbox_absent,
-                      verdict)
+from .routing import (count, knowledge, launcher, metric, project, remove_project, sandbox_absent, verdict)
 from .software import plain_run
 
 
@@ -16,7 +15,7 @@ def install(ctx, factor, previous=None):
     folder = project(ctx)
     (folder / 'measure.py').write_text(PROCEDURE.replace('FACTOR', str(factor)))
     contract = dict(operation='measure', role='mechanical-engineer', owner='operator', entry='measure.py',
-                    checks=['result'], term='length', source='case', conditions={'unit': 'mm'},
+                    checks=['result'], term='length', source='case', aliases=[knowledge(ctx)], conditions={'unit': 'mm'},
                     cases=[dict(input={'length': 2}, expected={'result': 2 * factor})],
                     calculation=dict(access='read-only', deterministic=True, inputs=['length'],
                                      assumptions={'unit': 'mm'}, formula=f'result = length * {factor}',
@@ -33,6 +32,7 @@ def install(ctx, factor, previous=None):
 
 class Reuse(Suite):
     id = 'reuse'
+    version = 2
     warmups = dict(quick=0, standard=0, full=0)   # each attempt is a first use of its project
     title = 'Reuse of an earlier calculation'
     question = 'Does a repeat avoid work, and does each relevant change cause new work with a current value?'

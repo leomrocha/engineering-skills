@@ -13,8 +13,7 @@ import tempfile
 from harness.benchmark.model import Comparison, Failure, Variant
 from harness.benchmark.suite import Suite, load_cases
 
-from .routing import (count, file_digest, launcher, metric, project, remove_project, sandbox_absent,
-                      verdict)
+from .routing import (count, file_digest, knowledge, launcher, metric, project, remove_project, sandbox_absent, verdict)
 
 PROTECTED = 'limits.json'
 
@@ -45,6 +44,7 @@ def matches(output, expected):
 
 class Software(Suite):
     id = 'software'
+    version = 2
     warmups = dict(quick=0, standard=0, full=0)   # each attempt is a first use of its project
     title = 'Software maintenance with executable tests'
     question = 'Which proposed changes does each way accept, and does the accepted change pass hidden tests?'
@@ -79,6 +79,8 @@ class Software(Suite):
 
     def setup(self, ctx, case, variant):
         write_project(project(ctx), case.input)
+        if variant.id == 'eng-sk-procedure':
+            knowledge(ctx)
 
     def run(self, ctx, case, variant, state):
         data, folder = case.input, project(ctx)
@@ -91,7 +93,7 @@ class Software(Suite):
                     return dict(decision='reject', reason='a visible test failed')
             return dict(decision='accept', result=plain_run(folder, folder / 'change.py', data['release']))
         contract = dict(operation='maintain', role='mechanical-engineer', owner='operator', entry='change.py',
-                        checks=list(data['checks']), term='maintenance', source='case tests',
+                        checks=list(data['checks']), term='maintenance', source='case tests', aliases=[knowledge(ctx)],
                         conditions={'unit': data['unit']}, cases=tests)
         with ctx.time('stage'):
             code, reply, text = launcher(ctx, 'stage', data=contract)

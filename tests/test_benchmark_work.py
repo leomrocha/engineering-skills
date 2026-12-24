@@ -70,6 +70,21 @@ class References(unittest.TestCase):
         self.assertEqual(routing.phrase_match('Do not stop.')['mode'], 'stop')
         self.assertEqual(routing.phrase_match('Thank you.')['mode'], 'none')
 
+    def test_project_brings_its_own_knowledge_source(self):
+        sys.path.insert(0, str(ROOT / 'kb'))
+        import project_catalog
+        with tempfile.TemporaryDirectory() as folder:
+            ctx = Context(Path(folder), Path(folder), Path(folder) / 'evidence', seed=1)
+            project = routing.project(ctx)
+            try:
+                alias = routing.knowledge(ctx)
+                before = (project / routing.KNOWLEDGE).stat().st_mtime_ns
+                self.assertEqual(routing.knowledge(ctx), alias)
+                self.assertEqual((project / routing.KNOWLEDGE).stat().st_mtime_ns, before)
+                self.assertEqual(project_catalog.source_name(project, project / routing.KNOWLEDGE), alias)
+            finally:
+                routing.remove_project(ctx)
+
     def test_question_block(self):
         text = '# Title\n\nUnresolved question q1: contradictory provisions.\n\nWhich datum applies? A'
         block = reports.paragraphs(text, dict(id='q1', question='What is the limit?'))
