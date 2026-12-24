@@ -126,7 +126,7 @@ class GraphExplorationTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
     def test_graph_neighbor_limits_and_direction_are_validated(self):
-        for args, message in [({'direction':'sideways'},'direction must'),({'limit':201},'limit must'),
+        for args, message in [({'direction':'sideways'},'direction must'),({'limit':0},'limit must'),
                               ({'offset':-1},'offset must')]:
             with self.subTest(args=args), self.assertRaisesRegex(ValueError,message):
                 graph_neighbors(self.databases,self.catalog,self.dispatch,records,

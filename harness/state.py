@@ -401,10 +401,15 @@ def _script(char):
     return "word"
 
 
+def search_key(value):
+    """Fold letter case, width, accents and dashes for a comparison of words. The caller keeps the source spelling."""
+    key = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", value).translate(DASHES).casefold())
+    return unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", key))
+
+
 def object_terms(value):
     """Split a text into search terms. The caller keeps the source spelling; no term replaces it."""
-    key = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", value).translate(DASHES).casefold())
-    key = unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", key))
+    key = search_key(value)
     terms, last = [], 0
 
     def add(text, start, script, number=False):
@@ -724,3 +729,59 @@ class RelatedObjects(dict):
 def object_match(recorded, request):
     """Compare a recorded object with a request: None, or the reason and the terms of the match."""
     return RelatedObjects([request], [request])[recorded]
+
+
+PASSAGE_WORD = re.compile(r"[^\W\d_]+|\d+")
+
+
+class PassageMatch:
+    """Find the object of a request in passages of text and in names of files or functions.
+
+    A request holds more words than a file name, and a passage holds more words than a request. The comparison
+    runs in both directions and keeps the better rank. The rank gives an order and drops no match.
+    """
+
+    def __init__(self, clauses):
+        named = [clause for clause in clauses if names_object([clause], FUNCTION_WORDS | GENERIC_WORDS)]
+        self.clauses = named or [clause for clause in clauses if names_object([clause])]
+        self.request = RelatedObjects(self.clauses)
+        terms = [term for clause in self.clauses for term in object_terms(clause) if term.text not in FUNCTION_WORDS]
+        words = [term for term in terms if not term.number]
+        words = [term for term in words if term.text not in GENERIC_WORDS] or words or terms
+        self.words = {term.text for term in words if not term.number}
+        self.runs = {term.text for term in words if term.script not in {"word", "number"}}
+        self.numbers = {part.lstrip("0") for term in words if term.number for part in re.findall(r"\d+", term.text)}
+        self.known = {}
+
+    def candidate(self, passage):
+        """True when a passage holds a word that can name the object. A cheap test before the full comparison."""
+        words = set(PASSAGE_WORD.findall(search_key(passage)))
+        for word in words:
+            if word in self.known:
+                continue
+            if word.isdecimal():
+                self.known[word] = word.lstrip("0") in self.numbers
+            elif self.runs and any(word in run or run in word for run in self.runs):
+                self.known[word] = True
+            else:
+                self.known[word] = any(self.request.agree(term)[0] & self.words for term in object_terms(word))
+        return any(self.known[word] for word in words)
+
+    def __call__(self, passage):
+        """Return the best match of one passage, or None."""
+        if not self.clauses or not self.candidate(passage):
+            return None
+        found = [self.request.match(passage)]
+        if found[0] and found[0]["rank"] == 1:
+            # A line such as "conveyor" holds words of the request and not its complete name.
+            found[0]["rank"] = 3
+        text = RelatedObjects([passage], [passage])
+        for number, clause in enumerate([". ".join(self.clauses), *(self.clauses if len(self.clauses) > 1 else ())]):
+            if match := text.match(clause):
+                # The passage has the place of the request here, so the two names in the reason change their places.
+                reason = re.sub("the (request|record)", lambda word: "the record" if word[1] == "request" else
+                                "the request", match["reason"])
+                if number:
+                    match["rank"], reason = max(match["rank"], RESTRICTED - 1), "one sentence of the request: " + reason
+                found.append(dict(match, reason=reason))
+        return min((match for match in found if match), key=lambda match: match["rank"], default=None)

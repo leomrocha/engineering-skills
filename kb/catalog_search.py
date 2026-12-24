@@ -140,6 +140,9 @@ def catalog_revision(db, info, *, cache=False):
     return revision, identity
 
 
+SNAPSHOT_MISMATCH = 'search snapshot mismatch or unavailable, restart at offset 0 without snapshot'
+
+
 def _page_receipt(result, databases, catalog, args, before):
     query = {key: value for key, value in args.items() if not key.startswith('_') and key not in ('snapshot', 'offset', 'link_offset')}
     versions = []
@@ -169,7 +172,7 @@ def _page_receipt(result, databases, catalog, args, before):
             'index', 'model', 'size', 'full_size', 'source')]))
     snapshot = _token([query, versions]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
-        raise ValueError('search snapshot mismatch or unavailable, restart at offset 0 without snapshot')
+        raise ValueError(SNAPSHOT_MISMATCH)
     result['page']['snapshot'] = snapshot
     result['query'] = {**query, 'offset': result['page']['offset']}
     if args.get('link_offset'):
@@ -177,7 +180,6 @@ def _page_receipt(result, databases, catalog, args, before):
     return result
 
 
-REFERENCE_LIMIT = 20
 REFERENCE_DEFAULT = 10
 SEARCH_WIRE_LIMIT = 16_384
 INVENTORY_WIRE_LIMIT = 8_192
@@ -185,7 +187,7 @@ COMPACT_ALIAS_LIMIT = 8
 EXACT_REFERENCE_TOOLS = {
     'resource': 'get', 'statement': 'statement_source', 'passage': 'passage_source',
     'media': 'media_record', 'discovery': 'discovery_record', 'private': 'private_record_exact',
-    'fact': 'fact_record',
+    'fact': 'fact_record', 'rule': 'passage_source',
 }
 REFERENCE_FIELDS = (
     'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
@@ -196,14 +198,16 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
+    'subject_words_omitted', 'rules',
 )
+ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
 
 def compact_search_sources(args):
     aliases = args.get('sources')
     if (type(aliases) is not list or not 1 <= len(aliases) <= COMPACT_ALIAS_LIMIT
-            or any(not isinstance(alias, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', alias)
-                   for alias in aliases) or len(aliases) != len(set(aliases))):
+            or any(not isinstance(alias, str) or not ALIAS.fullmatch(alias) for alias in aliases)
+            or len(aliases) != len(set(aliases))):
         return None
     if args.get('access', 'local') != 'local' or args.get('public_query') or args.get('dbpedia_resource'):
         return None
@@ -212,11 +216,18 @@ def compact_search_sources(args):
 
 def compact_search_scope_gap(args):
     aliases = args.get('sources')
-    exact = [alias for alias in aliases[:64] if isinstance(alias, str) and len(alias) <= 80] if isinstance(aliases, list) else []
+    exact = list(dict.fromkeys(alias for alias in aliases if isinstance(alias, str) and ALIAS.fullmatch(alias))
+                 ) if isinstance(aliases, list) else []
+    following = dict(diagnostic='explicit-local-alias-selection-required',
+                     next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)))
+    first = dict({key: value for key, value in args.items() if key not in {'offset', 'snapshot'} and not key.startswith('_')},
+                 sources=exact[:COMPACT_ALIAS_LIMIT])
+    if len(exact) > COMPACT_ALIAS_LIMIT and len(exact) == len(aliases) and compact_search_sources(first):
+        # One call names at most eight sources. The caller repeats the search for the remaining sources.
+        following = dict(diagnostic='more-than-eight-sources', next_lookup=dict(tool='search_kbs', arguments=first),
+                         remaining_sources=exact[COMPACT_ALIAS_LIMIT:])
     return dict(detail='references', outcome='incomplete', sources=[], matches=[], selected=[],
-                requested_count=len(aliases) if isinstance(aliases, list) else 0,
-                diagnostic='explicit-local-alias-selection-required',
-                next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)),
+                requested_count=len(aliases) if isinstance(aliases, list) else 0, **following,
                 page=dict(offset=args.get('offset', 0), page_size=args.get('page_size', REFERENCE_DEFAULT),
                           snapshot=None, next_offset=None, has_more=False))
 
@@ -239,6 +250,8 @@ def reference_row(hit, versions=None):
                 'rule_id', 'version', 'as_of', 'freshness', 'assertion_active', 'incomplete_count') if name in proof}
         if record.get('conflict_count'):
             metadata['conflict_count'] = record['conflict_count']
+    if kind == 'rule':
+        metadata.update((name, record[name]) for name in ('condition', 'action', 'source') if record.get(name) is not None)
     if metadata:
         reference['metadata'] = metadata
     if versions is not None:
@@ -247,8 +260,10 @@ def reference_row(hit, versions=None):
                  'path_incomplete', 'valid_until_passed'):
         if name in hit:
             reference[name] = hit[name]
+    if kind == 'rule' and not record.get('passage_id'):
+        return reference        # The reference holds the complete rule, and the rule names no passage.
     tool = EXACT_REFERENCE_TOOLS[kind]
-    arguments = dict(kb=hit['kb'], id=hit['id'])
+    arguments = dict(kb=hit['kb'], id=record['passage_id'] if kind == 'rule' else hit['id'])
     if kind == 'discovery':
         arguments = dict(kb=hit['kb'], source_id=record.get('source_id') or hit['id'])
         if metadata.get('edition_id'):
@@ -328,6 +343,82 @@ def compact_search_result(result):
                         allow_continue=clean, diagnostic_tool='search_kbs')
 
 
+def kinds_of(args):
+    kinds = args.get('kinds') or [args.get('kind')]
+    return kinds if isinstance(kinds, list) else []
+
+
+def count_rules(db):
+    """Return the count of the rules that rule_search.read_rules gives for today, and None when the source cannot give it."""
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_inference_rule'").fetchone():
+            return 0
+        return db.execute("""SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'
+            AND (valid_from IS NULL OR valid_from<=:day) AND (valid_until IS NULL OR valid_until>:day)""",
+                          dict(day=time.strftime('%Y-%m-%d', time.gmtime()))).fetchone()[0]
+    except sqlite3.Error:
+        return None
+
+
+def search_rules(databases, catalog, args, dispatch, records, providers, observe):
+    """Page through every active text rule of the selected sources, in the reading order of kb/rule_search.py for the term."""
+    from rule_search import read_rules, reading_order
+    if kinds_of(args) != ['rule'] or args.get('kind') not in {None, 'rule'}:
+        raise ValueError('kind rule needs a search without another kind')
+    filters = sorted({'mode', 'language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id',
+                      'source_kind', 'discovery_status', 'text_status', 'link_offset'} & {key for key in args if args[key]})
+    if filters:
+        raise ValueError('kind rule does not support ' + ', '.join(filters))
+    size, offset, term = args['page_size'], args.get('offset', 0), args.get('term', '')
+    if type(size) is not int or size < 1:
+        raise ValueError('page_size must be a positive integer')
+    if type(offset) is not int or offset < 0:
+        raise ValueError('offset must be a nonnegative integer')
+    if not isinstance(term, str) or len(term) > 512:
+        raise ValueError('term must be a string of at most 512 characters')
+    day, states, ranked = time.strftime('%Y-%m-%d', time.gmtime()), [], []
+    selected = args.get('sources') or list(catalog)
+    for alias in selected:
+        info = catalog.get(alias, {})
+        if alias not in databases:
+            states.append(dict(kb=alias, outcome='unavailable', match_count=0, reason=info.get('error', 'unknown KB alias'),
+                               availability=info.get('_availability', 'unavailable' if info else 'absent')))
+            continue
+        state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules of ' + day])
+        try:
+            revision, _ = catalog_revision(databases[alias], info)
+            key = _token(['text rules', alias, revision, day, term])
+            ordered = _known_ranking(key) if revision else None
+            if ordered is None:
+                rules = read_rules(databases[alias], day) if count_rules(databases[alias]) != 0 else []
+                ordered = [rules[number] for number in reading_order(rules, term)]
+                if revision:
+                    _keep_ranking(key, (ordered, {}))
+            else:
+                ordered = ordered[0]
+            ranked += [(place, alias, rule) for place, rule in enumerate(ordered, 1)]
+            state.update(outcome='complete_with_results' if ordered else 'complete_no_match', match_count=len(ordered),
+                         rules=len(ordered), _repeatable=True)
+        except sqlite3.Error as error:
+            state.update(outcome='incomplete', match_count=0, reason=str(error))
+        states.append(state)
+    ranked.sort(key=lambda row: (row[0], row[1]))
+    matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
+                           {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source')}),
+                    rank_score=1.0 / (RANK_BASE + place),
+                    match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
+                                           method='reading order of the text rules', source_rank=place))
+               for place, alias, rule in ranked[offset:offset + size]]
+    more = offset + len(matches) < len(ranked)
+    for state in states:
+        state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
+    return dict(requested=list(args.get('sources', [])), selected=selected, sources=states, matches=matches, linked=[], links=[],
+                link_page=dict(offset=0, limit=LINK_PAGE, has_more=False, next_offset=None), skipped=[],
+                outcome='complete' if all(row['outcome'].startswith('complete') for row in states) else 'incomplete',
+                page=dict(offset=offset, page_size=size, total=len(ranked), has_more=more,
+                          next_offset=offset + len(matches) if more else None))
+
+
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
     """Search the selected sources, or every catalog source and provider when the request names no source.
 
@@ -342,8 +433,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         if compact_search_sources(args) is None:
             return compact_search_scope_gap(args)
         args = dict(args, page_size=args.get('page_size', REFERENCE_DEFAULT))
-        if type(args['page_size']) is not int or not 1 <= args['page_size'] <= REFERENCE_LIMIT:
-            raise ValueError(f'compact page_size must be from 1 to {REFERENCE_LIMIT}')
+        if type(args['page_size']) is not int or args['page_size'] < 1:
+            raise ValueError('compact page_size must be a positive integer')
         if args.get('offset') and 'snapshot' not in args:
             raise ValueError('compact continuation requires a search snapshot, restart at offset 0')
         providers = None
@@ -364,9 +455,12 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 # A reader still refers to the previous file. Keep independent aliases available.
                 databases = {name: db for name, db in databases.items() if name != alias}
                 catalog = {**catalog, alias: {'error': str(exc)}}
-        result = search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+        search = search_rules if 'rule' in kinds_of(args) else search_bounded
+        result = search(databases,catalog,args,dispatch,records,providers,observe)
         result = _page_receipt(result, databases, catalog, args, before)
         return compact_search_result(result) if compact else result
+    if 'rule' in kinds_of(args):
+        raise ValueError('kind rule requires page_size')
     if 'snapshot' in args:
         raise ValueError('search snapshot requires page_size')
     if 'link_offset' in args:
@@ -704,12 +798,12 @@ def rank_source(db, lexical, match, vectors, filters, private, weight):
 
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Order every match, then read the records and the links of one page only."""
-    from discovery import describe_discoveries, match_discoveries
+    from discovery import describe_discoveries, match_discoveries, question_match
     from search_index import Hits, bounded_fallback, match_keys, read_changes, validate_annotation_filters
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
-    if type(page_size) is not int or not 1<=page_size<=100:
-        raise ValueError('page_size must be an integer from 1 to 100')
+    if type(page_size) is not int or page_size<1:
+        raise ValueError('page_size must be a positive integer')
     for name,value in (('offset',offset),('link_offset',link_offset)):
         if type(value) is not int or value<0:
             raise ValueError(name+' must be a nonnegative integer')
@@ -775,6 +869,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if fallback.get('reason'):
                 fallback['fallback_reason']=fallback['reason']
             fallback.update(index_cause=cause,reason=f'search index is {cause}; bounded read-only fallback used')
+            if local_args.get('mode','auto')=='auto' and '"' not in term:
+                words=question_match(None,term,set())[1]
+                if len(words)>1 and not source_stopped() and len(bounded_fallback(
+                        db,alias,{**local_args,'mode':'question'},source_deadline[0],cap=len(rows)+1)[0])>len(rows):
+                    fallback['subject_words_omitted']=words
             rows.sort(key=lambda row:(row['score'],row['kind'],str(row['id']),row.get('revision') or 0))
             return ([(record_key(row['kind'],row['id'],row.get('revision')),row['score'],row['matches']) for row in rows],
                     None,fallback)
@@ -892,6 +991,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             state['reason']=f'search index is {causes[0]}; bounded read-only fallback used'
             if fallback_reasons:
                 state['fallback_reason']=fallback_reasons[0]
+        omitted=list(dict.fromkeys([*(discovery_state or {}).get('subject_words_omitted',()),
+                                    *lexical_state.get('subject_words_omitted',())]))
+        if omitted:
+            state['subject_words_omitted']=omitted
+        rules=count_rules(db)
+        if rules!=0:
+            state['rules']=rules
         complete=all(outcome=='complete' for _,outcome in parts)
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
@@ -1034,6 +1140,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if interrupted_page:
                 state['_repeatable']=False
         action=index_action(state)
+        if state.get('subject_words_omitted'):
+            action=' '.join(filter(None,(action,'Records that hold only some of the subject words were not searched. '
+                                                'Search each word of subject_words_omitted in its own call.')))
         if action:
             state['action']=action
     result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
@@ -1238,8 +1347,8 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     if direction not in {'both', 'incoming', 'outgoing'}:
         raise ValueError('direction must be both, incoming or outgoing')
     limit = args.get('limit', 80)
-    if type(limit) is not int or not 1 <= limit <= 200:
-        raise ValueError('limit must be an integer from 1 to 200')
+    if type(limit) is not int or limit < 1:
+        raise ValueError('limit must be a positive integer')
     offset = args.get('offset', 0)
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
@@ -1363,7 +1472,6 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
 IMPACT_EVIDENCE = ('source-statement', 'asserted-passage', 'direct_attestations', 'inferred_support', 'proof-premise-N')
 IMPACT_DEFAULT = ('depends_on', 'uses', 'verifies', 'applies_to') + IMPACT_EVIDENCE
 IMPACT_NAMES = frozenset(RELATIONS) | set(IMPACT_EVIDENCE) | {'media-source-statement', 'media-source-passage'}
-IMPACT_PAGE = 200
 IMPACT_TABLES = {'statement': 'source_statement', 'passage': 'src_source_passage', 'fact': 'kb_fact',
                  'resource': 'resource_revision', 'media': 'media_reference'}
 
@@ -1592,10 +1700,9 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     if depth is not None and (type(depth) is not int or depth < 1):
         raise ValueError('depth must be a positive integer')
     compact = args.get('detail') == 'references'
-    maximum = REFERENCE_LIMIT if compact else IMPACT_PAGE
     limit = args.get('limit', REFERENCE_DEFAULT if compact else 80)
-    if type(limit) is not int or not 1 <= limit <= maximum:
-        raise ValueError(f'limit must be an integer from 1 to {maximum}')
+    if type(limit) is not int or limit < 1:
+        raise ValueError('limit must be a positive integer')
     if compact and kind == 'resource' and 'rev' not in args:
         raise ValueError('compact resource impact requires the exact root revision')
     if compact:

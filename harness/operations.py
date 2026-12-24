@@ -1,12 +1,15 @@
 """Route known operations through the package, its live catalogue and a reviewed procedure."""
 
+import ast
 import json
 import math
+import os
 from pathlib import Path
 import re
 import shlex
 import sqlite3
 import stat
+import subprocess
 import sys
 import time
 import unicodedata
@@ -16,7 +19,7 @@ from .policy import resolve
 from .state import (
     RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, recall_metadata, recall_namespace,
     publication_matches, publish_candidate, recall_pointer_key, recall_scope, reference_identity,
-    FUNCTION_WORDS, GENERIC_WORDS, RESTRICTED, functional_context, names_object, prose_key,
+    FUNCTION_WORDS, GENERIC_WORDS, RESTRICTED, PassageMatch, functional_context, names_object, prose_key,
     require, stage_publication, store_reference, text,
 )
 
@@ -2394,9 +2397,10 @@ def fit_recall(payload, related, render):
     """
     rows = [{**{key: row[key] for key in ("reference", "eligibility", "reason")},
              **({"match": row["match"]["reason"]} if "match" in row else {}),
-             **({"task": row["task"]} if row.get("task") not in (None, row["reference"]["id"]) else {})}
+             **({"task": row["task"]} if row.get("task") not in (None, row["reference"]["id"]) else {}),
+             **({"differing_fields": row["differing_fields"]} if "differing_fields" in row else {})}
             for row in related["references"]]
-    rules = sum(row["reference"]["kind"] == "decision-rule" for row in rows)
+    rules, conflicts = (sum(row["reference"]["kind"] == kind for row in rows) for kind in MANDATORY_KINDS)
 
     def reply(shown, command):
         fields = dict(recall=rows[:shown], recall_total=len(rows), more_references=shown < len(rows))
@@ -2406,6 +2410,8 @@ def fit_recall(payload, related, render):
                 fields["recall_input"] = RECALL_INPUT
         if shown < rules:
             fields["recall_rules_omitted"] = rules - shown
+        if shown < rules + conflicts:
+            fields["recall_conflicts_omitted"] = rules + conflicts - max(shown, rules)
         if related["diagnostics"]:
             fields["recall_diagnostics"] = related["diagnostics"]
         return render({**payload, **fields})
@@ -2438,7 +2444,8 @@ def suggestion_route(store, prompt):
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             related = None
     suggestion = request_suggestion(store, prompt, state)
-    if not related or not related["references"]:
+    # A rule alone does not make conversation a task. A rule on a named object has a match.
+    if not related or not any("match" in row for row in related["references"]):
         return hook_context(suggestion) if suggestion else {}
     lead = suggestion + " " if suggestion else ""
     return fit_recall({}, related, lambda payload: hook_context(lead + "Earlier work: " + encode(payload).decode()))
@@ -5238,9 +5245,9 @@ def prepare(store, op, request):
         scoped_request = dict(request, conditions=effective_conditions)
         scope = job_recall_scope(dict(request=scoped_request, operation=op, input_digest=digest(data),
                                       stage_ref=stage_ref))
-        recall = (recall_projection(store, state, scope, excluded=ident, current_request=request,
-                                    operation=op)
-                  if scope["object"] else dict(references=[], diagnostics=[]))
+        # Without an object, only the project rules and the conflicts of this request apply.
+        recall = recall_projection(store, state, scope, excluded=ident, current_request=request, operation=op,
+                                   only=None if scope["object"] else ident)
         if ident in state["jobs"]:
             previous = state["jobs"][ident]
             require(previous["fingerprint"] == fingerprint, "request ID conflict")
@@ -7662,6 +7669,11 @@ def read_private_log_reference(store, pointer):
     return original
 
 
+def task_command(session, request_id):
+    """Write the complete command that gives every reference of one task."""
+    return shlex.join(["eng_sk", *(["--session", session] if session else []), "status", request_id, "--detail", "task"])
+
+
 def prepare_recall_reply(job, recall):
     rows = [row for row in recall["references"] if row["reference"]["kind"] != "procedure-revision"]
     result = dict(job)
@@ -7669,8 +7681,15 @@ def prepare_recall_reply(job, recall):
     if control and "control" not in result:
         result["control"] = control
     if rows or recall["diagnostics"]:
-        result["recall"] = dict(references=rows[:20], diagnostics=recall["diagnostics"],
-                                more_references=len(rows) > 20, reference_count=len(rows))
+        mandatory = [row for row in rows if row["reference"]["kind"] in MANDATORY_KINDS]
+        others = sorted((row for row in rows if row["reference"]["kind"] not in MANDATORY_KINDS),
+                        key=lambda row: -(row["recorded_at"] or 0))
+        shown = sorted(mandatory, key=lambda row: MANDATORY_KINDS.index(row["reference"]["kind"]))
+        shown += others[:max(0, RECALL_PAGE - len(mandatory))]
+        result["recall"] = dict(references=shown, diagnostics=recall["diagnostics"],
+                                more_references=len(rows) > len(shown), reference_count=len(rows))
+        if len(rows) > len(shown):
+            result["recall"]["next"] = task_command(job.get("session"), job["request_id"])
     return result
 
 
@@ -7855,6 +7874,11 @@ def open_issue(ident, job):
     return issue
 
 
+RULE_SCOPE = ("domain", "operation", "field", "purpose", "conditions", "exclusions")
+# No page and no short reply leaves these references out without a count and a command.
+MANDATORY_KINDS = ("decision-rule", "conflict")
+
+
 def recall_projection(store, state, scope, *, bounds=None, excluded=None, current_request=None,
                       only=None, observations=None, operation=None, objects=None):
     """Project typed references from one journal and the caller's session.
@@ -7862,7 +7886,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
     `objects` gives the match of each recorded object with a request. A record then belongs to the projection
     when its object matches, for each purpose, stage and input revision.
     """
-    from .policy import resolve_decision_rule
+    from .policy import resolve_decision_rule, rule_applicability
 
     found = {}
     derived = {}
@@ -7880,7 +7904,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             if outside(original_scope):
                 return
         elif kind != "decision-rule":
-            match = objects[original_scope.get("object")]
+            match = objects[original_scope.get("object")] or fields.get("match")
             if match is None:
                 return
             fields = dict(fields, match=match)
@@ -7972,6 +7996,33 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                 reason=f"earlier attempt {earlier.get('status')}; request status is {status}",
                 timestamp=clock)
 
+    for conflict_id, event in (state.get("conflict_events") or {}).items():
+        try:
+            if not own_job(store, event):
+                continue
+            ident = event["request_id"]
+            named = objects and objects[event.get("object")]
+            conflict_scope = (job_recall_scope(jobs[ident]) if ident in jobs else
+                              recall_scope(event, purpose=event.get("operation"), stage=event.get("stage")))
+            if only is not None and ident != only or only is None and outside(conflict_scope) and not named and not (
+                    objects is None and scope.get("object") and scope["object"] in (
+                        event.get("object"), conflict_scope["object"])):
+                continue
+            compact = compact_conflict_projection(event)
+            history = conflict_history(state, conflict_id)
+            last = history[-1] if history else None
+            decision = last and dict(event_id=last["event_id"], time=last["time"], **recall_metadata(
+                last["record"], ("action", "selection")))
+        except (AttributeError, KeyError, TypeError):
+            diagnostics.append("malformed conflict record")
+            continue
+        add("conflict", conflict_id, 1, event, conflict_scope, "conflict_events",
+            dict(operation=event.get("operation"), task=ident, differing_fields=compact["differing_fields"],
+                 alternatives=compact["alternatives"], decision=decision, open=task_command(store.session, ident),
+                 **({"match": named} if named else {})),
+            "UNKNOWN", "recorded receipt conflict; " + (f"last owner decision: {decision.get('action')}" if decision
+                                                         else "no owner decision"), event.get("time"))
+
     if store.session is None and only is None:
         for route_key, route in state["decision_routes"].items():
             choices = route["route"]
@@ -8050,6 +8101,28 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
     rules = state.get("decision_rules", {})
     context = (current_request or {}).get("conditions") or {}
     resolved = {}
+    given = dict(project=store.key, operation=operation or scope.get("purpose"),
+                 **{key: context.get(key) for key in ("domain", "purpose")})
+    if objects is not None:
+        # The caller of a search can leave values out. Name the rules that such a value decides.
+        checked = [(rule_id, original, missing) for rule_id, revisions in rules.items() for original in revisions
+                   if original.get("active") and original.get("actor") == store.actor
+                   and (missing := rule_applicability(original["rule"], given, context, objects=objects,
+                                                      now=time.time())) is not None]
+        fields = [original["rule"]["field"] for _, original, missing in checked if not missing]
+        for rule_id, original, missing in checked:
+            rule = original["rule"]
+            name = rule.get("conditions", {}).get("object")
+            named = objects[name] if isinstance(name, str) else None
+            add("decision-rule", rule_id, original["revision"], original, scope, "decision_rules",
+                dict(rule_scope={key: rule[key] for key in RULE_SCOPE}, expiry=rule["expiry"],
+                     **({"match": named} if named else {})),
+                "UNKNOWN" if missing or fields.count(rule["field"]) > 1 else "ELIGIBLE",
+                "the rule can apply; the request does not give: " + ", ".join(missing) if missing else
+                "multiple current rules match; owner decision required" if fields.count(rule["field"]) > 1 else
+                "one current rule matches the exact typed field and conditions",
+                state.get("decision_events", {}).get(original.get("event_id"), {}).get("time"))
+        rules = {}
     for rule_id, revisions in rules.items():
         for original in revisions:
             rule = original["rule"]
@@ -8064,9 +8137,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             if original not in result["matches"]:
                 continue
             add("decision-rule", rule_id, original["revision"], original, scope, "decision_rules",
-                dict(rule_scope={key: rule[key] for key in (
-                         "domain", "operation", "field", "purpose", "conditions", "exclusions")},
-                     expiry=rule["expiry"]),
+                dict(rule_scope={key: rule[key] for key in RULE_SCOPE}, expiry=rule["expiry"]),
                 "ELIGIBLE" if result["rule"] else "UNKNOWN", result["reason"],
                 state.get("decision_events", {}).get(original.get("event_id"), {}).get("time"))
 
@@ -8138,16 +8209,21 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
     return dict(references=rows, diagnostics=sorted(set(diagnostics)))
 
 
-RELATED_KINDS = ("decision-rule", "case-memory", "decision", "option-decision", "failure", "knowledge",
+RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
-RECALL_PAGE = 20
+RECALL_PAGE = 200
+EVERY_MATCH = 10**9
 RECALL_INPUT = "supply the complete text of the request on standard input"
+RECALL_SOURCES = ("tasks", "documents", "helpers", "procedures", "preferences", "knowledge")
 
 
-def recall_command(store, text, *, operation=None, task=None, after=None):
+def recall_command(store, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE):
     """Write the complete command. A text of `-` names the standard input."""
     session = ["--session", store.session] if store.session else []
-    options = [part for name, value in (("--operation", operation), ("--task", task), ("--after", after))
+    named = () if tuple(sources) == ("tasks",) else ("all",) if tuple(sources) == RECALL_SOURCES else sources
+    options = [part for name, value in (*(("--source", name) for name in named), ("--operation", operation),
+                                        ("--task", task), ("--limit", None if limit == RECALL_PAGE else str(limit)),
+                                        ("--after", after))
                if value for part in (name, value)]
     # A space keeps a text such as "-5.2-3" an argument and not an option.
     text = " " + text if text.startswith("-") and text != "-" else text
@@ -8177,7 +8253,8 @@ def related_recall(store, state, text, *, operation=None, task=None):
         if row["eligibility"] == "STALE":
             first.update(eligibility="STALE", reason=row["reason"])
     rows = sorted(merged.values(), key=lambda row: (
-        row["reference"]["kind"] != "decision-rule", row.get("match", {}).get("rank", 0),
+        RELATED_KINDS.index(row["reference"]["kind"]) if row["reference"]["kind"] in MANDATORY_KINDS else 2,
+        row["reference"]["kind"] == "decision-rule" and row["eligibility"] != "ELIGIBLE", row.get("match", {}).get("rank", 0),
         RELATED_KINDS.index(row["reference"]["kind"]), row["recorded_at"] is None, -(row["recorded_at"] or 0),
         str(row["reference"]["id"]), str(row["reference"]["revision"]),
     ))
@@ -8195,17 +8272,321 @@ def related_recall(store, state, text, *, operation=None, task=None):
     return dict(references=rows, diagnostics=projection["diagnostics"], objects=objects, commands=commands)
 
 
-def recall_page(store, state, text, *, operation=None, task=None, after=None):
-    """Answer `eng_sk recall`: one page of related work and the command for the next page."""
+def found_row(source, kind, ident, revision, original, match, reason, **fields):
+    """Shape one reference of a source outside the journal. A match by words grants no reuse and no permission."""
+    return dict(source=source, reference=dict(kind=kind, id=ident, revision=revision, digest=original),
+                match={key: match[key] for key in ("reason", "terms")}, eligibility="UNKNOWN", reason=reason,
+                authority="NONE", **fields)
+
+
+def markdown_files(folder, project):
+    """Return the Markdown files of a folder and the paths that stay unread.
+
+    A Git checkout gives its tracked files and its new files that no ignore rule names. Another folder gives each file
+    outside hidden folders. The state folder of the harness holds no project document.
+    """
+    files, unread = [], []
+
+    def git(*arguments):
+        # The settings of a checkout can name a program. The listing starts none.
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(folder), *arguments], env=environment,
+                              stdin=subprocess.DEVNULL, capture_output=True, check=False)
+
+    def add(path):
+        name = path.relative_to(project).as_posix()
+        if ".engineering-skills" in path.relative_to(project).parts:
+            return
+        try:
+            outside = path.is_symlink() and not path.resolve().is_relative_to(project)
+        except (OSError, RuntimeError):
+            unread.append(name + " (link has no target)")
+            return
+        if outside:
+            if path.is_dir() or path.suffix.lower() == ".md":
+                unread.append(name + " (link leaves the project)")
+        elif path.is_dir():
+            if not path.is_symlink():
+                more, gaps = markdown_files(path, project)
+                files.extend(more)
+                unread.extend(gaps)
+        elif path.suffix.lower() == ".md" and (path.is_file() or path.is_symlink()):
+            files.append(path)
+
+    try:
+        # An outer checkout can ignore the whole folder. Its listing would then be empty.
+        listing = git("ls-files", "-z", "-co", "--exclude-standard") if git("check-ignore", "-q", ".").returncode == 1 else None
+    except OSError:
+        listing = None
+    if listing is not None and listing.returncode == 0:
+        for name in sorted(set(listing.stdout.split(b"\0")) - {b""}):
+            add(folder / os.fsdecode(name))
+        return files, unread
+    for place, folders, names in os.walk(folder, onerror=lambda error: unread.append(
+            Path(error.filename).relative_to(project).as_posix() + " (folder unavailable)")):
+        folders[:] = sorted(name for name in folders if not name.startswith("."))
+        for name in sorted([*names, *(name for name in folders if (Path(place) / name).is_symlink())]):
+            add(Path(place) / name)
+    return files, unread
+
+
+def find_documents(store, state, ask):
+    """Find each line of a project document that names the object."""
+    files, unread = markdown_files(store.project, store.project)
+    rows, seen = [], set()
+    for path in sorted(files, key=lambda path: (path.is_symlink(), path)):
+        name = path.relative_to(store.project).as_posix()
+        try:
+            target = path.resolve()
+            if target in seen:
+                continue
+            raw = path.read_bytes()
+            content = raw.decode("utf-8-sig")
+        except (OSError, RuntimeError, UnicodeDecodeError):
+            unread.append(name + " (not a readable UTF-8 file)")
+            continue
+        seen.add(target)
+        if not ask.candidate(content):
+            continue
+        pin = digest(raw)
+        for number, line in enumerate(re.split(r"\r\n|\r|\n", content), 1):
+            if match := ask(line):
+                rows.append((match["rank"], name, number, found_row(
+                    "documents", "document", f"{name}#L{number}", pin, pin, match,
+                    "words of the line match; read the document before use", locator=f"L{number}", finding=line)))
+    rows.sort(key=lambda row: row[:3])
+    return [row[-1] for row in rows], unread
+
+
+def find_helpers(store, state, ask):
+    """Find a project script by its file name, its functions and the keys of its tables. No script runs."""
+    rows, unread = [], []
+    for path in sorted((store.project / "scripts").glob("*.py")):
+        name = path.relative_to(store.project).as_posix()
+        try:
+            require(path.resolve() == path and path.is_file(), "indirect helper")
+            raw = path.read_bytes()
+            tree = ast.parse(raw)
+        except (OSError, RuntimeError, ValueError, SyntaxError, RecursionError):
+            unread.append(name + " (not a readable Python file)")
+            continue
+        labels = [path.stem, *(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))),
+                  *(key.value for node in tree.body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
+                    for key in node.value.keys if isinstance(key, ast.Constant) and isinstance(key.value, str))]
+        if found := [(label, match) for label in dict.fromkeys(labels) if (match := ask(label))]:
+            best, pin = min((match for _, match in found), key=lambda match: match["rank"]), digest(raw)
+            rows.append((best["rank"], name, found_row(
+                "helpers", "helper", name, pin, pin, best, "a name matches; read the script and its inputs before use",
+                labels=[label for label, _ in found])))
+    rows.sort(key=lambda row: row[:2])
+    return [row[-1] for row in rows], unread
+
+
+def find_procedures(store, state, ask):
+    """Find a registered capability or a staged project procedure by its names."""
+    from . import capabilities
+
+    def best(*names):
+        return min(filter(None, (ask(name) for name in names if isinstance(name, str))),
+                   key=lambda match: match["rank"], default=None)
+
+    rows, entries = [], capabilities.load()
+    found = {ident: match for ident, entry in entries.items()
+             if (match := best(ident, entry["operation"], entry["trigger"]))}
+    current = capabilities.availability(store, state, entries) if found else {}
+    for ident, match in found.items():
+        entry = entries[ident]
+        rows.append((match["rank"], ident, "", found_row(
+            "procedures", "procedure", ident, entry["revision"], digest(entry), match,
+            "a name matches; check inputs, scope and permission before use", operation=entry["operation"],
+            trigger=entry["trigger"], entry_point=entry["entry_point"], available=current[ident]["available"],
+            availability_reason=current[ident]["reason"])))
+    for revision, stored in state["stages"].items():
+        contract = stored["contract"]
+        operation = contract["operation"]
+        match = best(operation, contract.get("term"), recall_metadata(contract.get("conditions"), ("object",)).get("object"))
+        if match:
+            active = state["active"].get(operation) == revision
+            rows.append((match["rank"], operation, revision, found_row(
+                "procedures", "procedure", operation, revision, digest(stored), match,
+                "a name matches; check inputs, scope and permission before use", active=active, available=active,
+                availability_reason="active revision" if active else "another or no revision is active",
+                entry_point="eng_sk prepare " + operation, **recall_metadata(contract, ("role", "owner", "entry", "source")))))
+    rows.sort(key=lambda row: row[:3])
+    return [row[-1] for row in rows], []
+
+
+def find_preferences(store, state, ask, *, objects, task=None):
+    """Give the writing profiles and the recorded owner preferences, except those of another object or request."""
+    import writing_profile
+
+    rows, unread = [], []
+    everywhere = dict(reason="the preference applies to each object", terms=[])
+    for scope, path in writing_profile.default_locations(store.project).items():
+        if not path.exists() and not path.is_symlink():
+            continue
+        try:
+            value = writing_profile.read_default(path, None, {*writing_profile.PROFILES,
+                                                              *(("global",) if scope == "project" else ())})
+            pin = digest(path.read_bytes())
+        except (OSError, ValueError):
+            unread.append(f"writing-profile:{scope} (invalid writing default)")
+            continue
+        rows.append(found_row("preferences", "report-preference", "writing-profile:" + scope, pin, pin, everywhere,
+                              "recorded default of the " + ("project" if scope == "project" else "user"), value=value))
+    for key, row in sorted(state.get("decision_preferences", {}).items()):
+        if row.get("session") not in (None, store.session) or row.get("actor", store.actor) != store.actor:
+            continue
+        scope, match = row["scope"], everywhere
+        if "object_id" in scope:
+            match = objects[str(scope["object_id"])]
+        elif "request_id" in scope and scope["request_id"] != task:
+            job = state["jobs"].get(scope["request_id"])
+            match = objects[job_recall_scope(job)["object"]] if job and own_job(store, job) else None
+        if match:
+            rows.append(found_row("preferences", "report-preference", "preference:" + key, row.get("revision"), digest(row),
+                                  match, "recorded owner preference; compare its scope with the task", value=row["preference"],
+                                  scope=scope))
+    return rows, unread
+
+
+def unread_sources(result, partial=False):
+    """Name each source of a knowledge search that is not complete, with the count of the matches that it gave."""
+    return [f"{row['kb']} ({safe_failure(ValueError((row.get('reason') or row['outcome']).replace('; ', '. ')))['reason']}"
+            + (f"; {row['match_count']} matches stay outside the total, search this source alone"
+               if partial and row.get("match_count") else "") + ")"
+            for row in result["sources"] if not row["outcome"].startswith("complete") or partial and not row.get("revision")]
+
+
+def find_knowledge(store, state, clauses, offset, count, size):
+    """Read `count` matches of the knowledge collections from `offset`, with the total and the search snapshot.
+
+    `size` is the page size of the whole recall. The search snapshot belongs to one page size.
+    """
+    from catalog_search import reference_row
+    from mcp_catalog import coordinator
+    from resources import query
+
+    require("local" in resolve(store, state)["locations"], "local catalog access is disallowed by current policy")
+    components.require_skills(store, state, components.KNOWLEDGE_SEARCH)
+    require(components.effective(store, state, "mcp", components.KNOWLEDGE), "the knowledge server is off")
+    words = " ".join(clauses).split()
+    term = " ".join([word for word in words if names_object([word], FUNCTION_WORDS | GENERIC_WORDS)]
+                    or [word for word in words if names_object([word])])
+    require(len(term) <= 512, "the knowledge search takes 512 characters. Name the object in a shorter text")
+    with coordinator(None, query, project=store.project, session_id=store.session) as (call, _):
+        inventory = call(None, "list_kbs", {})
+        kept = [row["kb"] for row in inventory if "error" not in row and set(row["tools"]) - {"search_kbs"}]
+        if not kept:
+            gaps = [f"{row['kb']} (unavailable)" for row in inventory if "error" in row]
+            return [], 0, None, gaps or ["no local knowledge collection is configured"], "unavailable"
+
+        def page(start, **selection):
+            return call(None, "search_kbs", dict(selection, term=term, mode="auto", page_size=size, offset=start))
+
+        def missing(result):
+            return [(row.get("kb"), row.get("kind"), row.get("id")) for row in result.get("gaps", ())]
+
+        # Without a source list, a source without a search index gets a part of the time and not all of it.
+        result, gaps, selection = page(offset), [], {}
+        stable = [row["kb"] for row in result["sources"] if row["outcome"].startswith("complete") and row.get("revision")]
+        if result["page"]["snapshot"] is None and stable and len(stable) < len(result["sources"]):
+            # A source that is not complete gives no stable pages. Page through the others and name this source.
+            gaps, selection = unread_sources(result, partial=True), dict(sources=stable)
+            result = page(offset, **selection)
+        versions = {row["kb"]: row.get("revision") for row in result["sources"]}
+        hits, absent = result["matches"], missing(result)
+        if absent and count < size:
+            # A record that cannot be read keeps its place in the pages. Find the places after this part.
+            following = page(offset + count, **selection)
+            later = {(row["kb"], row["kind"], row["id"]) for row in following["matches"]} | set(missing(following))
+            hits = [row for row in hits if (row["kb"], row["kind"], row["id"]) not in later]
+            absent = [key for key in absent if key not in later]
+    rows = []
+    for hit in hits:
+        found = reference_row(hit, versions)
+        rows.append(found_row(
+            "knowledge", "knowledge", f"{hit['kb']}/{hit['kind']}/{hit['id']}",
+            hit["revision"] if hit["revision"] is not None else versions.get(hit["kb"]), digest(hit["record"]),
+            dict(reason="; ".join(filter(None, (hit["match_explanation"]["method"],
+                                                ", ".join(map(str, hit["match_explanation"]["matched_fields"] or ()))))),
+                 terms=[]),
+            "a search match; open the source record before use", metadata=found.get("metadata", {}), expand=found["expand"]))
+    for key in absent:
+        rows.append(found_row("knowledge", "knowledge", "/".join(map(str, key)), versions.get(key[0]), None,
+                              dict(reason="the record cannot be read", terms=[]), "the record cannot be read"))
+    gaps += unread_sources(result)
+    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete"
+
+
+def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE):
+    """Answer `eng_sk recall`: one page of the matches of each named source and the command for the next page.
+
+    `required` holds every owner rule and every conflict on each page. `sources` states what the command searched.
+    `limit` is the number of references of a page, or "all".
+    """
     require(resolve(store, state)["harness"], "harness off")
     text = text.strip()
     require(text, "supply the text of the request")
     if task is not None:
         require(task in state["jobs"] and own_job(store, state["jobs"][task]), "unknown request ID")
+    require(set(sources) <= {*RECALL_SOURCES, "all"}, "unknown recall source")
+    require(limit == "all" or type(limit) is int and limit > 0, "limit must be a positive number or all")
+    size = EVERY_MATCH if limit == "all" else limit
+    names = RECALL_SOURCES if "all" in sources else tuple(name for name in RECALL_SOURCES if name in sources) or ("tasks",)
     related = related_recall(store, state, text, operation=operation, task=task)
-    rows, total = related["references"], len(related["references"])
-    receipt = digest([store.key, store.session, operation, task, digest(text), [row["reference"] for row in rows]])
+    journal = [dict(row, source="tasks") for row in related["references"]]
+    required = [row for row in journal if row["reference"]["kind"] in MANDATORY_KINDS]
+    clauses, _, subjects = request_names(text)
+    clauses = clauses if subjects is None else subjects
+    ask, rows, states, pins = PassageMatch(clauses), [], {}, {}
+
+    def outcome(name, total, gaps, unavailable=False):
+        states[name] = dict(source=name, outcome="unavailable" if unavailable else "incomplete" if gaps else
+                            "complete_with_results" if total else "complete_no_match", total=total)
+        if gaps:
+            states[name]["reason"] = "; ".join(gaps)
+
+    readers = dict(
+        tasks=lambda: (journal, related["diagnostics"]),
+        documents=lambda: find_documents(store, state, ask), helpers=lambda: find_helpers(store, state, ask),
+        procedures=lambda: find_procedures(store, state, ask),
+        preferences=lambda: find_preferences(store, state, ask, objects=related["objects"], task=task))
+    for name in names:
+        if name in readers:
+            try:
+                found, gaps = readers[name]()
+            except (*CATALOGUE_ERRORS, AttributeError, ImportError) as error:
+                found, gaps = [], [safe_failure(error)["reason"]]
+            rows += found
+            pins[name] = len(found), gaps
+            outcome(name, len(found), gaps)
+    cursor, _, position = (after or "").partition(":")
+    offset = int(position) if re.fullmatch(r"[0-9]{1,9}", position) else 0
+    page, local, total, snapshot = rows[offset:offset + size], len(rows), len(rows), None
+    if "knowledge" in names:
+        try:
+            require(names_object(clauses), "the text names no object")
+            found, count, snapshot, gaps, state_name = find_knowledge(
+                store, state, clauses, max(0, offset - local), max(1, size - len(page)), size)
+        except (*CATALOGUE_ERRORS, AttributeError, ImportError) as error:
+            found, count, gaps, state_name = [], 0, [safe_failure(error)["reason"]], "unavailable"
+        page += found[:size - len(page)]
+        total += count
+        if count and snapshot is None:
+            gaps.append("the matches have no stable continuation; use search_kbs for each match after the first page")
+        # An unreadable record changes the outcome of its page. The other pages keep the same cursor.
+        pins["knowledge"] = count, list(gaps)
+        gaps += [row["reference"]["id"] + " (record unavailable)" for row in page if row["reference"]["digest"] is None]
+        outcome("knowledge", count, gaps, state_name == "unavailable")
+    reachable = total if snapshot else local
+    receipt = digest([store.key, store.session, operation, task, digest(text), names, snapshot, required,
+                      [row["reference"] for row in rows], pins])
     repeat = text if len(text) <= MAX_HOOK_BYTES and "\0" not in text else "-"
+
+    def command(**options):
+        return recall_command(store, repeat, operation=operation, task=task, limit=limit, **options)
+
     own = [job for job in state["jobs"].values() if own_job(store, job)]
     counts, without = {}, 0
     for job in own:
@@ -8215,26 +8596,28 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None):
             name = None
         counts[name] = counts.get(name, 0) + 1
         without += type(name) is not str or not name.strip()
+    searched = "tasks" in names
+    recorded = {row["scope"].get("object") for row in journal if row["reference"]["kind"] != "decision-rule"} | counts.keys()
     result = dict(
-        total=total, diagnostics=related["diagnostics"], searched=dict(tasks=len(own), without_object=without),
+        total=total, diagnostics=related["diagnostics"],
+        searched=dict(tasks=len(own) if searched else 0, without_object=without if searched else 0),
         objects=[dict(object=name, match=match["reason"], tasks=counts.get(name, 0)) for name, match in
-                 sorted(related["objects"].items(), key=lambda item: (item[1] or {}).get("rank", 0)) if match])
-    offset = 0
-    if after is not None:
-        expected, _, position = after.partition(":")
-        if expected != receipt or not re.fullmatch(r"[0-9]{1,9}", position) or not 0 < int(position) < total:
-            if repeat == "-":
-                result["next_input"] = RECALL_INPUT
-            return dict(result, status="UNKNOWN", offset=None, references=[],
-                        reason="the records changed or the cursor belongs to another search; start the search again",
-                        next=recall_command(store, repeat, operation=operation, task=task))
-        offset = int(position)
-    end = offset + RECALL_PAGE
-    if end < total and repeat == "-":
+                 sorted(related["objects"].items(), key=lambda item: (item[1] or {}).get("rank", 0))
+                 if match and name in recorded],
+        sources=[states.get(name) or dict(source=name, outcome="not_searched", total=None, search=command(sources=(name,)))
+                 for name in RECALL_SOURCES],
+        required=required)
+    if repeat == "-":
         result["next_input"] = RECALL_INPUT
-    return dict(result, status="FOUND" if rows else "EMPTY", offset=offset, references=rows[offset:end],
-                next=recall_command(store, repeat, operation=operation, task=task,
-                                    after=f"{receipt}:{end}") if end < total else None)
+    if after is not None and (cursor != receipt or not re.fullmatch(r"[0-9]{1,9}", position) or not 0 < offset < reachable):
+        return dict(result, status="UNKNOWN", offset=None, references=[],
+                    reason="the records changed or the cursor belongs to another search; start the search again",
+                    next=command(sources=names))
+    end = offset + len(page)
+    status = "FOUND" if total else "EMPTY" if all(
+        row["outcome"].startswith("complete") for row in states.values()) else "INCOMPLETE"
+    return dict(result, status=status, offset=offset, references=page,
+                next=command(sources=names, after=f"{receipt}:{end}") if end < reachable else None)
 
 
 def comparable_recall_bound(value, bound):

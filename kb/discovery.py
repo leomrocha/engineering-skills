@@ -73,18 +73,38 @@ def _ngram_text(value):
     return ' '.join(run[i:i + 2] for run in runs for i in range(len(run) - 1))
 
 
+JSON_ENTRIES = 1000
+
+
 def _bounded_json(value, limit=EXCERPT_LIMIT, depth=0):
     if depth > 8:
         return '[depth limit]'
     if isinstance(value, str):
         return value[:limit]
     if isinstance(value, list):
-        rest = [f'[{len(value) - 100} more entries]'] if len(value) > 100 else []
-        return [_bounded_json(item, limit, depth + 1) for item in value[:100]] + rest
+        rest = [f'[{len(value) - JSON_ENTRIES} more entries]'] if len(value) > JSON_ENTRIES else []
+        return [_bounded_json(item, limit, depth + 1) for item in value[:JSON_ENTRIES]] + rest
     if isinstance(value, dict):
-        return {str(key)[:120]: _bounded_json(item, limit, depth + 1)
-                for key, item in list(value.items())[:100]}
+        return {str(key): _bounded_json(item, limit, depth + 1)
+                for key, item in list(value.items())[:JSON_ENTRIES]}
     return value
+
+
+EVIDENCE_PART = 160_000
+RECORD_TEXT = 1000
+RECORD_PAGE = 1000
+
+
+def _shortened(value, limit=EXCERPT_LIMIT):
+    """Return the short form of a stored JSON value, and True when the short form leaves something out."""
+    short = _bounded_json(value, limit)
+    return short, _json(short) != _json(value)
+
+
+def _json_part(stored, offset, limit):
+    """Return the characters of a stored JSON text from an offset, and the offset of the next part or None."""
+    end = offset + limit
+    return stored[offset:end], end if end < len(stored) else None
 
 
 def _verified_evidence(evidence):
@@ -1715,7 +1735,8 @@ ADDED_FORMS = 40
 # Result tiers. A tier number divided by 4 is the lower bound of the score of its rows.
 # A contents or index page has a quarter of that score, so it follows each other row.
 EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
-# A search with fewer rows than QUESTION_ROWS adds every row with any subject word of the question.
+# A search with fewer rows than QUESTION_ROWS adds every row with any subject word of the question. Another search names
+# the words in subject_words_omitted when a row holds only some of them.
 QUESTION_ROWS = 10
 EXCERPT_WINDOW = 400
 
@@ -2120,10 +2141,15 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             ranked = len(found) < SEARCH_LIMIT and ' ' not in query
             keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER)
         question = []
-        if automatic and len(found) < QUESTION_ROWS:
-            match, question, _ = question_match(db, query, set())
-            if match:
-                keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER)
+        omitted = []
+        if automatic:
+            match, subject, _ = question_match(db, query, set())
+            if len(found) < QUESTION_ROWS:
+                question = subject
+                if match:
+                    keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER)
+            elif match and any(row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({match})', '0.0')):
+                omitted = subject
 
         order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
                  (lambda rowid: (-found[rowid][0], found[rowid][1], found[rowid][3], found[rowid][4])))
@@ -2138,6 +2164,8 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
         state = {'index': 'ready', 'count': len(rows), 'has_more': False, 'offset': 0, 'outcome': 'complete'}
         if question:
             state['subject_words'] = question
+        if omitted:
+            state['subject_words_omitted'] = omitted
         if groups:
             state['added_forms'] = groups
         return dict(rows=rows, groups=groups, question=question, query=query), state
@@ -2214,7 +2242,9 @@ def describe_discoveries(db, match, chosen):
             passage = f"psg:{row['source_id']}:page-{row['page_number']:06d}"
             if db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', (passage,)).fetchone():
                 row['passage_id'] = passage
-        row['evidence'] = _bounded_json(json.loads(row.pop('evidence_json')))
+        row['evidence'], shortened = _shortened(json.loads(row.pop('evidence_json')))
+        if shortened:
+            row['evidence_truncated'] = True
         output.append(row)
     return output
 
@@ -2231,8 +2261,8 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     """
     page_size = args.get('page_size', args.get('limit', 10))
     offset = args.get('offset', 0)
-    if type(page_size) is not int or not 1 <= page_size <= SEARCH_LIMIT:
-        raise ValueError(f'page_size must be an integer from 1 to {SEARCH_LIMIT}')
+    if type(page_size) is not int or page_size < 1:
+        raise ValueError('page_size must be a positive integer')
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
     match, state = match_discoveries(db, args, deadline, catalog_order=catalog_order)
@@ -2259,17 +2289,22 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     return output or [], state
 
 
-def get_discovery(db, source_id, edition_id=None, page=None, limit=100, offset=0, record_id=None, text_offset=0):
-    """Return source metadata and one page of at most 100 records, with ``limit`` characters of the text of each one.
+def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, offset=0, record_id=None, text_offset=0,
+                  evidence_offset=None, evidence_limit=EVIDENCE_PART, record_limit=RECORD_PAGE):
+    """Return source metadata and one page of ``record_limit`` records, with ``limit`` characters of the text of each one.
 
     offset counts records and text_offset counts characters. total and next_offset lead to the other records, and
-    next_text_offset of a record leads to the rest of its text.
+    next_text_offset of a record leads to the rest of its text. evidence and metadata are short forms. When one leaves
+    something out, evidence_offset=0 gives the stored JSON text in parts of evidence_limit characters, and
+    next_evidence_offset or next_metadata_offset leads to the next part. The limits have no upper bound.
     """
-    for name, value in (('offset', offset), ('text_offset', text_offset)):
+    for name, value in (('offset', offset), ('text_offset', text_offset),
+                        ('evidence_offset', 0 if evidence_offset is None else evidence_offset)):
         if type(value) is not int or value < 0:
             raise ValueError(name + ' must be a nonnegative integer')
-    if type(limit) is not int or not 1 <= limit <= 1000:
-        raise ValueError('limit must be an integer from 1 to 1000')
+    for name, value in (('limit', limit), ('evidence_limit', evidence_limit), ('record_limit', record_limit)):
+        if type(value) is not int or value < 1:
+            raise ValueError(name + ' must be a positive integer')
     where, params = ['source_id=?'], [source_id]
     if edition_id is not None:
         where.append('edition_id=?')
@@ -2293,10 +2328,23 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=100, offset=0
     total = db.execute('SELECT count(*) FROM discovery_record WHERE ' + ' AND '.join(record_where),
                        record_params).fetchone()[0]
     records = []
+
+    def shorten(row, name):
+        """Replace the stored JSON of a field with its short form. Return the fields that lead to the complete text."""
+        stored, fields = row.pop(name + '_json'), {}
+        row[name], shortened = _shortened(json.loads(stored), limit)
+        if shortened:
+            fields = {name + '_truncated': True, f'next_{name}_offset': 0}
+        if evidence_offset is not None:
+            fields[name + '_part'], fields[f'next_{name}_offset'] = _json_part(stored, evidence_offset, evidence_limit)
+        row.update(fields)
+        return fields
+
     for row in db.execute('SELECT * FROM discovery_record WHERE ' + ' AND '.join(record_where) +
-                           ' ORDER BY page_number,locator,discovery_id LIMIT 100 OFFSET ?', (*record_params, offset)):
+                           ' ORDER BY page_number,locator,discovery_id LIMIT ? OFFSET ?',
+                          (*record_params, min(record_limit, 2**62), min(offset, 2**62))):
         value = dict(row)
-        value['evidence'] = _bounded_json(json.loads(value.pop('evidence_json')), limit)
+        shorten(value, 'evidence')
         value.pop('ngram_text', None)
         value.pop('metadata_text', None)
         content = value.get('content', '')
@@ -2307,9 +2355,9 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=100, offset=0
         value['content'] = content[text_offset:end]
         records.append(value)
     has_more = offset + len(records) < total
-    selected['metadata'] = _bounded_json(json.loads(selected.pop('metadata_json')), limit)
-    selected['evidence'] = _bounded_json(json.loads(selected.pop('evidence_json')), limit)
-    return {'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],
+    parts = {**shorten(selected, 'metadata'), **shorten(selected, 'evidence')}
+    return {**parts,
+            'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],
             'source_kind': selected['source_kind'], 'discovery_status': selected['discovery_status'],
             'text_status': selected['text_status'], 'ocr_status': selected['ocr_status'],
             'metadata': selected['metadata'], 'evidence': selected['evidence'], 'records': records,

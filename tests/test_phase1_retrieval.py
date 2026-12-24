@@ -219,14 +219,15 @@ class Phase1Retrieval(unittest.TestCase):
             ("search_kbs", dict(scope, page_size=10)),
             ("search_kbs", dict(scope, detail="references")),
             ("search_kbs", dict(scope, detail="references", page_size=20)),
-            ("search_kbs", dict(scope, detail="references", page_size=21)),
+            ("search_kbs", dict(scope, detail="references", page_size=0)),
+            ("search_kbs", dict(scope, detail="references", page_size=1000)),
             ("list_kbs", {"detail": "invalid"}),
             ("list_kbs", {"detail": "references", "aliases": "fixture"}),
             ("list_kbs", {"detail": "references", "limit": 9}),
         ]
         before = self.state()
-        legacy, inventory, full, default, maximum, above, wrong, wrong_type, too_many = self.public(
-            requests, errors=(6, 7, 8, 9))
+        legacy, inventory, full, default, maximum, below, large, wrong, wrong_type, too_many = self.public(
+            requests, errors=(6, 8, 9, 10))
         self.assertIsInstance(legacy[0], list)
         self.assertLessEqual(inventory[1], INVENTORY_LIMIT)
         self.assertLess(default[1], full[1])
@@ -237,7 +238,9 @@ class Phase1Retrieval(unittest.TestCase):
                          identities(full[0]["matches"])[:len(default[0]["matches"])])
         self.assertTrue(all("record" in row for row in full[0]["matches"]))
         self.assertTrue(all("record" not in row and "expand" in row for row in default[0]["matches"]))
-        self.assertIn("20", above[0])
+        self.assertIn("positive", below[0])
+        self.assertLessEqual(large[1], SEARCH_LIMIT)
+        self.assertEqual((large[0]["page"]["total"], large[0]["page"]["next_offset"]), (25, len(large[0]["matches"])))
         self.assertIn("detail", wrong[0])
         self.assertIn("aliases", wrong_type[0])
         self.assertIn("8", too_many[0])
@@ -385,8 +388,11 @@ class Phase1Retrieval(unittest.TestCase):
                 with self.subTest(selection=selection):
                     args = {"sources": selection} if selection is not None else {}
                     result = call("search_kbs", detail="references", term="needle", **args)
-                    self.assertEqual(result["diagnostic"], "explicit-local-alias-selection-required")
-                    self.assertEqual(result["next_lookup"]["tool"], "list_kbs")
+                    many = selection is aliases
+                    self.assertEqual(result["diagnostic"], "more-than-eight-sources" if many else
+                                     "explicit-local-alias-selection-required")
+                    self.assertEqual(result["next_lookup"]["tool"], "search_kbs" if many else "list_kbs")
+                    self.assertEqual(result.get("remaining_sources"), aliases[8:] if many else None)
                     self.assertEqual(opened.call_count, 0)
             for selection in (aliases[:1], aliases[:8]):
                 with self.subTest(selection=selection):

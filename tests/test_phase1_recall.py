@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -820,7 +821,7 @@ class RelatedWorkTests(RecallProject):
 
     def test_a_cursor_of_a_changed_record_set_gives_no_reference(self):
         state = self.open(*[self.ANCHOR] * 30)
-        first = self.cli("recall", "wall anchor A-12")
+        first = self.cli("recall", "wall anchor A-12", "--limit", "20")
         following = shlex.split(first["next"])[1:]
         self.assertEqual(self.cli(*following), self.cli(*following))
         state["jobs"]["task-3"]["gap"] = "limit found"
@@ -872,7 +873,7 @@ class RelatedWorkTests(RecallProject):
 
     def test_the_text_can_come_from_standard_input(self):
         self.open(*[self.ANCHOR] * 15)
-        done = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), "recall", "-"],
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), "recall", "-", "--limit", "20"],
                               cwd=self.project, input="Look at this:\nwall anchor 'A-12'\nwall anchor A-12\n",
                               capture_output=True, text=True, timeout=15, check=True)
         page = json.loads(done.stdout)
@@ -974,6 +975,388 @@ class RelatedWorkTests(RecallProject):
         self.assertIn("the request gives 4 to 6 and the record gives 5", object_match("Bay 05", "bays 4 to 6")["reason"])
         self.assertIn("number 5 read from a list", object_match("Bay 05", "bays 4, 5")["reason"])
         self.assertIn("building 2", object_match("Building 2 bay 4", "building 3 bay 4")["reason"])
+
+
+
+class SourceRecallTests(RecallProject):
+    """Search every source of a project, and give the owner rules and the conflicts in each reply."""
+
+    PUMP, RELAY, LEDGER = "Dosing pump DP-3", "Relay cabinet K-11", "Invoice ledger import"
+    open, ask, pages = RelatedWorkTests.open, RelatedWorkTests.ask, RelatedWorkTests.pages
+
+    def approve(self, ident, **changes):
+        rule = dict(project=self.store.key, domain="engineering", operation="audit", field="result." + ident,
+                    purpose="unspecified", conditions={}, exclusions=[], source_priority=["original"],
+                    continuation_limit="draft", revision=1, expiry=4102444800, rationale=SECRET, owner="operator")
+        rule.update(changes)
+        operations.record_conflict_decision(self.store, dict(
+            event_id="approve-" + ident, action="rule_approve", rule_id=ident, rule=rule))
+
+    def conflict(self, state, ident, fingerprint="f"):
+        event = operations.record_conflict(self.store, dict(
+            conflict=True, fingerprint=fingerprint * 64, differing_fields=["flow.value"], alternatives=[
+                dict(outcome_digest=mark * 64, outcome={"flow": {"value": value}}, sources=[dict(id=mark, digest=mark * 64)])
+                for mark, value in (("a", 3), ("b", 5))]), job=state["jobs"][ident])
+        return event["id"]
+
+    def put(self, name, text):
+        path = self.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+        return path
+
+    def source(self, page, name):
+        return next(row for row in page["sources"] if row["source"] == name)
+
+    def test_prepare_gives_each_rule_and_conflict_and_the_command_for_the_rest(self):
+        state = self.open(*[self.PUMP] * 120)
+        self.approve("newest")
+        ident = self.conflict(state, "task-4")
+        for number in range(2):
+            self.approve(f"other-{number}", operation="measure")
+        reply = self.cli("prepare", "audit", success=False, event=dict(
+            request_id="now", input={"value": 1}, conditions={"object": self.PUMP}))
+        recall = reply["recall"]
+        kinds = [row["reference"]["kind"] for row in recall["references"]]
+        self.assertEqual((kinds[:2], len(kinds)), (["decision-rule", "conflict"], 200))
+        self.assertEqual(recall["references"][1]["reference"]["id"], ident)
+        self.assertEqual(recall["references"][2]["task"] if "task" in recall["references"][2]
+                         else recall["references"][2]["reference"]["id"], "task-119")
+        self.assertEqual((recall["reference_count"], recall["more_references"]), (242, True))
+        self.assertEqual(recall["next"], "eng_sk status now --detail task")
+        everything = {digest(row["reference"]) for row in self.cli(
+            *shlex.split(recall["next"])[1:], success=False)["references"]}
+        self.assertLessEqual({digest(row["reference"]) for row in recall["references"]}, everything)
+        self.assertGreaterEqual(len(everything), 242)
+        rows = [dict(reference=dict(kind=kind, id=str(number)), recorded_at=number) for number in range(250)
+                for kind in ("conflict", "failure", "decision-rule")]
+        reply = operations.prepare_recall_reply(dict(request_id="many"), dict(references=rows, diagnostics=[]))["recall"]
+        self.assertEqual([row["reference"]["kind"] for row in reply["references"]],
+                         ["decision-rule"] * 250 + ["conflict"] * 250)
+        self.assertEqual((reply["reference_count"], reply["more_references"]), (750, True))
+        self.write(self.open(self.PUMP))
+        recall = self.cli("prepare", "audit", success=False, event=dict(
+            request_id="few", input={"value": 1}, conditions={"object": self.PUMP}))["recall"]
+        self.assertNotIn("next", recall)
+
+    def test_a_rule_applies_or_is_undetermined_or_stays_out(self):
+        self.open(self.PUMP)
+        self.approve("plain")
+        self.approve("same-object", conditions={"object": self.PUMP})
+        self.approve("purpose", purpose="commissioning")
+        self.approve("phase", conditions={"phase": "wet"})
+        self.approve("unless", exclusions=[{"phase": "dry"}])
+        self.approve("other-object", conditions={"object": self.RELAY})
+        self.approve("other-operation", operation="measure")
+        self.approve("excluded-object", exclusions=[{"object": self.PUMP}])
+        self.approve("expired", expiry=1)
+        self.approve("no-object", conditions={"object": ["a", "list"]})
+
+        def rules(*options):
+            return {row["reference"]["id"]: (row["eligibility"], row["reason"]) for row in
+                    self.cli("recall", "Audit the dosing pump DP3.", *options)["required"]}
+
+        found = rules("--operation", "audit")
+        self.assertEqual({key: value[0] for key, value in found.items()}, {
+            "plain": "ELIGIBLE", "same-object": "ELIGIBLE", "purpose": "UNKNOWN", "phase": "UNKNOWN", "unless": "UNKNOWN"})
+        for name, field in (("purpose", "purpose"), ("phase", "phase"), ("unless", "phase")):
+            self.assertTrue(found[name][1].endswith("does not give: " + field), found[name])
+        found = rules()
+        self.assertEqual(set(found), {"plain", "same-object", "purpose", "phase", "unless", "other-operation"})
+        self.assertEqual({value[0] for value in found.values()}, {"UNKNOWN"})
+        self.assertIn("operation", found["plain"][1])
+        self.assertEqual(set(rules("--operation", "weigh")), set())
+        self.approve("second", field="result.plain")
+        self.assertEqual({rules("--operation", "audit")[key][0] for key in ("plain", "second")}, {"UNKNOWN"})
+
+    def test_a_conflict_reaches_the_command_and_the_hook(self):
+        state = self.open(self.PUMP, self.RELAY, *[self.PUMP] * 40)
+        ident = self.conflict(state, "task-0")
+        other = self.conflict(state, "task-1")
+        page = self.cli("recall", "Is the dosing pump DP-3 safe?", "--limit", "20")
+        row, = page["required"]
+        self.assertEqual((row["reference"]["kind"], row["reference"]["id"], row["task"]), ("conflict", ident, "task-0"))
+        self.assertEqual(row["differing_fields"], ["flow.value"])
+        self.assertEqual([item["differences"] for item in row["alternatives"]], [{"flow.value": 3}, {"flow.value": 5}])
+        self.assertIsNone(row["decision"])
+        self.assertEqual(self.cli(*shlex.split(row["open"])[1:], success=False)["request_id"], "task-0")
+        self.assertNotIn(other, json.dumps(page))
+        again = self.cli(*shlex.split(page["next"])[1:])
+        self.assertEqual(again["required"], page["required"])
+        self.assertEqual(sum(row["reference"]["kind"] == "conflict" for row in self.pages(
+            "eng_sk recall 'Is the dosing pump DP-3 safe?'")), 1)
+        operations.record_conflict_decision(self.store, dict(event_id="owner-1", action="select", conflict_id=ident,
+                                                             selection="a" * 64, comparison_fingerprint="f" * 64))
+        self.assertEqual(self.cli("recall", "dosing pump DP-3")["required"][0]["decision"]["action"], "select")
+        self.assertEqual(self.cli(*shlex.split(page["next"])[1:], success=False)["status"], "UNKNOWN")
+        reply = self.ask("Is the dosing pump DP-3 safe?")
+        self.assertEqual(reply["recall"][0]["reference"]["id"], ident)
+        self.assertEqual(reply["recall_total"], self.cli(*shlex.split(reply["recall_next"])[1:])["total"])
+        with self.store.transaction() as changed:
+            changed["conflict_events"][ident]["session"] = "other"
+            changed["conflict_events"]["broken"] = "text"
+        page = self.cli("recall", "dosing pump DP-3")
+        self.assertEqual((page["required"], page["diagnostics"]), ([], ["malformed conflict record"]))
+        self.assertEqual(self.source(page, "tasks")["outcome"], "incomplete")
+
+    def test_the_hook_counts_the_conflicts_that_do_not_fit(self):
+        state = self.open(*[self.PUMP] * 30)
+        self.approve("one")
+        for number in range(30):
+            self.conflict(state, f"task-{number}")
+        reply = self.ask("Is the dosing pump DP-3 safe?")
+        shown = [row["reference"]["kind"] for row in reply["recall"]]
+        self.assertEqual(shown, ["decision-rule"] + ["conflict"] * (len(shown) - 1))
+        self.assertEqual(reply["recall_conflicts_omitted"], 31 - len(shown))
+        self.assertEqual(len(self.pages(reply["recall_next"])), reply["recall_total"])
+
+    def test_conversation_without_a_named_object_gets_no_rule(self):
+        self.open(self.PUMP)
+        self.approve("plain")
+        self.assertEqual(self.ask("Lunch at the harbour was great."), {})
+        self.approve("named", conditions={"object": self.RELAY})
+        self.assertIn("named", [row["reference"]["id"] for row in self.ask("Relay cabinet K-11 hums.")["recall"]])
+
+    def test_each_source_finds_the_object(self):
+        self.put("docs/pump.md", "# Dosing pump DP-3\r\n\r\nSet the dosing pump DP3 to 40 %.\r\nThe pump DP-4 is new.\r\n")
+        self.put("scripts/relay_cabinet_k11.py", "LIMITS = {'relay cabinet K-11': 4}\ndef load(): pass\n")
+        self.put("scripts/other.py", "def weigh(): pass\n")
+        self.put(".engineering-skills/writing.json", '{"profile": "engineering-english"}')
+        state = self.store.empty()
+        contract = dict(operation="ledger-import", term="invoice ledger", conditions={"object": self.LEDGER}, role="clerk")
+        state["stages"]["r1"] = dict(contract=contract)
+        self.write(state)
+
+        def rows(text, *names):
+            page = self.cli("recall", text, *[part for name in names for part in ("--source", name)])
+            for row in page["references"]:
+                self.assertEqual((row["eligibility"], row["authority"]), ("UNKNOWN", "NONE"))
+                self.assertEqual(set(row["reference"]), {"kind", "id", "revision", "digest"})
+            return page
+
+        page = rows("Why is the dosing pump DP-3 loud?", "documents")
+        self.assertEqual([(row["reference"]["id"], row["locator"]) for row in page["references"][:2]],
+                         [("docs/pump.md#L1", "L1"), ("docs/pump.md#L3", "L3")])
+        self.assertEqual(page["references"][1]["finding"], "Set the dosing pump DP3 to 40 %.")
+        self.assertNotIn("DP-4", json.dumps(page["references"]))
+        self.assertEqual(page["references"][0]["reference"]["digest"], digest((self.project / "docs/pump.md").read_bytes()))
+        page = rows("Relay cabinet K-11 hums.", "helpers")
+        self.assertEqual([(row["reference"]["id"], row["labels"]) for row in page["references"]],
+                         [("scripts/relay_cabinet_k11.py", ["relay_cabinet_k11", "relay cabinet K-11"])])
+        page = rows("Repeat the invoice ledger import.", "procedures")
+        row = next(row for row in page["references"] if row["reference"]["id"] == "ledger-import")
+        self.assertEqual((row["reference"]["revision"], row["active"], row["available"]), ("r1", False, False))
+        row = rows("Render an engineering report from typed records.", "procedures")["references"][0]
+        self.assertIn(row["available"], (True, False))
+        self.assertTrue(row["availability_reason"] and row["entry_point"])
+        page = rows("Relay cabinet K-11 hums.", "preferences")
+        self.assertEqual([(row["reference"]["id"], row["value"]) for row in page["references"]],
+                         [("writing-profile:project", "engineering-english")])
+        page = rows("Relay cabinet K-11 hums.", "helpers", "documents", "preferences", "helpers")
+        self.assertEqual([row["source"] for row in page["references"]], ["helpers", "preferences"])
+        self.assertEqual([row["outcome"] for row in page["sources"]],
+                         ["not_searched", "complete_no_match", "complete_with_results", "not_searched",
+                          "complete_with_results", "not_searched"])
+        self.assertEqual(page["total"], 2)
+
+    def test_the_reply_names_each_source_that_it_did_not_search(self):
+        self.put("notes.md", "relay cabinet K-11\n")
+        page = self.cli("recall", "Relay cabinet K-11 hums.")
+        self.assertEqual((page["status"], page["total"]), ("EMPTY", 0))
+        self.assertEqual([row["source"] for row in page["sources"]], list(operations.RECALL_SOURCES))
+        for row in page["sources"][1:]:
+            self.assertEqual((row["outcome"], row["total"]), ("not_searched", None))
+        self.assertEqual(self.cli(*shlex.split(page["sources"][1]["search"])[1:])["total"], 1)
+        self.cli("recall", "Relay cabinet K-11 hums.", "--source", "letters", success=False)
+        cli.control(self.store, "/eng_sk_harness off")
+        self.cli("recall", "Relay cabinet K-11 hums.", "--source", "documents", success=False)
+
+    def test_an_error_in_one_source_keeps_the_other_sources(self):
+        self.put("docs/good.md", "Relay cabinet K-11 has 4 slots.\n")
+        self.put("docs/bad.md", b"\xff\xfe relay cabinet K-11")
+        self.put("scripts/bad.py", "def (")
+        outside = self.root / "outside.md"
+        outside.write_text("Relay cabinet K-11 outside.\n", encoding="utf-8")
+        (self.project / "docs/link.md").symlink_to(outside)
+        (self.project / "docs/loop.md").symlink_to(self.project / "docs/loop.md")
+        self.put(".engineering-skills/writing.json", '{"profile": "unknown"}')
+        page = self.cli("recall", "Relay cabinet K-11", *("--source documents --source helpers --source preferences".split()))
+        self.assertEqual([row["reference"]["id"] for row in page["references"]], ["docs/good.md#L1"])
+        documents = self.source(page, "documents")
+        self.assertEqual(documents["outcome"], "incomplete")
+        for name in ("docs/bad.md", "docs/link.md (link leaves the project)", "docs/loop.md"):
+            self.assertIn(name, documents["reason"])
+        self.assertIn("scripts/bad.py", self.source(page, "helpers")["reason"])
+        self.assertIn("writing-profile:project", self.source(page, "preferences")["reason"])
+        page = self.cli("recall", "Relay cabinet K-11", "--source", "helpers")
+        self.assertEqual((page["status"], page["references"]), ("INCOMPLETE", []))
+        with patch.object(operations, "find_helpers", side_effect=OSError("disk")):
+            page = operations.recall_page(self.store, self.store.snapshot(), "Relay cabinet K-11",
+                                          sources=["helpers", "documents"])
+        self.assertEqual((self.source(page, "helpers")["outcome"], page["total"]), ("incomplete", 1))
+
+    def test_pages_over_documents_end_and_a_changed_file_ends_the_cursor(self):
+        for number in range(3):
+            self.put(f"docs/n{number}.md", "Dosing pump DP-3 again.\n" * 15)
+        self.put(".hidden/secret.md", "Dosing pump DP-3\n")
+        command = "eng_sk recall 'dosing pump DP-3' --source tasks --source documents --limit 20"
+        self.open(self.PUMP)
+        rows = self.pages(command)
+        self.assertEqual(len(rows), 47)
+        self.assertEqual({row["source"] for row in rows[:2]}, {"tasks"})
+        first = self.cli(*shlex.split(command)[1:])
+        self.assertEqual(first["next"].count("--source"), 2)
+        self.put("docs/n1.md", "Dosing pump DP-3 again.\n" * 14)
+        stale = self.cli(*shlex.split(first["next"])[1:], success=False)
+        self.assertEqual((stale["status"], stale["references"]), ("UNKNOWN", []))
+        self.assertEqual(len(self.pages(stale["next"])), 46)
+        other = first["next"].replace(" --source documents", "")
+        self.assertEqual(self.cli(*shlex.split(other)[1:], success=False)["status"], "UNKNOWN")
+
+    def test_a_checkout_gives_its_files_and_an_ignored_project_gives_all(self):
+        def git(folder, *arguments):
+            subprocess.run(["git", "-C", str(folder), *arguments], check=True, capture_output=True)
+
+        git(self.project, "init", "-q")
+        self.put(".gitignore", "build/\n")
+        for name in ("build/a.md", "docs/a.md", "docs/B.MD", ".engineering-skills/runtime/a.md", "sub/a.md"):
+            self.put(name, "Dosing pump DP-3\n")
+        git(self.project / "sub", "init", "-q")
+
+        def found():
+            page = self.cli("recall", "dosing pump DP-3", "--source", "documents")
+            return sorted(row["reference"]["id"].partition("#")[0] for row in page["references"])
+
+        self.assertEqual(found(), ["docs/B.MD", "docs/a.md", "sub/a.md"])
+        self.put("docs/a.md", "")
+        self.assertEqual(found(), ["docs/B.MD", "sub/a.md"])
+        shutil.rmtree(self.project / ".git")
+        git(self.root, "init", "-q")
+        (self.root / ".gitignore").write_text("project/\n", encoding="utf-8")
+        self.assertEqual(found(), ["build/a.md", "docs/B.MD", "sub/a.md"])
+
+    def test_a_preference_of_another_object_or_request_stays_out(self):
+        state = self.open(self.PUMP, self.RELAY)
+        for number, scope in enumerate((dict(object_id=self.PUMP), dict(object_id=self.RELAY), dict(field="flow"),
+                                        dict(request_id="task-0"), dict(request_id="task-1"))):
+            state["decision_preferences"][digest(scope)] = dict(
+                scope=scope, preference="ask", actor=self.store.actor, session=None, revision=number)
+        self.write(state)
+        page = self.cli("recall", "dosing pump DP-3", "--source", "preferences")
+        self.assertEqual({row["reference"]["revision"] for row in page["references"]}, {0, 2, 3})
+        page = self.cli("recall", "dosing pump DP-3", "--source", "preferences", "--task", "task-1")
+        self.assertEqual({row["reference"]["revision"] for row in page["references"]}, {0, 2, 3, 4})
+
+    def test_the_caller_sets_the_number_of_references(self):
+        self.put("docs/log.md", "Dosing pump DP-3 again.\n" * 450)
+
+        def page(*options, **expected):
+            return self.cli("recall", "dosing pump DP-3", "--source", "documents", *options, **expected)
+
+        for options, count, limit in (((), 200, None), (("--limit", "3"), 3, "3"), (("--limit", "449"), 449, "449"),
+                                      (("--limit", "450"), 450, None), (("--limit", "all"), 450, None)):
+            with self.subTest(options=options):
+                reply = page(*options)
+                self.assertEqual((reply["total"], len(reply["references"])), (450, count))
+                if count == 450:
+                    self.assertIsNone(reply["next"])
+                    continue
+                words = shlex.split(reply["next"])
+                self.assertEqual(words[words.index("--limit") + 1] if "--limit" in words else None, limit)
+                self.assertEqual(self.cli(*words[1:])["offset"], count)
+        for limit in ("0", "-2", "1.5", "every", ""):
+            with self.subTest(limit=limit):
+                page("--limit=" + limit, success=False)
+
+    def test_required_rows_reach_a_search_of_another_source(self):
+        self.approve("plain")
+        page = self.cli("recall", "dosing pump DP-3", "--source", "documents")
+        self.assertEqual((page["status"], page["total"], len(page["required"])), ("EMPTY", 0, 1))
+
+    def knowledge(self, aliases, count):
+        """Point the knowledge search to invented databases."""
+        folder = self.root / "collections"
+        folder.mkdir()
+        (self.root / "empty").mkdir()
+        for alias in aliases:
+            with closing(sqlite3.connect(folder / (alias + ".sqlite3"))) as db:
+                for name in ("schema.sql", "ontology.sql", "discovery.sql"):
+                    db.executescript((ROOT / "kb" / name).read_text(encoding="utf-8"))
+                for number in range(count):
+                    pin = digest([alias, number])
+                    db.execute("INSERT INTO discovery_source(source_id,edition_id,source_sha256,source_kind,title,"
+                               "discovery_status,text_status,ocr_status,updated_at) VALUES(?,'e',?,'pdf','Invented','ready',"
+                               "'extracted_text','not_applicable','t')", (f"s{number}", pin))
+                    db.execute("INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,"
+                               "locator,page_number,language,content,discovery_status,text_status,ocr_status,created_at) "
+                               "VALUES(?,?,'e',?,'pdf','page 1',1,'en',?,'ready','extracted_text','not_applicable','t')",
+                               (f"d{number}", f"s{number}", pin, f"dosing pump DP-3 note {number}"))
+                db.commit()
+        (folder / "catalog.json").write_text(json.dumps({**{alias: alias + ".sqlite3" for alias in aliases},
+                                                         "gone": "gone.sqlite3"}), encoding="utf-8")
+        import mcp_catalog
+
+        change = patch.object(mcp_catalog, "launch_paths", return_value=(folder / "catalog.json", self.root / "empty"))
+        change.start()
+        self.addCleanup(change.stop)
+        return folder
+
+    def test_knowledge_pages_continue_after_the_local_rows(self):
+        folder = self.knowledge(("first", "second"), 23)
+        self.put("notes.md", "Dosing pump DP-3\n" * 7)
+
+        def page(after=None, limit=20):
+            return operations.recall_page(self.store, self.store.snapshot(), "Review the dosing pump DP-3.",
+                                          sources=["documents", "knowledge"], after=after, limit=limit)
+
+        reply, rows, cursors = page(), [], []
+        self.assertEqual(reply["total"], 7 + 46)
+        while True:
+            self.assertEqual(reply["offset"], len(rows))
+            rows += reply["references"]
+            if not reply["next"]:
+                break
+            cursors.append(shlex.split(reply["next"])[-1])
+            reply = page(cursors[-1])
+        self.assertEqual(len({row["reference"]["id"] for row in rows}), 53)
+        for limit in (operations.RECALL_PAGE, "all"):
+            whole = page(limit=limit)
+            self.assertEqual((whole["references"], whole["next"]), (rows, None))
+        self.assertEqual([row["source"] for row in rows[:8]], ["documents"] * 7 + ["knowledge"])
+        found = rows[-1]
+        self.assertRegex(found["reference"]["id"], r"^(first|second)/discovery/d\d+$")
+        self.assertEqual(found["expand"]["tool"], "discovery_record")
+        state = self.source(reply, "knowledge")
+        self.assertEqual(state["outcome"], "incomplete")
+        self.assertIn("gone (", state["reason"])
+        with closing(sqlite3.connect(folder / "first.sqlite3")) as db:
+            db.execute("DELETE FROM discovery_record WHERE discovery_id='d3'")
+            db.commit()
+        self.assertEqual(page(cursors[0])["status"], "UNKNOWN")
+        cli.control(self.store, "/eng_sk_mcp disable engineering-knowledge")
+        state = self.source(page(), "knowledge")
+        self.assertEqual((state["outcome"], state["total"]), ("unavailable", 0))
+
+    def test_a_knowledge_record_that_cannot_be_read_keeps_its_place(self):
+        self.knowledge(("first",), 30)
+        self.put("notes.md", "Dosing pump DP-3\n" * 13)
+        import discovery
+
+        whole = discovery.describe_discoveries
+        with patch.object(discovery, "describe_discoveries", lambda *arguments: [
+                row for row in whole(*arguments) if row["discovery_id"] not in {"d2", "d15"}]):
+            rows, after = [], None
+            while True:
+                reply = operations.recall_page(self.store, self.store.snapshot(), "dosing pump DP-3",
+                                               sources=["documents", "knowledge"], after=after, limit=20)
+                self.assertEqual(reply["offset"], len(rows))
+                rows += reply["references"]
+                if not reply["next"]:
+                    break
+                after = shlex.split(reply["next"])[-1]
+        self.assertEqual((len(rows), len({row["reference"]["id"] for row in rows})), (43, 43))
+        self.assertEqual({row["reference"]["id"] for row in rows if row["reference"]["digest"] is None},
+                         {"first/discovery/d2", "first/discovery/d15"})
 
 
 if __name__ == "__main__":

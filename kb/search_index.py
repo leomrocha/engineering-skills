@@ -18,7 +18,6 @@ from fnmatch import fnmatchcase
 from file_cache import file_value
 
 INDEX_VERSION = "6"
-MAX_PAGE = 500
 # A search on a stale index reads the changed records again. Above this count the search scans the source instead.
 CHANGED_RECORDS = 20_000
 # A changed row can carry a time that is a little older than the file time of the last build.
@@ -729,6 +728,23 @@ def _conditions(args, kinds, language, subject):
     return filters,params
 
 
+def _omitted_words(rows,layers,reader,changed,term,filters,params):
+    """Return the subject words of a search for all words when a record holds only some of them. None: an index is absent."""
+    from discovery import question_match
+    match,subject,_=question_match(None,term.replace('\0',' '),set())
+    if not match: return []
+    known={(row[0],row[1]) for row in rows}
+    sql=('SELECT m.rowid,m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
+         'WHERE search_fts MATCH ?'+''.join(' AND '+item for item in filters))
+    for number in layers:
+        with reader(number) as layer:
+            if layer is None: return None
+            for row in layer.execute(sql,(match,*params)):
+                if (number,row[0]) not in known and not (
+                        number==0 and changed is not None and tuple(row[1:]) in changed.gone): return subject
+    return []
+
+
 def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None, *, changes: bool = False):
     """Return every match of a query as Hits, and the state of the source. No count limits the matches.
 
@@ -837,9 +853,14 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                                            for rank,row in enumerate(part)),key=lambda item:item[:2])]
         else:
             rows=sorted(found[0]+found[1],key=lambda row:(row[2],row[3],type(row[4]) is str,row[4] or 0))
+        omitted=[]
+        if rows and mode=='auto' and channel=='fts':
+            omitted=_omitted_words(rows,layers,reader,changed,term,filters,params)
+            if omitted is None: return failed()
         tokens=(re.findall(r'"([^\"]+)"',query) if mode=='typo' else re.findall(r"[^\W_]+",term,re.UNICODE))
         result=dict(kb=alias,index='ready' if changed is None else 'stale-with-changes',count=len(rows),has_more=False,
                     elapsed_ms=(time.monotonic()-started)*1000)
+        if omitted: result['subject_words_omitted']=omitted
         if changed is not None:
             result.update(outcome='complete',index_cause='stale',changed_records=changed.count,
                           changes_exact=changed.exact)
@@ -859,7 +880,7 @@ def _literal(value: str) -> str:
 def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None):
     """Return one page of the matches with their text fields, and the state of the source."""
     limit=args.get('page_size',20);offset=args.get('offset',0)
-    if type(limit) is not int or not 1<=limit<=MAX_PAGE: raise ValueError(f'page_size must be 1..{MAX_PAGE}')
+    if type(limit) is not int or limit<1: raise ValueError('page_size must be a positive integer')
     if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
     hits,state=match_keys(source,alias,args,deadline)
     page=hits.rows[offset:offset+limit]
@@ -876,7 +897,7 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
 def autocomplete(source: sqlite3.Connection, alias: str, term: str, limit: int | None=10, deadline: float | None=None,
                  offset: int=0):
     """Return the terms that start with the last word of term. limit=None gives all of them."""
-    if limit is not None and (type(limit) is not int or not 1<=limit<=20): raise ValueError('limit must be 1..20')
+    if limit is not None and (type(limit) is not int or limit<1): raise ValueError('limit must be a positive integer')
     if type(offset) is not int or offset<0: raise ValueError('offset must be nonnegative')
     if not isinstance(term,str) or len(term)>256: raise ValueError('term must be a string of at most 256 characters')
     index,state=_open_index(source)
@@ -1012,6 +1033,10 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                 'SELECT ss.statement_id,group_concat(a.label,\' \') FROM statement_subject ss '
                 'JOIN subject_alias a USING(subject_id) GROUP BY ss.statement_id'):
             statement_subjects[statement_id]=(statement_subjects.get(statement_id,'')+' '+(labels or '')).strip()
+    question=[]
+    if mode=='question':
+        from discovery import question_match
+        question=[_normalize(word) for word in question_match(None,term,set())[1]]
     def matches(values,ident,aliases=()):
         text=[_normalize(v) for v in values if v]
         if mode=='exact':return _normalize(ident)==needle or any(_normalize(a)==needle for a in aliases)
@@ -1029,6 +1054,9 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
             words=[word for value in text for word in re.findall(r"[^\W_]+",value)]
             return any(difflib.SequenceMatcher(None,q,w).ratio()>=0.70
                        for q in needle.split() for w in words)
+        if mode=='question':
+            joined=' '.join(text)
+            return any(word in joined for word in question)
         return all(q in ' '.join(text) for q in needle.split())
     docs=[]
     def found():

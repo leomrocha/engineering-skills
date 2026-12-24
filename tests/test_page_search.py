@@ -142,7 +142,7 @@ class PageSearch(unittest.TestCase):
                 self.assertEqual(search_discoveries(self.db, {'query': query})[1]['outcome'], 'incomplete')
 
     def test_a_cut_evidence_list_names_the_count_of_the_other_entries(self):
-        for count, last in ((99, 98), (100, 99), (101, '[1 more entries]'), (250, '[150 more entries]')):
+        for count, last in ((999, 998), (1000, 999), (1001, '[1 more entries]'), (2500, '[1500 more entries]')):
             with self.subTest(count=count):
                 self.assertEqual(discovery._bounded_json(list(range(count)))[-1], last)
 

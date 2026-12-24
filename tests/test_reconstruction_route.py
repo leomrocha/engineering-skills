@@ -124,7 +124,7 @@ class ReconstructionRouteTests(unittest.TestCase):
         self.assertEqual(operations.classify_prompt("Continue the approved work.")["mode"], "blocked")
 
     def test_full_task_can_retrieve_every_reference_after_compact_preparation(self):
-        for size in (20, 21, 201):
+        for size in (200, 201, 451):
             state = self.store.snapshot()
             for i in range(size):
                 state["jobs"][str(i)] = dict(request_id=str(i), project=self.store.key, session=None,
@@ -132,7 +132,7 @@ class ReconstructionRouteTests(unittest.TestCase):
             job = state["jobs"]["0"]
             full = operations.recall_task(self.store, state, job)
             preview = operations.prepare_recall_reply(job, full)["recall"]
-            self.assertEqual(len(preview["references"]), 20)
+            self.assertEqual(len(preview["references"]), operations.RECALL_PAGE)
             self.assertTrue(preview["more_references"])
             self.assertFalse(full["more_references"])
             self.assertEqual(len(full["references"]), preview["reference_count"])

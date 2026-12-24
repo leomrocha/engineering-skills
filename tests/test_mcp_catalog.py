@@ -155,7 +155,7 @@ class Catalog(unittest.TestCase):
                 self.assertNotIn('impact', aliases[alias]['tools'])
                 with self.assertRaises(ValueError):
                     dispatch({'sample':db},'impact',dict(kb=alias, kind='statement', id='id-a'))
-            for field,value in [('relation',['uses']),('rev',3),('limit',201),('depth','1')]:
+            for field,value in [('relation',['uses']),('rev',3),('limit',0),('depth','1')]:
                 payload = dict(kind='statement',id='id-a',**{field:value})
                 cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
                                      input=json.dumps(payload), text=True, capture_output=True)

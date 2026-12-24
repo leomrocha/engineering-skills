@@ -38,7 +38,7 @@ The first call for a file runs the full SQLite file check. When a file with a pa
 
 ## Search request fields
 
-Calls to `search_kbs` without `page_size` return all matches in one reply. Interactive callers add `page_size` to read the matches in pages. `page_size` accepts 1–100 results. `offset` has no upper limit. The response includes `page.offset`, `page.page_size`, `page.total`, `page.has_more`, `page.next_offset` and `page.snapshot`. Callers pass `page.next_offset` as `offset` and `page.snapshot` as `snapshot` on the next request.
+Calls to `search_kbs` without `page_size` return all matches in one reply. Interactive callers add `page_size` to read the matches in pages. `page_size` has no upper limit. `offset` has no upper limit. The response includes `page.offset`, `page.page_size`, `page.total`, `page.has_more`, `page.next_offset` and `page.snapshot`. Callers pass `page.next_offset` as `offset` and `page.snapshot` as `snapshot` on the next request.
 
 The server orders all matches before it reads one page. The union of the pages is the complete set of the matches, each match stands on one page, and `page.total` stays equal while the snapshot holds. The server keeps the order of the last queries in memory, so the next page needs no new search. A change of a source file, of the index file, of the vectors or of the date needs a new snapshot. A page has no snapshot when a source reached a time limit, was cancelled, changed or is unavailable. A part that a mode does not support, for example `typo` for pages of documents, gives the outcome `incomplete` with its reason, and the pages continue.
 
@@ -57,7 +57,7 @@ The `mode` field accepts:
 
 SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. Pages of documents (`discovery`) have an index in the source file with its own BM25 scale. The server joins the two lists of a source by their ranks: each list adds `1/(60+rank)` for a record. A contents page or an index page of a document gets a quarter of its points. The server compares no BM25 magnitudes of separate indexes. Sources alternate by the rank in each source. Ties sort by points, source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
 
-The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (1–20) and `offset`. It returns vocabulary-prefix suggestions, the state of each source index, and `page` with `total` and `next_offset`. `documents` adds the counts of the sources. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
+The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (no upper limit) and `offset`. It returns vocabulary-prefix suggestions, the state of each source index, and `page` with `total` and `next_offset`. `documents` adds the counts of the sources. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
 
 ## Deadlines and record expansion
 

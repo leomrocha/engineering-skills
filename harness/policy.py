@@ -162,6 +162,52 @@ def resolve_decision_rule(state, *, project, domain, operation, field, purpose,
                 reason="one current rule matches the exact typed field and conditions")
 
 
+def rule_applicability(rule, given, conditions, *, objects=None, now):
+    """Compare one owner rule with a request that can leave values out.
+
+    `given` holds project, domain, operation and purpose; None marks a value that the request does not give.
+    `objects` gives the match of a named object with the request. Return None when the rule does not apply, or the list
+    of the values that decide it and that the request does not give. An empty list means that the rule applies.
+    """
+    expiry = rule.get("expiry")
+    if isinstance(expiry, (int, float)) and expiry <= now:
+        return None
+    defaults = {"domain": "engineering", "purpose": "unspecified"}
+    missing = []
+    for key in ("project", "domain", "operation", "purpose"):
+        if given.get(key) is None:
+            if rule.get(key) != defaults.get(key, object):
+                missing.append(key)
+        elif rule.get(key) != given[key]:
+            return None
+
+    def compare(key, value):
+        """Return True or False, or None and the name of the value that decides."""
+        if key == "object" and objects is not None:
+            match = objects[value] if isinstance(value, str) else None
+            if match is None:
+                return False, None
+            return (True, None) if match["rank"] < 2 else (None, f"object ({match['reason']})")
+        if conditions.get(key) is None:
+            return (None, key) if value is not None else (True, None)
+        return conditions[key] == value, None
+
+    for key, value in rule.get("conditions", {}).items():
+        equal, name = compare(key, value)
+        if equal is False:
+            return None
+        if equal is None:
+            missing.append(name)
+    for exclusion in rule.get("exclusions", []):
+        results = [compare(key, value) for key, value in exclusion.items()]
+        if any(equal is False for equal, _ in results):
+            continue
+        if all(equal for equal, _ in results):
+            return None
+        missing += [name for equal, name in results if equal is None]
+    return list(dict.fromkeys(missing))
+
+
 def change(store, state, name, action):
     if action != "status":
         key = "location" if action in ("local", "host") else name

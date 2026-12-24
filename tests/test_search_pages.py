@@ -1,5 +1,6 @@
 """Pages of a search: the union of all pages equals the set of the matches. Every row is invented."""
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import shutil
@@ -157,7 +158,7 @@ class Pages(Case):
             with self.subTest(offset=offset):
                 page = self.call('bearing', offset=offset)
                 self.assertEqual((len(page['matches']), page['page']['total'], page['page']['has_more']), (count, 3, False))
-        for name, value in (('offset', -1), ('offset', True), ('page_size', 0), ('page_size', 101), ('link_offset', -1)):
+        for name, value in (('offset', -1), ('offset', True), ('page_size', 0), ('page_size', '101'), ('link_offset', -1)):
             with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
                 self.call('bearing', **{name: value})
 
@@ -468,9 +469,158 @@ class Suggestions(Case):
         self.assertEqual((len(seen), page['page']['total']), (40, 40))
         counts = {row['term']: row['documents'] for row in seen}
         self.assertEqual((counts['number3'], counts['number35']), (2, 1))
-        for args in (dict(limit=0), dict(limit=21), dict(offset=-1)):
+        for args in (dict(limit=0), dict(limit=-3), dict(offset=-1)):
             with self.subTest(**args), self.assertRaisesRegex(ValueError, 'limit'):
                 self.dispatch(self.databases, 'search_autocomplete', dict(term='number', **args))
+
+
+
+class Coverage(Case):
+    """A reply names each part that it shortened or left out, and gives the call that reads it."""
+
+    def evidence(self, rows=2500):
+        return {'rows': [f'row {n}' for n in range(rows)], 'note': 'é' * 400_000 + 'end', **{f'key{n:04}': n for n in range(1200)}}
+
+    def test_evidence_parts_give_the_stored_text(self):
+        self.add('one', facts=1, pages=3)
+        stored = json.dumps(self.evidence(), ensure_ascii=False)
+        metadata = json.dumps({'title': 'x' * 1700})
+        self.write('one', ("UPDATE discovery_record SET evidence_json=? WHERE discovery_id='d00001'", (stored,)),
+                   ('UPDATE discovery_source SET metadata_json=?', (metadata,)))
+        row = next(row for row in self.call('bearing', kinds=['discovery'])['matches'] if row['id'] == 'd00001')
+        self.assertIs(row['record']['evidence_truncated'], True)
+        other = next(row for row in self.call('bearing', kinds=['discovery'])['matches'] if row['id'] == 'd00000')
+        self.assertNotIn('evidence_truncated', other['record'])
+
+        def read(**args):
+            return self.dispatch(self.databases, 'discovery_record', dict(
+                kb='one', source_id='manual', record_id='d00001', **args))['result']
+
+        first = read()
+        self.assertEqual((first['records'][0]['evidence_truncated'], first['records'][0]['next_evidence_offset']), (True, 0))
+        self.assertEqual((first['metadata_truncated'], first['next_metadata_offset']), (True, 0))
+        self.assertNotIn('evidence_truncated', first)
+        parts, offset = [], 0
+        while offset is not None:
+            record = read(evidence_offset=offset)['records'][0]
+            parts.append(record['evidence_part'])
+            offset = record['next_evidence_offset']
+        self.assertEqual((''.join(parts), len(parts), len(parts[0])), (stored, 3, 160_000))
+        whole = read(evidence_offset=0, evidence_limit=10**9)['records'][0]
+        self.assertEqual((whole['evidence_part'], whole['next_evidence_offset']), (stored, None))
+        self.assertEqual(len(read(evidence_offset=0, evidence_limit=7)['records'][0]['evidence_part']), 7)
+        reply = read(evidence_offset=0)
+        self.assertEqual((reply['metadata_part'], reply['next_metadata_offset']), (metadata, None))
+        last = read(evidence_offset=len(stored) + 5)['records'][0]
+        self.assertEqual((last['evidence_part'], last['next_evidence_offset']), ('', None))
+        for value in (-1, 1.5, '3', True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                read(evidence_offset=value)
+        for name in ('limit', 'evidence_limit', 'record_limit'):
+            for value in (0, -1, True, 2.5):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    read(**{name: value})
+        self.assertNotIn('metadata_truncated', read(limit=2000))
+        pages = [self.dispatch(self.databases, 'discovery_record', dict(kb='one', source_id='manual', **args))['result']
+                 for args in ({}, dict(record_limit=2), dict(record_limit=2, offset=2))]
+        self.assertEqual([(len(page['records']), page['total'], page['next_offset']) for page in pages],
+                         [(3, 3, None), (2, 3, 2), (1, 3, None)])
+
+    def test_more_than_eight_sources_give_the_next_calls(self):
+        names = [f'base{n}' for n in range(19)]
+        self.add('base0', facts=1, pages=1)
+        reply, seen = self.call('bearing', sources=names, detail='references', page_size=5), []
+        self.assertEqual((reply['diagnostic'], reply['outcome'], reply['requested_count']),
+                         ('more-than-eight-sources', 'incomplete', 19))
+        while 'remaining_sources' in reply:
+            following = reply['next_lookup']
+            self.assertEqual((following['tool'], following['arguments']['term'], following['arguments']['page_size']),
+                             ('search_kbs', 'bearing', 5))
+            seen += following['arguments']['sources']
+            found = self.dispatch(self.databases, 'search_kbs', following['arguments'])
+            self.assertEqual([row['kb'] for row in found['sources']], following['arguments']['sources'])
+            rest = reply['remaining_sources']
+            reply = self.call('bearing', sources=rest, detail='references', page_size=5)
+        self.assertEqual(seen + rest, names)
+        many = [f'base{n}' for n in range(90)]
+        reply = self.call('bearing', sources=many, detail='references', page_size=5)
+        self.assertEqual(reply['next_lookup']['arguments']['sources'] + reply['remaining_sources'], many)
+        for sources in (['base0', 'base0'], [], ['bad name'], [*names, 'base0']):
+            with self.subTest(sources=sources):
+                reply = self.call('bearing', sources=sources, detail='references', page_size=5)
+                self.assertEqual(reply['diagnostic'], 'explicit-local-alias-selection-required')
+
+    def test_words_that_no_search_read_are_named(self):
+        self.add('one', facts=12, pages=12)
+        self.add('two', index=False, facts=12, pages=12)
+        for alias, index in (('one', True), ('two', False)):
+            with self.subTest(alias=alias):
+                state = self.call('steel bearing', sources=[alias])['sources'][0]
+                self.assertNotIn('subject_words_omitted', state)
+                self.write(alias, "UPDATE kb_fact SET object='bearing only' WHERE fact_id='f00003'")
+                if index:
+                    build_index(self.paths[alias])
+                state = self.call('steel bearing', sources=[alias], kinds=['fact'])['sources'][0]
+                self.assertEqual(state['subject_words_omitted'], ['steel', 'bearing'])
+                self.assertIn('subject_words_omitted', state['action'])
+                for args in (dict(kinds=['fact'], mode='phrase'), dict(kinds=['discovery'])):
+                    self.assertNotIn('subject_words_omitted', self.call('steel bearing', sources=[alias], **args)['sources'][0])
+                self.assertNotIn('subject_words_omitted', self.call('bearing', sources=[alias], kinds=['fact'])['sources'][0])
+                self.assertIn('f00003', [row[2] for row in self.union('bearing', sources=[alias], kinds=['fact'],
+                                                                        complete=False)])
+        self.write('one', "UPDATE discovery_record SET content='steel page',ngram_text='' WHERE discovery_id='d00007'")
+        state = self.call('steel bearing', sources=['one'], kinds=['discovery'], detail='references', page_size=5)['sources'][0]
+        self.assertEqual(state['subject_words_omitted'], ['steel', 'bearing'])
+
+    def test_every_rule_has_a_place(self):
+        self.add('one', facts=3, pages=3)
+        self.add('two', facts=3, pages=3)
+        for alias, count in (('one', 25), ('two', 4)):
+            self.write(alias, *[(
+                "INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id,status,"
+                "valid_from,valid_until) VALUES(?,1,'case',?,'Act.','p',?,?,?)",
+                (f'{alias}-{n:02}', 'A motor gets hot.' if n == 3 else f'Case {n} of a plant.', status, start, end))
+                for n, (status, start, end) in enumerate([('active', None, None)] * count + [
+                    ('withdrawn', None, None), ('active', None, '2001-01-01'), ('active', '2999-01-01', None)])])
+        rows = self.union('The motor gets hot.', kinds=['rule'], page_size=7)
+        self.assertEqual(len(rows), 29)
+        self.assertEqual({row[2] for row in rows[:2]}, {'one-03', 'two-03'})
+        self.assertEqual(len(self.call('The motor gets hot.', kind='rule', page_size=500)['matches']), 29)
+        page = self.call('The motor gets hot.', kind='rule', page_size=2)
+        self.assertEqual(page['matches'][0]['record'], dict(condition='A motor gets hot.', action='Act.', passage_id='p',
+                                                            locator='row 1', source='Guide'))
+        states = self.call('bearing')['sources']
+        self.assertEqual([state['rules'] for state in states], [25, 4])
+        self.assertNotIn('rule', {row['kind'] for row in self.call('motor hot plant')['matches']})
+        compact = self.call('motor', kinds=['rule'], detail='references', page_size=3)
+        self.assertEqual(compact['matches'][0]['metadata']['condition'], 'A motor gets hot.')
+        self.assertEqual(compact['matches'][0]['expand']['tool'], 'passage_source')
+        snapshot = page['page']['snapshot']
+        self.write('two', "UPDATE kb_inference_rule SET status='withdrawn' WHERE rule_id='two-01'")
+        with self.assertRaisesRegex(ValueError, 'snapshot'):
+            self.call('The motor gets hot.', kind='rule', page_size=2, offset=2, snapshot=snapshot)
+        for args in (dict(kinds=['rule', 'fact']), dict(kinds=['rule'], language='en'), dict(kinds=['rule'], page_size=0),
+                     dict(kinds=['rule'], offset=-1)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.call('motor', **args)
+        with self.assertRaisesRegex(ValueError, 'page_size'):
+            self.dispatch(self.databases, 'search_kbs', dict(term='motor', kinds=['rule'], sources=['one']))
+
+    def test_a_changed_source_refuses_the_next_suggestions(self):
+        self.add('one', facts=40, pages=2)
+
+        def suggest(**args):
+            return self.dispatch(self.databases, 'search_autocomplete', dict(term='numb', limit=20, **args))['page']
+
+        page = suggest()
+        self.assertEqual(suggest(offset=page['next_offset'], snapshot=page['snapshot'])['offset'], 20)
+        self.assertEqual(suggest(offset=20)['total'], 40)
+        for changed in ('0' * 64, ''):
+            with self.assertRaisesRegex(ValueError, 'search snapshot mismatch'):
+                suggest(snapshot=changed)
+        self.write('one', "UPDATE kb_fact SET object='numbness' WHERE fact_id='f00001'")
+        with self.assertRaisesRegex(ValueError, 'restart at offset 0'):
+            suggest(offset=20, snapshot=page['snapshot'])
 
 
 if __name__ == '__main__':
