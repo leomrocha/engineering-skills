@@ -119,6 +119,26 @@ class GoalExecutionTests(unittest.TestCase):
                 mutable["decision_goals"]["order-" + suffix]["status"] = "WITHDRAWN"
         self.assertEqual(observed, [False, False])
 
+    def test_conflicting_current_preferences_choose_ask_independent_of_insertion_order(self):
+        ref, _ = self.request_ref("preference-order")
+        self.goal("preference-goal", [ref])
+        outcomes = []
+        for rows in ([
+                dict(scope={"request_id": "preference-order", "goal_id": "preference-goal"},
+                     preference="ask", session=self.store.session, event_id="z-ask"),
+                dict(scope={"request_id": "preference-order", "goal_id": "preference-goal"},
+                     preference="to_goal", session=self.store.session, event_id="a-go")], [
+                dict(scope={"request_id": "preference-order", "goal_id": "preference-goal"},
+                     preference="to_goal", session=self.store.session, event_id="a-go"),
+                dict(scope={"request_id": "preference-order", "goal_id": "preference-goal"},
+                     preference="ask", session=self.store.session, event_id="z-ask")]):
+            with self.store.transaction() as state:
+                state["decision_preferences"] = {row["event_id"]: row for row in rows}
+            permission = operations.decision_goal_eligibility(
+                self.store, self.store.snapshot(), "preference-goal", request_id="preference-order")
+            outcomes.append(permission["eligible"])
+        self.assertEqual(outcomes, [False, False])
+
     def test_mismatched_duplicate_request_reference_fails_when_goal_is_recorded(self):
         ref, _ = self.request_ref("duplicate")
         mismatched = dict(ref, input_digest="0" * 64)

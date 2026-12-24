@@ -13,7 +13,7 @@ def _project_path(value):
     return path.as_posix()
 
 
-def _pending_write(job):
+def _pending_write(state, job):
     """Return the exact pending local output write, if this job declares one."""
     request = job.get("request") or {}
     path = request.get("output_path")
@@ -26,6 +26,13 @@ def _pending_write(job):
     expected = authorization.get("output_digest")
     if expected is None:
         expected = job.get("output_digest")
+    if expected is None:
+        event_id = stage.get("authorization_event_id")
+        event = state.get("decision_events", {}).get(event_id, {})
+        record = event.get("record", {})
+        authorized_write = record.get("write") or {}
+        if _project_path(authorized_write.get("path")) == target:
+            expected = authorized_write.get("output_digest")
     return target, expected
 
 
@@ -50,7 +57,7 @@ def write_conflicts(store, state, job, goal_id=None):
     an exact target `artifact_path` plus `output_digest`. A target name or a
     completion check's expected observation alone does not grant or block a write.
     """
-    pending = _pending_write(job)
+    pending = _pending_write(state, job)
     if pending is None:
         return []
     target, output_digest = pending

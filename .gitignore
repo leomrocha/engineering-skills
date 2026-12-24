@@ -39,3 +39,7 @@ coverage/
 *~
 .DS_Store
 Thumbs.db
+
+# Knowledge base database above the file size limit of the remote: it stays on this computer
+/kb/software-engineering/ontology.sqlite3*
+
