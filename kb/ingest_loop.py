@@ -97,6 +97,7 @@ def is_scan(line):
 
 
 PARTS = ('records', 'pages', 'media')
+CAN_CHANGE = "(length(content)<:n OR evidence_json LIKE '%\"reading_sha256\"%')"
 
 
 class Loop:
@@ -456,10 +457,10 @@ class Loop:
         # A language that code detected is a candidate, and no declaration of the source.
         candidate = '' if declared else self.languages.get(edition, '')
         status = 'declared' if declared else 'candidate' if candidate else 'undetermined'
-        # Only a short stored text can change, so the query reads no long text.
+        # Two stored texts can change: a short one and an earlier reading of the page image. Text of the PDF file stays.
         stored = {ident: (content, evidence) for ident, content, evidence in db.execute(
-            'SELECT discovery_id,CASE WHEN length(content)<:n THEN content END,'
-            'CASE WHEN length(content)<:n THEN evidence_json END FROM discovery_record '
+            f'SELECT discovery_id,CASE WHEN {CAN_CHANGE} THEN content END,'
+            f'CASE WHEN {CAN_CHANGE} THEN evidence_json END FROM discovery_record '
             'WHERE source_id=:s AND edition_id=:e', dict(n=4 * SHORT_TEXT, s=source_id, e=edition))}
         columns = ('discovery_id', 'source_id', 'edition_id', 'source_sha256', 'kind', 'source_kind', 'locator',
                    'page_number', 'language', 'language_candidate', 'language_declared', 'language_status', 'title',
@@ -490,10 +491,13 @@ class Loop:
         for line in scans:
             ident = discovery._stable_id(source_id, edition, f"PDF physical page {line['page_number']}")
             content, old = stored.get(ident, (None, None))
-            if content is None or len(content.strip()) >= SHORT_TEXT or content == line['text']:
+            if content is None or content == line['text']:
+                continue
+            old = json.loads(old)
+            if len(content.strip()) >= SHORT_TEXT and 'reading_sha256' not in old.get('page_reading', old):
                 continue
             text_status, ocr_status, evidence = result(line)
-            evidence = dict(json.loads(old), page_reading=evidence, previous_content=content)
+            evidence = dict(old, page_reading=evidence, previous_content=old.get('previous_content', content))
             updates.append((line['text'], discovery._ngram_text(line['text']), text_status, ocr_status,
                             discovery._json(evidence), ident))
         sql = f"INSERT INTO discovery_record({','.join(columns)}) VALUES({','.join('?' * len(columns))})"

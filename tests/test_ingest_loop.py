@@ -178,6 +178,17 @@ class Loop(LoopCase):
         self.assertEqual(self.rows('SELECT span_sha256 FROM src_source_passage'),
                          [(hashlib.sha256(b'torque of the shaft').hexdigest(),)])
 
+    def test_better_reading_replaces_an_earlier_reading_only(self):
+        long = 'a long text of the page that the first reading of the image gave'
+        better = 'a long text of the page that the second reading of the image gave'
+        self.pages('S0', page('S0', text=long, read_by='ocr', text_changed=True), page('S0', 2, text=long))
+        self.run_loop()
+        self.pages('S0', page('S0', text=better, read_by='agent', text_changed=True, in_discovery=True),
+                   page('S0', 2, text=better, read_by='agent', text_changed=True, in_discovery=True))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT content FROM discovery_record ORDER BY page_number'), [(better,), (long,)])
+        self.assertEqual(self.rows("SELECT count(*) FROM discovery_fts WHERE discovery_fts MATCH 'second'"), [(1,)])
+
     def test_media_references(self):
         row = dict(provider='other', record_id='fig:S0:1', revision='1', canonical_uri='https://example.org/s0.pdf',
                    media_type='image', mime_type='image/png', title='Figure 1', observed_at='2026-12-24T00:00:00Z',
