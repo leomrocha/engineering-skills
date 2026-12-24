@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
 import export_entities  # noqa: E402
 import ingest_loop  # noqa: E402
+import merge_entities  # noqa: E402
 import merge_labels  # noqa: E402
 import ontology  # noqa: E402
 
@@ -89,6 +90,19 @@ class LoopCase(unittest.TestCase):
 
 
 class Loop(LoopCase):
+    def test_file_with_the_id_of_a_merged_entity_loads_into_the_active_entity(self):
+        self.give('S0', records('S0'))
+        self.give('S1', records('S1', entity='ex:Cog', label='cog', definition='a gear wheel'))
+        self.run_loop()
+        with closing(ontology.open_db(self.db_path, 'load')) as db:
+            merge_entities.merge_entities(db, [{'from': 'ex:Cog', 'to': 'ex:Gear', 'reason': 'same part'}])
+        self.give('S2', records('S2', entity='ex:Cog', label='cog wheel', facts=[('ex:Cog', 'ex:partOf', 'ex:Cog2')],
+                                entities=[dict(entity_id=e, kind=k) for e, k in (
+                                    ('ex:Cog', 'class'), ('ex:Cog2', 'class'), ('ex:partOf', 'object_property'))]))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT DISTINCT entity_id FROM kb_meaning'), [('ex:Gear',)])
+        self.assertEqual(self.rows('SELECT subject FROM kb_fact'), [('ex:Gear',)])
+
     def test_pages_and_records_of_one_source(self):
         self.pages('S0', page('S0'), page('S0', 2, in_discovery=True))
         self.give('S0', records('S0', rules=[dict(rule_id='r', version=1, kind='kb', condition='c', action='a',

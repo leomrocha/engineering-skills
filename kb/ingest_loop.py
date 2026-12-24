@@ -163,6 +163,8 @@ class Loop:
                 'JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id JOIN kb_lexical_form f ON f.form_id=mf.form_id '
                 'WHERE m.valid_until IS NULL'):
             self.index.label(entity, form, language)
+        # An entity that kb/merge_entities.py merged into another one: old ID -> ID of the active entity.
+        self.replaced = dict(db.execute('SELECT entity_id,replaced_by FROM kb_entity WHERE replaced_by IS NOT NULL'))
         self.meanings_of, self.entity_of = {}, {}
         for meaning, entity in db.execute('SELECT meaning_id,entity_id FROM kb_meaning'):
             self.meanings_of.setdefault(entity, []).append(meaning)
@@ -546,6 +548,7 @@ class Loop:
         """Check, merge and load records. Return the accepted data, the entries that did not load and the counts."""
         kinds = self.index.kinds
         aliases = {new: old for new, old in self.merged.items() if new not in kinds and old in kinds}
+        aliases.update(self.replaced)
         if aliases and isinstance(data, dict):
             data = {name: [merge_labels.rewrite(name, row, aliases) for row in rows if not (
                         name == 'entities' and isinstance(row, dict) and row.get('entity_id') in aliases)]
