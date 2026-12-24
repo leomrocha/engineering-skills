@@ -201,6 +201,24 @@ class Pages(Temporary):
         for path in names:
             self.assertIn(QUOTE, path.read_text(), path.name)
 
+    def test_a_source_without_an_entry_of_the_bibliography_is_text(self):
+        from harness.benchmark.render import pages
+        view = dict(sources=[dict(id='trec-eval')])
+        self.assertEqual(pages.cited(view, 'trec-eval').anchor, 'source-trec-eval')
+        self.assertEqual(pages.cited(view, 'a definition of the project', 'source'), 'a definition of the project')
+        self.assertEqual(pages.cited(dict(sources=[]), 'trec-eval'), 'trec-eval')
+
+    def test_first_page_states_the_disturbed_executions(self):
+        from unittest import mock
+        from harness.benchmark.render import pages
+        view = dict(comparisons=[], problems={}, excluded=dict(cases=0, suites=0), external={}, cases=[])
+        for marks, expected in (([True, False, True], 'disturbed 2 of 3 executions'), ([True], 'disturbed 1 of 1 executions'),
+                                ([False, False], None), ([], None)):
+            with self.subTest(marks=marks), mock.patch.object(pages, 'totals', return_value=dict.fromkeys(
+                    ('planned', *pages.REPEATS), 0)):
+                text = ' '.join(pages.incomplete(dict(view, attempts=[dict(disturbed=mark) for mark in marks])))
+                self.assertIn(expected, text) if expected else self.assertNotIn('disturbed', text)
+
     def test_charts_are_xml_with_text_alternative_axis_and_table(self):
         folder = self.run_folder()
         text = self.read(folder, 'comparison.md')

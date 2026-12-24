@@ -134,6 +134,10 @@ def incomplete(view):
     refused = sum(row['status'] == 'refused' for row in view['comparisons'])
     if refused:
         lines.append(f'{refused} comparison rows are refused; the comparison page gives each reason')
+    disturbed = sum(bool(row.get('disturbed')) for row in view['attempts'])
+    if disturbed:
+        lines.append(f'Other work on the computer disturbed {disturbed} of {len(view["attempts"])} executions. Their times '
+                     'can hold the effect of that work, and a time difference with such an execution is no supported claim')
     lines += [f'Problem of {name}: {text}' for name, text in sorted(view['problems'].items())]
     if not count['planned']:
         lines.append('The run holds no planned execution')
@@ -227,6 +231,12 @@ def value_row(row):
             row['comparison']]
 
 
+def cited(view, source, label=None):
+    """Link of a source that the bibliography holds. Another source is text: the bibliography has no entry for it."""
+    known = any(row['id'] == source for row in view['sources'])
+    return Link(label or source, 'bibliography', f'source-{source}') if known else source
+
+
 def evidence_row(view, row):
     definition = next((item for item in view['definitions'] if item['id'] == row['metric']), {})
     source = definition.get('source')
@@ -234,7 +244,7 @@ def evidence_row(view, row):
     return [metric_link(row['metric']), row['comparison'], interval(row), row['pairs'], f'{good[0]} of {good[1]}',
             f'{bad[0]} of {bad[1]}',
             row.get('claim', 'case value') + (f': {row["claim_reason"]}' if row.get('claim_reason') else ''),
-            [row['class']] + ([Link('source', 'bibliography', f'source-{source}')] if source else []),
+            [row['class']] + ([cited(view, source, 'source')] if source else []),
             f'{row["operation"]}, {row["method"] or "no method"}, {row["state"]}']
 
 
@@ -569,8 +579,8 @@ def metrics(view):
     page = new(view, 'metrics')
     for row in view['definitions']:
         page.heading(row['id'], 2, f'metric-{row["id"]}')
-        page.items([(f'{name.replace("_", " ").capitalize()}: ', Link(value, 'bibliography', f'source-{value}')
-                     if name == 'source' else value) for name, value in row.items() if name != 'id' and value != ''])
+        page.items([(f'{name.replace("_", " ").capitalize()}: ', cited(view, value) if name == 'source' else value)
+                    for name, value in row.items() if name != 'id' and value != ''])
     if not view['definitions']:
         page.text('The run holds no metric definition.')
     return page
