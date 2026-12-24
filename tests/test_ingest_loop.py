@@ -199,6 +199,23 @@ class Loop(LoopCase):
         loop.run(once=True)
         self.assertEqual(self.rows('SELECT object FROM kb_fact'), [('ex:Other',)])
 
+    def test_parts_and_hold(self):
+        self.give('S0', records('S0'))
+        self.pages('S1')
+        hold = self.dir / 'hold.json'
+        hold.write_text(json.dumps(['S1']))
+        first = ingest_loop.Loop(self.db_path, self.work, [self.list], self.errors, self.media, parts=['pages'], hold=hold)
+        self.addCleanup(first.db.close)
+        self.assertEqual(first.run(once=True)['files'], {'pages': 1})
+        self.assertEqual(set(self.loaded('S0')), {'source_id', 'pages'})
+        self.assertFalse((self.work / 'loaded' / 'S1.json').exists())
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(0,)])
+        hold.write_text('[]')
+        self.assertEqual(first.run(once=True)['files'], {'pages': 1})
+        _, result = self.run_loop()
+        self.assertEqual(result['files']['records'], 1)
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(1,)])
+
     def test_stop_file(self):
         self.give('S0', records('S0'))
         (self.work / 'STOP').touch()

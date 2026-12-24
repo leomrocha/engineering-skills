@@ -31,7 +31,7 @@ source gives one line, and the next source continues.
 The loop holds the lock file DB.source-batch.lock during the work on one source and releases it after each source.
 
   ingest_loop.py --db FILE --work DIR --source-list FILE [FILE ...] --error-log FILE [--media DIR]
-                 [--languages FILE] [--once]
+                 [--languages FILE] [--parts records pages media] [--hold FILE] [--once]
 """
 import argparse
 from collections import Counter
@@ -96,8 +96,13 @@ def is_scan(line):
     return line.get('read_by') in READINGS or line.get('text_changed') is True
 
 
+PARTS = ('records', 'pages', 'media')
+
+
 class Loop:
-    def __init__(self, db_path, work, source_lists, error_log, media=None, media_root=None, languages=None):
+    def __init__(self, db_path, work, source_lists, error_log, media=None, media_root=None, languages=None,
+                 parts=None, hold=None):
+        self.parts, self.hold = set(parts or PARTS), Path(hold) if hold else None
         self.db_path, self.work = Path(db_path).resolve(), Path(work)
         self.source_lists, self.error_log = [Path(p) for p in source_lists], Path(error_log)
         self.media_root, self.language_file = media_root, Path(languages) if languages else None
@@ -236,6 +241,15 @@ class Loop:
         return folder / (source_id + end)
 
     # Queue
+    def held(self):
+        """The source IDs of the hold file. The loop reads the file before each round."""
+        if not self.hold or not self.hold.is_file():
+            return set()
+        names = json.loads(self.hold.read_text(encoding='utf-8'))
+        if not isinstance(names, list):
+            raise ValueError(f'{self.hold}: the hold file is a JSON list of source IDs')
+        return set(names)
+
     def due(self):
         """The list of (part, source ID, key): the finished records first, then pages, then media references."""
         found = {}
@@ -255,9 +269,13 @@ class Loop:
             if part == 'records':
                 # A marker without a records file gives one error line. A records file without a marker waits.
                 found[part] = {name: found[part].get(name) for name in marked}
-        order = []
+        order, held = [], self.held()
         for part in self.files:
+            if part not in self.parts:
+                continue
             for name, sign in sorted(found[part].items(), key=lambda item: (item[1] or (0, 0), item[0])):
+                if name in held:
+                    continue
                 # New pages can hold the passage that a failed records file or media file needs.
                 key = sign if part == 'pages' else (sign, found['pages'].get(name))
                 if self.seen.get((part, name), 0) != key:
@@ -731,6 +749,9 @@ def main(argv=None):
     parser.add_argument('--languages', type=Path, help='detected languages, a JSON list of {source_id, language}')
     parser.add_argument('--media', type=Path, help='folder of the files ID.media.jsonl')
     parser.add_argument('--media-root', type=Path, help='root folder of the key local_path of a media reference')
+    parser.add_argument('--parts', nargs='+', choices=PARTS, default=list(PARTS),
+                        help='parts that this run loads (default: all)')
+    parser.add_argument('--hold', type=Path, help='JSON list of source IDs that stay out of this run')
     parser.add_argument('--once', action='store_true', help='end when no input is left')
     parser.add_argument('--poll', type=float, default=5.0, help='seconds between two looks at an empty queue')
     args = parser.parse_args(argv)
@@ -743,7 +764,8 @@ def main(argv=None):
         fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise ValueError(f'another ingest loop runs on {args.work}') from None
-    loop = Loop(args.db, args.work, args.source_list, args.error_log, args.media, args.media_root, args.languages)
+    loop = Loop(args.db, args.work, args.source_list, args.error_log, args.media, args.media_root, args.languages,
+                args.parts, args.hold)
     print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
     try:
         print(json.dumps(loop.run(args.once, args.poll)), flush=True)
