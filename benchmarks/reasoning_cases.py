@@ -105,9 +105,9 @@ class Base:
             row.update({key: value for key, value in dict(
                 datatype=datatype, annotations=annotations, valid_until=valid_until).items() if value})
             rows.append(row)
-        load(self.path, dict(facts=rows, rules=[dict(
+        load(self.path, dict(facts=rows, rules=[dict(dict(
             kind='kb', stratum=0, priority=50, passage_id=PASSAGE, version=1, condition='Invented condition.',
-            action='Invented action.', **rule) for rule in rules]))
+            action='Invented action.'), **rule) for rule in rules]))
         self.summary = build.run_step('reason', self.path, None, self.folder.name, None) if run else None
         self.db = ontology.open_db(self.path, 'read')
         self.reasoning = reasoning
@@ -546,6 +546,18 @@ def one_faulty_rule_does_not_stop_the_run():
     with Base([('x:p1', 'rdf:type', 'x:Pump')], [bad, good]) as kb:
         return (kb.has('x:p1', 'x:needs', 'x:Seal') and not kb.has('x:p1', 'x:state', 'x:Idle')
                 and [r['rule_id'] for r in kb.summary['excluded_rules']] == ['x:bad'])
+
+
+@case('inference')
+def absent_result_of_a_faulty_rule_is_no_evidence():
+    """An alarm rule reads the absence of the state that the faulty rule concludes. The alarm rule is left out too."""
+    def unless(ident, head, stratum):
+        return rule(ident, [['?x', 'rdf:type', 'x:Pump']], head, stratum=stratum, negated=[[['?x', 'x:state', 'x:Idle']]],
+                    exceptions=[dict(negated_predicate='x:state', description='The state is known.')])
+    with Base([('x:p1', 'rdf:type', 'x:Pump')], [unless('x:bad', ['?x', 'x:state', 'x:Idle'], 0),
+                                               unless('x:alarm-rule', ['?x', 'x:alarm', 'x:On'], 2)]) as kb:
+        return (not kb.has('x:p1', 'x:alarm', 'x:On')
+                and {r['rule_id'] for r in kb.summary['excluded_rules']} == {'x:bad', 'x:alarm-rule'})
 
 
 HOT = rule('x:hot', [['?x', 'x:temperature', '?t', 'literal']], ['?x', 'rdf:type', 'x:Hot'], filters=[['?t', '>', 80]])

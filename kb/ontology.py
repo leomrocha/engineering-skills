@@ -3805,7 +3805,7 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'correct-literal':
             result = correct_asserted_literal(db, data)
         elif a.action == 'reason':
-            result = reasoning.reason(db, as_of)
+            result = reasoning.reason(db, as_of, leave_out_unstratified=True)
         elif a.action == 'explain':
             result = explain_command(a, db)
         elif a.action == 'value-conflicts':

@@ -291,6 +291,44 @@ def stratification_problems(db, rules):
     return problems
 
 
+def runnable_rules(db, rules):
+    """Split the rules into those that can run and those that a faulty negation blocks.
+
+    A rule of kind kb whose negation is not stratified is left out. Its conclusions are then absent for a technical
+    reason, so each rule that negates one of its conclusion predicates is left out too: that absence is no evidence.
+    Result: the rules, and a dict from the ID of each excluded rule to its problems.
+    """
+    excluded, rest = {}, list(rules)
+    kind_of = {rule[0]: rule[2] for rule in rules}
+    while True:
+        problems = [(rule_id, text) for rule_id, text in stratification_problems(db, rest) if kind_of[rule_id] == 'kb']
+        absent = {rule[5]: rule[0] for rule in rules if rule[0] in excluded}
+        for rule in rest:
+            problems += [(rule[0], f'{rule[0]} negates {name or negated}, which the excluded rule {source} concludes')
+                         for negated in exceptions(db, rule[0], rule[1]) for name, source in absent.items()
+                         if name in (None, negated)]
+        if not problems:
+            return rest, excluded
+        for rule_id, text in problems:
+            excluded.setdefault(rule_id, set()).add(text)
+        rest = [rule for rule in rest if rule[0] not in excluded]
+
+
+# The list predicate at the start of a rule body that walks RDF lists (kb/owl2rl.py _members).
+LIST_START = re.compile(r"FROM active_fact o WHERE o\.predicate='([^']+)'")
+
+
+def required_predicates(db, rules):
+    """The fixed predicates that a rule body needs. Without an active fact of each one, the rule has no result."""
+    needed = {}
+    for rule_id, version, *_, body in rules:
+        row = db.execute('SELECT body_pattern FROM kb_inference_rule WHERE rule_id=? AND version=?', (rule_id, version)).fetchone()
+        pattern = json.loads(row[0]) if row and row[0] else None
+        needed[rule_id] = ({triple[1] for triple in pattern['body'] if not _is_var(triple[1])} if pattern
+                           else set(LIST_START.findall(body)))
+    return needed
+
+
 def rule_digest(db, rules):
     state = hashlib.sha256()
     for rule in rules:
@@ -351,6 +389,15 @@ def saturate(db, rules, store, identity='hold', blocked=()):
     SHARED_VALUE_RULES, as {(x, y): (rule ID, version, premises)}.
     """
     total_rounds, shared = 0, {}
+    needed, present = required_predicates(db, rules), set()
+
+    def can_match(rule_id):
+        for predicate in needed[rule_id] - present:
+            if not db.execute('SELECT 1 FROM active_fact WHERE predicate=? LIMIT 1', (predicate,)).fetchone():
+                return False
+            present.add(predicate)
+        return True
+
     for stratum in sorted({r[3] for r in rules}):
         layer = [r for r in rules if r[3] <= stratum]
         while True:
@@ -359,6 +406,8 @@ def saturate(db, rules, store, identity='hold', blocked=()):
                 raise ValueError('no fixed point within the round limit')
             added = 0
             for rule_id, version, _kind, _stratum, _priority, head_predicate, body in layer:
+                if not can_match(rule_id):
+                    continue
                 batch = {}
                 for fid, s, p, o, kind, datatype, language, premises in _rows(db, rule_id, head_predicate, body):
                     if fid in batch or fid in blocked or db.execute(
@@ -567,9 +616,7 @@ def compare_choices(db, violation_fact_id):
     if conflict is None:
         raise ValueError('unknown value conflict ' + violation_fact_id)
     as_of = db.execute('SELECT as_of FROM kb_reasoning_run').fetchone()[0]
-    rules = active_rules(db, as_of)
-    bad = {rule_id for rule_id, _ in stratification_problems(db, rules)}
-    rules = [rule for rule in rules if rule[0] not in bad]
+    rules, _ = runnable_rules(db, active_rules(db, as_of))
     claims = [value['fact_id'] for value in conflict['values']]
     outcomes = {fid: _trial(db, as_of, rules, [c for c in claims if c != fid]) for fid in claims}
     common = set.intersection(*(set(rows) for rows in outcomes.values()))
@@ -643,7 +690,7 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
     An asserted fact outside its validity dates is inactive. When a rule derives the same triple at the date,
     the existing row gets a trace and becomes active through it; its origin stays 'asserted'.
     identity: 'hold' or 'merge' (module text). With leave_out_unstratified, a rule of kind kb whose negation is not
-    stratified does not run, and excluded_rules of the summary names it. Without it, such a rule stops the run.
+    stratified does not run (runnable_rules), and excluded_rules of the summary names it. Without it, such a rule stops the run.
     """
     if identity not in ('hold', 'merge'):
         raise ValueError('identity is hold or merge')
@@ -652,11 +699,7 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
     digest = rule_digest(db, rules)
     excluded = {}
     if leave_out_unstratified:
-        kind_of = {rule[0]: rule[2] for rule in rules}
-        for rule_id, problem in stratification_problems(db, rules):
-            if kind_of[rule_id] == 'kb':
-                excluded.setdefault(rule_id, set()).add(problem)
-        rules = [rule for rule in rules if rule[0] not in excluded]
+        rules, excluded = runnable_rules(db, rules)
     check_stratification(db, rules)
     run_id = _identity('run', as_of, digest)
     with db:

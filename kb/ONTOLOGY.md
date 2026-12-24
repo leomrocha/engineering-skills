@@ -166,6 +166,24 @@ Source: OWL 2 Web Ontology Language Profiles (Second Edition), W3C Recommendatio
 2. `prp-trp`, `scm-sco` and `scm-spo` compose two active edges per reasoning round and cite those exact stored fact IDs. The list rules walk `rdf:first` and `rdf:rest` with a recursive CTE and cite every list fact as a premise. `prp-spo2` follows the chain with a recursive CTE.
 3. `scm-cls` derives `c rdfs:subClassOf c` and `c rdfs:subClassOf owl:Thing` for each class. A KB rule that detects a subclass cycle must filter `?a <> ?b`. A query for superclasses must leave out the class itself and `owl:Thing`, or read asserted facts only.
 4. `structure` lists the rules of `owl2rl.py` that the database lacks or holds in an earlier form (`owl2rl_stale`). After a code update, run `load-owl2rl --valid-from DATE`, then `reason`.
+
+
+## Claims that disagree
+
+OWL 2 RL makes no unique name assumption: if a property allows one value and a part has the values steel and bronze, the specification concludes that steel and bronze are the same individual, and each fact of one becomes a fact of the other. Two names in two sources are no evidence of one thing. So `reason` holds this conclusion, and its default closure differs from OWL 2 RL in this point. `reasoning.reason(db, as_of, identity='merge')` gives the closure of the specification.
+
+1. **Property with one value.** `prp-fp`, `cls-maxc2`, `cls-maxqc3` and `cls-maxqc4` compare the values. Values agree when the numbers are equal, a fact states `owl:sameAs`, or one value is narrower than the other (`rdfs:subClassOf`, `rdf:type`, `skos:broader`, `skos:exactMatch`, `owl:equivalentClass`). Two facts that each declare `applicability` in their annotations, with two values for one shared key, describe two conditions. A fact outside its validity dates takes no part.
+2. **Conflict.** Each other pair gives one `kb:violates` fact for the subject and the property. Its premises are the declaration and every claim. The status is `different` for literals and for entities that a fact states to be different or disjoint, else `unresolved`: two values, or two names of one thing. An assertion of `owl:sameAs` or `owl:differentFrom` answers an unresolved conflict.
+3. **Shared identifying value.** `prp-ifp` and `prp-key` give `kb:possibleSameAs` between two subjects. No rule copies facts across it. When a fact states that the subjects differ, the result is a `kb:violates` fact.
+4. **Consequences.** `explain` lists each conflict that the stored proof of a fact uses. `value-conflicts` lists the claims with their passages and the count of dependent facts. `compare-choices FACT_ID` runs the rules once for each claim in temporary tables, and lists what needs that choice and the count of the facts that hold with every choice. The commands select no value.
+
+`missing-premises SUBJECT PREDICATE OBJECT` lists the rules of kind `kb` that conclude the triple, each with the patterns that no active fact meets.
+
+The step `reason` leaves out a `kb` rule whose negation is not stratified, and each rule that negates a conclusion of a rule that is left out. `excluded_rules` of the summary names them. The other rules run.
+
+A filter of a pattern rule accepts `<`, `<=`, `>` and `>=` for objects with a numeric datatype. It compares the numbers and reads no unit.
+
+`benchmarks/reasoning_cases.py` holds invented cases with a known answer for these functions, for `weigh` and `next_test` of `harness/decisions.py`, and for the report of claims that disagree. `--json FILE` stores a result and `--compare FILE` names each gained and lost case.
 5. Not implemented: eq-ref (one `owl:sameAs` fact per term; the store compares terms by identity); cls-thing, cls-nothing1 and prp-ap (axiomatic triples without premises); Table 8 rules `dt-type1`, `dt-type2`, `dt-eq`, `dt-diff` and `dt-not-type` (they require datatype value spaces). The Table 8 passage documents the scope. Table 6 cardinality premises require `xsd:nonNegativeInteger` with lexical value `0` or `1`. `owlrl` computes these; its closure is a superset of the SQL closure.
 
 ## Commands
