@@ -18,8 +18,10 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
 from file_cache import file_value
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import ARGUMENTS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, serve, validate_arguments
+from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, case_query, case_tables, serve,
+                          validate_arguments)
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
+import rule_search
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
 STATEMENTS = """
@@ -101,6 +103,7 @@ CATALOG_TOOLS = {
                             'sources term limit offset snapshot', 'term'),
     **{name: (description, 'kb '+keys+(' source_revision' if name in {'get','source','evaluate','discover','select'} else ''), 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
+    **{name: (description, 'kb ' + keys, 'kb ' + required) for name, (description, keys, required) in {**CASE_TOOLS, **rule_search.TOOLS}.items()},
     **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
               'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
@@ -143,6 +146,9 @@ CATALOG_TOOLS = {
 # The impact tool takes a list of link names and an integer depth.
 FIELD_TYPES.setdefault('relations', ('array', list))
 FIELD_TYPES.setdefault('depth', ('integer', int))
+FIELD_TYPES.setdefault('answers', ('array', list))
+FIELD_TYPES.setdefault('show', ('array', list))
+ARRAY_SHAPES.update(rule_search.SHAPES)
 FIELD_TYPES.setdefault('aliases', ('array', list))
 FIELD_TYPES.setdefault('revision', ('integer', int))
 FIELD_TYPES.setdefault('link_offset', ('integer', int))
@@ -186,6 +192,7 @@ ARGUMENTS.update({
     'depth': 'Maximum count of link levels, from 1. Example: 2.',
 })
 TOOL_ARGUMENTS.update({
+    'find_rules': rule_search.ARGUMENTS,
     'search_kbs': {
         'term': 'Search text; an empty text with annotation_filters selects by filter only. Example: "reuse".',
         'kind': 'One record kind: statement, passage, fact, resource, private, media, discovery or rule. Example: "passage".',
@@ -283,6 +290,10 @@ def capabilities(db, *, file_checked=False):
             raise ValueError('incomplete ontology schema')
         layers.append('ontology')
         ops.extend(('facts', 'passages', 'passage_source'))
+        if case_tables(tables):
+            ops.extend(CASE_TOOLS)
+            if db.execute("SELECT 1 FROM kb_inference_rule WHERE kind='case' LIMIT 1").fetchone():
+                ops.extend(rule_search.TOOLS)
         if has_subject_forms(db) and 'kb_domain' in tables:
             try:
                 # Earlier schemas can support facts while lacking definition or citation fields.
@@ -1081,6 +1092,12 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 'WHERE record_id=? AND revision=? ORDER BY resource_id,resource_revision',
                 (record['record_id'],record['revision']))]
             return {'kb':alias,'result':record}
+        if name in rule_search.TOOLS:
+            from catalog_search import catalog_revision
+            return {'kb': alias, 'result': rule_search.tool_query(db, params, lambda: catalog_revision(db, info)[0])}
+        if name in CASE_TOOLS:
+            from catalog_search import catalog_revision
+            return {'kb': alias, 'result': case_query(db, name, params, lambda: catalog_revision(db, info)[0])}
         if name in {'facts', 'passages', 'passage_source'}:
             from catalog_search import catalog_revision
             revision, _ = catalog_revision(db, info)

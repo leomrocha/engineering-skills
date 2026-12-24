@@ -54,6 +54,26 @@ class Settings(Folders):
         self.assertFalse(value['vectors'])
         self.assertIn('error', value)
 
+    def test_the_process_encodes_texts_with_a_model_that_it_loads_one_time(self):
+        import numpy as np
+        sys.path[:0] = [str(ROOT / 'kb')]
+        import embedding
+        import model_worker
+        loads = []
+
+        class Encoder:
+            def texts(self, texts, task):
+                return np.array([[len(text), task == 'query'] for text in texts], dtype=np.float32)
+
+        with patch.object(embedding, 'load', lambda name, device: loads.append(name) or Encoder()):
+            worker, message = model_worker.Worker(), dict(operation='encode', model='small', key='small@1', texts=['a', 'bcd'])
+            until = time.monotonic() + 20
+            while (answer := worker.answer(message))['state'] == 'loading' and time.monotonic() < until:
+                time.sleep(.01)
+            self.assertEqual(answer, dict(state='ready', vectors=[[1, 1], [3, 1]]))
+            worker.answer(message)
+        self.assertEqual(loads, ['small'])
+
     def test_an_option_that_is_off_starts_no_process(self):
         with patch.object(local_models, 'start') as start:
             self.assertIsNone(local_models.classify('why does the service stop'))

@@ -81,7 +81,7 @@ class Catalog(unittest.TestCase):
         schema = next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name'] == 'impact')
         exact_record_tools = {"fact_record", "private_record_exact"}
         self.assertTrue(exact_record_tools <= CATALOG_TOOLS.keys())
-        self.assertEqual(len(CATALOG_TOOLS.keys() - exact_record_tools), 18)
+        self.assertEqual(len(CATALOG_TOOLS.keys() - exact_record_tools), 21)
         self.assertEqual(schema['inputSchema']['properties']['relations']['type'], 'array')
         self.assertEqual(schema['inputSchema']['properties']['depth']['type'], 'integer')
         self.assertEqual(schema['inputSchema']['required'], ['kb', 'kind', 'id'])
@@ -545,6 +545,8 @@ TOOL_REQUIRED = {
     'fact_record': ['kb', 'id'], 'private_record_exact': ['kb', 'id', 'revision'],
     'media_record': ['kb', 'id'], 'discovery_record': ['kb', 'source_id'], 'statement_source': ['kb', 'id'],
     'passage_source': ['kb', 'id'], 'impact': ['kb', 'kind', 'id'],
+    'answer_goal': ['kb', 'triple'], 'consult_case': ['kb', 'observations'],
+    'find_rules': ['kb', 'task'],
 }
 
 

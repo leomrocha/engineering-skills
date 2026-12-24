@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -161,6 +162,54 @@ class RuleSearch(unittest.TestCase):
             self.assertEqual((first['added'], second['added']), (5, 6))
             self.assertEqual(rule_search.build_vectors('x', RULES, Encoder(), target)['added'], 0)
             np.testing.assert_allclose(rule_search.read_vectors('x', RULES, target)[1], vectors(RULES)[1], atol=1e-3)
+
+    def tool(self, db, **args):
+        return rule_search.tool_query(db, dict(task=TASK, **args), lambda: 'revision')
+
+    def rule_file(self, folder):
+        path = Path(folder) / 'kb.sqlite3'
+        db = new_db()
+        ontology.load(db, dict(rules=[dict(rule_id=row['rule_id'], version=1, kind='case', condition=row['condition'], action=row['action'],
+                                           passage_id='psg:TEST-OD101-S4') for row in RULES]))
+        db.commit()
+        out = sqlite3.connect(path)
+        db.backup(out)
+        out.close()
+        db.close()
+        return path
+
+    def test_the_tool_pages_answers_and_orders_the_rules(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict('os.environ', XDG_CONFIG_HOME=folder):
+            db = sqlite3.connect(self.rule_file(folder))
+            self.addCleanup(db.close)
+            whole = self.tool(db)
+            self.assertEqual((whole['rules']['total'], whole['page']['has_more']), (6, False))
+            self.assertIn('eng_sk vectors', whole['vectors'])
+            first = self.tool(db, limit=2)
+            rest = self.tool(db, limit=100, offset=first['page']['next_offset'], snapshot=first['page']['snapshot'])
+            self.assertEqual(first['entries'] + rest['entries'], whole['entries'])
+            with self.assertRaisesRegex(ValueError, 'stale'):
+                self.tool(db, offset=2, snapshot='0' * 64)
+            judged = self.tool(db, show=['applies', 'open'], order='special', answers=[
+                dict(condition='A motor gets hot.', answer=True, evidence='the motor gets hot after one hour'),
+                dict(condition='Paint peels from a wall.', answer='unknown', question='Does the housing have paint?')])
+            self.assertEqual({row['state'] for row in judged['entries']}, {'applies', 'open'})
+            self.assertEqual(judged['questions'][0]['question'], 'Does the housing have paint?')
+
+    def test_the_tool_uses_the_loaded_model_and_names_its_absence(self):
+        from harness import local_models
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict('os.environ', XDG_CONFIG_HOME=folder), \
+                mock.patch.object(rule_search, 'read_vectors', lambda path, rules, name=None: vectors(rules)):
+            local_models.change(vectors=True)
+            db = sqlite3.connect(self.rule_file(folder))
+            self.addCleanup(db.close)
+            answer = lambda operation, *_, **fields: dict(state='ready', vectors=Encoder().texts(fields['texts']).tolist())
+            with mock.patch.object(local_models, 'request', answer):
+                self.assertEqual(self.tool(db)['vectors'], 'on')
+            with mock.patch.object(local_models, 'request', lambda *_, **__: None):
+                result = self.tool(db)
+            self.assertIn('no answer in time', result['vectors'])
+            self.assertEqual(result['rules']['total'], 6)
 
     def test_command_reads_the_rules_of_the_date_and_changes_nothing(self):
         db = new_db()

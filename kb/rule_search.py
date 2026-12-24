@@ -264,7 +264,7 @@ def read_answers(rows, rules):
 
 
 def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=STATES, start=1, page_size=PAGE,
-           conditions=False, order='task'):
+           conditions=False, order='task', groups=None):
     """The result that the module text describes. page_size=None gives every entry."""
     if not isinstance(task, str) or not task.strip():
         raise ValueError('the task is empty')
@@ -278,7 +278,8 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
     size = collections.Counter(rule['condition_id'] for rule in rules)
     if order not in ORDERS or order == 'special' and conditions:
         raise ValueError('the order of the entries is task or special, and conditions have no order special')
-    reading, group = reading_order(rules, task, vectors, encoder, name), same_rules(rules, vectors)
+    reading = reading_order(rules, task, vectors, encoder, name)
+    group = same_rules(rules, vectors) if groups is None else groups
     result = dict(rules=dict({key: count[key] for key in STATES}, total=len(rules)), questions=sorted(
         (dict(condition_id=ident, question=row['question'], rules=size[ident])
          for ident, row in answers.items() if row['state'] == 'open'), key=lambda row: (-row['rules'], row['condition_id'])))
@@ -309,6 +310,116 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
     result['conditions' if conditions else 'entries'] = page
     result['next_from'] = rows[len(page)]['position'] if len(page) < len(rows) else None
     return result
+
+
+# The tool of the knowledge server (kb/mcp_catalog.py): description, arguments, required arguments.
+TOOLS = {'find_rules': (
+    'Find the rules (condition, action, source) that apply to a task, a design or a problem. Give the whole request in '
+    'task, in the words and the language of its writer. Call it before an engineering decision, for each KB that '
+    'list_kbs shows with this tool. entries holds the rules, the best match first, and a position is no evidence. Read '
+    'each condition and judge it against the task. Then call again with answers, show ["applies", "open"] and order '
+    '"special": entries then holds the rules that apply, and questions holds what the owner of the task must answer. '
+    'Rules of several sources that state the same share one entry. Continue with page.next_offset and page.snapshot. '
+    'vectors says why the order used words only. Call passage_source with the passage_id to cite a rule. Nothing is '
+    'stored, and the owner decides.', 'task answers show order as_of limit offset snapshot', 'task')}
+# The default count of entries of a tool page. A caller can ask for any count.
+TOOL_PAGE = 200
+ARGUMENTS = {
+    'task': 'The request, the design or the problem as its writer wrote it, in any language. '
+            'Example: "We build a web portal for a hospital pharmacy. The source code holds the database password."',
+    'answers': 'One answer for each judged condition; it decides every rule with this condition. Example: [{"condition": '
+               '"Code needs a secret.", "answer": true, "evidence": "the source code holds the database password"}].',
+    'show': 'States of the returned rules: applies, open, not_judged, excluded. Default: all. Example: ["applies", "open"].',
+    'order': 'task (the best match first) or special (general conditions last, for the rules that apply). Example: "special".',
+    'as_of': 'Date in the form YYYY-MM-DD for the validity of the rules. Default: the current date. Example: "2026-12-20".',
+    'limit': f'Count of entries in a page, with no upper limit. Default {TOOL_PAGE}. Example: 1000.',
+    'offset': 'Entry offset of the page; take it from page.next_offset. Example: 200.',
+    'snapshot': 'Continuation from page.snapshot, with the same other arguments. Example: "92ce...".',
+}
+SHAPES = {'show': {'items': {'type': 'string', 'enum': list(STATES)}}, 'answers': {'items': {
+    'type': 'object', 'required': ['condition', 'answer'], 'properties': {
+        'condition': {'type': 'string', 'description': 'The text of the condition, as entries gives it.'},
+        'answer': {'enum': [True, False, 'unknown']},
+        'evidence': {'type': 'string', 'description': 'The fact of the task. Required for true and false.'},
+        'question': {'type': 'string', 'description': 'The question to the owner of the task. Required for unknown.'}}}}}
+# Seconds that a call waits for the first load of the model. After it, the order uses words only.
+MODEL_WAIT = 25
+_READ = {}      # file -> (revision, date, model or None) and the rules, the vectors and the groups of the last call
+
+
+class _LoadedModel:
+    """The encoder of the resident model process (harness/local_models.py)."""
+
+    def __init__(self, name):
+        self.name, self.key = name, _model(name)[1]
+
+    def texts(self, texts, task='query'):
+        import numpy as np
+        from harness import local_models
+        answer = local_models.request('encode', MODEL_WAIT, wait=True, model=self.name, key=self.key, texts=list(texts))
+        if answer is None:
+            raise ValueError('the vector model gave no answer in time')
+        return np.array(answer['vectors'], dtype=np.float32)
+
+
+def _prepared(db, file, revision, day, name):
+    """The rules, their vectors (or the reason of their absence) and their groups, kept for the next call."""
+    key = revision, day, name
+    if _READ.get(file, (None,))[0] != key:
+        rules, vectors = read_rules(db, day), 'off: the user can turn vector search on (eng_sk vectors)'
+        if name:
+            try:
+                vectors = read_vectors(file, rules, name=name)
+            except (ImportError, OSError, ValueError, KeyError) as error:
+                vectors = f'{type(error).__name__}: {error}'
+        _READ[file] = key, rules, vectors, same_rules(rules, None if isinstance(vectors, str) else vectors)
+    return _READ[file][1:]
+
+
+def tool_query(db, args, revision):
+    """Answer one call of find_rules. revision() gives the revision of the file of the connection db."""
+    from catalog_search import _token
+    from harness import local_models
+    from passages import valid_as_of
+
+    day = valid_as_of(args.get('as_of', datetime.date.today().isoformat()))
+    limit, offset = args.get('limit', TOOL_PAGE), args.get('offset', 0)
+    if limit < 1 or offset < 0:
+        raise ValueError('limit must be positive and offset must be nonnegative')
+    before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
+    if before is None or not file:
+        raise ValueError('database revision unavailable, repeat the call')
+    value = local_models.settings()
+    name = _model(value['model'])[0] if value['vectors'] else None
+    rules, vectors, groups = _prepared(db, file, before, day, name)
+    options = dict(answers=args.get('answers', ()), show=args.get('show') or STATES, order=args.get('order', 'task'),
+                   start=offset + 1, page_size=limit)
+    reason = vectors if isinstance(vectors, str) else 'on'
+    result = None
+    if reason == 'on':
+        try:
+            result = search(rules, args['task'], vectors=vectors, encoder=_LoadedModel(name), name=name, groups=groups, **options)
+        except (ImportError, OSError) as error:
+            reason = f'{type(error).__name__}: {error}'
+        except ValueError as error:
+            if 'model' not in str(error):
+                raise
+            reason = str(error)
+    if result is None:
+        result = search(rules, args['task'], groups=groups, **options)
+    request = {key: item for key, item in args.items() if key not in ('limit', 'offset', 'snapshot')}
+    snapshot = _token(['find_rules', dict(request, as_of=day), before, reason])
+    if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
+        raise ValueError('missing or stale find_rules snapshot, restart at offset 0 without snapshot')
+    if revision() != before:
+        raise ValueError('database changed during the call, restart at offset 0 without snapshot')
+    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question')
+    following = result.pop('next_from')
+    entries = [dict(position=row['position'], state=row['state'], rules=[
+        {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]
+    return dict(as_of=day, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
+                page=dict(total=result['total'], offset=offset, limit=limit, has_more=following is not None,
+                          next_offset=following and following - 1, snapshot=snapshot))
 
 
 def main(argv=None):
