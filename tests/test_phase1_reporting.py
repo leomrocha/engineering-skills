@@ -138,6 +138,47 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("After", result["markdown"])
         self.assertEqual(result["sections"][1]["markdown"], "")
 
+    def test_scoped_consequence_tables_and_multiple_registered_details(self):
+        for feature, effect, next_step in (("relay", "The relay stayed open.", "Repeat the trip test."),
+                                            ("parser", "The reader dropped a row.", "Check the row count."),
+                                            ("joint", "The seat lost contact.", "Measure the gap.")):
+            with self.subTest(case=feature):
+                names = [feature+"-location.png",feature+"-detail.jpg"]
+                views = [dict(name=name, caption=caption) for name,caption in zip(names, ["Locator","Detail"])]
+                row = dict(id=feature, identity=feature, subject=feature, scope="fixture", scope_role="target",
+                           verdict="FAIL", evidence_status="incomplete", function="support the test",
+                           action="Unverified repair.", conditions="test", consequence=effect, check=next_step,
+                           figure=views, evidence=[dict(source="fixture",locator=feature,claim=effect)])
+                task = dict(request_id="inspect", original_request="Check "+feature, delivery=[row],
+                            survey=dict(images={n:"a"*64 for n in names}), report_choice=dict(result_table=True))
+                body = reporting.report(task)["markdown"]
+                lead, detail = body.split("### ",1)
+                self.assertIn(effect, lead)
+                self.assertIn(next_step, lead)
+                self.assertNotIn(row["action"], lead)
+                self.assertLess(detail.index(names[0]),detail.index(names[1]))
+                for view in views:
+                    self.assertIn("!["+view["caption"]+"]("+view["name"]+")",detail)
+                for field in ("figure","images","survey"):
+                    restricted = reporting.report(dict(task,visibility=[rule(field,"hide")]))["markdown"]
+                    self.assertTrue(all(name not in restricted for name in names))
+                    self.assertNotIn("Locator",restricted)
+                for replacement in [dict(views[1], caption=""),dict(views[1],name="../private.png"),None]:
+                    changed = dict(row,figure=[views[0],replacement])
+                    result = reporting.report(dict(task,delivery=[changed]))["markdown"]
+                    self.assertNotIn("![Detail]",result)
+                    self.assertIn("![Locator]",result)
+                basic = reporting.report(dict(task,report_choice={}))["markdown"]
+                self.assertNotIn("Proposed action or check",basic)
+                self.assertEqual(task["delivery"][0]["figure"],views)
+                unknown = dict(row, verdict="UNKNOWN", function="Verify "+feature, scope_role="control",
+                               missing_facts=[dict(fact="test pressure", decision="Verify "+feature,
+                                                   impact="The pressure was not recorded.")])
+                review = reporting.report(dict(task, delivery=[unknown]))["markdown"]
+                self.assertNotIn("The Verify",review)
+                self.assertIn("Verification needs evidence for test pressure.", review)
+                self.assertIn("Outside correction scope",review)
+
     def test_first_glance_and_local_evidence_follow_reader_intent(self):
         cases = [
             ("Reproduce a parser error", "Parser", "Read a tab.", "Build 6 stopped at a tab.",

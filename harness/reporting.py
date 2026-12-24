@@ -1072,7 +1072,7 @@ DELIVERY_FIELDS = {
 }
 DELIVERY_RULES = {key: "text" for key in DELIVERY_FIELDS | {"investigation_details", "survey", "images", "assumptions", "assembly_sequence", "units", "frame_definition", "hits_definition", "exclude"}}
 DELIVERY_RULES["verdict"] = {"PASS", "FAIL", "UNKNOWN", "CONFLICT", "OPEN", "NOT_APPLICABLE"}
-DELIVERY_RULES["scope_role"] = {"target", "deferred", "excluded", "reference"}
+DELIVERY_RULES["scope_role"] = {"target", "deferred", "excluded", "reference", "control", "boundary"}
 ALL_FIELDS = {**DELIVERY_RULES, **ALL_FIELDS}
 
 
@@ -1658,7 +1658,7 @@ def _sentences(*values):
     return " ".join(parts)
 
 
-def _overview(rows):
+def _overview(rows, *, details_follow=False):
     if not rows:
         return "The investigation supplied no findings."
     failed = [r for r in rows if r["verdict"] == "FAIL" and r["scope_role"] == "target"]
@@ -1669,7 +1669,9 @@ def _overview(rows):
     lines = []
     if failed:
         names = list(dict.fromkeys(r["subject"] for r in failed))
-        if len(names) <= 3:
+        if details_follow:
+            lines.append("One check failed within scope" if len(failed) == 1 else f"{len(failed)} checks failed within scope")
+        elif len(names) <= 3:
             lines.append("The checks found defects in " + ", ".join(names))
         else:
             lines.append(f"{len(failed)} checks found defects within scope")
@@ -1697,6 +1699,17 @@ def _figure(name, images):
     return None
 
 
+def _illustrations(row):
+    """Read legacy image names or an ordered list of separately captioned views."""
+    value = row.get("figure")
+    if isinstance(value, str):
+        yield value, row["subject"]
+    elif isinstance(value, list):
+        for entry in value:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                yield entry["name"], entry.get("caption")
+
+
 def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
                       intention=None, survey=None, requested=(), presentation=None):
     """Lead with the result, then explain each distinct finding at its evidence."""
@@ -1712,6 +1725,21 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
     shown = set()
     blocks = [f"## {intention}" if intention else "## Findings", _overview(delivery["occurrences"])]
     presentation = presentation or {}
+    if presentation.get("result_table") is True:
+        summary = []
+        for row in rows:
+            if row["scope_role"] != "target" or row["verdict"] != "FAIL":
+                continue
+            effect = row.get("consequence") or row.get("deviation") or row.get("observation")
+            if not isinstance(effect, str) or not effect.strip():
+                continue
+            next_step = row.get("action") if row["id"] in proposals else row.get("check")
+            if not isinstance(next_step, str) or not next_step.strip():
+                next_step = row.get("recovery") or "See the evidence gap below."
+            summary.append((row["subject"], effect, next_step))
+        if summary:
+            blocks[1] = _overview(delivery["occurrences"], details_follow=True)
+            blocks.append(table(["Subject", "Effect", "Proposed action or check"], summary))
     overview = _figure(presentation.get("overview_image"), images)
     if overview and presentation.get("overview_caption"):
         blocks.append(f"![{text(presentation['overview_caption'])}]({overview})")
@@ -1722,6 +1750,11 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
         blocks.append(" · ".join(common.values()))
     if survey.get("assumptions"):
         blocks.append(_sentences(survey["assumptions"]))
+    rules = [item.get("selection_policy") for item in rows if item["id"] in proposals]
+    shared_policy = (rules[0] if len(rules) > 1 and isinstance(rules[0], str)
+                     and all(rule == rules[0] for rule in rules) else None)
+    if shared_policy:
+        blocks.append("**Selection rule for all proposed corrections.** " + _sentences(shared_policy))
     for row in rows:
         key = row["id"]
         ids = memberships.get(key, [key])
@@ -1729,14 +1762,15 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
         title = row["subject"]
         if len(ids) > 1 or "id" in requested:
             title += f" ({label})"
+        if row.get("scope_role") == "control":
+            title += " · Outside correction scope"
         blocks.append(f"### {title} · {row['verdict']}")
         if row.get("conflict"):
             blocks.append(f"**Conflict for {label}** — {row['conflict']}")
-        if row.get("scope_role") not in (None, "target"):
+        if row.get("scope_role") not in (None, "target", "control"):
             blocks.append({"excluded": "The request excludes this item.",
                            "deferred": "The request defers this item.",
-                           "reference": "This item supplies reference evidence.",
-                           "control": "This check constrains the work outside the correction scope."}
+                           "reference": "This item supplies reference evidence."}
                           .get(row["scope_role"], row["scope_role"]))
         local = [row[k] for k in ("scope", "conditions") if k not in common and row.get(k)]
         if local:
@@ -1753,17 +1787,26 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
             revision = f", revision {item['revision']}" if item.get("revision") is not None else ""
             claim = "" if item["claim"] in (observation, purpose, row.get("consequence")) else _sentences(item["claim"]) + " "
             blocks.append(f"{claim}*{item['source']}{revision}, {item['locator']}*")
-        name = _figure(row.get("figure"), images)
-        if name and name not in shown:
-            blocks.append(f"![{row['subject']}]({name})")
-            shown.add(name)
-        elif name:
-            blocks.append(f"[View {row['subject']}]({name})")
+        for filename, caption in _illustrations(row):
+            name = _figure(filename, images)
+            if not name or not isinstance(caption, str) or not caption.strip():
+                continue
+            caption = caption.replace("[", r"\[").replace("]", r"\]")
+            if name not in shown:
+                blocks.append(f"![{caption}]({name})")
+                shown.add(name)
+                if isinstance(row["figure"], list):
+                    blocks.append(f"[{caption}]({name})")
+            else:
+                blocks.append(f"[View {caption}]({name})")
         for gap in delivery["gaps"]:
             if gap["occurrence"] in ids or gap["occurrence"] == label:
                 fact = gap["fact"].rstrip(". ")
                 decision = gap["decision"].rstrip(". ")
-                blocks.append(_sentences(f"The {decision} needs evidence for {fact}", gap["impact"]))
+                if decision == row["function"].rstrip(". ") or decision == row["subject"].rstrip(". "):
+                    blocks.append(_sentences(gap["impact"], f"Verification needs evidence for {fact}"))
+                else:
+                    blocks.append(_sentences(f"The decision on “{decision}” needs evidence for {fact}", gap["impact"]))
         action = row.get("action")
         if action == "retain":
             action = "Keep " + row["subject"]
@@ -1789,8 +1832,10 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
                 blocks.append(_sentences(f"**{label}.** {option.get('name', '')}", method, option.get("reason")))
             elif isinstance(option, str):
                 blocks.append(_sentences(option))
-        blocks.append(_sentences(row.get("conflict_policy"), row.get("selection_policy"),
-                                 row.get("interfaces"), row.get("retain")))
+        policy = row.get("selection_policy")
+        if key in proposals and shared_policy:
+            policy = None
+        blocks.append(_sentences(row.get("conflict_policy"), policy, row.get("interfaces"), row.get("retain")))
         blocks.append(_sentences(row.get("check"), row.get("recovery"), row.get("continuation")))
         blocks.append(_sentences(row.get("notes"), row.get("calculations"), row.get("administration")))
         for field in ("identity", "evidence_status"):
@@ -1800,7 +1845,7 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
                                                     "hits_definition", "assembly_sequence")]
     if any(context):
         blocks.extend(["### Scope and measurement conditions", *context])
-    assigned = {r["figure"] for r in delivery["occurrences"] if isinstance(r.get("figure"), str)}
+    assigned = {name for row in delivery["occurrences"] for name, _ in _illustrations(row)}
     for name in images if isinstance(images, dict) else ():
         if name not in assigned and name not in shown and _figure(name, images):
             blocks.append(f"[{name}]({name})")

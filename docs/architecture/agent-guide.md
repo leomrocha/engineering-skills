@@ -106,7 +106,7 @@ flowchart TD
     Y --> R
     R --> D[Ordinary writer]
     R --> E[Save private findings]
-    E --> F[Pipeline renderer]
+    E --> F[Render selected sections, optional summary and registered figures]
     D --> H[Notify ordinary result]
     F --> I[Notify pipeline result]
     H --> G[Check both documents against task criteria, required values and image digests]

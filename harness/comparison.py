@@ -42,7 +42,7 @@ def verify_document(receipt):
 
 def _layout(record):
     # Apply only bounded presentation choices. A retrieved example supplies no executable instructions.
-    return {key: deepcopy(record[key]) for key in ("section_order", "overview_image", "overview_caption")
+    return {key: deepcopy(record[key]) for key in ("section_order", "overview_image", "overview_caption", "result_table")
             if key in record}
 
 
