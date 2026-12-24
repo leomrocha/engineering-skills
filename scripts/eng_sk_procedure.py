@@ -1,4 +1,4 @@
-"""Inspect a blocked operation, stage a procedure for independent review, or read the stored procedures."""
+"""Find a procedure by its goal, inspect a blocked operation, stage a procedure for review, or read the stored ones."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import procedure
-from harness.state import Store
+from harness.state import Store, require
 from package import unique
 
 
@@ -33,6 +33,18 @@ def main():
     detail.add_argument("id")
     detail.add_argument("--revision")
     detail.add_argument("--kind", choices=("procedure", "capability"))
+    search = command("find", "find the stored procedures and capabilities for a goal")
+    search.add_argument("goal", nargs="?", help="the goal, or - for JSON with goal, conditions, input and answers on stdin")
+    search.add_argument("--search", help="repeat a stored search with the present catalogue")
+    search.add_argument("--limit", default=str(procedure.PAGE), help="candidates of one reply, or all; default %(default)s")
+    search.add_argument("--after", metavar="CURSOR", help="continue an earlier reply")
+    command("searches", "list the stored searches and their changes").add_argument("search", nargs="?")
+    choice = command("choose", "record the selection of the owner for one search")
+    choice.add_argument("search")
+    choice.add_argument("id")
+    choice.add_argument("--revision")
+    choice.add_argument("--kind", choices=("procedure", "capability"))
+    choice.add_argument("--reason", required=True)
     args = parser.parse_args()
     store = Store(session=args.session)
     try:
@@ -43,6 +55,22 @@ def main():
                                          session=args.session)
         elif args.action == "show":
             result = procedure.show(store, args.id, revision=args.revision, kind=args.kind)
+        elif args.action == "find":
+            given = dict(goal=args.goal)
+            if args.goal == "-":
+                given = json.load(sys.stdin, object_pairs_hook=unique)
+                require(type(given) is dict, "expected a JSON object with goal, conditions, input and answers")
+                unknown = sorted(given.keys() - set(procedure.SEARCH_FIELDS))
+                require(not unknown, "unknown field " + ", ".join(unknown))
+                require(args.search is None, "give a goal or --search")
+                given["data"] = given.pop("input", None)
+            require(args.limit == "all" or args.limit.isdecimal(), "--limit: expected a positive integer or all")
+            result = procedure.find(store, **given, search=args.search, after=args.after,
+                                    limit=None if args.limit == "all" else int(args.limit))
+        elif args.action == "searches":
+            result = procedure.searches(store, args.search)
+        elif args.action == "choose":
+            result = procedure.choose(store, args.search, args.id, revision=args.revision, kind=args.kind, reason=args.reason)
         else:
             result = procedure.stage(
                 store, args.request_id, json.load(sys.stdin, object_pairs_hook=unique)
