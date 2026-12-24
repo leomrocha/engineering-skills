@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
+from file_cache import file_value  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
 SCHEMA_VERSION = 1
@@ -1823,6 +1824,32 @@ def _match_query(query):
     return f'{WORD_COLUMNS} : "{body}"' + ('*' if prefix else ''), f'ngram_text : "{ngrams}"' if ngrams else ''
 
 
+def _form_words(db):
+    """Return the IDs of the stored written forms for each word sequence."""
+    result = {}
+    for form_id, written in db.execute('SELECT form_id,written_form FROM kb_lexical_form ORDER BY form_id'):
+        words = _words(written)
+        if words:
+            result.setdefault(words, []).append(form_id)
+    return result
+
+
+def _form_meanings(db):
+    """Return the meaning IDs of each written form. The table has no index on form_id."""
+    result = {}
+    for form_id, meaning in db.execute('SELECT form_id,meaning_id FROM kb_meaning_form ORDER BY form_id,meaning_id'):
+        result.setdefault(form_id, []).append(meaning)
+    return result
+
+
+def entity_meanings(db):
+    """Return the meaning IDs of each entity. The table has no index on entity_id."""
+    result = {}
+    for entity, meaning in db.execute('SELECT entity_id,meaning_id FROM kb_meaning ORDER BY entity_id,meaning_id'):
+        result.setdefault(entity, []).append(meaning)
+    return result
+
+
 def expand_query(db, query, tables, as_of=None):
     """Return, per entity, the other written forms of the current meanings that have the query as a form.
 
@@ -1835,27 +1862,27 @@ def expand_query(db, query, tables, as_of=None):
     from passages import current_filter
     condition, dates = current_filter(db, as_of or datetime.now(timezone.utc).date().isoformat())
     current = ' AND ' + condition if condition else ''
-    length = len(query)
-    same = [row[0] for row in db.execute(
-        'SELECT form_id,written_form FROM kb_lexical_form WHERE length(written_form) BETWEEN ? AND ?',
-        (length - 4, length + 4)) if _words(row[1]) == wanted]
+    same = file_value(db, 'form_words', _form_words).get(wanted, [])
     if not same:
         return []
-    marks = ','.join('?' for _ in same)
+    by_form = file_value(db, 'form_meanings', _form_meanings)
+    meanings = sorted({meaning for form_id in same for meaning in by_form.get(form_id, ())})
     entities = [row[0] for row in db.execute(
-        f'SELECT DISTINCT m.entity_id FROM kb_meaning_form mf JOIN kb_meaning m USING(meaning_id) '
-        f'WHERE mf.form_id IN ({marks}){current} ORDER BY m.entity_id', (*same, *dates))]
+        f'SELECT DISTINCT m.entity_id FROM kb_meaning m '
+        f'WHERE m.meaning_id IN (SELECT value FROM json_each(?)){current} ORDER BY m.entity_id',
+        (json.dumps(meanings), *dates))]
     if not entities:
         return []
-    marks = ','.join('?' for _ in entities)
+    by_entity = file_value(db, 'entity_meanings', entity_meanings)
+    meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
     for entity, form, language, form_type in db.execute(
             f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type FROM kb_meaning m
-                JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form f USING(form_id)
-                WHERE m.entity_id IN ({marks}) AND mf.form_type<>'misspelling'{current}
+                CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id)
+                WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
                 ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
                          WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
-            (*entities, *dates)):
+            (json.dumps(meanings), *dates)):
         found[entity].append({'form': form, 'language': language, 'form_type': form_type})
     groups = []
     for entity, forms in found.items():
@@ -1868,6 +1895,57 @@ def expand_query(db, query, tables, as_of=None):
         if added:
             groups.append({'entity_id': entity, 'label': forms[0]['form'], 'forms': added})
     return groups
+
+
+# Words of a question that name no subject. They occur on most pages and say nothing about the answer.
+QUESTION_WORDS = frozenset("""
+a about after all an and any are as at be been before being between both but by can could did do does doing done during
+each for from get had has have having how i if in into is it its just like many may me might more most much must my need
+no not of off on once one only or our out over should show so some such than that the their them then there these they
+this those through to under until up use used using was we were what when where which while who whom whose why will with
+within without would you your
+ai alors apres au aucun aussi autre aux avant avec avoir c ce cela ces cet cette ceux chaque comme comment d dans de des
+donc dont du elle elles en encore entre es est et etait etre eu fait faire faut il ils j je l la le les leur leurs lors
+lorsque lui m mais meme mes moins mon n ne nos notre nous on ont ou par parce pas pendant peut peuvent plus plusieurs
+pour pourquoi puis qu quand que quel quelle quelles quels qui quoi s sa sans se ses si son sont sous sur t ta te tous
+tout toute toutes un une utilise utiliser vers voir vos votre vous y
+""".split())
+# Limits of one question: subject words, other written forms, words of one stored term.
+QUESTION_LIMIT, QUESTION_FORMS, QUESTION_TERM_WORDS = 24, 24, 5
+
+
+def question_match(db, query, tables, as_of=None):
+    """Return a full-text match for any subject word of a question, the subject words and the added written forms.
+
+    A run of words of the question that is a stored written form adds the other forms of the same entity, for example the
+    English form of a French term. The match is '' for a question with fewer than two subject words.
+    """
+    sequence = _words(query).split()
+    subject = [word for word in dict.fromkeys(sequence) if word not in QUESTION_WORDS][:QUESTION_LIMIT]
+    if len(subject) < 2:
+        return '', subject, []
+    added, taken = [], set()
+    if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
+        stored = file_value(db, 'form_words', _form_words)
+        for length in range(min(QUESTION_TERM_WORDS, len(sequence)), 0, -1):
+            for start in range(len(sequence) - length + 1):
+                places = set(range(start, start + length))
+                run = sequence[start:start + length]
+                term = ' '.join(run)
+                if places & taken or term not in stored or all(word in QUESTION_WORDS for word in run):
+                    continue
+                groups = expand_query(db, term, tables, as_of)
+                if length > 1:
+                    taken |= places
+                added.extend(item['form'] for group in groups for item in group['forms']
+                             if not _uppercase_form(item['form']))
+    forms = []
+    for form in added:
+        words = _words(form)
+        if words and words not in subject and words not in forms:
+            forms.append(words)
+    forms = forms[:QUESTION_FORMS]
+    return ' OR '.join(f'"{words}"' for words in [*subject, *forms]), subject, forms
 
 
 def _form_matches(groups):

@@ -170,6 +170,7 @@
     "kb/example.json",
     "kb/extract.py",
     "kb/external_sources.py",
+    "kb/file_cache.py",
     "kb/knowledge.py",
     "kb/load_sources.py",
     "kb/local_ui.py",

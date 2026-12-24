@@ -20,6 +20,12 @@ Supply `--index PATH_TO_SIDECAR.sqlite3` to select a sidecar path. The builder c
 
 The server checks the sidecar version and source fingerprint before an indexed search. A missing, stale or unavailable sidecar starts a bounded read-only fallback for ordinary lexical search. Structured `annotation_filters` require sidecar version 6 and return an incomplete source state with no fallback matches when the sidecar is missing, stale or unavailable. The source response keeps `index=bounded-readonly-fallback` for ordinary lexical queries and adds `index_cause=missing`, `index_cause=stale` or `index_cause=unavailable`, with a reason naming that cause. The fallback obeys the request deadline and result cap; kind filters skip unrelated record scans, and subject mappings load only when a requested kind needs them. A sidecar version change makes existing indexes stale until the explicit offline builder refreshes them. The server does not silently return an empty result after an index error.
 
+## Values kept between calls
+
+The server process keeps values that need a full read of a table. `kb/file_cache.py` stores such a value for one database file until the device, inode, size or times of the file or of its write-ahead log change. `kb/discovery.py` keeps the words of the stored written forms and the meaning IDs of each entity this way. A connection with an open write transaction and a database in memory get no stored value.
+
+The first call for a file runs the full SQLite file check. When a file with a passed check changes and keeps its inode, `FileChecks` in `kb/mcp_catalog.py` runs the next full check on one thread beside the answers, and the call checks the schema only. A failed check refuses the next call with its reason. The call after that refusal runs the full check again.
+
 ## Search request fields
 
 Calls to `search_kbs` without `page_size` keep the existing exhaustive behavior. Interactive callers add `page_size` to use indexed bounded search. `page_size` accepts 1–100 results; `offset` accepts 0–400. The response includes `page.offset`, `page.page_size`, `page.has_more` and `page.next_offset`. Callers pass `page.next_offset` as `offset` on the next request.
