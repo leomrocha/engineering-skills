@@ -171,6 +171,13 @@
    "set": "owl2rl_stale"
   },
   {
+   "id": "derived.structure.ungrounded_proof",
+   "section": "derived",
+   "kind": "gate",
+   "function": "structure",
+   "set": "ungrounded_proof"
+  },
+  {
    "id": "derived.check_owl",
    "section": "derived",
    "kind": "gate",

@@ -5,10 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
+import discovery  # noqa: E402
 import ontology  # noqa: E402
 import resource_store  # noqa: E402
 import row_write  # noqa: E402
@@ -268,6 +270,24 @@ class UpdateKbsTests(unittest.TestCase):
         again = update_kbs.update(self.output, self.package, result['next_installed_at'], self.dir / 'second.sqlite3',
                                   now='2026-09-01T00:00:00Z')
         self.assertNotIn('marks_upgrade', again)
+
+    def test_merges_the_discovery_tables_which_have_no_row_times(self):
+        def source(path, *rows):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.executemany("INSERT INTO discovery_source(source_id,edition_id,source_kind,title,discovery_status,text_status,"
+                               "ocr_status,updated_at) VALUES(?,'e','pdf',?,'found','none','none','2026-01-01')", rows)
+        for path in (self.user, self.package):
+            with closing(sqlite3.connect(path)) as db, db:
+                discovery._install_schema(db)
+        source(self.user, ('S-same', 'same'), ('S-user', 'user title'), ('S-own', 'own'))
+        source(self.package, ('S-same', 'same'), ('S-user', 'package title'), ('S-new', 'new'))
+        result = self.merge()
+        with closing(sqlite3.connect(self.output)) as db:
+            self.assertEqual(dict(db.execute('SELECT source_id,title FROM discovery_source')),
+                             {'S-same': 'same', 'S-user': 'user title', 'S-own': 'own', 'S-new': 'new'})
+        counts = result['tables']['discovery_source']
+        self.assertEqual((counts['added'], counts['kept'], counts['deleted_by_user']), (1, 1, 0))
+        self.assertIn('S-user', str(result['conflicts']))
 
     def test_command_needs_db_and_writes_the_merge(self):
         out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--package-db', str(self.package), '--installed-at',

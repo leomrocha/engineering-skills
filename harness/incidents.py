@@ -116,13 +116,22 @@ def _append_fd(fd, store, kind, fields):
         return None
 
 
+def _valid_goal_revisions(value):
+    return type(value) is dict and bool(value) and all(
+        isinstance(key, str) and key.strip() and key.isprintable()
+        and type(revision) is int and revision > 0 for key, revision in value.items())
+
+
 def _safe_fields(fields):
     import re
     result = {}
     for key, value in fields.items():
         if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key):
             raise ValueError("invalid incident field name")
-        if isinstance(value, str):
+        if key == "goal_revisions":
+            if not _valid_goal_revisions(value):
+                raise ValueError("invalid shared goal revisions")
+        elif isinstance(value, str):
             if any(not char.isprintable() for char in value):
                 raise ValueError("incident fields cannot contain control characters")
         elif value is not None and type(value) not in (int, bool, float):
@@ -198,6 +207,9 @@ def events(store):
                                              "target", "caller", "work_revision")
                        if key in event and event[key] is not None
                        and type(event[key]) not in (str, int, float, bool)]
+        if "goal_revisions" in event and not _valid_goal_revisions(event["goal_revisions"]):
+            diagnostics.append(f"line {number}: invalid shared goal revisions")
+            continue
         if invalid_ids:
             diagnostics.append(f"line {number}: non-scalar ID field")
             continue

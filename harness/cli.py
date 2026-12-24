@@ -13,6 +13,14 @@ from . import (action_mcp, commands as catalogue, components, dispatch, local_mo
 from .state import Store, require, text
 
 
+def reference_count(value):
+    """Read the option --limit of recall. `recall_page` checks the range of the number."""
+    try:
+        return value if value == "all" else int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"limit must be a positive number or all, not {value!r}") from None
+
+
 def system_status(store, state):
     effective = policy.resolve(store, state)
     settings = ("harness", "llm", "vpn", "location")
@@ -649,6 +657,10 @@ def invoke(store, args):
                 if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
                     return operations.prepare(store, data["operation"], data["request"])
         return job
+    if action == "recall":
+        return operations.recall_page(store, store.snapshot(), sys.stdin.read() if args.text == "-" else args.text,
+                                      operation=args.operation, task=args.task, after=args.after,
+                                      sources=args.source, limit=args.limit)
     if action == "resume":
         return operations.continue_goal(store, args.request_id, resume=True)
     if action == "status":
@@ -737,6 +749,15 @@ def main(argv=None):
     view = status.add_mutually_exclusive_group()
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
+    recall = commands.add_parser("recall", help="find earlier work on the object that a request names")
+    recall.add_argument("text", help="request text, or - for standard input")
+    recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
+                        help="source to search; repeat the option for several. The default is tasks")
+    recall.add_argument("--operation", help="operation of the request, for the owner rules")
+    recall.add_argument("--task", help="request ID of the current task")
+    recall.add_argument("--limit", type=reference_count, default=operations.RECALL_PAGE,
+                        help="number of references of one page, or all. The default is %(default)s")
+    recall.add_argument("--after", help="cursor of the previous page")
     for action in ("resume", "recover", "cancel"):
         commands.add_parser(action).add_argument("request_id")
     args = parser.parse_args(argv)

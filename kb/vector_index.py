@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from array import array
+from base64 import b64encode
 from collections import OrderedDict
 from contextlib import closing
 import hashlib
@@ -25,11 +26,19 @@ sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in
 
 import embedding
 import search_index
+from annotation_schema import public_annotations
 from harness import local_models
 
 VERSION = '1'
 KINDS = ('discovery', 'fact', 'media', 'passage', 'resource', 'statement')
 BATCH = 512
+# The count of records that one read takes from the knowledge base.
+READ = 50_000
+RECORD_IDS = (('statement', 'source_statement', 'statement_id'), ('passage', 'src_source_passage', 'passage_id'),
+              ('fact', 'kb_fact', 'fact_id'), ('resource', 'resource_revision', 'resource_id'),
+              ('media', 'media_reference', 'media_reference_id'))
+# all: each fact with its subject and predicate. text: the text of the facts with a language, and no other fact.
+FACTS = ('all', 'text')
 QUERIES = 256
 # The part number of the vector of a picture. The text parts of a record count from 0.
 PICTURE_PART = 1_000_000
@@ -50,7 +59,24 @@ def index_path(source):
     return local_models.vector_index_path(source)
 
 
-def record_texts(source, kinds):
+def fact_texts(source, part, facts):
+    """Yield the text of each fact of a list of IDs. facts='text' gives the facts with a language, by their text alone."""
+    noted = 'annotations' in {row[1] for row in source.execute('PRAGMA table_info(kb_fact)')}
+    rows = source.execute(
+        f"SELECT fact_id,subject,predicate,object,{'annotations' if noted else 'NULL'} FROM kb_fact WHERE fact_id IN "
+        f"(SELECT value FROM json_each(?)){' AND language IS NOT NULL' if facts == 'text' else ''} ORDER BY fact_id",
+        (json.dumps(part),)).fetchall()
+    for ident, subject, predicate, text, raw in rows:
+        if facts == 'text':
+            if text.strip():
+                yield 'fact', ident, 0, '', text
+            continue
+        notes = public_annotations(raw) or {}
+        yield 'fact', ident, 0, '', ' '.join(str(value) for value in (
+            subject, predicate, text, ' '.join(str(notes[key]) for key in sorted(notes))) if value)
+
+
+def record_texts(source, kinds, facts='all'):
     """Yield kind, ID, revision and text of each record, in a fixed order."""
     if 'discovery' in kinds and source.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='discovery_record'").fetchone():
@@ -64,11 +90,22 @@ def record_texts(source, kinds):
             if not rows:
                 break
             last = rows[-1][0]
-    if set(kinds) - {'discovery'}:
-        for row in list(search_index._documents(source)):
-            kind, ident, revision, title, body = row[0], row[1], row[2], row[6], row[7]
-            if kind in kinds:
-                yield kind, ident, revision or 0, title, body
+    tables = {row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    for kind, table, column in RECORD_IDS:
+        if kind not in kinds or table not in tables:
+            continue
+        last = ''
+        while True:         # the memory holds the texts of one part of the records only
+            part = [row[0] for row in source.execute(
+                f'SELECT DISTINCT {column} FROM {table} WHERE {column}>? ORDER BY {column} LIMIT ?', (last, READ))]
+            if not part:
+                break
+            if kind == 'fact':
+                yield from fact_texts(source, part, facts)
+            else:
+                for row in list(search_index._documents(source, {kind: part})):
+                    yield row[0], row[1], row[2] or 0, row[6], row[7]
+            last = part[-1]
 
 
 def text_parts(title, body):
@@ -107,12 +144,13 @@ def open_index(path):
 
 
 def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, seconds=None, report=None, encoder=None,
-          images=None):
+          images=None, facts=None):
     """Add the absent vectors of a knowledge base. A stopped build continues at the next call.
 
     Only a text without a vector goes through the model. Each batch is one transaction. The records of the search change
     in one transaction at the end of a complete pass. images names the folder of the picture files: a model for text and
     images then gives each media record one more vector, from its picture. A damaged picture gets no vector and a report.
+    facts is one of FACTS; None takes the choice of the last build of this file, at first 'all'.
     """
     source_path = Path(source_path).resolve(strict=True)
     spec = embedding.registry()['models'][model]
@@ -127,6 +165,10 @@ def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, s
             closing(sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True, timeout=30)) as source:
         source.execute('PRAGMA query_only=ON')
         token = search_index._source_token(source)
+        row = db.execute("SELECT value FROM vector_state WHERE key='facts'").fetchone()
+        facts = facts or (row[0] if row else 'all')
+        if facts not in FACTS:
+            raise ValueError('facts is one of ' + ', '.join(FACTS))
         db.execute('CREATE TEMP TABLE found AS SELECT * FROM record_part LIMIT 0')
         known = None
         for size in sizes:
@@ -154,7 +196,7 @@ def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, s
             keys.clear()
 
         complete = True
-        for kind, ident, revision, title, body in record_texts(source, kinds):
+        for kind, ident, revision, title, body in record_texts(source, kinds, facts):
             for part, text in enumerate(text_parts(title, body)):
                 digest = hashlib.sha256(text.encode()).digest()[:16]
                 keys.append((kind, ident, revision, part, digest))
@@ -200,6 +242,8 @@ def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, s
                 db.execute(f'DELETE FROM record_part WHERE kind IN ({marks})', tuple(kinds))
                 db.execute('INSERT INTO record_part SELECT * FROM found')
                 db.execute('INSERT OR REPLACE INTO vector_state VALUES(?,?)', ('source', token))
+                if 'fact' in kinds:
+                    db.execute('INSERT OR REPLACE INTO vector_state VALUES(?,?)', ('facts', facts))
                 for size in sizes:
                     db.execute('INSERT OR REPLACE INTO vector_state VALUES(?,?)', (f'ready:{key}:{size}', token))
                 db.execute('DELETE FROM embedding WHERE digest NOT IN (SELECT digest FROM record_part)')
@@ -258,10 +302,13 @@ class Searcher:
                 self.queries.popitem(last=False)
             return value
 
-    def search(self, parts, index, model, size, text, kinds=None, limit=None, full_size=None):
+    def search(self, parts, index, model, size, text, kinds=None, limit=None, full_size=None,
+               numbers=False):
         """Return records with their similarity, the highest first, or None during a load. Equal values sort by key.
 
-        Each size compares every record of the kinds. limit gives the count that the caller asks for; None gives all."""
+        Each size compares every record of the kinds. limit gives the count that the caller asks for; None gives all.
+        numbers=True gives the place of each record in the order kind, ID, revision of the file, as packed integers,
+        with the similarities as packed floats. known is then the count of the records of the file."""
         import numpy as np
 
         spec = embedding.registry()['models'].get(model)
@@ -298,6 +345,12 @@ class Searcher:
             else:
                 final = np.where(scores > -2, np.round(larger.values @ embedding.cut(whole, full_size)[0], 6), -2)
         rows = np.flatnonzero(final > -2)
+        if numbers:
+            rows = rows[np.lexsort((rows, -final[rows]))]
+            first = np.sort(np.unique(matrix.owner[rows], return_index=True)[1])[:limit]
+            return dict(numbers=b64encode(matrix.owner[rows[first]].astype(np.int32).tobytes()).decode(),
+                        similarities=b64encode(final[rows[first]].astype(np.float32).tobytes()).decode(),
+                        known=len(matrix.records), size=size, full_size=full_size, source=matrix.token)
         if limit is not None and len(rows) > limit * 8:
             # A record can have several parts. Take more rows until the page is full or no row is left.
             take = limit * 8
@@ -358,6 +411,8 @@ def main(argv=None):
     command.add_argument('--model')
     command.add_argument('--size', type=int, action='append', help='repeat the option for several sizes')
     command.add_argument('--kind', choices=KINDS, action='append')
+    command.add_argument('--facts', choices=FACTS, help='all facts, or only the text of the facts with a language; '
+                         'without the option: the choice of the last build')
     command.add_argument('--device', choices=('cpu', 'mps', 'cuda'))
     command.add_argument('--images', type=Path, help='folder of the picture files, for a model of text and images')
     command.add_argument('--seconds', type=float, help='stop after this time; the next call continues')
@@ -379,7 +434,7 @@ def main(argv=None):
         sizes = args.size or [size for size in (chosen['size'] or spec['size'], chosen['full_size'] or spec['full_size'])
                               if size]
         result = build(args.db, name, sizes, kinds=tuple(args.kind or KINDS), device=args.device, seconds=args.seconds,
-                       report=report, images=args.images)
+                       report=report, images=args.images, facts=args.facts)
     print(json.dumps(result, ensure_ascii=False, indent=1))
 
 

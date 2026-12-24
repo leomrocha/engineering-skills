@@ -11,7 +11,7 @@ import re
 DISCIPLINES = {
     "software-engineer": (
         r"cpu|node version|npm|async|await|callback*|pagination|segfault|release build|debug build|unicode|csv|pdf export|export pdf|authentification|authentication|oauth|sso|openapi|grpc|dashboard|monitoring|tableau de bord|rollback|canary|feature flag*|utilisateurs?|users?|emails?|erreur 50\d|error 50\d|http 50\d|upload*|ligne de commande|command line|langage|programming language|profiler|cleanup script|repo|repository|distributed lock*|verrous distribu[ée]s|file de t[âa]ches|nightly job|en production|production metrics|structured logs|logs structur[ée]s|docker*|conteneur*|invoice*|factures|interface d'administration|schema change|test coverage|coverage tool|(?:la|the|our|in|notre) ci|"
-        "source code|codebase|code base|pull request|merge request|unit test*|integration test*|test unitaire*|api|rest api|sql|"
+        "source code|codebase|code base|pull request|merge request|demande de fusion|unit test*|integration test*|test unitaire*|api|rest api|sql|"
         "database|base de donn[ée]es|query plan|race condition*|null pointer|stack trace|exception*|microservice*|monolith*|"
         "endpoint*|backend|frontend|front-end|back-end|kubernetes|docker|container image*|message queue|file de messages|"
         r"refactor*|compiler|compilateur|python|java|javascript|typescript|rust|golang|c\+\+|git|ci pipeline|deadlock*|"
@@ -27,9 +27,9 @@ DISCIPLINES = {
         "conveyor*|convoyeur*|hydraulic*|hydraulique*|pneumatic*|pneumatique*|lubrica*|lubrifi*|graissage|torque wrench|"
         "couple de serrage|centrifugal pump|pompe*|impeller|compressor*|compresseur*|camshaft|shaft*|spindle|broche|"
         "heat exchanger|[ée]changeur|fatigue crack|keyway|clavette|coupling*|accouplement|o-ring*|joint torique|machining|usinage|"
-        "test bench|spring rate|raideur|couple mesur[ée]|nm|palier*|boiler*|chaudi[èe]re*|bearing temperature|ball bearing*|roller bearing*|worn seal|press fit|ajustement serr[ée]",
+        r"test bench|spring rate|raideur|couple mesur[ée]|nm|palier*|boiler*|chaudi[èe]re*|bearing temperature|ball bearing*|roller bearing*|worn seal|press fit|ajustements? (?:serr[ée]|glissant|incertain|libre|tournant|avec jeu|[a-z]{1,2}\d)*|al[ée]sages?|clearance fit",
         "bearing*|pump*|valve*|vanne*|bolt*|boulon*|vis|screw*|belt*|courroie*|torque|couple|vibrat*|rpm|tr/min|motor*|moteur*|"
-        "seal*|joint*|axle|arbre|spring*|ressort*|clearance|jeu|tolerance*|wear|usure|machine*|mechanical|m[ée]canique*|"
+        "seal*|joint*|axle|arbre|ajustements?|spring*|ressort*|clearance|jeu|tolerance*|wear|usure|machine*|mechanical|m[ée]canique*|"
         "press|presse|weld*|soudure*|leak*|fuite*|cylinder*|v[ée]rin*|chain|friction|frottement|steel|acier|brass|laiton|fan|ventilateur|"
         "lever|levier|bras|thermique|thermal|housing|bo[îi]tier|inox|stainless|aluminium|aluminum|nylon|lid|bore|bar|l/min|mpa|material|alloy|alliage|wear|s'use|rig|frame|supplier|travel|plate|bracket"),
     "electronics-engineer": (
@@ -149,7 +149,7 @@ SYMPTOM = (
     r"\bkeeps? \w+ing\b|\bfail(?:s|ed|ing|ure)?\b|\bhangs?\b|\bfreez\w+|\bcrash\w*|\bdrops?\b|\bdroops?\b|\boverheat\w*|\bintermittent\w*|"
     r"\bstopped working|\bdoes(?:n['’]t| not) work|\bnot working|\brandomly\b|\bsuddenly\b|\bsince (?:the|we|last|yesterday)|\bafter (?:the|we|last) |"
     r"\bhotter\b|\bslower\b|\bleak(?:s|ing)\b|\btrips?\b|\bvibrat\w+|\bcrack(?:s|ed|ing)\b|\bunexpected\w*|"
-    r"\b(?:is|are|got|gets) slow\b|\bjumps?\b|\bwhenever\b|\bnormal ?\?|\bse d[ée]coll\w+|\bse d[ée]forme\w*|\bde temps en temps|\btout seul\b|"
+    r"\b(?:is|are|got|gets) slow\b|\bjumps?\b|\bwhenever\b|\bnormal ?\?|\bse d[ée]coll\w+|\bse d[ée]forme\w*|\bde temps en temps|\btoute? seule?\b|\brun(?:s|ning) hot\b|\boscillat\w+|\boscillen?t?\b|"
     r"\ben panne\b|\bne (?:marche|fonctionne|d[ée]marre|r[ée]pond) (?:pas|plus)|\bse bloque\w*|\bplante\b|\btombe\b|\bchauffe\w*|\b[ée]choue\w*|\bfuit\b|"
     r"\bpatine\b|\bsaute\w*|\bdisjoncte\w*|\bvibre\w*|\bfissur\w+|\bdepuis\b|\bapr[èe]s (?:le|la|l['’]|un|avoir)|\bal[ée]atoire\w*|\bsoudain\w*|\bintermittent\w*")
 DESIGN = (
@@ -180,10 +180,10 @@ ORDINARY = (
     r"\b(?:novels?|poems?|poetry|songs?|lyrics|movies?|films?|series|actors?|holidays?|vacation|trips? to|travel\w*|recipes?|cook\w*|bak(?:e|ing)|"
     r"cakes?|dinner|lunch|birthday|weddings?|landlord|girlfriend|boyfriend|husband|wife|mother|father|mom|dad|kids?|son|daughter|friends?|cat|dog|football|"
     r"soccer|world cup|guitar|piano|museums?|king|queen|empire|century|war|election|essay|short story|character|metaphor|idiom|expression|jokes?|tattoos?|detective|synonyms?|"
-    r"instagram|linkedin|horoscope|garden\w*|hotel|restaurant|thanks|thank you|bearing in mind|bear in mind|power struggle|social network|"
+    r"instagram|linkedin|horoscope|garden\w*|hotel|restaurant|bearing in mind|bear in mind|power struggle|social network|"
     r"roman|po[èe]mes?|chansons?|paroles|vacances|voyages?|recettes?|cuisin\w*|g[âa]teau|d[îi]ner|repas|anniversaire|mariage|propri[ée]taire|copine|copain|mari|femme|"
     r"m[èe]re|p[èe]re|enfants?|fils|fille|amis?|amie|chats?|chien|mus[ée]e|roi|reine|si[èe]cle|guerre|[ée]lections?|dissertation|nouvelle fantastique|personnage|"
-    r"m[ée]taphore|tatouages?|synonymes?|polici[èe]re?|yoga|camping|soir[ée]e|refrain|couple traverse|mon couple|cover letter|r[ée]visions|running club|friendship|weekend|corv[ée]es|chores|gifts?|cadeaux?|blagues?|jardin|h[ôo]tel|merci|bonjour|salut|r[ée]seau social|r[ée]seaux sociaux|panne d['’]inspiration|discours|sc[ée]nario|histoire de)\b")
+    r"m[ée]taphore|tatouages?|synonymes?|polici[èe]re?|yoga|camping|soir[ée]e|refrain|couple traverse|mon couple|cover letter|r[ée]visions|running club|friendship|weekend|corv[ée]es|chores|gifts?|cadeaux?|blagues?|jardin|h[ôo]tel|r[ée]seau social|r[ée]seaux sociaux|panne d['’]inspiration|discours|sc[ée]nario|histoire de)\b")
 
 THRESHOLD = 2
 # A longer request is judged from its first part, so that the time of the hook stays bounded.

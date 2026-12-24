@@ -1,5 +1,6 @@
 """Verify the options, the resident process, the vector index and the joined search with an invented small model."""
 
+import base64
 from contextlib import closing
 import json
 import os
@@ -8,12 +9,14 @@ import sqlite3
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 
+import catalog_search
 from harness import commands, local_models, operations
 
 try:
@@ -50,6 +53,26 @@ class Settings(Folders):
         value = local_models.settings()
         self.assertFalse(value['vectors'])
         self.assertIn('error', value)
+
+    def test_the_process_encodes_texts_with_a_model_that_it_loads_one_time(self):
+        import numpy as np
+        sys.path[:0] = [str(ROOT / 'kb')]
+        import embedding
+        import model_worker
+        loads = []
+
+        class Encoder:
+            def texts(self, texts, task):
+                return np.array([[len(text), task == 'query'] for text in texts], dtype=np.float32)
+
+        with patch.object(embedding, 'load', lambda name, device: loads.append(name) or Encoder()):
+            worker, message = model_worker.Worker(), dict(operation='encode', model='small', key='small@1', texts=['a', 'bcd'])
+            until = time.monotonic() + 20
+            while (answer := worker.answer(message))['state'] == 'loading' and time.monotonic() < until:
+                time.sleep(.01)
+            self.assertEqual(answer, dict(state='ready', vectors=[[1, 1], [3, 1]]))
+            worker.answer(message)
+        self.assertEqual(loads, ['small'])
 
     def test_an_option_that_is_off_starts_no_process(self):
         with patch.object(local_models, 'start') as start:
@@ -178,6 +201,35 @@ class Vectors(Folders):
             self.assertEqual(set(sizes.values()), {digests})
             self.assertEqual(index.execute('SELECT DISTINCT length(value)-2*size FROM embedding').fetchall(), [(0,)])
 
+    def test_numbers_name_the_same_records_as_the_full_answer(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        with closing(sqlite3.connect(vector_index.index_path(self.path))) as index:
+            names = catalog_search._vector_records(index)
+        for text, kinds in (('queue', None), ('steel beam', ['discovery']), ('queue', ['fact'])):
+            with self.subTest(text=text, kinds=kinds):
+                full = self.search(text, kinds=kinds, full_size=8)
+                short = self.search(text, kinds=kinds, full_size=8, numbers=True)
+                numbers = np.frombuffer(base64.b64decode(short['numbers']), np.int32)
+                values = np.frombuffer(base64.b64decode(short['similarities']), np.float32)
+                self.assertEqual([names[number][:2] for number in numbers],
+                                 [(row[0], row[1]) for row in full['records']])
+                np.testing.assert_allclose(values, [row[3] for row in full['records']], atol=1e-5)
+                self.assertEqual(short['known'], len(names))
+
+    def test_vector_search_returns_every_record_and_refuses_numbers_of_another_file(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        answer = self.search('queue', full_size=8, numbers=True)
+        choice = 'small', 4, 8, vector_index.index_path(self.path)
+        options = dict(settings=lambda: dict(vectors=True), vector_choice=lambda *_: choice)
+        for name, reply, index, count in (('all', answer, 'ready', 3), ('replaced', dict(answer, known=9), 'semantic-loading', 0),
+                                          ('no process', None, 'semantic-loading', 0)):
+            with self.subTest(name=name), patch.object(catalog_search, 'option_settings', lambda: SimpleNamespace(
+                    request=lambda *_, **__: reply, **options)):
+                rows, state = catalog_search.vector_search(self.db, 'queue', None)
+                self.assertEqual((state['index'], len(rows)), (index, count))
+                if rows:
+                    self.assertEqual(rows[0][:3], ('discovery', 'p1', None))
+
     def test_stopped_build_keeps_its_vectors_and_is_not_ready(self):
         part = vector_index.build(self.path, 'small', [4], kinds=('discovery',), seconds=0)
         self.assertEqual((part['status'], part['encoded']), ('partial', 1))
@@ -223,6 +275,33 @@ class Vectors(Folders):
                                                                     [dict(id='m2', reason='no image')]))
         with patch.dict(embedding.ENCODERS, image_text=Pictures):
             self.assertEqual(self.search('poutre', kinds=['media'])['records'][0][1], 'm1')
+
+    def test_records_come_in_parts_with_each_record_once(self):
+        self.db.execute('CREATE TABLE src_source_passage(passage_id TEXT, statement_id TEXT, locator TEXT, summary TEXT)')
+        self.db.executemany('INSERT INTO src_source_passage VALUES(?,NULL,?,?)', [
+            (f'n{number}', f'page {number}', 'beam steel') for number in range(5)])
+        self.db.commit()
+        expected = [row[1] for row in vector_index.search_index._documents(self.db)]
+        for count in (1, 2, 5, 50):
+            with patch.object(vector_index, 'READ', count):
+                rows = list(vector_index.record_texts(self.db, ('passage', 'fact')))
+            self.assertEqual([row[1] for row in rows], expected)
+            self.assertEqual(rows[0], ('passage', 'n0', 0, '', 'beam steel page 0'))
+        self.assertEqual(len(expected), 5)
+
+    def test_facts_with_a_language_can_give_their_text_alone(self):
+        self.db.execute('CREATE TABLE kb_fact(fact_id TEXT, subject TEXT, predicate TEXT, object TEXT, language TEXT)')
+        self.db.executemany('INSERT INTO kb_fact VALUES(?,?,?,?,?)', [
+            ('f1', 's:1', 'rdfs:label', 'beam', 'en'), ('f2', 's:1', 'rdf:type', 's:2', None),
+            ('f3', 's:2', 'rdfs:label', ' ', 'en'), ('f4', 's:2', 'rdfs:label', 'queue', 'en')])
+        self.db.commit()
+        plain = [(row[0], row[1], row[2] or 0, row[6], row[7]) for row in vector_index.search_index._documents(self.db)]
+        self.assertEqual(list(vector_index.record_texts(self.db, ('fact',))), plain)
+        self.assertEqual([row[1:] for row in vector_index.record_texts(self.db, ('fact',), 'text')],
+                         [('f1', 0, '', 'beam'), ('f4', 0, '', 'queue')])
+        for options, count in ((dict(facts='text'), 2), ({}, 2), (dict(facts='all'), 4), ({}, 4)):
+            with self.subTest(options):
+                self.assertEqual(vector_index.build(self.path, 'small', [4], kinds=('fact',), **options)['parts'], count)
 
     def test_download_with_another_digest_is_refused(self):
         import io

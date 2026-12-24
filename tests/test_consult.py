@@ -95,6 +95,66 @@ class ConsultTests(unittest.TestCase):
         result = consult.consult(base(), [seen('o1', 'my:report', 'ex:uses', 'ex:Queue')], AS_OF)
         self.assertEqual(triples(result['withdrawn']), {('ex:Queue', 'ex:state', 'ex:Idle')})
 
+    def test_conclusion_of_another_date_is_withdrawn(self):
+        db = new_db()
+        ontology.load(db, dict(rules=json.loads(json.dumps(RULES[:1] + [rule('again', [['?i', 'ex:burns', 'ex:Oil']], ['?i', 'ex:needs', 'ex:Foam'])])), facts=[
+            dict(triple=['ex:fire', 'rdf:type', 'ex:Incident'], object_kind='entity', passage_id=P, valid_until='2026-09-01'),
+            dict(triple=['ex:fire', 'ex:burns', 'ex:Oil'], object_kind='entity', passage_id=P, valid_until='2026-09-01'),
+            # The run on 2026-06-01 concludes this ended assertion again.
+            dict(triple=['ex:fire', 'ex:needs', 'ex:Foam'], object_kind='entity', passage_id=P, valid_until='2026-01-01')]))
+        self.assertEqual(consult.consult(db, [OUTAGE], AS_OF)['stored_as_of'], None)
+        db.commit()
+        reasoning.reason(db, '2026-06-01')
+        for day, gone in (('2026-06-01', set()), ('2026-08-31', set()),
+                          ('2026-09-01', {('ex:fire', 'ex:needs', 'ex:Mitigation'), ('ex:fire', 'ex:needs', 'ex:Foam')})):
+            with self.subTest(day=day):
+                result = consult.consult(db, [OUTAGE], day)
+                self.assertEqual((result['as_of'], result['stored_as_of']), (day, '2026-06-01'))
+                self.assertEqual({t for t in triples(result['withdrawn']) if t[1] == 'ex:needs'}, gone)
+
+    def dated(self, records, rules, observations, today, day='2026-06-01'):
+        db = new_db()
+        ontology.load(db, json.loads(json.dumps(dict(rules=rules, facts=[
+            dict(dict(triple=list(triple), object_kind='entity', passage_id=P), **fields) for triple, fields in records]))))
+        db.commit()
+        reasoning.reason(db, '2026-06-01')
+        return consult.consult(db, observations, day, today)
+
+    def test_a_premise_that_ended_since_is_named_with_its_conclusions(self):
+        permit = rule('permit', [['?x', 'ex:hasPermit', '?p'], ['?p', 'ex:covers', 'ex:Lift']], ['?x', 'ex:mayDo', 'ex:Lift'])
+        start = rule('start', [['?x', 'ex:mayDo', 'ex:Lift']], ['?x', 'ex:state', 'ex:Ready'], valid_until='2026-10-01')
+        stored = rule('stored', [['?p', 'ex:signedBy', 'ex:Chief']], ['?p', 'ex:covers', 'ex:Lift'])
+        crane = [seen('o1', 'my:crane', 'ex:hasPermit', 'ex:perm')]
+        ended = dict(valid_until='2026-09-01')
+        may, ready = ['my:crane', 'ex:mayDo', 'ex:Lift'], ['my:crane', 'ex:state', 'ex:Ready']
+        # The second record reaches the conclusions through a stored conclusion.
+        for premise, rules in ((('ex:perm', 'ex:covers', 'ex:Lift'), [permit, start]), (('ex:perm', 'ex:signedBy', 'ex:Chief'), [permit, start, stored])):
+            for today, names in (('2026-08-31', []), ('2026-09-01', [(list(premise), [may, ready])]),
+                                 ('2026-10-01', [(list(premise), [may, ready]), ('kb:start', [ready])])):
+                with self.subTest(premise=premise, today=today):
+                    result = self.dated([(premise, ended)], rules, crane, today)
+                    self.assertEqual([r['triple'] for r in result['conclusions'] if r['rule_id'].startswith('kb:')], [may, ready])
+                    self.assertEqual([(r.get('triple') or r['rule_id'], r['used_by']) for r in result['ended']], names)
+                    self.assertTrue(all(r['passage_id'] == P and r['valid_until'] <= today for r in result['ended']))
+        # At the current date the premise is absent, so no conclusion uses it.
+        result = self.dated([(premise, ended)], rules, crane, '2026-12-24', '2026-12-24')
+        self.assertEqual((result['conclusions'], result['ended']), ([], []))
+        # An observation of the task supports the fact itself.
+        result = self.dated([(('ex:perm', 'ex:covers', 'ex:Lift'), ended)], [permit], crane + [seen('o2', 'ex:perm', 'ex:covers', 'ex:Lift')], '2026-12-24')
+        self.assertEqual(([r['triple'] for r in result['conclusions']], result['ended']), ([may], []))
+
+    def test_an_ended_value_of_a_contradiction_and_an_ended_fact_of_a_question_are_named(self):
+        one = (('ex:part', 'rdf:type', 'owl:FunctionalProperty'), {})
+        old = (('my:shaft', 'ex:part', '7'), dict(object_kind='literal', datatype='xsd:integer', valid_until='2026-09-01'))
+        result = self.dated([one, old], [], [seen('o1', 'my:shaft', 'ex:part', '9', kind='literal', datatype='xsd:integer')], '2026-12-24')
+        self.assertEqual((len(result['contradictions']), [(r['triple'], r['used_by']) for r in result['ended']]), (1, [(list(old[0]), [])]))
+        lift = rule('lift', [['?x', 'ex:hasPermit', '?p'], ['?p', 'ex:covers', 'ex:Lift'], ['?x', 'ex:has', 'ex:Rope']], ['?x', 'ex:mayDo', 'ex:Lift'],
+                    valid_until='2026-10-01')
+        cover = (('ex:perm', 'ex:covers', 'ex:Lift'), dict(valid_until='2026-09-01'))
+        result = self.dated([cover], [lift], [seen('o1', 'my:crane', 'ex:hasPermit', 'ex:perm')], '2026-12-24')
+        self.assertEqual(([q['missing'] for q in result['questions']], [r.get('triple') or r['rule_id'] for r in result['ended']]),
+                         ([[['my:crane', 'ex:has', 'ex:Rope']]], [list(cover[0]), 'kb:lift']))
+
     def test_two_values_stay_a_contradiction(self):
         rows = [seen('o1', 'my:shaft', 'ex:part', '7', kind='literal', datatype='xsd:integer'),
                 seen('o2', 'my:shaft', 'ex:part', '9', kind='literal', datatype='xsd:integer', evidence_id='log-2')]

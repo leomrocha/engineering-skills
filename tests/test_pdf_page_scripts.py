@@ -3,8 +3,10 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from unittest import TestCase, main, mock
@@ -12,6 +14,7 @@ from unittest import TestCase, main, mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import detect_languages  # noqa: E402
+import docling_convert  # noqa: E402
 import find_duplicates  # noqa: E402
 import pdf_pages  # noqa: E402
 import select_passages  # noqa: E402
@@ -44,6 +47,42 @@ def pdf_bytes(texts):
     table = b''.join(b'%010d 00000 n \n' % offset for offset in offsets)
     return body + b'xref\n0 %d\n0000000000 65535 f \n%strailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF' % (
         len(objects) + 1, table, len(objects) + 1, len(body))
+
+
+def failed_conversion(error):
+    """The conversion of each source fails: no test of this file loads a model."""
+    def run_jobs(jobs, workers, log):
+        for job in jobs:
+            log(dict(event='error', source_id=job['source_id'], error=error))
+        return dict(converted=0, skipped=0, partial=0, failed=len(jobs), pages=0)
+    return mock.patch.object(docling_convert, 'run_jobs', side_effect=run_jobs)
+
+
+def write_conversion(folder, source_id, digest, pages, status='complete', ocr=None):
+    """Write a finished conversion. pages: a list of the texts of each page, or a dict with the fields of a failed or an OCR
+    page. ocr: {page: [line text]}."""
+    texts, records = [], []
+    for number, value in enumerate(pages, 1):
+        record = dict(page=number, route='text', error=None)
+        if isinstance(value, dict):
+            record.update(value)
+            value = record.pop('texts', [])
+        records.append(record)
+        texts += [dict(self_ref=f'#/texts/{len(texts) + n}', parent={'$ref': '#/body'}, content_layer='body',
+                       label='text', orig=text, text=text, children=[], prov=[dict(page_no=number, charspan=[0, len(text)], bbox=dict(
+            l=50, t=50 + 20 * n, r=300, b=60 + 20 * n, coord_origin='TOPLEFT'))]) for n, text in enumerate(value)]
+    body = json.dumps(dict(schema_name='DoclingDocument', version='1.0.0', name=source_id, texts=texts, tables=[], pictures=[],
+                           groups=[], furniture=dict(self_ref='#/furniture', children=[], label='unspecified'),
+                           body=dict(self_ref='#/body', label='unspecified', children=[{'$ref': f'#/texts/{n}'} for n in range(len(texts))]),
+                           pages={str(r['page']): dict(page_no=r['page'], size=dict(width=612, height=792)) for r in records}))
+    lines = ''.join(json.dumps(dict(page=n, text=t)) + '\n' for n, found in (ocr or {}).items() for t in found)
+    if lines:
+        docling_convert.write_atomic(folder / f'ocr/{source_id}.lines.jsonl', lines)
+    docling_convert.write_atomic(folder / f'docling/{source_id}.json', body)
+    docling_convert.write_atomic(folder / f'docling/{source_id}.run.json', json.dumps(dict(
+        source_id=source_id, key='k', source_sha256=digest, status=status, tools={'docling': '9'}, pages=records, notes=[],
+        docling_sha256=hashlib.sha256(body.encode()).hexdigest(),
+        lines_sha256=hashlib.sha256(lines.encode()).hexdigest() if lines else None)))
 
 
 def page(number, text, kind='body'):
@@ -84,8 +123,11 @@ class PdfPagesTests(Folder):
                        ('WIDGET', 1, 'Stored text of the first page, longer than the limit', hashlib.sha256(content).hexdigest()))
         arguments = ('--sources', listed, '--database', database, '--out', self.root, '--jobs', 1,
                      '--scan-pages', self.root / 'scan.json')
-        code, counts = self.run_main(pdf_pages, *arguments)
+        with failed_conversion('model absent') as jobs:
+            code, counts = self.run_main(pdf_pages, *arguments)
+        self.assertEqual([job['source_id'] for job in jobs.call_args[0][0]], ['WIDGET'])
         self.assertEqual((code, counts['written'], counts['failed'], counts['pages_added']), (1, 1, 1, 3))
+        self.assertEqual((counts['converted'], counts['conversions_failed']), (0, 1))
         rows = select_passages.read_jsonl(self.root / 'pages/WIDGET.jsonl')
         self.assertEqual([row['page_kind'] for row in rows], ['body', 'body', 'blank', 'no_text'])
         self.assertEqual([row['in_discovery'] for row in rows], [True, False, False, False])
@@ -94,11 +136,19 @@ class PdfPagesTests(Folder):
             'passage_id': 'psg:WIDGET:page-000002', 'section_id': 'sec:WIDGET', 'ordinal': 2,
             'locator': 'PDF physical page 2', 'page_number': 2, 'text': 'Second page of the invented widget manual',
             'sha256': pdf_pages.text_sha256('Second page of the invented widget manual'), 'in_discovery': False,
-            'page_kind': 'body', 'source_sha256': hashlib.sha256(content).hexdigest()})
+            'page_kind': 'body', 'source_sha256': hashlib.sha256(content).hexdigest(), 'method': 'pdftotext -layout'})
+        self.assertEqual([row['method'] for row in rows], ['discovery_record'] + ['pdftotext -layout'] * 3)
+        meta = json.loads((self.root / 'pages/WIDGET.meta.json').read_text())
+        self.assertEqual((meta['source_id'], meta['source_sha256'], meta['page_count'], meta['pages_sha256']), (
+            'WIDGET', hashlib.sha256(content).hexdigest(), 4,
+            hashlib.sha256((self.root / 'pages/WIDGET.jsonl').read_bytes()).hexdigest()))
+        self.assertIn('pypdfium2', meta['tools'])
         self.assertEqual(json.loads((self.root / 'scan.json').read_text()), {'WIDGET': [4]})
         log = select_passages.read_jsonl(self.root / 'logs/pdf-pages.jsonl')
-        self.assertEqual({(line['source_id'], line['stage']) for line in log}, {('BROKEN', 'source')})
-        self.assertEqual(self.run_main(pdf_pages, *arguments)[1]['skipped'], 1)
+        self.assertEqual({(line['source_id'], line['stage']) for line in log}, {('BROKEN', 'source'), ('WIDGET', 'conversion')})
+        self.assertIn('model absent', next(line['error'] for line in log if line['source_id'] == 'WIDGET'))
+        with mock.patch.object(docling_convert, 'run_jobs', side_effect=AssertionError('a second conversion')):
+            self.assertEqual(self.run_main(pdf_pages, *arguments)[1]['skipped'], 1)
 
     def test_mismatched_register_and_page_digests_keep_prior_files(self):
         for i in range(3):
@@ -118,8 +168,69 @@ class PdfPagesTests(Folder):
         log = []
         with mock.patch.object(pdf_pages.discovery.subprocess, 'run', side_effect=OSError('no command')):
             texts = pdf_pages.read_missing(file, [1], 'pdftotext', lambda *line: log.append(line[:2]))
-        self.assertEqual(texts, {1: 'A page that the text layer returns'})
+        self.assertEqual(texts, ({1: 'A page that the text layer returns'}, {1: 'pypdfium2 text layer'}, {}))
         self.assertEqual(log, [(1, 'range'), (1, 'page')])
+
+    def build(self, content, source_id='CHANGE', **more):
+        file = self.root / f'{source_id}.pdf'
+        file.write_bytes(content)
+        result = pdf_pages.build_source(dict(id=source_id, file=str(file)), None, self.root, **more)
+        return result, select_passages.read_jsonl(self.root / f'pages/{source_id}.jsonl')
+
+    def test_changed_pdf_gives_the_pages_of_the_new_file(self):
+        first = ['The first edition of the widget manual, page one']
+        cases = {'more': ['The second edition of the widget manual', 'Its second page names each widget', 'Its third page ends it'],
+                 'equal': ['The second edition of the widget manual, page one'], 'empty': [None]}
+        for name, texts in cases.items():
+            with self.subTest(name):
+                _, before = self.build(pdf_bytes(first), name)
+                result, after = self.build(pdf_bytes(texts), name)
+                self.assertEqual((result['skipped'], result['failed'], len(after)), (False, False, len(texts)))
+                self.assertEqual([row['text'] for row in after], [text or '' for text in texts])
+                kept, = (self.root / 'pages/earlier').glob(f'{name}.*.jsonl')
+                self.assertEqual(select_passages.read_jsonl(kept), before)
+                self.assertTrue(self.build(pdf_bytes(texts), name)[0]['skipped'])
+
+    def test_text_of_another_reader_stays_and_a_missing_page_comes_back(self):
+        content = pdf_bytes(['The first page of the widget manual', 'The second page of the widget manual', '#'])
+        _, rows = self.build(content)
+        target = self.root / 'pages/CHANGE.jsonl'
+        text = 'Words that a reader took from the picture'
+        rows[2].update(text=text, sha256=pdf_pages.text_sha256(text), read_by='ocr')
+        target.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        with mock.patch.object(pdf_pages, 'tool_versions', return_value={'pdftotext': 'another version'}):
+            result, after = self.build(content)
+            self.assertEqual((result['skipped'], after), (True, rows))
+            target.write_text(''.join(json.dumps(row) + '\n' for row in rows[1:]))
+            result, after = self.build(content)
+        self.assertEqual((result['skipped'], result['added'], after), (False, 1, rows))
+        rows[1]['text'] = 'Words without a digest of their own'
+        target.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        result, after = self.build(content)
+        self.assertEqual((result['failed'], after), (True, rows))
+
+    def test_page_file_without_a_record_of_its_pdf(self):
+        content = pdf_bytes(['The first page of the widget manual', 'The second page of the widget manual'])
+        target = self.root / 'pages/CHANGE.jsonl'
+        old = [page(1, 'An earlier text of page one'), page(2, 'An earlier text of page two')]
+        pdf_pages.write_atomic(target, ''.join(json.dumps(row) + '\n' for row in old))
+        result, after = self.build(content)
+        self.assertEqual((result['skipped'], after), (True, old))
+        self.assertEqual(json.loads((self.root / 'pages/CHANGE.meta.json').read_text())['options'], {'method': 'unknown'})
+        result, after = self.build(content + b'\n')
+        self.assertEqual((result['skipped'], after[0]['text']), (False, 'The first page of the widget manual'))
+
+    def test_page_that_no_reader_reads_keeps_its_error(self):
+        import pypdfium2
+        with mock.patch.object(pdf_pages.discovery.subprocess, 'run', side_effect=OSError('no command')), \
+                mock.patch.object(pdf_pages, 'tool_versions', return_value={}), \
+                mock.patch.object(pypdfium2.PdfPage, 'get_textpage', side_effect=[RuntimeError('broken page'), mock.DEFAULT]) as read:
+            read.return_value.get_text_range.return_value = 'The second page of the widget manual'
+            result, rows = self.build(pdf_bytes(['The first page of the widget manual', 'The second page of the widget manual']))
+        self.assertFalse(result['failed'])
+        self.assertEqual([(row['text'], row.get('error'), row['method']) for row in rows], [
+            ('', 'RuntimeError: broken page', 'pypdfium2 text layer'),
+            ('The second page of the widget manual', None, 'pypdfium2 text layer')])
 
     def test_page_kinds(self):
         contents = 'Contents\n' + '\n'.join(f'{n} Chapter about widgets {"." * 20} {n * 7}' for n in range(1, 9))
@@ -138,6 +249,112 @@ class PdfPagesTests(Folder):
         self.assertEqual(sorted(text.split()), sorted(' '.join(lines).split()))
         plain = '\n'.join(LEFT * 3)
         self.assertEqual(pdf_pages.reading_text(plain), (plain, 1))
+
+
+class ConvertedPages(PdfPagesTests):
+    """Page files from a finished conversion, without a model."""
+    test_stored_page_keeps_its_text_and_missing_page_comes_from_the_file = None
+
+    def convert(self, content, pages, source_id='CHANGE', folder=None, digest=None, **more):
+        write_conversion(folder or self.root / 'converted', source_id, digest or hashlib.sha256(content).hexdigest(), pages, **more)
+
+    def test_two_columns_take_the_reading_order(self):
+        content = pdf_bytes(['\n'.join(f'{left:<40}{right}' for left, right in zip(LEFT, RIGHT))])
+        _, layout = self.build(content, 'LAYOUT')
+        self.convert(content, [[' '.join(LEFT), ' '.join(RIGHT)]])
+        result, (row,) = self.build(content)
+        self.assertNotIn(' '.join(LEFT), ' '.join(layout[0]['text'].split()))
+        self.assertEqual(row['text'], ' '.join(LEFT) + '\n' + ' '.join(RIGHT))
+        self.assertEqual((row['method'], row['text_state'], row['word_share'], row['page_kind'], row['in_discovery']),
+                         ('docling', 'complete', 1.0, 'body', False))
+        self.assertEqual((row['passage_id'], row['sha256']), ('psg:CHANGE:page-000001', pdf_pages.text_sha256(row['text'])))
+        self.assertEqual(result['log'], [])
+        meta = json.loads((self.root / 'pages/CHANGE.meta.json').read_text())
+        self.assertEqual((meta['options']['method'], meta['options']['methods'], meta['tools']['docling']), ('docling', {'docling': 1}, '9'))
+        self.assertEqual(meta['options']['docling_sha256'], row['docling_sha256'])
+
+    def test_failed_and_absent_pages_beside_good_pages(self):
+        texts = [f'Page {n} of the invented widget manual names a part' for n in range(1, 5)]
+        content = pdf_bytes(texts)
+        self.convert(content, [[texts[0]], dict(route='failed', error='ValueError: x', second_text=texts[1]),
+                               dict(route='failed', error='ValueError: y')], status='partial')
+        result, rows = self.build(content)
+        self.assertEqual([row['text'] for row in rows], texts)
+        self.assertEqual([(row['method'], row.get('text_state'), row.get('error')) for row in rows], [
+            ('docling', 'complete', None), ('docling', 'incomplete', 'ValueError: x'),
+            ('docling', 'incomplete', 'ValueError: y'), ('pdftotext -layout', None, None)])
+        self.assertEqual((result['incomplete'], [line['stage'] for line in result['log']]), (2, ['conversion']))
+        self.assertIn('[4]', result['log'][0]['error'])
+
+    def test_a_lost_word_stays_visible_and_the_page_loads(self):
+        content = pdf_bytes(['The pump gives 40 litres and the valve opens at 6 bar'])
+        self.convert(content, [['The pump gives litres and the valve opens at 6 bar']])
+        _, (row,) = self.build(content)
+        self.assertEqual((row['text_state'], row['missing_words'], row['page_kind']), ('incomplete', ['40'], 'body'))
+
+    def test_a_conversion_of_another_file_or_a_changed_document_gives_the_layout_text(self):
+        content = pdf_bytes(['The first page of the widget manual'])
+        self.convert(content, [['Text of another file']], digest='0' * 64)
+        result, (row,) = self.build(content)
+        self.assertEqual((row['method'], row['text']), ('pdftotext -layout', 'The first page of the widget manual'))
+        self.assertIn('no finished conversion', result['log'][0]['error'])
+        self.convert(content, [['The first page of the widget manual']])
+        (self.root / 'converted/docling/CHANGE.json').write_text('{}')
+        result, (row,) = self.build(content, force=True)
+        self.assertEqual((row['method'], len(result['log'])), ('pdftotext -layout', 1))
+
+    def test_an_earlier_page_file_stays_without_force(self):
+        content = pdf_bytes(['The first page of the widget manual'])
+        _, before = self.build(content)
+        self.convert(content, [['The first page of the widget manual', 'and more']], folder=self.root / 'other')
+        result, after = self.build(content, converted=self.root / 'other')
+        self.assertEqual((result['skipped'], after), (True, before))
+        _, (row,) = self.build(content, converted=self.root / 'other', force=True)
+        self.assertEqual(row['method'], 'docling')
+
+    def test_ocr_states_give_the_page_kind(self):
+        long = 'The pump gives 40 I/min and the valve opens at 6 bar'
+        states = ('read', 'low_confidence', 'short', 'failed')
+        content = pdf_bytes(['#'] * 4)
+        self.convert(content, [dict(route='ocr', ocr_state=state, ocr_confidence=60.0, texts=[long]) for state in states],
+                     ocr={n: [long] for n in range(1, 5)})
+        _, rows = self.build(content)
+        self.assertEqual([row['page_kind'] for row in rows], ['body', 'no_text', 'no_text', 'no_text'])
+        self.assertEqual([row['ocr_state'] for row in rows], list(states))
+        self.assertEqual({(row['read_by'], row['text']) for row in rows}, {('ocr', long)})
+        self.assertEqual(rows[0]['unit_candidates'], [dict(printed='I/min', candidate='l/min', start=long.index('I/min'))])
+
+    def test_a_contents_page_keeps_its_kind(self):
+        lines = [f'{n} Chapter about widgets {"." * 20} {n * 7}' for n in range(1, 9)]
+        content = pdf_bytes(['\n'.join(['Contents', *lines])])
+        self.convert(content, [['Contents', *(f'{n} Chapter about widgets\t{n * 7}' for n in range(1, 9))]])
+        _, (row,) = self.build(content)
+        self.assertEqual((row['method'], row['page_kind']), ('docling', 'contents'))
+
+    def test_command_converts_a_source_that_needs_pages_only(self):
+        contents = {name: pdf_bytes([f'The page of the source {name} has words']) for name in ('A', 'B', 'C')}
+        self.build(contents['A'], 'A')
+        self.convert(contents['B'], [['The page of the source B has words']], 'B')
+        listed = self.source_list(A=(contents['A'], {}), B=(contents['B'], {}), C=(contents['C'], {'language': 'fr'}),
+                                  D=(b'text', {'file': 'D.txt'}))
+
+        def run_jobs(jobs, workers, log):
+            for job in jobs:
+                self.convert(contents[job['source_id']], [['The page of the source C has words']], job['source_id'], Path(job['out']))
+            return dict(converted=len(jobs), skipped=0, partial=0, failed=0, pages=1)
+        with mock.patch.object(docling_convert, 'run_jobs', side_effect=run_jobs) as jobs:
+            code, counts = self.run_main(pdf_pages, '--sources', listed, '--out', self.root, '--jobs', 1)
+        self.assertEqual([(job['source_id'], job['language']) for job in jobs.call_args[0][0]], [('C', 'fr')])
+        self.assertEqual((code, counts['skipped'], counts['written'], counts['converted']), (0, 1, 2, 1))
+        self.assertEqual([select_passages.read_jsonl(self.root / f'pages/{name}.jsonl')[0]['method'] for name in 'ABC'],
+                         ['pdftotext -layout', 'docling', 'docling'])
+
+    def test_each_module_imports_first_in_a_new_process(self):
+        for name in ('pdf_pages', 'document_items', 'docling_convert', 'ocr_pages', 'ingest_loop'):
+            with self.subTest(name):
+                done = subprocess.run([sys.executable, '-B', '-c', f'import sys; sys.path.insert(0, {str(ROOT / "kb")!r}); import {name}'],
+                                      capture_output=True, text=True, env=dict(os.environ))
+                self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class SelectPassagesTests(Folder):

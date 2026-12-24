@@ -11,7 +11,10 @@ Kinds:
   failing_question    competency questions that fail in the last measure of the loop. measure_older_than_database
                       states that the database file changed after the measure: measure again before a change
   value_conflict      claims that disagree on a property with one value, from the last reasoning run
-  stale_reasoning     the stored derived facts come from another set of rules, or no run exists
+  stale_reasoning     the stored derived facts come from another set of rules or from another version of the evaluation,
+                      or no run exists
+  ungrounded_proof    derived facts whose stored proof does not end in asserted facts, for example a fact that is its own
+                      premise
   faulty_rule         rules that the reasoner leaves out
   failing_test        test modules with a failure in the last measure
   open_finding        open findings of the loop, by check
@@ -34,13 +37,13 @@ KINDS = {
     'failing_question': 'a source, a record, a rule or a corrected query',
     'value_conflict': 'a decision of the owner between the claims, or a further source',
     'stale_reasoning': 'a run of ontology.py reason',
+    'ungrounded_proof': 'a run of ontology.py reason',
     'faulty_rule': 'a corrected rule',
     'failing_test': 'a change of code or of the test',
     'open_finding': 'a content change of the loop',
     'source_gap': 'a review of the source location',
     'vocabulary_gap': 'a definition from a source',
 }
-ITEMS = 5
 
 
 def last_measure(loop):
@@ -92,6 +95,11 @@ def _conflicts(db, add):
     add('value_conflict', len(rows), [row['violation_fact_id'] for row in rows])
 
 
+def _proofs(db, add):
+    rows = reasoning.ungrounded(db)
+    add('ungrounded_proof', len(rows), rows)
+
+
 def _reasoning(db, add, as_of):
     run = db.execute('SELECT as_of,rule_digest FROM kb_reasoning_run ORDER BY _created_at DESC LIMIT 1').fetchone()
     date = as_of or (run and run[0])
@@ -113,18 +121,18 @@ def _tables(db, add):
     if 'kb_vocabulary_gap' in tables:
         for table, count in db.execute('SELECT record_table,count(*) FROM kb_vocabulary_gap GROUP BY record_table'):
             items = [row[0] for row in db.execute(
-                'SELECT record_id FROM kb_vocabulary_gap WHERE record_table=? ORDER BY record_id LIMIT ?', (table, ITEMS))]
+                'SELECT record_id FROM kb_vocabulary_gap WHERE record_table=? ORDER BY record_id', (table,))]
             add('vocabulary_gap', count, items, record_table=table)
 
 
-def gaps(root, entry, limit=20):
-    """The gap groups of one entry of the key kbs of targets.json: dict(kb, groups, not_listed)."""
+def gaps(root, entry, limit=None):
+    """The gap groups of one entry of the key kbs of targets.json: dict(kb, groups, not_listed). limit None gives every group."""
     root, groups = Path(root), []
     path = root / entry['db']
 
     def add(kind, count, items, **fields):
         if count:
-            groups.append(dict(kind=kind, count=count, items=list(items)[:ITEMS], **fields, closed_by=KINDS[kind]))
+            groups.append(dict(kind=kind, count=count, items=list(items), **fields, closed_by=KINDS[kind]))
 
     def attempt(name, function, *arguments):
         try:
@@ -139,6 +147,7 @@ def gaps(root, entry, limit=20):
             with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)) as db:
                 attempt('value conflicts', _conflicts, db, add)
                 attempt('gap tables', _tables, db, add)
+                attempt('proofs', _proofs, db, add)
                 def inspect_rules():
                     settings = json.loads(checks.read_text(encoding='utf-8')) if checks.is_file() else {}
                     if not isinstance(settings, dict):
@@ -150,14 +159,14 @@ def gaps(root, entry, limit=20):
         add('unreadable', 1, ['database'], reason=f"no file {entry['db']}")
     order = list(KINDS)
     groups.sort(key=lambda row: (order.index(row['kind']), -row['count'], str(row['items'])))
-    return dict(kb=entry['name'], groups=groups[:limit], not_listed=max(0, len(groups) - limit))
+    return dict(kb=entry['name'], groups=groups[:limit], not_listed=len(groups) - len(groups[:limit]))
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('targets', nargs='?', default=ROOT / 'tools/improvement-loop/targets.json')
     parser.add_argument('--kb', help='name of one knowledge base of the targets file')
-    parser.add_argument('--limit', type=int, default=20, help='maximum count of groups per knowledge base')
+    parser.add_argument('--limit', type=int, help='count of groups per knowledge base; default: every group')
     a = parser.parse_args(argv)
     entries = json.loads(Path(a.targets).read_text(encoding='utf-8'))['kbs']
     if a.kb:

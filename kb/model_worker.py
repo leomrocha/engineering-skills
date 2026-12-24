@@ -110,8 +110,21 @@ class Worker:
             searcher = self.index(message)
             result = None if searcher is None else searcher.search(
                 self.parts, message['index'], message['model'], int(message['size']), str(message['text']),
-                kinds=message.get('kinds'), limit=message.get('limit'), full_size=message.get('full_size'))
+                kinds=message.get('kinds'), limit=message.get('limit'), full_size=message.get('full_size'),
+                numbers=message.get('numbers', False))
             return dict(state='loading') if result is None else dict(state='ready', **result)
+        if operation == 'encode':
+            model, key = str(message['model']), str(message['key'])
+
+            def make():
+                with self.import_lock:
+                    import embedding
+                return embedding.load(model, 'cpu')
+            encoder = self.parts.get('encoder|' + key, make)
+            if encoder is None:
+                return dict(state='loading')
+            with self.lock:
+                return dict(state='ready', vectors=encoder.texts([str(text) for text in message['texts']], 'query').tolist())
         raise ValueError(f'unknown operation {operation}')
 
 

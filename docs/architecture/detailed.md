@@ -96,13 +96,47 @@ sequenceDiagram
 
 Local code checks permission, retrieves records, compares a measurement with explicit limits and renders structured reports without a model call. Those operations consume no model tokens themselves. When the client gives the result to the agent, the result occupies model context. [Launcher controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md) · [Reporting](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md)
 
-## 3. Project memory and recall
+## 3. Goal-scoped execution and publication
 
-Use the **request ID** to resume a launcher task, the **segment and entry number** to read an original logbook event, or the **resource ID and revision** to find the procedure behind a decision.
+```mermaid
+sequenceDiagram
+    actor Owner as Project owner
+    participant Launcher as Project launcher
+    participant State as Current task state
+    participant Worker as Registered worker
+    participant File as Authorized output
+    Owner->>Launcher: Execute or resume exact request
+    Launcher->>State: Read active goals and exact references
+    Launcher->>Launcher: Resolve every goal preference and completion rule
+    alt A reference, preference, or preserved digest blocks the request
+        Launcher-->>Owner: Return the affected request and blocker
+    else Request can proceed
+        Launcher->>State: Recheck goal revisions and write conflicts
+        Launcher->>Worker: Run the operation
+        Worker-->>Launcher: Return output and checks
+        Launcher->>State: Recheck active goals and protected digests
+        alt A goal or artifact constraint changed
+            Launcher-->>Owner: Hold the affected result; keep other requests available
+        else Local publication is authorized
+            Launcher->>File: Publish the candidate output
+            Launcher->>State: Record receipt and evaluate each goal separately
+        end
+    end
+```
+
+A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue.
+
+## 4. Project memory and recall
+
+Use the **request ID** or the **name of the object** to resume a launcher task, the **segment and entry number** to read an original logbook event, or the **resource ID and revision** to find the procedure behind a decision.
 
 ```mermaid
 flowchart TD
     id["Request ID"] --> recall["Task recall"]
+    object["Object named in the request"] --> match["Compare with recorded objects"]
+    match --> recall
+    sources["Project documents, scripts, procedures, preferences and knowledge collections"] -->|"--source"| recall
+    recall --> rules["Owner rules and receipt conflicts"]
     recall --> current["Working state"]
     recall --> prior["Verified earlier cases"]
     recall --> failed["Failed or blocked attempts"]
@@ -117,7 +151,7 @@ flowchart TD
     original --> context["Optional case, component, units, conditions and outcome"]
 ```
 
-For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
+For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
 ## 4. Knowledge-base schemas and source evidence
 

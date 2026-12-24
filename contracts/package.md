@@ -12,6 +12,8 @@ The package root contains engineering-package.json. Use Python 3.9 or later for 
 
 The Engineering operation launcher supports optional scoped method retrieval in version 0.5.25. The package exports the existing `hook`, `prepare`, `execute` and procedure inspection entry points with the fields documented in [Engineering operation launcher](../docs/harness.md). The catalogue exports bounded continuation using `page.next_offset` and `page.snapshot`. Legacy clients can still request literal substring search.
 
+The commands `scripts/eng_sk_procedure.py catalogue` and `show` give the stored procedures and the registered capabilities with goal, typed inputs and units, outputs, effects, interface revision, availability and the absent fields. `find`, `searches` and `choose` search them by goal, judge the conditions of a request, and keep the search and the selection in the private journal. See [Reuse and compile engineering procedures](../docs/procedure.md).
+
 Version 0.5.26 exports the [engineering planning contract](engineering-plan.json) through `eng_sk plan` and the exact `/eng_sk_plan` prompt command. Both accept the same project case. The planning report uses the same canonical decision, options, source pins, stages and recommendation. The planning command proposes work and carries no execution authority.
 
 Version 0.5.27 adds operator-only `eng_sk decide`, `eng_sk stage-check` and `eng_sk stage-result`. The Engineering Actions MCP server accepts previously prepared job IDs. It cannot record decisions, authorize effects or supply a replacement stage reference.
@@ -25,6 +27,8 @@ A governed job carries a `stage_ref` with `project`, `route_id`, `route_revision
 A case review can pin indirect decisions under each prior decision's `dependencies` map from decision ID to revision. The tool reopens a dependent decision when a dependency reopens, changes revision or disappears. The tool keeps independent decisions with current pins.
 
 Version 0.5.29 exports `eng_sk stage-cad OPERATION --manifest PATH` for the installed CAD reader package. The launcher checks its reader descriptor and bundles only the declared dependencies. It runs the regression cases for the isolated projection and purpose readers before offering a revision for review. The other descriptors identify a project runner. The reader consumes an `operation` and `inputs` envelope and returns the same operation, the result and the exact request digest.
+
+Version 0.5.41 adds scoped question and source checks, per-interface advice permissions, shared goal choice checks and reader-specific findings with source references. The [report comparison caller](../docs/reporting.md#run-one-investigation-and-compare-both-reports) distinguishes engineering coverage from publication. Read the [launcher guidance](../docs/harness.md) for retrieval and recovery. Local packages preserve the current capture settings.
 
 Version 0.5.40 adds local request suggestions, evidence comparisons and outcome review. A project can supply its own software engineering knowledge base through its catalog. The package includes the offline case consultation and curation programs. The source checkout retains the corpus registers, competency questions, improvement targets and benchmarks. The local request classifier uses the standard Python library and requires no model download.
 

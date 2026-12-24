@@ -996,9 +996,10 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
     language: the language tag of the source, or None (module text, Language).
 
-    A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
-    a skipped meaning. A meaning that the knowledge base holds takes the definitions and examples of the file in the
-    languages and values that it does not hold (ontology.merge_meaning_values); the result counts these meanings under
+    A fact that the knowledge base holds keeps its stored passage and takes the passage of the file as a further support
+    (src_fact_passage). A meaning that the knowledge base holds keeps its stored passage: write skips it and its forms.
+    Such a meaning takes the definitions and examples of the file in the languages and values that it does not hold
+    (ontology.merge_meaning_values); the result counts these meanings under
     meanings_with_new_values. _merge_empty_definitions compares the meanings without definition and the meanings with a
     definition with the current meanings of the knowledge base. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs
     (see compact)."""
@@ -1016,12 +1017,14 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
             counts = parsed.counts()
         finally:
             parsed.close()
-        stored = {r[0] for r in db.execute('SELECT fact_id FROM kb_fact')}
+        # A fact that another passage states loads too: the passage of this source is a further support.
+        stored = set(db.execute(
+            f'SELECT fact_id,passage_id FROM kb_fact UNION ALL SELECT fact_id,passage_id FROM {ontology.SUPPORT_TABLE}'))
         from reasoning import fact_id
         tagged_facts = [f for f in data['facts'] if parsed.language and f.get('object_kind') == 'literal'
                         and f.get('language') == parsed.language]
-        data['facts'] = [f for f in data['facts'] if fact_id(
-            *f['triple'], f.get('object_kind', 'entity'), f.get('datatype'), f.get('language')) not in stored]
+        data['facts'] = [f for f in data['facts'] if (fact_id(
+            *f['triple'], f.get('object_kind', 'entity'), f.get('datatype'), f.get('language')), f['passage_id']) not in stored]
         meanings = {r[0] for r in db.execute('SELECT meaning_id FROM kb_meaning')}
         held = [m for m in data['meanings'] if m['meaning_id'] in meanings]
         retag = _undetermined_forms(db, [f for f in data['forms'] if f['meaning_id'] in meanings])
@@ -1077,18 +1080,19 @@ def _withdraw_undetermined_forms(db, retag, as_of):
 
 
 def _close_untagged_facts(db, facts, section_id, as_of):
-    """Close (valid_until as_of) each current asserted fact without a language of a passage of section_id that has the
-    triple and the datatype of a fact of facts (the literal facts with the language of the source). The caller holds
-    the transaction. Return the count of closed facts."""
+    """Close (valid_until as_of) the support of each passage of section_id for a current asserted fact without a language
+    that has the triple and the datatype of a fact of facts (the literal facts with the language of the source). A fact
+    that a passage of another section states stays current. The caller holds the transaction. Return the count of facts
+    with a closed support."""
     count = 0
     for f in facts:
-        subject, predicate, value = f['triple']
-        count += ontology.write(
-            db, 'kb_fact', changes={'valid_until': as_of},
-            where="subject=? AND predicate=? AND object=? AND object_kind='literal' AND datatype IS ? AND language IS "
-                  "NULL AND origin='asserted' AND valid_until IS NULL AND passage_id IN (SELECT passage_id FROM "
-                  'src_source_passage WHERE section_id=?)',
-            params=(subject, predicate, value, f.get('datatype'), section_id)).rowcount
+        fact = ontology.reasoning.stored_fact_id(db, (*f['triple'], 'literal', f.get('datatype'), None))
+        closed = [s['passage_id'] for s in ontology.reasoning.fact_supports(db, fact) if s['status'] == 'active'
+                  and s['valid_until'] is None and db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=? AND '
+                                                              'section_id=?', (s['passage_id'], section_id)).fetchone()] if fact else ()
+        for passage in closed:
+            ontology.end_support(db, fact, passage, as_of, status='active')
+        count += bool(closed)
     return count
 
 

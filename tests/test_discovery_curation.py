@@ -87,7 +87,8 @@ class DiscoveryCurationTests(TestCase):
 
                 db.execute("INSERT INTO discovery_fts(discovery_fts) VALUES('integrity-check')")
                 db.row_factory = sqlite3.Row
-                rows, state = discovery.search_discoveries(db, {'query': 'Bearing load limits', 'page_size': 10})
+                rows, state = discovery.search_discoveries(db, {'query': 'Bearing load limits', 'mode': 'phrase',
+                                                                   'page_size': 10})
                 self.assertEqual(state['index'], 'ready')
                 self.assertEqual([row['source_sha256'] for row in rows], [digest])
                 self.assertEqual(rows[0]['discovery_id'], discovery._stable_id('src-test', 'ed-1', 'page 3'))

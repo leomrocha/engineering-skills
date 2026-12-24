@@ -25,7 +25,8 @@ def mixed_case():
                          evidence=[dict(source="inspection-R2", locator="View 4, contact A",
                                         claim="Clearance is 0.8 mm.")]),
                     dict(contact, id="O-4", subject="Roof contact B", identity="contact-B/R2",
-                         verdict="PASS", action="retain contact B", requirement="Maximum clearance is 0.6 mm.",
+                         verdict="PASS", action="retain contact B", check="Verify the measured clearance.",
+                         requirement="Maximum clearance is 0.6 mm.",
                          evidence=[dict(source="inspection-R2", locator="View 4, contact B",
                                         claim="Clearance is 0.5 mm against a 0.6 mm maximum.")])])
 
@@ -62,7 +63,9 @@ class ReportComparison(unittest.TestCase):
         for value in ("0.8 mm", "0.6 mm", "available adjustment travel", "Measure clearance",
                       "retain contact B", "R2", "View 4, contact A"):
             self.assertIn(value, pipeline.read_text())
-        self.assertIn("FAIL", pipeline.read_text())
+        self.assertNotIn("FAIL", pipeline.read_text())
+        self.assertIn("The contact exceeds the clearance limit.", pipeline.read_text())
+        self.assertEqual(json.loads(pipeline.with_name("result.json").read_bytes())["delivery"][0]["verdict"], "FAIL")
         pipeline.write_text("PASS")
         self.assertFalse(comparison.verify_document(result["pipeline"]))
         self.assertIn("error", self.compare()["pipeline"])
@@ -293,7 +296,7 @@ class ReportWorkflows(unittest.TestCase):
                            instruction="show location", overview_image=name, overview_caption=scene)
                 task = dict(request_id=ident, original_request=use["purpose"], expected_checks=[criterion], report_use=use)
                 work = dict(delivery=mixed_case()["delivery"], survey=dict(images={name:digest(raw)}), check_results=[
-                    dict(id=scene, target=scene, revision="R7", evidence="figure", status="PASS")])
+                    dict(id=scene, target=scene, criterion="Locate the assembly", revision="R7", evidence="figure", status="PASS")])
                 def ordinary(path, revision, findings):
                     image = f"![{scene}]({name})"
                     path.write_text({"omitted":"text only", "link only":image[1:], "comment":f"<!--{image}-->",
@@ -309,7 +312,7 @@ class ReportWorkflows(unittest.TestCase):
     def test_independent_coverage_precedes_both_deliveries(self):
         for ident, purpose, kind, data, view, _ in self.jobs():
             expected = dict(id=ident, target=kind, criterion=purpose)
-            check = dict(id=ident, target=kind, revision="R7", evidence="trace", status="PASS")
+            check = dict(id=ident, target=kind, criterion=purpose, revision="R7", evidence="trace", status="PASS")
             for variant, observed in (
                 ("supported", [check]), ("absent", []), ("no-evidence", [dict(check, evidence="")]),
                 ("wrong-revision", [dict(check, revision="R6")]), ("not-run", [dict(check, status="NOT_RUN")]),
@@ -440,3 +443,173 @@ class ProjectChoices(unittest.TestCase):
         self.assertNotIn("choice", select(idea, "partial"))
         self.assertNotIn("choice", select(idea, delegated=False))
         self.assertEqual(comparison.select_report_choice(scope, [], lambda _: {} )["discovery"], "lookup failed")
+
+
+class IndependentObligations(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def publish(self, case, variant, obligation, observed, **extra):
+        directory = self.root / case / variant
+        directory.mkdir(parents=True)
+        request = dict(request_id=case, original_request="Review " + case,
+                       expected_checks=[obligation], investigation_input="prepared")
+        def investigate(task):
+            task["expected_checks"].clear()
+            return dict(task, work_revision="R7", check_results=observed, sections=[
+                dict(kind="answer", data=dict(question="Which record?", answers=[case], locator="sheet 4"))],
+                **extra)
+        def ordinary(path, rev, data):
+            self.assertEqual(data["expected_checks"], [obligation])
+            path.write_text("The inspection covers " + case)
+            return rev
+        return comparison.investigate_and_compare(request, directory/"report.md", investigate, ordinary,
+                                                  revision="R7")
+
+    def test_scoped_results_and_legacy_proof(self):
+        from harness.state import digest
+        for case, condition, observation, unit, verdict in (
+                ("upgrade", "installed revision", 3, "records", "FAIL"),
+                ("supply", "at rest", 5, "V", "PASS"),
+                ("shaft", "under load", 0.02, "mm", "PASS")):
+            evidence = [dict(locator=case, value=observation)]
+            criterion = dict(id=case, target=case, criterion="measure " + case, occurrence="second",
+                             observation=observation, conditions=condition, unit=unit,
+                             reference=dict(profile=case), evidence_digest=digest(evidence), source_revision="A")
+            row = dict(criterion, revision="R7", status=verdict, execution="ran", evidence=evidence,
+                       evidence_status="complete")
+            for variant, observed in (
+                    ("original", [row]), ("omitted", []), ("duplicate", [row, row]),
+                    ("missing criterion", [{k:v for k,v in row.items() if k != "criterion"}]),
+                    ("other station", [dict(row, occurrence="first")]),
+                    ("new source", [dict(row, source_revision="B")]),
+                    ("wrong reference", [dict(row, reference=dict(profile="another"))]),
+                    ("other conditions", [dict(row, conditions="outside test")]),
+                    ("changed evidence", [dict(row, evidence=["unrelated"])]),
+                    ("unknown", [dict(row, status="UNKNOWN")]), ("skipped", [dict(row, execution="skipped")]),
+                    ("failed operation", [dict(row, execution="failed")]),
+                    ("unit case", [dict(row, unit=unit.swapcase())]),
+                    ("partial", [dict(row, evidence_status="partial")]),
+                    ("legacy", [{k:v for k,v in row.items() if k != "execution"}])):
+                with self.subTest(case=case, variant=variant):
+                    result = self.publish(case, variant, criterion, observed)
+                    self.assertEqual(result["coverage_complete"], variant == "original", result)
+                    self.assertEqual(result["comparable"], variant in ("original", "legacy"), result)
+                    self.assertEqual(result["expected_checks_sha256"], digest([criterion]))
+                    self.assertEqual(result["investigation_input"], "prepared")
+                    self.assertIsNone(result["intervention_coverage"])
+                    self.assertIsNone(result["questions"])
+                    for name in ("pipeline", "current"):
+                        self.assertTrue(comparison.verify_document(result[name]))
+
+    def test_shared_omission_false_success_and_independent_success(self):
+        for case in ("network", "mount", "switch"):
+            criteria = [dict(id="defect", target=case, criterion="verify retention", finding_id="O-3"),
+                        dict(id="independent", target="control", criterion="check operation", finding_id="O-4")]
+            results = [dict(item, revision="R7", evidence="trace", status=verdict)
+                       for item, verdict in zip(criteria, ("FAIL", "PASS"))]
+            for variant in ("supported", "omitted", "invented pass", "missing remedy", "missing finding"):
+                findings = mixed_case()
+                findings["delivery"][1]["check"] = "Read the independent trace."
+                duty = dict(criteria[0], recommendation_required=variant == "missing remedy")
+                rows = [dict(item) for item in results]
+                if variant in ("omitted", "missing finding"):
+                    findings["delivery"].pop(0)
+                if variant == "omitted":
+                    rows.pop(0)
+                if variant == "invented pass":
+                    rows[0]["status"] = "PASS"
+                findings.update(check_results=rows)
+                gaps, outcomes = comparison._check_scope([duty, criteria[1]], findings, "R7")
+                self.assertEqual(bool(gaps), variant != "supported")
+                self.assertFalse(outcomes[1]["discrepancies"])
+                self.assertTrue(all(g["id"] == "defect" for g in gaps))
+
+    def test_question_receipts_distinguish_zero_absent_and_repeated_local_ids(self):
+        for case in ("flow", "delivery", "cycle"):
+            criterion = dict(id=case, target=case, criterion="check " + case)
+            probe = {duty:dict(reconstruction=[], design=[dict(id="duty")])
+                     for duty in (case, "independent")}
+            result = self.publish(case, "probes", criterion, [], functional_investigation=probe)
+            self.assertEqual(result["questions"], 2)
+            self.assertEqual(len(result["question_groups"]), 4)
+            self.assertEqual({g["duty"] for g in result["question_groups"]}, {case, "independent"})
+            empty = self.publish(case, "zero", criterion, [], functional_context=dict(questions=[]))
+            self.assertEqual(empty["questions"], 0)
+            scoped = dict(questions=[dict(id="duty")], question_coverage=[
+                dict(question_id="duty", identity=case, status="NOT_RUN")])
+            active = self.publish(case, "live", criterion, [], functional_context=scoped)
+            self.assertEqual(active["question_groups"][0]["questions"],
+                             [dict(id="duty", identity=case, status="NOT_RUN")])
+
+    def test_reader_label_recovery_keeps_identity_pins_exact(self):
+        for name, query in (("Engineer", "engineer"), ("Équipe", "e\u0301quipe"), ("Straße", "STRASSE")):
+            use = dict(reader=name, purpose="inspect", project="A", medium="markdown", source_revision="X")
+            choice = dict(scope=use, status="adopted", rationale="project procedure", id=name)
+            self.assertEqual(comparison.select_report_choice(dict(use, reader=query), [choice])["choice"], name)
+            for change in (dict(project="a"), dict(source_revision="x"), dict(purpose="another")):
+                self.assertNotIn("choice", comparison.select_report_choice(dict(use, reader=query, **change), [choice]))
+
+    def test_scoped_procedure_survives_callback_omission_in_both_branches(self):
+        for case, duty, feature in (("adapter", "migrate data", "reader"),
+                                    ("relay", "conduct current", "terminals"),
+                                    ("slider", "retain position", "bearing")):
+            groups = [dict(id=key, question_id="Q", scope=feature, affects=duty)
+                      for key in ("first", "second")]
+            procedure = dict(investigation=dict(required_groups=groups, decision_type="reconstruction"))
+            for variant in ("both", "lost", "failed", "unpinned", "duplicate", "other duty"):
+                request = dict(request_id=case, original_request="Audit " + feature,
+                               conditions=dict(function=duty, interface=feature))
+                if variant == "other duty":
+                    request["input"] = dict(functional_duties=[dict(function="other", interface=feature)])
+                def investigate(task):
+                    self.assertGreaterEqual(len(task["functional_context"]["questions"]), 2)
+                    task["functional_context"].clear()
+                    evidence = [dict(id=key, status="PASS", provisions=[dict(pin=dict(id=key, revision=2))])
+                                for key in ("first", "second")]
+                    if variant == "lost":
+                        evidence.pop()
+                    if variant == "failed":
+                        evidence[1].update(status="UNKNOWN", reason="No measurement")
+                    if variant == "unpinned":
+                        evidence[1]["provisions"].clear()
+                    if variant == "duplicate":
+                        evidence.append(evidence[1])
+                    return dict(task, work_revision="R7", required_evidence=evidence, sections=[
+                        dict(kind="answer", data=dict(question="Which interface?", answers=[feature],
+                                                       locator="sheet 4"))])
+                def ordinary(path, rev, data):
+                    path.write_text(feature)
+                    return rev
+                directory = self.root / case / variant
+                directory.mkdir(parents=True)
+                result = comparison.investigate_and_compare(request, directory/"report.md", investigate,
+                                                            ordinary, revision="R7", procedure=procedure)
+                self.assertEqual(result["comparable"], variant == "both", result)
+                questions = result["question_groups"][0]["questions"]
+                self.assertEqual(questions[0]["status"], "PASS")
+                self.assertNotEqual(questions[0]["identity"], questions[1]["identity"])
+                self.assertEqual(len(result["current"]["coverage_gaps"]), int(variant != "both"))
+                self.assertEqual(result["current"]["coverage_gaps"], result["pipeline"]["coverage_gaps"])
+
+    def test_verify_an_archived_attempt_only_within_its_own_run(self):
+        from harness.state import digest
+        archive = self.root / "archive"
+        archive.mkdir()
+        for name in ("report.md", "report.pipeline.md", "result.json"):
+            path = self.root / name
+            path.write_bytes(b"corrected")
+            receipt = dict(path=str(path), sha256=digest(b"original"))
+            saved = archive / name
+            self.assertFalse(comparison.verify_document(receipt, directory=archive))
+            saved.write_bytes(b"original")
+            self.assertTrue(comparison.verify_document(receipt, directory=archive))
+            self.assertFalse(comparison.verify_document(receipt))
+            saved.write_bytes(b"corrected")
+            self.assertFalse(comparison.verify_document(receipt, directory=archive))
+            saved.unlink()
+            saved.symlink_to(path)
+            self.assertFalse(comparison.verify_document(dict(receipt, sha256=digest(b"corrected")),
+                                                        directory=archive))

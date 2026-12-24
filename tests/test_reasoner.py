@@ -407,6 +407,14 @@ class CurrentDerivationTests(unittest.TestCase):
                                       dict(empty, meaning_id='mng:sc2-pump-2', definition='A machine that moves a fluid.')]})
         self.assertNotIn('incomplete', self.record(*spec['marked'])['derivation'])
 
+    def test_a_record_names_each_of_many_conflicts(self):
+        self.reason(facts=[self.fact('cf:A', 'owl:disjointWith', 'cf:B', 'p:ab'),
+                           *(self.fact(f'cf:x{number}', 'rdf:type', name, 'p:against')
+                             for number in range(25) for name in ('cf:A', 'cf:B'))])
+        record = self.record('cf:A', 'owl:disjointWith', 'cf:B')
+        self.assertGreaterEqual(record['conflict_count'], 25)
+        self.assertEqual(len(record['conflicts']), record['conflict_count'])
+
     def test_a_conflict_names_both_sides_and_leaves_an_unrelated_answer_unchanged(self):
         self.reason(facts=[self.fact('cf:A', 'owl:disjointWith', 'cf:B', 'p:ab'), self.fact('cf:A', SUBCLASS, 'cf:C', 'p:bc'),
                            self.fact('cf:x', 'rdf:type', 'cf:A', 'p:old'), self.fact('cf:x', 'rdf:type', 'cf:B', 'p:against'),

@@ -9,9 +9,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'installers/native/build.py'
+sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
+import mcp_catalog  # noqa: E402
+import settings  # noqa: E402
 
 
 class NativeMarketplace(unittest.TestCase):
@@ -59,9 +63,12 @@ class NativeMarketplace(unittest.TestCase):
                 if flags:
                     for relative, data in verify(ROOT, manifest).items():
                         self.assertEqual((plugin / relative).read_bytes(), data)
-        self.assertEqual(len(commands.FAMILIES), 15)
+        self.assertEqual(len(commands.FAMILIES), len(manifest['command_skills']))
 
     def assert_catalog(self, rows, expected):
+        # A checkout without the large file of this alias names it with its error.
+        if not (ROOT / 'kb/software-engineering/ontology.sqlite3').is_file():
+            rows = [row for row in rows if row['kb'] != 'software-engineering' or 'error' not in row]
         self.assertCountEqual([row['kb'] for row in rows], expected)
         self.assertFalse([row for row in rows if 'error' in row])
 
@@ -164,7 +171,7 @@ class NativeMarketplace(unittest.TestCase):
             home.mkdir()
             env = dict(os.environ, UV_CACHE_DIR=str(bad_cache), HOME=str(home), XDG_CONFIG_HOME=str(home/'config'),
                        XDG_STATE_HOME=str(home/'state'), XDG_DATA_HOME=str(home/'data'))
-            for key in ('PYTHONPATH', 'ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME'):
+            for key in ('PYTHONPATH', 'XDG_CACHE_HOME', 'ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME'):
                 env.pop(key, None)
             requests = [
                 dict(jsonrpc='2.0', id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
@@ -176,7 +183,25 @@ class NativeMarketplace(unittest.TestCase):
             project_subdir = work / 'user_project' / 'subdirectory'
             project_subdir.mkdir(parents=True)
             canonical = {'engineering', 'ontology-engineering', 'controlled-language'}
+            if (ROOT / 'kb/software-engineering/ontology.sqlite3').is_file():
+                canonical.add('software-engineering')
             timeout = 20
+            # A server reads a file without a stored check completely. Take the checks that this computer stored, and
+            # store the absent ones as the build of the search index does. A stamp of an older file has no effect.
+            setting = settings.value('MCP_CATALOG', '')
+            local = mcp_catalog.read_config(settings.path('MCP_CATALOG', setting)) if setting else {}
+            files = [ROOT / value for value in mcp_catalog.read_config(mcp_catalog.CANONICAL_FILE).values()]
+            files += [settings.path('MCP_CATALOG', setting).parent / value for value in local.values()]
+            stored = [(path, mcp_catalog.read_passed_check(path)) for path in files if path.is_file()]
+            with patch.dict(os.environ, HOME=str(home)):
+                os.environ.pop('XDG_CACHE_HOME', None)
+                for path, check in stored:
+                    if check == mcp_catalog.passed_check(mcp_catalog.catalog_file_stamp(path)):
+                        target = mcp_catalog.passed_check_file(path)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(json.dumps(check))
+                    else:
+                        self.assertTrue(mcp_catalog.store_file_check(path))
 
             async def launch(cwd):
                 start = time.monotonic()
@@ -217,7 +242,7 @@ class NativeMarketplace(unittest.TestCase):
                 self.assertIn('printed pp. 140–141', detail['citation']['locator'])
                 return detail['citation']
 
-            default_citation = verify(project_subdir, canonical)
+            default_citation = verify(project_subdir, canonical | set(local))
             project = project_subdir.parent
             subprocess.run([sys.executable, '-B', ROOT/'installers/multiclient/adapter/bind_runtime.py',
                             '--project', project, '--runtime', ROOT], check=True, capture_output=True)

@@ -12,6 +12,7 @@ import zlib
 import zipfile
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import sqlite3
@@ -38,6 +39,11 @@ def check(test, message):
 
 def seg(number):
     return f'segment-{number:08d}.jsonl'
+
+
+# Names that a write creates before the state records them. A process stop between the two leaves the file.
+STAGED=re.compile(r'\.pending-[0-9a-f]{24}|disposable-[0-9a-f]{20}\.jsonl')
+PAYLOAD=re.compile(r'payload-([0-9a-f]{64})\.json')
 
 
 def update_limits(state, args):
@@ -160,6 +166,18 @@ class Store:
             os.close(fd)
 
 
+    def leftovers(self, names):
+        """Files of a stopped write. The store keeps them and no record refers to them."""
+        st = self.state
+        intent = st.get('intent') or {}
+        recorded = {*st['objects'], *st['copies'], intent.get('object')}
+        found = []
+        for name in sorted(set(names) - recorded):
+            payload = PAYLOAD.fullmatch(name)
+            if STAGED.fullmatch(name) or payload and payload[1] == digest(self.read(name)):
+                found.append(name)
+        return found
+
     def inspect(self):
         sizes = self.usage()
         st = self.state
@@ -177,7 +195,9 @@ class Store:
             known.add(seg(intent['number']))
             if intent.get('object'):
                 known.add(intent['object'])
-        check(not sizes.keys()-known,'unowned entries: '+str(sorted(sizes.keys()-known)))
+        unknown = sizes.keys()-known
+        unknown -= set(self.leftovers(unknown))
+        check(not unknown,'unowned entries: '+str(sorted(unknown)))
         return sizes
 
     def blob(self, row):
@@ -242,8 +262,8 @@ class Store:
         intent=dict(kind='append',number=n,ordinal=ordinal,frame=data.decode(),tokens=tokens,
                     object=object_name,date=row['date'],event_id=key,event_hash=digest(encode(event)))
         self.state['intent']=intent
-        # Payloads are durable before the intent can refer to them. An interrupted
-        # unregistered payload remains protected as an unowned entry for investigation.
+        # Payloads are durable before the intent can refer to them. A payload of a stopped
+        # append stays in the store, and status lists it under leftovers.
         self.room(len(data)+(len(original) if original else 0)+len(encode(self.state))*3+4096)
         if original is not None:
             self.put(object_name,original)
@@ -868,7 +888,8 @@ def action(store,args):
         blocked=[name+'.gz: missing or unexpected size' for name,seal in state['archives'].items()
                  if sizes.get(name+'.gz')!=seal['compressed_bytes']]
         return dict(settings=state,files=sizes,used=sum(sizes.values()),available=store.free(),blocked_by=blocked,
-                    protected=store.protected(),pending=state.get('intent') or state.get('pending_archive'))
+                    protected=store.protected(),pending=state.get('intent') or state.get('pending_archive'),
+                    leftovers=store.leftovers(sizes))
     if op=='configure':
         update_limits(state,args)
         store.save()

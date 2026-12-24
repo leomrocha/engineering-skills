@@ -99,7 +99,7 @@ class IdentityTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT passage_id FROM fact_source_passage WHERE fact_id=?",
                                         (reasoning.fact_id(*triple),)).fetchall(), [("psg:TEST-OD101-S3",)])
 
-    def test_existing_loader_and_source_view_do_not_store_second_assertion(self):
+    def test_second_passage_is_a_further_support_of_one_assertion(self):
         first = facts(("urn:test:s", "urn:test:p", "urn:test:o"))[0]
         second = dict(first, passage_id="psg:TEST-OD101-S4")
         with closing(new_db()) as db:
@@ -109,8 +109,9 @@ class IdentityTests(unittest.TestCase):
             db.execute("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) "
                        "VALUES('TEST-OD101-S3','related_primary','TEST-OD101-S4','fixture')")
             db.commit()
-            with self.assertRaisesRegex(ValueError, "passage_id holds a different value"):
-                ontology.load(db, {"facts": [second]})
+            ontology.load(db, {"facts": [second]})
+            self.assertEqual([s["passage_id"] for s in reasoning.fact_supports(db, fid)],
+                             [first["passage_id"], second["passage_id"]])
             self.assertEqual(db.execute("SELECT passage_id FROM fact_source_passage WHERE fact_id=?",
                                         (fid,)).fetchall(), [(first["passage_id"],)])
             self.assertEqual(db.execute("SELECT origin,run_id FROM kb_fact WHERE fact_id=?", (fid,)).fetchall(),

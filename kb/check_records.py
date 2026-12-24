@@ -15,7 +15,7 @@ Tests of a record:
      (kb/select_passages.py clean_pages). The comparison ignores white space, letter case, the form of quotation marks,
      ligatures and a hyphen at a line end.
   4. Each entity ID is in entities.jsonl or in the same file. The prefixes rdf, rdfs, owl, xsd and kb need no entry.
-  5. No key occurs twice in the file.
+  5. No key occurs twice in the file. The key of a fact is its triple and its passage: each passage is a support.
 
 A wrong field goes away when the record is valid without it. Example: a definition that the passage does not hold
 becomes "", and the meaning stays accepted.
@@ -353,6 +353,7 @@ class Checker:
             raise RecordError('triple is no list of three texts', 'triple')
         self.choice(record, 'object_kind', ('entity', 'literal'), required='object_kind' in record)
         self.optional_text(record, 'datatype', 'language', 'valid_from', 'valid_until')
+        self.choice(record, 'status', ('active', 'withdrawn'), required=False)
         if record.get('annotations') is not None and not isinstance(record['annotations'], dict):
             self.remove(record, 'annotations', 'annotations is no JSON object')
         self.passage(record)
@@ -456,6 +457,7 @@ class Checker:
             record = json.loads(json.dumps(given))
             self.removed, self.changed = [], []
             key = record_id(name, record)
+            key = (key, str(record.get('passage_id'))) if name == 'facts' and key is not None else key
             try:
                 if test is not None:
                     test(record)

@@ -93,7 +93,7 @@ class GraphExplorationTests(unittest.TestCase):
         self.assertEqual(pages[-1]['outcome'],'complete')
         self.assertFalse(self.db.in_transaction)
 
-    def test_graph_neighbor_offset_ceiling_reports_unavailable_continuation(self):
+    def test_graph_neighbor_pages_reach_the_last_of_many_links(self):
         self.db.execute('PRAGMA query_only=OFF')
         ids=[f'EDGE-{index:05d}' for index in range(10205)]
         self.db.executemany(
@@ -103,12 +103,15 @@ class GraphExplorationTests(unittest.TestCase):
                             ((ident,) for ident in ids))
         self.db.commit()
         self.db.execute('PRAGMA query_only=ON')
-        page=graph_neighbors(self.databases,self.catalog,self.dispatch,records,
-                             {'kb':'fixture','kind':'statement','id':'A','direction':'outgoing','limit':200,'offset':10000})
-        self.assertEqual(page['page']['has_more'],False)
-        self.assertIsNone(page['page']['next_offset'])
-        self.assertEqual(page['outcome'],'incomplete')
-        self.assertIn('offset limit reached',page['reason'])
+        seen=[];offset=9800
+        while offset is not None:
+            page=graph_neighbors(self.databases,self.catalog,self.dispatch,records,
+                                 {'kb':'fixture','kind':'statement','id':'A','direction':'outgoing','limit':200,'offset':offset})
+            self.assertEqual(page['page']['total'],10207)
+            seen+=[link['target'][2] for link in page['links']]
+            offset=page['page']['next_offset']
+        self.assertEqual((len(seen),len(set(seen)),ids[-1] in seen),(407,407,True))
+        self.assertEqual(page['outcome'],'complete')
         self.assertFalse(self.db.in_transaction)
 
     def test_random_start_filters_source_kind_and_subject(self):
@@ -123,8 +126,8 @@ class GraphExplorationTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
     def test_graph_neighbor_limits_and_direction_are_validated(self):
-        for args, message in [({'direction':'sideways'},'direction must'),({'limit':201},'limit must'),
-                              ({'offset':10001},'offset must')]:
+        for args, message in [({'direction':'sideways'},'direction must'),({'limit':0},'limit must'),
+                              ({'offset':-1},'offset must')]:
             with self.subTest(args=args), self.assertRaisesRegex(ValueError,message):
                 graph_neighbors(self.databases,self.catalog,self.dispatch,records,
                                 {'kb':'fixture','kind':'statement','id':'A',**args})
@@ -260,9 +263,17 @@ class ImpactTests(unittest.TestCase):
             return sqlite3.Row(cursor, row)
         self.db.row_factory = count
         wide = self.impact(id='C', relations=['uses'], limit=200)
-        self.assertEqual(wide['total'], 200)
-        self.assertEqual(wide['outcome'], 'incomplete')
-        self.assertFalse(wide['total_complete'])
+        self.assertEqual((wide['total'], wide['page']['next_offset']), (2500, 200))
+        self.assertTrue(wide['total_complete'])
+        seen = []
+        while wide['page']['next_offset']:
+            seen += self.ids(wide)
+            wide = self.impact(id='C', relations=['uses'], limit=200, offset=wide['page']['next_offset'],
+                               snapshot=wide['page']['snapshot'])
+        self.assertEqual(len(set(seen + self.ids(wide))), 2500)
+        self.assertEqual(wide['outcome'], 'complete')
+        reads = 0
+        self.assertEqual(self.impact(id='C', relations=['uses'], max_nodes=200)['total'], 200)
         self.assertEqual(reads, 201)
         self.assertEqual(self.impact(relations=['depends_on'], max_nodes=2)['outcome'], 'complete')
         self.write(("INSERT INTO statement_relationship VALUES('B','uses','A','fixture',NULL,NULL)", ()))

@@ -222,8 +222,16 @@ class Integration(unittest.TestCase):
                             operations.investigation_result(contract, dict(required_evidence=[receipt, receipt]), revision)
                     operations.record_functional_question_coverage(context, dict(required_evidence=provisions))
                     for entry in context["question_coverage"]:
-                        performed.append(dict(id=entry["evidence_requirement"], target=feature,
-                            revision=revision, status=entry["status"], evidence=entry.get("evidence_pins", [])))
+                        requirement = entry["evidence_requirement"]
+                        if requirement not in readings or entry["status"] != "PASS":
+                            continue
+                        observed = readings[requirement]
+                        meets = (observed >= readings["limit"] if bound == "minimum"
+                                 else observed <= readings["limit"])
+                        performed.append(dict(id=requirement, target=feature, revision=revision,
+                            criterion=duty if requirement == "reading" else other,
+                            execution="ran", evidence_status="complete", status="PASS" if meets else "FAIL",
+                            evidence=entry["evidence_pins"]))
                     adjust = dict(name=case+" adjustment", travel=ids["travel"], method=ids["method"],
                                   requires=dict(state=state), constraint_claim_ids=[ids["protection"]],
                                   direction="increase" if bound=="minimum" else "reduce",

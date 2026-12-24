@@ -1,11 +1,13 @@
 """MCP tools over newline-delimited JSON-RPC on stdin/stdout."""
 from concurrent.futures import Future
+from contextlib import closing
+from datetime import date
 import json
 import sqlite3
 import sys
 from threading import Lock
 
-from resource_store import parse_json
+from resource_store import dbopen, parse_json
 
 VERSION='2025-06-18'
 SCHEMAS={
@@ -30,13 +32,48 @@ SCHEMAS={
               'id rev snapshot','id')
 }
 
+# Tools of a knowledge base with rules (case_tables). The server of one resource file does not offer them.
+CASE_TOOLS = {
+    'answer_goal': ('Say why one statement holds, is contested or does not hold in the selected KB at one date, for the '
+                    'active assertions and the optional observations of one task. The call runs the rules again and never '
+                    'reads a stored conclusion. why and facts give every derivation down to the assertions with rule and '
+                    'passage. why_not gives for each rule the absent facts, the broken condition or the exception. ended '
+                    'names a statement or a rule whose validity is over, and inactive_rules names a rule that did not run: '
+                    'neither is evidence. outside_dates gives the dates of the statement itself when it is not valid at '
+                    'the date. claims holds the values that disagree. Continue with page.next_offset and '
+                    'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
+                    'decides. Call facts for the exact terms of a statement; call consult_case for all conclusions of a task.',
+                    'triple observations as_of limit offset snapshot', 'triple'),
+    'consult_case': ('Apply the rules of the selected KB to the observations of one task at one date. Return the '
+                     'conclusions with rule, passage and observations, the checks, the questions that would complete a '
+                     'rule, the contradictions, and the stored conclusions that no longer hold (withdrawn). ended names '
+                     'each statement or rule in use whose validity is over today, with the conclusions that use it '
+                     '(used_by): it is no current evidence. The call runs the rules again and never reads a stored '
+                     'conclusion. Continue with page.next_offset and '
+                     'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
+                     'decides. Call answer_goal for the reasons of one statement.',
+                     'observations as_of limit offset snapshot', 'observations'),
+}
+# The rows of these lists form one sequence in this order, and a page holds a part of it. Each other key is in every page.
+CASE_ROWS = {'answer_goal': ('why', 'why_not', 'facts', 'sources'), 'consult_case': ('conclusions', 'questions', 'withdrawn')}
+CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for any count
+
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
                'sources': ('array', list), 'aliases': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
-               'annotation_filters': ('object', dict)}
+               'annotation_filters': ('object', dict), 'triple': ('array', list), 'observations': ('array', list)}
 TEXT = ('string', str)
+TRIPLE = {'items': {'type': 'string'}, 'minItems': 3, 'maxItems': 3}
+ARRAY_SHAPES = {'triple': TRIPLE, 'observations': {'items': {
+    'type': 'object', 'required': ['id', 'triple', 'origin'], 'properties': {
+        'id': {'type': 'string', 'description': 'Unique in the list.'},
+        'triple': {'type': 'array', **TRIPLE},
+        'kind': {'type': 'string', 'enum': ['entity', 'literal'], 'description': 'Kind of the object. Default: entity.'},
+        'datatype': {'type': 'string'}, 'language': {'type': 'string'},
+        'origin': {'type': 'string', 'description': 'measurement, log, engineer, document or assumption.'},
+        'evidence_id': {'type': 'string', 'description': 'Log, test or document. Required, except for the origin assumption.'}}}}}
 
 
 # Description of each argument with one example value. TOOL_ARGUMENTS replaces the text for one tool.
@@ -59,8 +96,18 @@ ARGUMENTS = {
     'rev': 'Resource revision. Example: 1.',
     'limit': 'Maximum count of returned rows. Example: 20.',
     'offset': 'Count of rows to skip before the first returned row. Example: 0.',
+    'triple': 'Subject, predicate and object of one statement. Example: ["my:outage", "rdf:type", "se:Incident"].',
+    'observations': 'Observations of the task. Example: [{"id": "o1", "triple": ["my:outage", "rdf:type", "se:Incident"], '
+                    '"origin": "log", "evidence_id": "log-1"}].',
 }
-TOOL_ARGUMENTS = {}
+CASE_PAGE = {
+    'as_of': 'Date in the form YYYY-MM-DD. Default: the current date. Example: "2026-12-20".',
+    'limit': f'Count of rows of the long lists per page, from 1 with no upper limit. Default {CASE_LIMIT}. '
+             'A limit of page.total gives every row in one page. Example: 5000.',
+    'offset': 'Row offset of the page; take it from page.next_offset. Example: 1000.',
+    'snapshot': 'Continuation from page.snapshot, with the same other arguments. Example: "92ce...".',
+}
+TOOL_ARGUMENTS = {name: CASE_PAGE for name in CASE_TOOLS}
 
 
 def argument_description(tool, key):
@@ -74,6 +121,8 @@ def tools_list(schemas=SCHEMAS):
         for key in ('sources','aliases','kinds','media_types','relations'):
             if key in props:
                 props[key]['items']={'type':'string'}
+        for key in ARRAY_SHAPES.keys() & props.keys():
+            props[key].update(ARRAY_SHAPES[key])
         if 'detail' in props:
             props['detail']['enum'] = ['full', 'references']
         for key,prop in props.items():
@@ -121,6 +170,58 @@ def result_bytes(data):
 
 def tool_error(exc):
     return dict(content=[dict(type='text',text=str(exc))],isError=True)
+
+
+def case_tables(tables):
+    """True for the table names of a database that the CASE_TOOLS can read."""
+    return {'kb_fact', 'kb_entity', 'kb_inference_rule', 'kb_rule_exception', 'kb_reasoning_run', 'kb_fact_trace'} <= set(tables)
+
+
+def case_page(name, result, limit, offset, snapshot):
+    """The result with the rows offset to offset + limit of its long lists (CASE_ROWS), and every other key in full."""
+    names = CASE_ROWS[name]
+    rows = [(key, row) for key in names for row in (result[key].items() if isinstance(result[key], dict) else result[key])]
+    end = offset + limit
+    parts = {key: [row for other, row in rows[offset:end] if other == key] for key in names}
+    return dict(result, **{key: dict(part) if isinstance(result[key], dict) else part for key, part in parts.items()},
+                totals={key: len(result[key]) for key in names},
+                page=dict(total=len(rows), offset=offset, limit=limit, has_more=end < len(rows),
+                          next_offset=end if end < len(rows) else None, snapshot=snapshot))
+
+
+def case_query(db, name, args, revision, today=None):
+    """Answer one call of CASE_TOOLS for the file of the connection db. revision() gives the revision of this file.
+
+    The rules need temporary tables, and the connection of the server refuses them. The function opens the file a second
+    time in the read-only mode of SQLite, which refuses each write to the file and permits temporary tables."""
+    from catalog_search import _token
+    from passages import valid_as_of
+    import consult
+    import explain
+
+    today = today or date.today().isoformat()
+    day = valid_as_of(args.get('as_of', today))
+    limit, offset = args.get('limit', CASE_LIMIT), args.get('offset', 0)
+    if limit < 1 or offset < 0:
+        raise ValueError('limit must be positive and offset must be nonnegative')
+    before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
+    if before is None or not file:
+        raise ValueError('database revision unavailable, repeat the call')
+    request = {key: value for key, value in args.items() if key not in ('limit', 'offset', 'snapshot')}
+    snapshot = _token([name, dict(request, as_of=day), today, before])
+    if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
+        raise ValueError(f'missing or stale {name} snapshot, restart at offset 0 without snapshot')
+    with closing(dbopen(file)) as own:
+        own.execute('PRAGMA query_only=OFF')
+        own.execute('PRAGMA trusted_schema=OFF')
+        if name == 'answer_goal':
+            with consult.Case(own, day, args.get('observations') or None, proofs=True) as case:
+                result = explain.answer(case, args['triple'], today)
+        else:
+            result = consult.consult(own, args['observations'], day, today)
+    if revision() != before:
+        raise ValueError('database changed during the call, restart at offset 0 without snapshot')
+    return case_page(name, result, limit, offset, snapshot)
 
 
 def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None):
