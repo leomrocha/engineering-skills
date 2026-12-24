@@ -82,7 +82,7 @@ def _scores(options, goals, claims, state):
         least, most = (min(ends), max(ends)) if ends else (0, 0)
 
         def score(value):
-            if least < 0:  # no ratio exists: use the position in the range
+            if least < 0 or lower and least == 0:  # no ratio exists: use the position in the range
                 place = (value - least) / (most - least) if most > least else 1
                 return 1 - place if lower else place
             if lower:

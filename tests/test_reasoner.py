@@ -261,11 +261,11 @@ class CurrentDerivationTests(unittest.TestCase):
 
     def test_gap_search_reaches_all_candidates(self):
         with closing(sqlite3.connect(':memory:')) as db:
-            db.execute('CREATE TABLE active_fact(fact_id,subject,predicate,object)')
+            db.execute("CREATE TABLE active_fact(fact_id,subject,predicate,object,object_kind DEFAULT 'entity',datatype)")
             for size in (1, 199, 200, 201, 230):
                 db.execute('DELETE FROM active_fact')
-                db.executemany("INSERT INTO active_fact VALUES(?,?,'p',?)", [(i,i,i) for i in range(size)])
-                db.execute("INSERT INTO active_fact VALUES(999,?,'q','yes')", (size-1,))
+                db.executemany("INSERT INTO active_fact(fact_id,subject,predicate,object) VALUES(?,?,'p',?)", [(i,i,i) for i in range(size)])
+                db.execute("INSERT INTO active_fact(fact_id,subject,predicate,object) VALUES(999,?,'q','yes')", (size-1,))
                 result = reasoning.smallest_gap(db, [['?s','p','?o'], ['?o','q','?a']], {})
                 self.assertFalse(result[0])
 

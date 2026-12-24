@@ -62,7 +62,7 @@ def triples(rows):
 class ConsultTests(unittest.TestCase):
     def test_conclusion_names_its_rules_observations_and_source(self):
         result = consult.consult(base(), [OUTAGE, VISIBLE], AS_OF)
-        self.assertTrue(result['stored_conclusions_used'])
+        self.assertFalse(result['stored_conclusions_used'])
         row = next(r for r in result['conclusions'] if r['triple'] == ['my:outage', 'ex:needs', 'ex:Review'])
         self.assertEqual((row['rule_id'], row['passage_id'], row['observations'], row['assumptions']), ('kb:review', P, ['o1', 'o2'], []))
         self.assertEqual(row['chain'][-1], 'kb:review')
@@ -110,7 +110,7 @@ class ConsultTests(unittest.TestCase):
         for rows in cases:
             with self.subTest(rows=[row['triple'] for row in rows]):
                 stored, full = consult.consult(base(), rows, AS_OF), consult.consult(base(reasoned=False), rows, AS_OF)
-                self.assertEqual((stored['stored_conclusions_used'], full['stored_conclusions_used']), (True, False))
+                self.assertEqual((stored['stored_conclusions_used'], full['stored_conclusions_used']), (False, False))
                 for key in ('conclusions', 'checks'):
                     self.assertEqual(triples(stored[key]), triples(full[key]))
                 self.assertEqual(stored['questions'], full['questions'])

@@ -19,7 +19,7 @@ The build adds only absent vectors. A stopped build continues at the next call. 
 
 `kb/vector-models.json` names the models. `eng_sk /eng_sk_vectors model NAME` selects one. The table `embedding` of the cache file has a column `size`, so one text can have vectors of several sizes and of several models.
 
-A search has two steps. The first step compares the query with the small size of all records. The second step compares the first 200 records again with the larger size. `eng_sk /eng_sk_vectors size N` sets the first size, `eng_sk /eng_sk_vectors full size N` sets the second one, and `full size 0` removes the second step. A new size needs a new build: `--size 256 --size 384`.
+A search has two steps. The first step compares the query with the small size of all records. The second step compares all records again with the larger size, and its values give the order. While the larger size loads, the small size answers, and `full_size` of the state is empty. No step leaves a record out. `eng_sk /eng_sk_vectors size N` sets the first size, `eng_sk /eng_sk_vectors full size N` sets the second one, and `full size 0` removes the second step. A new size needs a new build: `--size 256 --size 384`.
 
 ## Search modes
 

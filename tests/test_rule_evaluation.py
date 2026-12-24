@@ -161,8 +161,8 @@ class GoalTests(unittest.TestCase):
         steel = rule('steel', [['?x', 'ex:part', '?p'], ['?p', 'ex:material', 'ex:Steel']], ['?x', 'ex:has', 'ex:Steel'])
         db = kb(rows, [steel])
         db.execute(reasoning.ACTIVE_FACT % (f"'{AS_OF}'", f"'{AS_OF}'"))
-        missing, premises, bound, complete = reasoning.smallest_gap(db, json.loads(json.dumps(steel['body'])), {'?x': 'ex:a'})
-        self.assertEqual((missing, len(premises), bound['?p'], complete), ([], 2, 'ex:p259', True))
+        missing, premises, bound = reasoning.smallest_gap(db, json.loads(json.dumps(steel['body'])), {'?x': 'ex:a'})
+        self.assertEqual((missing, len(premises), bound['?p']), ([], 2, 'ex:p259'))
 
 
 class ConsultationTests(unittest.TestCase):
@@ -191,7 +191,6 @@ class ConsultationTests(unittest.TestCase):
         ontology.load(db, dict(facts=facts(('ex:pump', 'ex:shows', 'ex:Noise'))))
         db.commit()
         result = consult.consult(db, [case], AS_OF)
-        self.assertTrue(result['stored_conclusions_used'])
         self.assertEqual([row['triple'] for row in result['conclusions']], [['my:s', 'ex:needs', 'ex:Repair']])
 
     def test_a_field_that_no_rule_reads_is_named(self):

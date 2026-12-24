@@ -30,8 +30,6 @@ from harness import local_models
 VERSION = '1'
 KINDS = ('discovery', 'fact', 'media', 'passage', 'resource', 'statement')
 BATCH = 512
-# A larger size compares this number of candidates again.
-CANDIDATES = 200
 QUERIES = 256
 # The part number of the vector of a picture. The text parts of a record count from 0.
 PICTURE_PART = 1_000_000
@@ -260,8 +258,10 @@ class Searcher:
                 self.queries.popitem(last=False)
             return value
 
-    def search(self, parts, index, model, size, text, kinds=None, limit=100, full_size=None):
-        """Return records with their similarity, the highest first, or None during a load. Equal values sort by key."""
+    def search(self, parts, index, model, size, text, kinds=None, limit=None, full_size=None):
+        """Return records with their similarity, the highest first, or None during a load. Equal values sort by key.
+
+        Each size compares every record of the kinds. limit gives the count that the caller asks for; None gives all."""
         import numpy as np
 
         spec = embedding.registry()['models'].get(model)
@@ -273,7 +273,7 @@ class Searcher:
         stamp = f'{info.st_ino}.{info.st_size}.{info.st_mtime_ns}'
         with parts.lock:        # an older state of the same file leaves the memory
             for table in (parts.values, parts.threads, parts.errors, parts.seconds):
-                for old in [old for old in table if old.startswith(name + '|') and old != f'{name}|{stamp}']:
+                for old in [old for old in table if old.startswith(f'{index}|') and not old.endswith('|' + stamp)]:
                     if table is not parts.threads or not table[old].is_alive():
                         del table[old]
         encoder = parts.get('encoder|' + key, lambda: embedding.load(model, 'cpu'))
@@ -290,34 +290,26 @@ class Searcher:
             scores = np.where(allowed, scores, -2)
         # Six decimals: the order must not depend on the last bits of a sum.
         scores = np.round(scores, 6)
-        wanted = max(limit, CANDIDATES if full_size else 0)
-        take = min(len(scores), wanted * 4)
-        if not take:
-            return dict(records=[], size=size, full_size=full_size, source=matrix.token)
-        border = np.partition(scores, len(scores) - take)[len(scores) - take]
-        rows = np.flatnonzero((scores >= border) & (scores > -2))
-        rows = rows[np.lexsort((rows, -scores[rows]))]
+        source, final = matrix, scores
         if full_size and full_size != size:
-            chosen, seen = [], set()
-            for row in rows.tolist():
-                seen.add(int(matrix.owner[row]))
-                if len(seen) > wanted:
+            larger = parts.get(f'{index}|{key}|{full_size}|{stamp}', lambda: Matrix(index, key, full_size))
+            if larger is None:
+                full_size = None        # the larger size loads: the first size answers until then
+            else:
+                final = np.where(scores > -2, np.round(larger.values @ embedding.cut(whole, full_size)[0], 6), -2)
+        rows = np.flatnonzero(final > -2)
+        if limit is not None and len(rows) > limit * 8:
+            # A record can have several parts. Take more rows until the page is full or no row is left.
+            take = limit * 8
+            while take < len(rows):
+                border = np.partition(final[rows], len(rows) - take)[len(rows) - take]
+                part = rows[final[rows] >= border]
+                if len(np.unique(source.owner[part])) >= limit:
+                    rows = part
                     break
-                chosen.append(row)
-            question = embedding.cut(whole, full_size)[0]
-            with closing(sqlite3.connect(Path(index).as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
-                values = [db.execute('SELECT value FROM embedding WHERE model=? AND size=? AND digest=?',
-                                     (key, full_size, matrix.digests[row])).fetchone() for row in chosen]
-            if None in values:
-                raise ValueError(f'the vector index holds no complete set of size {full_size} for {key}')
-            found = np.stack([np.frombuffer(value[0], dtype='<f2') for value in values]).astype(np.float32) \
-                if values else np.zeros((0, full_size), dtype=np.float32)
-            again = np.round(found @ question, 6)
-            rows = np.array(chosen, dtype=np.int64)
-            order = np.lexsort((rows, -again))
-            rows, final = rows[order], again[order]
-        else:
-            final = scores[rows]
+                take *= 4
+        rows = rows[np.lexsort((rows, -final[rows]))]
+        final = final[rows]
         result, seen = [], set()
         for row, score in zip(rows.tolist(), final.tolist()):
             owner = int(matrix.owner[row])

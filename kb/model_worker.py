@@ -110,7 +110,7 @@ class Worker:
             searcher = self.index(message)
             result = None if searcher is None else searcher.search(
                 self.parts, message['index'], message['model'], int(message['size']), str(message['text']),
-                kinds=message.get('kinds'), limit=int(message.get('limit', 100)), full_size=message.get('full_size'))
+                kinds=message.get('kinds'), limit=message.get('limit'), full_size=message.get('full_size'))
             return dict(state='loading') if result is None else dict(state='ready', **result)
         raise ValueError(f'unknown operation {operation}')
 

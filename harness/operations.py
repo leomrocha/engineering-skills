@@ -2210,8 +2210,21 @@ def suggestion_route(store, prompt):
     from .requests import suggest
 
     clauses, _, _ = active_clauses(prompt)
-    suggestion = suggest(". ".join(clauses)) if clauses else None
-    if suggestion is None:
+    request = ". ".join(clauses)
+    suggestion = suggest(request) if clauses else None
+    # The words decide first. The optional local classifier fills only a part that the words leave empty.
+    model = {}
+    if clauses and not (suggestion and suggestion["question_type"] and suggestion["disciplines"]):
+        model = local_models.classify(request) or {}
+    suggestion = suggestion or dict(question_type=None, disciplines=[])
+    added = []
+    if not suggestion["question_type"] and model.get("question_type"):
+        suggestion["question_type"] = model["question_type"]
+        added.append(f'question type (probability {model["question_probability"]:.2f})')
+    if not suggestion["disciplines"] and model.get("discipline"):
+        suggestion["disciplines"] = [dict(id=model["discipline"], terms=[])]
+        added.append(f'discipline (probability {model["discipline_probability"]:.2f})')
+    if not suggestion["question_type"] and not suggestion["disciplines"]:
         return {}
     state = store.snapshot()
     if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
@@ -2224,6 +2237,8 @@ def suggestion_route(store, prompt):
     if kind:
         parts.append(f"Question type: {kind}. For two or more possible answers, use the section 'Weigh options, values and causes' "
                      "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")
+    if added:
+        parts.append("The local classifier gave: " + ", ".join(added) + ".")
     return hook_context(" ".join(parts))
 
 
@@ -4801,37 +4816,6 @@ def record_functional_question_coverage(functional, evidence_result):
     evidence_result["functional_question_coverage"] = coverage
     evidence_result["functional_question_gaps"] = functional["scoped_gaps"]
     return functional
-
-
-def registered_command_input(store, state, op, data):
-    """Return the capability input types and evidence pins that a command input supplies."""
-    if op == "plan":
-        from .planning import VERSION, case_request
-
-        planning = case_request(store.project, data)
-        if (type(planning) is dict and type(planning.get("version")) is int
-                and planning["version"] == VERSION):
-            return ("planning-case",), {"planning-input": dict(id="planning-case", sha256=digest(planning))}
-    elif op == "report":
-        report = data.get("report_request", data)
-        ident = report.get("request_id") if type(report) is dict else None
-        if type(ident) is str and ident.strip():
-            if (any(report.get(key) for key in ("sections", "questions", "investigation", "delivery"))
-                    or ident in state["jobs"]):
-                return (("report-request", "evidence-records"),
-                        {"report-records": dict(id=ident, sha256=digest(data))})
-            return ("report-request",), {}
-    elif (data.keys() == {"operation", "request"} and type(data["operation"]) is str
-          and type(data["request"]) is dict):
-        revision = state["active"].get(data["operation"])
-        return ("operation-request",), (
-            {"procedure-pin": dict(id=data["operation"], revision=revision)} if revision else {})
-    return (), {}
-
-
-def execute_next(op):
-    return (f"Run eng_sk execute {op} with this request in the trusted local terminal. "
-            "This reply queues no job for the request ID.")
 
 
 def registered_command_input(store, state, op, data):
