@@ -702,7 +702,7 @@ def stage(store, request_id, spec):
         citation = source["citation"]
         contract.update(
             entry="run.py",
-            dependencies=["record.json", "resource_model.py"],
+            dependencies=["record.json", "resource_model.py", "units.py"],
             source=" / ".join(
                 text(citation[k]) for k in ("statement_id", "edition_id", "locator")
             ),
@@ -716,9 +716,10 @@ def stage(store, request_id, spec):
         bundle = {
             "run.py": RUNNER,
             "record.json": encode(source),
-            "resource_model.py": (
-                operations.ROOT / "kb/resource_model.py"
-            ).read_bytes(),
+            **{
+                name: (operations.ROOT / "kb" / name).read_bytes()
+                for name in ("resource_model.py", "units.py")
+            },
         }
     else:
         helper = spec["helper"]

@@ -10,7 +10,8 @@ import math
 import re
 import runpy
 
-from . import operations
+from . import operations  # puts kb/ on the import path
+import units
 from .state import digest, require, text
 
 
@@ -443,22 +444,8 @@ def comparison(data):
     )
 
 
-# Unit: (dimension, factor to the base unit, offset in the base unit).
-UNITS = {
-    **{name: ("length", factor, 0) for name, factor in dict(
-        m=1, km=1e3, dm=0.1, cm=1e-2, mm=1e-3, um=1e-6, nm=1e-9, inch=0.0254, ft=0.3048).items()},
-    "µm": ("length", 1e-6, 0), "μm": ("length", 1e-6, 0),
-    **{name: ("mass", factor, 0) for name, factor in dict(kg=1, g=1e-3, mg=1e-6, t=1e3).items()},
-    **{name: ("time", factor, 0) for name, factor in dict(s=1, ms=1e-3, us=1e-6, ns=1e-9, min=60, h=3600).items()},
-    **{name: ("frequency", factor, 0) for name, factor in dict(Hz=1, kHz=1e3, MHz=1e6, GHz=1e9).items()},
-    **{name: ("force", factor, 0) for name, factor in dict(N=1, kN=1e3, MN=1e6).items()},
-    **{name: ("pressure", factor, 0) for name, factor in dict(Pa=1, kPa=1e3, MPa=1e6, GPa=1e9, bar=1e5).items()},
-    **{name: ("voltage", factor, 0) for name, factor in dict(V=1, mV=1e-3, kV=1e3).items()},
-    **{name: ("current", factor, 0) for name, factor in dict(A=1, mA=1e-3, uA=1e-6).items()},
-    **{name: ("power", factor, 0) for name, factor in dict(W=1, mW=1e-3, kW=1e3, MW=1e6).items()},
-    "K": ("temperature", 1, 0), "degC": ("temperature", 1, 273.15), "°C": ("temperature", 1, 273.15),
-    "degF": ("temperature", 5 / 9, 273.15 - 32 * 5 / 9), "°F": ("temperature", 5 / 9, 273.15 - 32 * 5 / 9),
-}
+# Unit: (dimension, factor to the base unit, offset in the base unit). kb/units.py holds the exact values and their sources.
+UNITS = {name: (dimension, float(factor), float(offset)) for name, (dimension, factor, offset) in units.UNITS.items()}
 
 
 def in_base_unit(value, unit, uncertainty=0):
@@ -467,8 +454,10 @@ def in_base_unit(value, unit, uncertainty=0):
     return dimension, value * factor + offset, uncertainty * factor
 
 
-BASE_UNITS = {dimension: name for name, (dimension, factor, offset) in UNITS.items()
-              if factor == 1 and offset == 0}
+BASE_UNITS = {}
+for _name, (_dimension, _factor, _offset) in units.UNITS.items():
+    if _factor == 1 and _offset == 0:
+        BASE_UNITS.setdefault(_dimension, _name)
 
 
 def comparison_value(row):
@@ -477,7 +466,7 @@ def comparison_value(row):
     dimension, factor, offset = UNITS.get(unit, (unit, 1, 0))
     value = Decimal(str(row["value"]))
     spread = Decimal(str(row.get("uncertainty", 0)))
-    if unit in ("degF", "°F"):
+    if units.UNITS.get(unit) == units.UNITS["degF"]:
         return "K", (value - 32) * 5 / 9 + Decimal("273.15"), spread * 5 / 9
     scale = Decimal(str(factor))
     return (BASE_UNITS[dimension] if unit in UNITS else unit,
