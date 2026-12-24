@@ -659,6 +659,15 @@ def invoke(store, args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["benchmark"]:
+        from .benchmark.commands import main as benchmark
+
+        return benchmark(argv[1:])
+    if argv[:1] == ["kb-stats"]:
+        from .benchmark.kb import main as kb_stats
+
+        return kb_stats(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session")
     commands = parser.add_subparsers(dest="action", required=True)
@@ -667,6 +676,8 @@ def main(argv=None):
     usage_filter = usage_cmd.add_mutually_exclusive_group()
     usage_filter.add_argument("--request-id")
     usage_filter.add_argument("--goal-id")
+    commands.add_parser("benchmark", help="run, compare and verify the benchmark: eng_sk benchmark --help")
+    commands.add_parser("kb-stats", help="read-only statistics of the knowledge bases: eng_sk kb-stats --help")
     cmd = commands.add_parser("control")
     cmd.add_argument("command")
     cmd.add_argument(

@@ -2613,6 +2613,7 @@
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py",
     "harness/workflow_usage.py",
+    "harness/benchmark/instruments.py harness/benchmark/system.py harness/benchmark/worker.py harness/benchmark/runner.py harness/benchmark/statistics.py harness/benchmark/compare.py harness/benchmark/verify.py harness/benchmark/text_pages.py harness/benchmark/kb.py harness/benchmark/commands.py harness/benchmark/calibration.py",
     "benchmarks/README.md",
     "harness/benchmark/__init__.py",
     "harness/benchmark/model.py",

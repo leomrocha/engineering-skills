@@ -98,10 +98,24 @@ def check(suite):
 
 
 def cases_of(suite, profile):
-    cases = list(suite.cases(profile))
+    cases = [case for case in suite.cases(profile) if profile in case.profiles]
+    if getattr(suite, 'private', False):
+        for case in cases:
+            case.cohort = 'private'
     seen = [case.id for case in cases]
     need(len(set(seen)) == len(seen), f'{suite.id}: two cases have one identifier')
     return cases
+
+
+def load(module):
+    """Import a suite module by name, or by path for a private suite file."""
+    if not module.endswith('.py'):
+        return importlib.import_module(module)
+    spec = importlib.util.spec_from_file_location(f'benchmark_extension_{Path(module).stem}', module)
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = loaded
+    spec.loader.exec_module(loaded)
+    return loaded
 
 
 def discover(extensions=()):
@@ -114,20 +128,15 @@ def discover(extensions=()):
     package = importlib.import_module('harness.benchmark.suites')
     found = [(item.name, None) for item in pkgutil.iter_modules(package.__path__)]
     for folder in extensions:
-        found += [(path.stem, path) for path in sorted(Path(folder).glob('*.py')) if not path.stem.startswith('_')]
+        found += [(path.stem, path) for path in sorted(Path(folder).resolve().glob('*.py')) if not path.stem.startswith('_')]
     for name, path in found:
         try:
-            if path is None:
-                module = importlib.import_module(f'harness.benchmark.suites.{name}')
-            else:
-                spec = importlib.util.spec_from_file_location(f'benchmark_extension_{name}', path)
-                module = importlib.util.module_from_spec(spec)
-                sys.modules[spec.name] = module
-                spec.loader.exec_module(module)
+            module = load(str(path) if path else f'harness.benchmark.suites.{name}')
             for suite in getattr(module, 'SUITES', ()):
                 check(suite)
                 need(suite.id not in suites, f'suite {suite.id} exists two times')
-                suite.extension = str(path) if path else ''
+                suite.module = str(path) if path else f'harness.benchmark.suites.{name}'
+                suite.private = bool(path)
                 suites[suite.id] = suite
         except Exception as error:  # one faulty module leaves the other suites usable
             problems[name] = f'{type(error).__name__}: {error}'

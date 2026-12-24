@@ -13,7 +13,7 @@ from .suite import ROOT
 
 
 class Context:
-    def __init__(self, folder, shared, evidence, *, seed, repetition=1, phase='run', cache='cold'):
+    def __init__(self, folder, shared, evidence, *, seed, repetition=1, phase='run', cache='cold', metrics=None):
         self.root = ROOT                    # repository or installed runtime; read only
         self.folder = Path(folder)          # empty folder of this attempt; score sees its content
         self.shared = Path(shared)          # output of prepare; an attempt reads it and never writes it
@@ -24,6 +24,7 @@ class Context:
         self.phase = phase                  # prepare, setup, warmup, run or score
         self.cache = cache                  # cold: first use in this process; warm: after the warm-ups
         self.observations = []
+        self.metrics = metrics              # identifiers of the metric dictionary; None accepts each metric
         self._local = threading.local()     # each thread nests its own operations
         self._lock = threading.Lock()
         self._serial = {}
@@ -37,6 +38,7 @@ class Context:
     def observe(self, metric, value, *, state=OBSERVED, reason='', method='', numerator=None, denominator=None,
                 evidence='', process='worker'):
         """Record one value. The runner drops no observation; warm-up values stay out of the results."""
+        need(self.metrics is None or metric in self.metrics, f'metric {metric} has no entry in the metric dictionary')
         if self.phase == 'warmup':
             return
         self.observations.append(Observation(
@@ -73,12 +75,16 @@ class Context:
             self._stack.pop()
 
     def launch(self, args, *, timeout=None, env=None, cwd=None, input=None):
-        """Run a child process, count it and time it. Return the CompletedProcess with text output."""
+        """Run a child process, count it and time it. Return the CompletedProcess with text output.
+        The child compiles its Python files as an ordinary call of the launcher does: it reads no compiled file of
+        the worker and writes none."""
+        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', **(env or {}))
+        environment.pop('PYTHONPYCACHEPREFIX', None)
         with self.time('child-process'):
             self.observe('work.commands', 1, method='context counter')
             return subprocess.run([str(item) for item in args], cwd=cwd or self.folder, input=input,
                                   capture_output=True, text=True, timeout=timeout,
-                                  env=dict(os.environ, **(env or {})))
+                                  env=environment)
 
     def eng_sk(self, *args, **options):
         """Run the public launcher of this runtime with the current interpreter."""

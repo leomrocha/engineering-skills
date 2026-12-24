@@ -128,20 +128,20 @@
  {
   "id": "time.queue",
   "title": "Queue time",
-  "question": "How long does a planned attempt wait for a free worker slot?",
+  "question": "How long does a work item wait before a worker takes it?",
   "unit": "s",
   "kind": "duration",
   "direction": "lower",
-  "collection_point": "runner, from the release of the attempt to the process creation",
+  "collection_point": "the suite reports it with ctx.observe, from the submission of an item to its start",
   "estimator": "median over the repetitions of a case; median of the case medians for a suite",
-  "scope": "one attempt",
-  "formula": "creation time - release time",
+  "scope": "one work item",
+  "formula": "start time - submission time",
   "numerator": "elapsed seconds",
   "denominator": "not applicable",
   "resolution": "resolution of time.perf_counter, in system.json",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason; a timeout gives a lower bound",
-  "known_bias": "0 by construction at concurrency 1"
+  "known_bias": "the clock of the suite; items of one attempt are not independent"
  },
  {
   "id": "time.wait",
@@ -150,7 +150,7 @@
   "unit": "s",
   "kind": "duration",
   "direction": "lower",
-  "collection_point": "runner, from process creation to the end of the worker process",
+  "collection_point": "runner, from process creation to the end mark that the worker writes",
   "estimator": "median over the repetitions of a case; median of the case medians for a suite",
   "scope": "one attempt, with process start, setup, warm-up and run",
   "formula": "end - creation on a monotonic clock",
@@ -186,13 +186,13 @@
   "unit": "CPU s",
   "kind": "cost",
   "direction": "lower",
-  "collection_point": "worker process and its ended child processes, os.times() around Suite.run",
+  "collection_point": "worker process and its ended child processes, getrusage around Suite.run",
   "estimator": "median over the repetitions of a case; median of the case medians for a suite",
   "scope": "one attempt",
   "formula": "user seconds after - user seconds before, own process plus ended children",
   "numerator": "CPU seconds",
   "denominator": "not applicable",
-  "resolution": "os.times() resolution, in system.json",
+  "resolution": "1 microsecond in the counter",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason",
   "known_bias": "a child process that still runs at the end is absent"
@@ -204,13 +204,13 @@
   "unit": "CPU s",
   "kind": "cost",
   "direction": "lower",
-  "collection_point": "worker process and its ended child processes, os.times() around Suite.run",
+  "collection_point": "worker process and its ended child processes, getrusage around Suite.run",
   "estimator": "median over the repetitions of a case; median of the case medians for a suite",
   "scope": "one attempt",
   "formula": "system seconds after - system seconds before, own process plus ended children",
   "numerator": "CPU seconds",
   "denominator": "not applicable",
-  "resolution": "os.times() resolution, in system.json",
+  "resolution": "1 microsecond in the counter",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason",
   "known_bias": "a child process that still runs at the end is absent"
@@ -228,7 +228,7 @@
   "formula": "cpu.user + cpu.system",
   "numerator": "CPU seconds",
   "denominator": "not applicable",
-  "resolution": "os.times() resolution, in system.json",
+  "resolution": "1 microsecond in the counter",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason",
   "known_bias": "a child process that still runs at the end is absent"
@@ -249,7 +249,7 @@
   "resolution": "ratio of two measured values",
   "uncertainty": "percentile bootstrap interval of the median over task groups; null below 5 task groups",
   "missing_data": "null with a reason when time.run is 0",
-  "known_bias": "short tasks reach the clock resolution of os.times()"
+  "known_bias": "short tasks reach the resolution of the counter"
  },
  {
   "id": "memory.peak_tree",
@@ -264,7 +264,7 @@
   "formula": "max over samples of the sum of resident bytes",
   "numerator": "resident bytes",
   "denominator": "not applicable",
-  "resolution": "one sample for each interval, in system.json",
+  "resolution": "one sample for each interval, in run.json",
   "uncertainty": "the real peak is at least the sampled peak",
   "missing_data": "null with a reason when the process ends before the first sample",
   "known_bias": "pages that two processes share count two times; a peak between two samples stays unseen"
