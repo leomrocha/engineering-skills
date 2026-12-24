@@ -61,12 +61,13 @@ REQUIREMENTS = {
     'it': r'\b(?:deve|devono|dovrà|dovranno|dovrebbe|dovrebbero|obbligatori[oa]?|si raccomanda)\b',
     'pt': r'\b(?:deve|devem|deverá|deverão|deveria|deveriam|obrigatóri[oa]s?|recomenda-se)\b'}
 GLOSSARY = re.compile(
-    r'^\W*(?:\d+(?:\.\d+)*\.?|annex \w+|appendix \w+|[A-Z]\.?)?\s*(?:glossary(?: of terms)?|terms and definitions|'
+    r'^\W*(?:\d+(?:\.\d+)*\.?|annex \w+\.?|appendix \w+\.?|[A-Z]\.?)?[\s:–—-]*(?:glossary(?: of terms)?|terms and definitions|'
     r'terms, definitions.*|definitions(?: and (?:acronyms|abbreviations))?|acronyms(?: and abbreviations)?|'
     r'glossaire|termes et définitions|définitions|glossar|begriffe(?: und definitionen)?|begriffsbestimmungen|'
     r'glosario|términos y definiciones|definiciones|glossario|termini e definizioni|definizioni|glossário|'
     r'termos e definições|definições)\s*$', re.I)
-ENTRY = re.compile(r'^(?:\d+(?:\.\d+)+\s*$|[^\W\d][\w /()&-]{1,48}(?::| [–—-] |   )\s*\S)')
+ENTRY = re.compile(r'^(?:\d+(?:\.\d+)+\s*$|[^\W\d][\w /()&-]{1,48}(?::| [–—-] |   )\s*\S'
+                   r'|[^\W\d_a-z][\w /()&,\'’-]{1,70}\. +[^\W\d_a-z(])')   # 'Fault. The manifestation of an error'
 STEP = re.compile(r'^(?:step \d+|étape \d+|schritt \d+|paso \d+|fase \d+|passo \d+|\(?\d{1,2}[.)])\s+\S', re.I)
 HEADING = re.compile(r'^(?:(?:chapter|section|annex|appendix|chapitre|kapitel|anhang|capítulo|capitolo|annexe)\s+[\w.]+\b.{0,80}'
                      r'|\d{1,2}(?:\.\d{1,2}){0,4}\.?\s+[^\W\d_a-z][^.;]{2,80}|[^\W\d_a-z][^a-z.;,]{6,70})$')
@@ -142,7 +143,7 @@ def score_pages(pages, language, frequency, sources):
         entries = sum(bool(ENTRY.match(line)) for line in lines)
         glossary = any(GLOSSARY.match(line) for line in lines) or glossary and entries >= 6
         if glossary and entries >= 3:
-            mark('glossary', 10)
+            mark('glossary', 25)          # above each other page: a glossary defines most terms of a source
         found = len(requirement.findall(flat)) if requirement else 0
         if found:
             mark('requirement', min(found, 8))

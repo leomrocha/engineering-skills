@@ -167,6 +167,13 @@ class SelectPassagesTests(Folder):
         self.assertIn('source_terms', reasons[2])
         self.assertNotIn(3, reasons)
 
+    def test_glossary_with_a_full_stop_after_the_term_comes_first(self):
+        entries = 'Fault. The manifestation of an error.\nFailure. The behavior of a system.\nTest Suite. A set of tests.\n'
+        rows = [page(1, 'The team shall record each test. ' * 8), page(2, 'Appendix A. Definitions\n' + entries),
+                page(3, entries * 2)]
+        passages, _ = select_passages.select(rows, 'en', limit=len(entries) * 3 + 60)
+        self.assertEqual([p['page_number'] for p in passages], [2, 3])
+
     def test_language_without_patterns_keeps_its_pages(self):
         passages, _ = select_passages.select([page(1, 'слово ' * 40)], 'ru')
         self.assertIn('language_without_patterns', passages[0]['reasons'])
