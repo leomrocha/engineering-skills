@@ -195,8 +195,10 @@ def assess_limit(item, investigation):
         limit_datum = limit_claim["conditions"].get("datum")
     same_datum = ((observed_datum is None and limit_datum is None)
                   or (bool(observed_datum) and observed_datum == limit_datum))
-    same_conditions = (observed_claim.get("conditions") == limit_claim.get("conditions")
-                       and observed_claim.get("conditions") == item["conditions"])
+    # The registered producer places verified conditions in applicability.
+    # An additional explicit condition must agree with that same basis.
+    same_conditions = all(claim.get("conditions", claim.get("applicability", {}).get("conditions"))
+                          == item["conditions"] for claim in (observed_claim, limit_claim))
     same_quantity = (bool(observed_claim.get("quantity"))
                      and observed_claim.get("quantity") == limit_claim.get("quantity"))
     if (None in (observed, limit) or spec["observed"] == spec["limit"]
@@ -270,7 +272,8 @@ def assess_limit(item, investigation):
         travel_datum = travel_claim.get("datum")
         if travel_datum is None and isinstance(travel_claim.get("conditions"), dict):
             travel_datum = travel_claim["conditions"].get("datum")
-        same_axis = (travel_claim.get("conditions") == item["conditions"]
+        same_axis = (travel_claim.get("conditions", travel_claim.get("applicability", {}).get("conditions"))
+                     == item["conditions"]
                      and travel_claim.get("quantity") == observed_claim.get("quantity")
                      and travel_datum == observed_datum)
         reserved = {method, travel, spec["observed"], spec["limit"]}

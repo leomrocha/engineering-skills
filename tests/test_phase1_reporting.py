@@ -798,7 +798,7 @@ class ReportProjectionTests(unittest.TestCase):
                     conflict, = mismatch["disposition"]["conflicts"]
                     self.assertEqual(conflict["sources"], [first["source"], other["source"]])
                     self.assertEqual(conflict["unit"], {"pressure": "Pa", "latency": "s", "length": "m"}[quantity])
-                for different in (dict(other, unit="unknown"),
+                for different in (dict(other, unit="unknown"), dict(other, datum="remote datum"),
                                   dict(other, applicability=dict(scope=base, conditions="idle")),
                                   dict(other, quantity="second characteristic")):
                     result = compare(different)["disposition"]
@@ -806,6 +806,40 @@ class ReportProjectionTests(unittest.TestCase):
                     self.assertEqual(result["status"], "UNKNOWN")
                 reproduction = dict(other, source=dict(other["source"], provision_pin=first["source"]))
                 self.assertEqual(compare(reproduction)["disposition"]["independent_source_count"], 1)
+
+    def test_factual_answers_count_originals_and_retain_all_distinct_locators(self):
+        for topic, value, primary, other in (("timer", "4 s", "Device manual 4", "Trace 3"),
+                                             ("bearing", "flush", "Sheet 7", "Inspection 8"),
+                                             ("release", "build 9", "Change log", "Manifest")):
+            with self.subTest(topic=topic):
+                first = dict(kb=topic,kind="statement",id="first",revision=1,source_revision="r1",
+                             locator=primary,edition_id="A")
+                copy = dict(first,kind="passage",id="copy",locator="index")
+                second = dict(first,id="second",locator=other)
+                question = dict(id=topic,evidence_requirement=topic,question="Which value applies?")
+                def answer(*provisions):
+                    results, sections = reporting.answers_from_evidence([question],[
+                        dict(id=topic,status="PASS",provisions=list(provisions))])
+                    return results[0],sections
+                source = dict(claim=value,pin=first)
+                reproduction = dict(claim=value,pin=copy,provision_pin=first)
+                independent = dict(claim=value,pin=second)
+                for inputs in ((source,reproduction),(reproduction,source),(source,source)):
+                    result, sections = answer(*inputs)
+                    self.assertEqual(result["corroboration"],1)
+                    self.assertEqual(len(result["supporting_pins"]),2)
+                    self.assertEqual(sections[0]["data"]["locator"],"A, "+primary)
+                result, sections = answer(source,reproduction,independent)
+                self.assertEqual(result["corroboration"],2)
+                self.assertEqual(result["source"],"A, "+primary+" · A, "+other)
+                self.assertEqual(sections[0]["data"]["answers"],[value])
+                for broken in (dict(pin={}),dict(provision_pin=None),dict(pin=dict(second,locator=12))):
+                    result, sections = answer(source,dict(independent,**broken))
+                    self.assertEqual(result["status"],"UNKNOWN")
+                    self.assertFalse(sections)
+                result, sections = answer(source,dict(independent,claim="other"))
+                self.assertEqual(result["status"],"CONFLICT")
+                self.assertFalse(sections)
 
     def test_investigation_reuses_one_source_and_reports_missing_impact(self):
         same = dict(id="claim-1", value=8.0, unit="mm", quantity="pin diameter",

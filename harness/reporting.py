@@ -227,6 +227,15 @@ def answer(data):
     return f"{question} — {text(replies[0])} ({source})"
 
 
+def _source_identity(source):
+    """Count a passage and its original provision once within a pinned catalogue."""
+    linked = source.get("provision_pin")
+    pin = linked if isinstance(linked, dict) else source
+    revision = pin.get("source_revision") or pin.get("revision") or pin.get("digest")
+    return digest([pin.get("kb", source.get("kb")), pin.get("kind"), pin.get("id"), revision,
+                   pin.get("edition_id"), pin.get("locator")])
+
+
 def answers_from_evidence(questions, evidence, *, procedure_revision=None):
     """Project named source claims to answers and retain unresolved evidence gaps."""
     require(type(questions) is list, "questions: expected a list")
@@ -327,23 +336,25 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
             results.append(dict(base, status="UNKNOWN", reason="verified provision lacks one named claim field"))
             continue
         claim, provisions = next(iter(claims.items()))
-        if len(provisions) > 1:
-            pins = [row.get("pin") for row in provisions]
-            corroboration = dict(base, status="ANSWERED", answer=claim,
-                                 supporting_pins=pins, corroboration=len(provisions))
-        else:
-            corroboration = None
-        provision = provisions[0]
-        pin = provision.get("pin", {})
-        pin_values = (pin.get("edition_id"), pin.get("locator"))
-        if any(value is not None and not isinstance(value, str) for value in pin_values):
-            results.append(dict(base, status="UNKNOWN", reason="verified claim pin is malformed"))
-            continue
-        locator = ", ".join(value for value in pin_values if value)
-        if not locator:
+        pins, origins, locators = [], set(), []
+        for provision in provisions:
+            pin = provision.get("pin", {})
+            linked = provision.get("provision_pin", pin.get("provision_pin", pin))
+            if not isinstance(linked, dict):
+                break
+            values = [linked.get(key) for key in ("edition_id", "locator")]
+            if (not any(values) or any(v is not None and (
+                    not isinstance(v, str) or not v.strip() or not v.isprintable()) for v in values)):
+                break
+            pins.append(pin)
+            origins.add(_source_identity(dict(pin, provision_pin=linked)))
+            locators.append(", ".join(v for v in values if v))
+        if len(pins) != len(provisions):
             results.append(dict(base, status="UNKNOWN", reason="verified claim lacks an edition or locator"))
             continue
-        results.append(corroboration or dict(base, status="ANSWERED", answer=claim, source=locator, pin=pin))
+        locator = " · ".join(dict.fromkeys(locators))
+        results.append(dict(base, status="ANSWERED", answer=claim, source=locator, pin=pins[0],
+                            **(dict(supporting_pins=pins, corroboration=len(origins)) if len(pins) > 1 else {})))
         sections.append(dict(kind="answer", data=dict(question=wording, locator=locator, answers=[claim])))
     return results, sections
 
@@ -459,7 +470,8 @@ def compare_investigation_claims(claims):
                 f"investigation claim {ident}: impact is malformed")
         normalized.append(dict(id=ident, value=value, unit=unit, quantity=quantity,
                                applicability=dict(scope=scope, conditions=conditions),
-                               source=source, impact=impact))
+                               source=source, impact=impact,
+                               **({"datum": text(claim["datum"])} if "datum" in claim else {})))
 
     conflicts, gaps = [], []
     # Compare exact metric prefixes only. Keep the source values and units intact.
@@ -471,7 +483,7 @@ def compare_investigation_claims(claims):
         unit, power = scales.get(row["unit"], (row["unit"], 0))
         converted[row["id"]] = Decimal(str(row["value"])).scaleb(power)
         basis = (row["quantity"], unit, row["applicability"]["scope"],
-                 row["applicability"]["conditions"])
+                 row["applicability"]["conditions"], row.get("datum"))
         bases.setdefault(basis, []).append(row)
     if len(bases) > 1:
         gaps.append(dict(reason="claim applicability or quantity basis differs; interpretation remains open",
@@ -490,16 +502,7 @@ def compare_investigation_claims(claims):
                                           applicability=dict(scope=basis[2], conditions=basis[3]),
                                           sources=[first["source"], other["source"]],
                                           impact="; ".join(dict.fromkeys((first["impact"], other["impact"])))))
-    independent = set()
-    for row in normalized:
-        source = row["source"]
-        # A linked statement is the underlying source for a passage; count it once
-        # when several indexed passages point to the same pinned provision.
-        underlying = source.get("provision_pin")
-        identity = underlying if type(underlying) is dict else source
-        independent.add((identity.get("kb", source.get("kb")), identity.get("kind"), identity.get("id"),
-                         identity.get("revision") if identity.get("revision") is not None
-                         else identity.get("digest"), identity.get("source_revision"), identity.get("locator")))
+    independent = {_source_identity(row["source"]) for row in normalized}
     disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
                        conflicts=conflicts, gaps=gaps,
                        independent_source_count=len(independent),

@@ -278,6 +278,8 @@ The caller applies an explicit `instruction` or a single adopted decision matchi
 
 A request instruction, adopted decision or selected example can include `section_order`. Give the exact list of section IDs in the order the reader needs. Each section must occur once. For example, an operator might need the action before test details. Supply an explicit `overview_image` and `overview_caption` when the selected report needs orientation. The renderer uses only a registered image in the visible survey. It does not infer a view from a project name.
 
+A factual answer lists distinct source locations and counts a passage linked to the original provision only once. The structured answer preserves the individual references. A malformed second reference requires review even when the first is valid. For instance, an indexed passage and its cited manual supply one original. An independent test record can supply a second.
+
 If an observation belongs to an incomplete evidence group, recover the missing evidence before assessing that limit. An unrelated passing characteristic keeps its own result. For adjustments, compare available travel on the same measurement basis and cite the separate constraint that the change must preserve.
 
 For a scoped list of defects, set `result_table=True` in the selected presentation when the reader needs consequences and next steps at a glance. The table uses an action only for a supported proposal. It uses the next check when the method is unresolved. Leave the option unset for other uses.

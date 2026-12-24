@@ -196,31 +196,41 @@ class Integration(unittest.TestCase):
                 def investigate(task):
                     context, _ = operations.prepare_functional_context(task, active, {}, {})
                     readings = json.loads(evidence_path.read_bytes())
-                    provisions, parts, performed = [], [], []
+                    provisions, parts, performed, ids = [], [], [], {}
                     for key, observation in readings.items():
                         pin = dict(kb=case, kind="record", id=key, locator=f"{case} sheet, {key}",
                                    revision=revision, digest=digest(original))
                         numeric = type(observation) is int
-                        claim = dict(id=key, value=observation, source=pin, applicability=basis,
-                                     quantity=quantity, conditions=state, datum=feature,
-                                     use="numeric" if numeric else "method_only" if key=="method" else "constraint")
-                        if numeric:
-                            claim["unit"] = unit
-                        parts.append(dict(claims=[claim], disposition=dict(conflicts=[]), transfer={
-                            k:dict(status="AVAILABLE" if valid else "NONE", claim_ids=[key] if valid else [])
-                            for k, valid in (("numeric",numeric), ("method",key=="method"))}))
-                        provisions.append(dict(id=key, status="PASS", provisions=[dict(pin=pin)]))
+                        detail = dict(conditions=state, quantity=quantity if numeric else key,
+                                      unit=unit if numeric else "text")
+                        group = dict(id=key, question_id="check-"+key, scope=feature, permitted_uses=[duty])
+                        declaration = dict(evidence_requirement=key, field="value", **detail,
+                                           use="numeric" if numeric else "method_only", permitted_use=duty)
+                        contract = dict(evidence_requirements={key:dict(claim_field="value",
+                            matching=dict(**detail,scope=feature,datum=feature))},
+                            investigation=dict(id=key, question_id="review-"+key, decision_type="design",
+                                               required_groups=[group], claims=[declaration]))
+                        receipt = dict(id=key, status="PASS", provisions=[dict(pin=pin, claim=observation,
+                                                                              content_sha256=digest(observation))])
+                        result = dict(required_evidence=[receipt])
+                        operations.investigation_result(contract, result, revision)
+                        parts.append(result["investigation"])
+                        ids[key] = parts[-1]["claims"][0]["id"]
+                        self.assertEqual(parts[-1]["claims"][0]["datum"], feature)
+                        provisions.append(receipt)
+                        with self.assertRaisesRegex(ValueError, "duplicate investigation evidence"):
+                            operations.investigation_result(contract, dict(required_evidence=[receipt, receipt]), revision)
                     operations.record_functional_question_coverage(context, dict(required_evidence=provisions))
                     for entry in context["question_coverage"]:
                         performed.append(dict(id=entry["evidence_requirement"], target=feature,
                             revision=revision, status=entry["status"], evidence=entry.get("evidence_pins", [])))
-                    adjust = dict(name=case+" adjustment", travel="travel", method="method",
-                                  requires=dict(state=state), constraint_claim_ids=["protection"],
+                    adjust = dict(name=case+" adjustment", travel=ids["travel"], method=ids["method"],
+                                  requires=dict(state=state), constraint_claim_ids=[ids["protection"]],
                                   direction="increase" if bound=="minimum" else "reduce",
                                   one_to_one=True, compatible=True)
                     rows = [dict(id=key, subject=feature+" "+label, function=function, scope_role=role,
                         identity=case+"-"+key, check=f"Repeat the {quantity} test.", consequence=impact,
-                        interfaces=readings["protection"], limit_check=dict(observed=key, limit="limit", bound=bound,
+                        interfaces=readings["protection"], limit_check=dict(observed=ids[key], limit=ids["limit"], bound=bound,
                             unit=unit, application=dict(state=state), adjustments=[adjust]), **basis)
                         for key, label, function, role in (("reading", quantity, duty, "target"),
                                                          ("control", "reference", other, "control"))]

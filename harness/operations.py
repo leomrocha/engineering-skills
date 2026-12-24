@@ -928,6 +928,7 @@ def investigation_result(contract, result, procedure_revision=None):
             "invalid investigation procedure revision")
     rows = {row["id"]: row for row in result.get("required_evidence", ())}
     groups = declaration["required_groups"]
+    require(len(rows) == len(result.get("required_evidence", ())), "duplicate investigation evidence receipt")
     require(set(rows) == {group["id"] for group in groups},
             f"retrieved evidence IDs differ from registered investigation groups: "
             f"expected {sorted(group['id'] for group in groups)}, got {sorted(rows)}")
@@ -959,7 +960,9 @@ def investigation_result(contract, result, procedure_revision=None):
             source = dict(pin, digest=provision["content_sha256"])
             if provision.get("provision_pin"):
                 source["provision_pin"] = provision["provision_pin"]
+            matching = contract["evidence_requirements"][group["id"]]["matching"]
             claim = dict(
+                **({"datum": matching["datum"]} if "datum" in matching else {}),
                 id=f"{group['id']}:{declaration_row['field']}:{pin['kind']}:{pin['id']}:{pin.get('revision')}:{claim_index}:{index}",
                 evidence_group=group["id"],
                 value=provision["claim"],
