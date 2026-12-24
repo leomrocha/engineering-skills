@@ -1,5 +1,6 @@
 """Offline operator controls, provider conformance, authorization and activation tests."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from io import StringIO
@@ -15,9 +16,100 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import dispatch, operations, policy, providers, registry
+from harness import dispatch, operations, policy, providers, registry, worker
 from harness.cli import control
 from harness.state import Store, digest
+
+
+# Each name maps to one operation. The entry reports "allowed" or the exception class of each operation.
+PROBE = """
+import json, os, signal, socket, subprocess, sys, threading
+data = json.load(open(sys.argv[1]))
+result = {}
+def probe(name, operation):
+    try:
+        operation()
+        result[name] = "allowed"
+    except OSError as error:
+        result[name] = type(error).__name__
+def thread():
+    worker = threading.Thread(target=int)
+    worker.start()
+    worker.join()
+probe("read_input", lambda: open(sys.argv[1]).read())
+probe("thread", thread)
+probe("write_staged", lambda: open("new", "w"))
+probe("write_project", lambda: open(data["project"], "a"))
+probe("read_project", lambda: open(data["project"]).read())
+probe("list_project", lambda: os.listdir(os.path.dirname(data["project"])))
+probe("read_system_record", lambda: open("/etc/passwd").read())
+probe("socket", socket.socket)
+probe("socketpair", socket.socketpair)
+probe("tcp", lambda: socket.create_connection(("127.0.0.1", 9), 1))
+probe("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", 9)))
+probe("unix_socket", lambda: socket.socket(socket.AF_UNIX).bind("socket"))
+probe("subprocess", lambda: subprocess.run([data["program"], "x"]))
+probe("execv", lambda: os.execv(data["program"], ["echo", "x"]))
+probe("signal", lambda: os.kill(os.getppid(), 0))
+# The Linux system call list of HEAD names fork and vfork. Python forks with clone on Linux.
+if sys.platform == "darwin":
+    probe("fork", lambda: os.fork() or os._exit(0))
+print(json.dumps(result))
+"""
+SANDBOX = {"linux": "/usr/bin/setpriv", "darwin": "/usr/bin/sandbox-exec"}.get(sys.platform)
+
+
+class ProcedureSandbox(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.base = Path(workspace.name).resolve()
+
+    def snapshot(self, source):
+        return dict(host=registry.host(), contract=dict(entry="entry.py"),
+                    files={"entry.py": base64.b64encode(source.encode()).decode()})
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_procedure_returns_its_result_and_sandbox_denies_effects(self):
+        project = self.base / "project.txt"
+        project.write_text("protected")
+        result = registry.invoke(self.snapshot(PROBE), dict(project=str(project), program="/bin/echo"))
+        self.assertEqual((result.pop("read_input"), result.pop("thread")), ("allowed", "allowed"))
+        self.assertIn("socket", result)
+        self.assertEqual({name: value for name, value in result.items() if value != "PermissionError"}, {})
+        self.assertEqual(project.read_text(), "protected")
+
+    def test_entry_runner_refuses_to_run_without_a_sandbox(self):
+        entry = self.base / "entry.py"
+        entry.write_text('print("entry ran")')
+        run = subprocess.run([sys.executable, "-IB", str(registry.WORKER), str(entry)],
+                             cwd=self.base, capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn("entry ran", run.stdout)
+
+    def test_unsupported_host_runs_no_procedure(self):
+        snapshot = self.snapshot("print('{}')")
+        with patch.object(sys, "platform", "freebsd14"), patch.object(registry.subprocess, "run") as run:
+            with self.assertRaisesRegex(OSError, "no supported procedure sandbox on freebsd14"):
+                registry.invoke(snapshot, {})
+        run.assert_not_called()
+
+    def test_linux_translation_keeps_the_landlock_rules_and_system_calls(self):
+        root = self.base
+        interpreter = Path(sys.executable).resolve()
+        with patch.object(sys, "platform", "linux"), patch.object(Path, "is_dir", return_value=True), \
+                patch.object(Path, "exists", return_value=True):
+            command = worker.command(root)
+        directories = sorted({root, Path(sys.prefix), Path(sys.base_prefix), Path("/usr/lib"), Path("/usr/lib64")})
+        rules = [f"path-beneath:execute,read-file,read-dir:{path}" for path in directories]
+        rules += [f"path-beneath:execute,read-file:{interpreter}"]
+        rules += [f"path-beneath:read-file:{path}"
+                  for path in (registry.WORKER, "/dev/urandom", "/etc/ld.so.cache")]
+        self.assertEqual(command, ["/usr/bin/setpriv", "--no-new-privs", "--landlock-access", "fs",
+                                   *(part for rule in rules for part in ("--landlock-rule", rule))])
+        self.assertEqual(worker.DENIED_SYSCALLS["linux"], (
+            "socket", "socketpair", "ptrace", "process_vm_writev", "process_vm_readv", "io_uring_setup",
+            "pidfd_getfd", "pidfd_send_signal", "kill", "tkill", "tgkill", "execve", "execveat", "fork", "vfork"))
 
 
 class Work(unittest.TestCase):
