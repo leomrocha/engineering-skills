@@ -492,7 +492,10 @@ class Compare(Case):
         self.assertIn(dict(metric='aliases', reason='exact against unavailable'), item['incomparable'])
         other = json.loads(json.dumps(exact))
         other['definitions']['facts']['definition'] = 'Something else.'
-        self.assertEqual(kb_stats.compare(exact, other)['changed_definitions'], ['facts'])
+        other['stores']['store-1']['ratios']['fact_evidence_coverage'].update(scope='other', value=0.1)
+        change = kb_stats.compare(exact, other)
+        self.assertEqual((change['changed_definitions'], change['collections']['path-1']['coverage']), (['facts'], []))
+        self.assertIn('fact_evidence_coverage', [row['metric'] for row in change['collections']['path-1']['incomparable']])
         path.unlink()
         gone = kb_stats.compare(exact, kb_stats.collect(paths=[path], as_of=DAY))
         self.assertFalse(gone['collections']['path-1']['comparable'])

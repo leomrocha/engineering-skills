@@ -292,6 +292,9 @@ def compare(left, right):
             else:
                 item['unchanged'] += 1
         for name in sorted(a['ratios'].keys() & b['ratios'].keys()):
+            if any(a['ratios'][name].get(key) != b['ratios'][name].get(key) for key in ('numerator', 'denominator', 'scope')):
+                item['incomparable'].append(dict(metric=name, reason='the definition of the ratio changed'))
+                continue
             x, y = a['ratios'][name]['value'], b['ratios'][name]['value']
             if None not in (x, y) and x != y:
                 item['coverage'].append(dict(ratio=name, before=x, after=y, percentage_points=100 * (y - x)))
