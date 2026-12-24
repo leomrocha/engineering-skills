@@ -1560,7 +1560,12 @@ SOFTWARE = "software|source code"
 SOFTWARE_SUBJECT = re.compile(
     r"\b(?:source code|code (?:review|change|implementation)|api (?:change|design|review)|"
     r"python implementation|software (?:architecture|design|product|requirements?|interface|implementation|"
-    r"maintenance|verification)|^(?:please )?(?:review|develop|design|implement|test) (?:the |this |a )?software)\b", re.I
+    r"maintenance|verification))\b", re.I
+)
+# Software is the object of the sentence when no tool preposition, second object or specialist cue comes before it.
+SOFTWARE_OBJECT = re.compile(
+    r"(?:^|[.;:!?]\s+)(?:(?!(?:with|using|use|in|on|from|by|via|through|and|or|that|which|"
+    r"cad|ifc|drawing|geometry|projection|3d|simulation|knowledge|ontology)\b)[\w'’-]+\s+){0,10}software\b(?!-)", re.I
 )
 MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
 STEP_FORMAT = (
@@ -1583,7 +1588,7 @@ def discipline(prompt, context=None):
             prior_role = discipline(context["subject"])
             if prior_role:
                 return prior_role
-    if SOFTWARE_SUBJECT.search(prompt):
+    if SOFTWARE_SUBJECT.search(prompt) or SOFTWARE_OBJECT.search(prompt):
         return "software-engineer"
     for label, role in (
         ("mechanical", "mechanical-engineer"),
@@ -1901,7 +1906,9 @@ def classify_prompt(prompt, context=None):
     step = re.search(STEP_FORMAT, subject, re.I)
     load_case = re.search(r"\b(?:structural\s+load|load\s+case)\b", subject, re.I)
     clearance = re.search(r"\bbearing\s+clearance\b", subject, re.I)
-    if load_case:
+    if SOFTWARE_OBJECT.search(subject):
+        inferred = discipline(subject)
+    elif load_case:
         inferred = "structural-engineer"
     elif clearance:
         inferred = "mechanical-engineer"

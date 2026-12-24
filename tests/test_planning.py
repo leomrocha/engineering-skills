@@ -761,3 +761,31 @@ class DisciplineSelectionTest(unittest.TestCase):
         ):
             self.assertEqual(discipline(prompt, context), role, prompt)
         self.assertEqual(discipline("design a product"), "mechanical-engineer")
+
+    def test_software_as_the_subject_selects_software_engineer(self):
+        from harness.operations import classify_prompt, discipline
+
+        for prompt in (
+            "Check the software that reads the bearing sensor.",
+            "Improve the design of the tractor software.",
+            "Check the software that computes the bearing clearance.",
+            "I want to review the software for mechanical design.",
+            "The tractor stops. Check the software that reads the bearing sensor.",
+            "Check the bearing software using the supplier software",
+        ):
+            self.assertEqual(discipline(prompt), "software-engineer", prompt)
+        for prompt in (
+            "Check bearing clearance with the supplier software",
+            "Check bearing clearance in the supplier software",
+            "Using the supplier software, check bearing clearance",
+            "With the supplier software, check bearing clearance",
+            "Check the bearing clearance from the software output",
+            "Check the bearing tolerance and the software version",
+            "Check the software-controlled bearing",
+        ):
+            self.assertEqual(discipline(prompt), "mechanical-engineer", prompt)
+        for prompt, role in (
+            ("Check the software that computes the bearing clearance.", "software-engineer"),
+            ("Check bearing clearance using the supplier software", "mechanical-engineer"),
+        ):
+            self.assertEqual(classify_prompt(prompt)["owner_profile"], role, prompt)
