@@ -4,7 +4,7 @@ All 64 source documents and 67 pinned editions in SQLite snapshot `51e58fe83b419
 
 A statement is an indexed source claim. The last column counts distinct resource revisions with a comparison, calculation or linked executable rule and a recorded fixture. The count describes the packaged cases; it does not certify a source, project, building or product.
 
-See [source-use conditions](../../../SOURCE-REGISTER.md), the [edition receipt register](../coverage/publication-register.jsonl), [statement and section locators](../coverage/section-mapping.jsonl), [access gaps by original checkpoint](checkpoint-depth.md) and [counts for every stored table](table-counts-0520.json). Raw publication bodies and third-party images are excluded. Publication dates and archive access dates are recorded independently where known.
+See [source-use conditions](../../../SOURCE-REGISTER.md), the [edition receipt register](../coverage/publication-register.jsonl), [statement and section locators](../coverage/section-mapping.jsonl) and [counts for every stored table](table-counts-0520.json). Raw publication bodies and third-party images are excluded. Publication dates and archive access dates are recorded independently where known.
 
 | Publisher | Publication | Edition | Source type | Edition ID | Sections | Statements | Tested executable resource revisions |
 |---|---|---|---|---|---:|---:|---:|

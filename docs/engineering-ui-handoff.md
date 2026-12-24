@@ -3,15 +3,15 @@
 The implementation agent implemented and tested the local interface on Linux on 14 December 2026. Branch `ui/local-explorer` contains the plan at `0ccfcfa` and the application and tests at `131b837`. The archive lists every commit through the documentation change in `commits.txt`. The tests stopped their server processes. The owner has not recorded acceptance.
 
 
-## 1. **Apply the patches that your files need**
+## 1. **Select patches for the current checkout**
 
-Use the existing repository and keep the three tracked SQLite files in place. Extract each required ZIP into a separate folder outside the repository. The examples use folders under `$HOME/Downloads` with the same names as the ZIPs without `.zip`. Adjust these paths if you extracted the files elsewhere. Run the commands from the repository root.
+Use the existing repository and keep the three tracked SQLite files in place. Extract each required ZIP into a separate folder outside the repository. The examples use folders under `$HOME/Downloads` with the same names as the ZIPs without `.zip`. Adjust these paths for a different extraction directory. Run the commands from the repository root.
 
-The workspace diff uses the file contents at `951d47a757e33010cd35cff0cd3e2408bde56658` as its baseline. Your branch and commit ID can differ. The command `git apply` edits working files and leaves `HEAD` and the staging area unchanged. It does not create the original commit IDs. Keep unrelated edits. If you already have the green Knowledge base and purple MCP activity changes from this workspace release, skip the patches and continue with section 2.
+The workspace diff uses the file contents at `951d47a757e33010cd35cff0cd3e2408bde56658` as its baseline. The checkout branch and commit ID can differ. The command `git apply` edits working files and leaves `HEAD` and the staging area unchanged. It does not create the original commit IDs. Keep unrelated edits. If the checkout already contains the green Knowledge base and purple MCP activity changes from this workspace release, skip the patches and continue with section 2.
 
-**A. Your checkout already contains the previous UI patch**
+**A. The checkout already contains the previous UI patch**
 
-If you applied `engineering-ui-final.patch` from version 1 of the previous UI ZIP, or your files already match that version, apply only the workspace patch.
+If the checkout contains the changes from `engineering-ui-final.patch` in version 1 of the previous UI ZIP, apply only the workspace patch.
 
 ```sh
 WORKSPACES="$HOME/Downloads/engineering-workspaces-951d47a/engineering-workspaces.patch"
@@ -19,9 +19,9 @@ git apply --check "$WORKSPACES" &&
 git apply "$WORKSPACES"
 ```
 
-**B. Your checkout contains the original Proton repository at `4b991b6`**
+**B. The checkout contains the original Proton repository at `4b991b6`**
 
-Apply the bulk resource link fix, previous UI and workspace changes in order. The bulk-link ZIP calls the `4f0d6ab` diff `checkpoint.patch`. The previous UI ZIP supplies `engineering-ui-final.patch` in version 1. If you already applied only the bulk-link fix, start with the previous UI check after setting the paths.
+Apply the bulk resource link fix, previous UI and workspace changes in order. The bulk-link ZIP calls the `4f0d6ab` diff `checkpoint.patch`. The previous UI ZIP supplies `engineering-ui-final.patch` in version 1. If the checkout contains only the bulk-link fix, start with the previous UI check after setting the paths.
 
 ```sh
 BULK="$HOME/Downloads/engineering-skills-4f0d6ab-patch/checkpoint.patch"
@@ -62,7 +62,7 @@ uv run --extra ui python -B kb/local_ui.py --port 8765
 
 The implementation agent used Python `3.12.16`, MCP SDK `1.29.0`, Starlette `1.6.0` and Uvicorn `0.52.1`. The UI extra requires `mcp==1.29.0`, `starlette>=0.37` and `uvicorn>=0.30`. The server opens the databases in [the catalog](../kb/mcp-catalog.json) through the existing read-only coordinator. The launch needs no database build.
 
-Open [Home](http://127.0.0.1:8765/) on the same computer. Leave the terminal open. To change the port, replace `--port 8765` with another port, for example `--port 8766`, and update both addresses. Press `Ctrl+C` to stop. If an earlier screen remains, check the server command, branch and port, stop your previous server and reload Home. For a missing catalog, inspect **Refresh catalog** and the three paths in the catalog file.
+Open [Home](http://127.0.0.1:8765/) on the same computer. Leave the terminal open. To change the port, replace `--port 8765` with another port, for example `--port 8766`, and update both addresses. Press `Ctrl+C` to stop. If an earlier screen remains, check the server command, branch and port, stop the previous server and reload Home. For a missing catalog, inspect **Refresh catalog** and the three paths in the catalog file.
 
 
 ## 3. **Connect an MCP client to the local server**
@@ -102,12 +102,12 @@ Search for `foot`, `foot press`, `ooting` or `ootin`. BM25 ranks the combined di
 
 Open **MCP activity** while an HTTP client calls the server. **Live activity** displays the caller, request, session, query, source outcomes and actual journal events. Select the source in **Observed call graph** or select a time under **Event timing**. The browser shows the recorded event and its first observation. The graph uses the journal’s ownership links. Link expansion supplies a start event only. **Pause display** leaves the server running. A disconnect retains the previous observation and marks current status unknown.
 
-In **History**, enter the UTC range and a session label or event message. Select an event, **Open original reply**, then **Explore original records**. The purple reader keeps that request and outcome while you navigate records, relationships, citations and premises. **Return to request** restores the event and range. Switching to green restores the user’s separate view. A missing original cannot launch a replacement search. **Read exact target** and **Read stored rule and proof** explicitly issue separate browser reads. The result labels these later reads. The reader shows stored evidence only.
+In **History**, enter the UTC range and a session label or event message. Select an event, **Open original reply**, then **Explore original records**. The purple reader keeps that request and outcome during navigation through records, relationships, citations and premises. **Return to request** restores the event and range. Switching to green restores the user’s separate view. A missing original cannot launch a replacement search. **Read exact target** and **Read stored rule and proof** explicitly issue separate browser reads. The result labels these later reads. The reader shows stored evidence only.
 
 
 ## 6. **Repeat the technical checks**
 
-Use the prepared runtime plus Playwright and a working Chromium executable. The implementation agent used Playwright `1.62.0` and Chrome for Testing Headless Shell `151.0.7922.34`. Set `CHROMIUM` to your executable. Stop your earlier local server before the default-port check. Omit `UI_DEFAULT_PORT` to use an available port. The optional `UI_EVIDENCE` path collects Chromium screenshots.
+Use the prepared runtime plus Playwright and a working Chromium executable. The implementation agent used Playwright `1.62.0` and Chrome for Testing Headless Shell `151.0.7922.34`. Set `CHROMIUM` to the Chromium executable. Stop the earlier local server before the default-port check. Omit `UI_DEFAULT_PORT` to use an available port. The optional `UI_EVIDENCE` path collects Chromium screenshots.
 
 ```sh
 export CHROMIUM=/absolute/path/to/chrome-headless-shell

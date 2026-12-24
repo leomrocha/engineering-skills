@@ -5,7 +5,7 @@ title: Engineering Skills architecture
 
 # How Engineering Skills handles a request
 
-Start with the decision or deliverable you want. Say which project and revision matter, what may change and which choices you want to make yourself. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
+State the requested decision or deliverable, project revision, permitted changes and decisions reserved for the project owner. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
 
 ![Engineering Skills context. The owner defines authority, the workflow consults project evidence and uses approved tools, and the owner receives the results.](engineering-context.svg)
 
@@ -21,13 +21,13 @@ The router selects procedures. Command scripts enter the runtime through the pro
 
 - **Individual skills.** Use the skills installer to make selected instructions and bundled helpers available to a client. Ask for the skill by name.
 - **Project runtime.** Use project setup for a versioned runtime, the project launcher and managed guidance. Choose the permitted knowledge collections separately. Existing installations can adopt matching skill folders.
-- **Native plugin.** Use the marketplace for your client when you need its plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
+- **Native plugin.** Use the client marketplace for native plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
 
 The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/README.md#installation-and-use) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
 
 ## Follow one request
 
-> Review the inspection record against the current drawing limits. Show what you used and leave the drawing unchanged.
+> Review the inspection record against the current drawing limits. Identify the source records and leave the drawing unchanged.
 
 1. **Route.** The engineering router selects the discipline and relevant procedures. A request to load a role alone waits for the task.
 2. **Find evidence.** The project can use its records or query a configured knowledge collection through the Model Context Protocol (MCP). Keep source revisions and locators with each claim. A drawing limit needs the right feature, units, revision and boundary conditions.

@@ -9,7 +9,7 @@ title: Save and recall project evidence
 
 1. **Save the observation.** Start with an initialized private project logbook. Ask the assistant to append a test record for the bore. Include the drawing revision, both diameter limits, the measured diameter and the comparison result. [Logbook setup and append example](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)
 2. **Keep the reference.** The logbook gives each entry a segment and ordinal. Keep both numbers with the inspection record.
-3. **Read the original.** From the package root, run `uv run python -B skills/verified-improvement/logbook.py project-log original 1:1`. Substitute your logbook path and entry reference for the example values. Check the drawing revision before using the measurement again.
+3. **Read the original.** From the package root, run `uv run python -B skills/verified-improvement/logbook.py project-log original 1:1`. Substitute the project logbook path and entry reference for the example values. Check the drawing revision before using the measurement again.
 
 ## Resume a launcher task
 

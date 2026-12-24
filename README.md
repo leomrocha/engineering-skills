@@ -1,32 +1,30 @@
 # Engineering skills
 
-Check a measurement against a drawing, find the source of a requirement, or pick up a design review where you left it. Engineering Skills gives your AI assistant engineering procedures and keeps the evidence for each decision in your project.
+Check a measurement against a drawing, find the source of a requirement, or resume a design review from its recorded decisions. Engineering Skills gives the assistant procedures for each task. The project keeps the observations, sources and results.
 
 ## TLDR Install
 
-From your project directory, select the skills and client you use:
+Run the installer from the project directory and select the client and skills.
 
 ```sh
 npx skills add leomrocha/engineering-skills
 ```
 
-Then tell your agent to use those skills.
+Then tell the agent to use those skills.
 
 For the local knowledge base and task recall, follow [Set up a client project](README.md#set-up-a-client-project). That setup adds the project launcher and connects it to a versioned runtime.
 
 ## First task: check a bore diameter
 
-> Use Feature Tolerances. Drawing A specifies a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Compare the measurement with the drawing limits and show which limits you used.
+> Use Feature Tolerances. Drawing A specifies a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Compare the measurement with the drawing limits and identify the limits used in the comparison.
 
-In this example, the comparison returns `WITHIN`. It applies to the measured diameter. To record the result, ask the assistant to append the drawing revision, limits, measurement and outcome to your initialized private project logbook. Keep the entry reference so you can reopen the original record.
+In this example, the comparison returns `WITHIN`. It applies to the measured diameter. To record the result, ask the assistant to append the drawing revision, limits, measurement and outcome to the initialized private project logbook. Keep the entry reference to reopen the original record.
 
 ## Architecture
 
-![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](docs/architecture/component-map.svg)
+![Client hooks supply procedures to the agent. Local checks draw on project records and knowledge sources and produce a report.](images/engineering-skills-overview.png)
 
-The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
-
-![The project owner supplies the task and permissions. Engineering Skills selects procedures and consults project evidence.](docs/architecture/engineering-context.svg)
+Engineering Skills supplies the profiles, skills and hooks. The client runs enabled hooks. The project launcher records operations and recalls task state. The knowledge reader retrieves source evidence from enabled collections. [Detailed architecture and data flows](docs/architecture/detailed.md)
 
 Choose a **profile** for the discipline and a **skill** for the task. For example, a mechanical engineer can use Feature Tolerances to check a bore, then Engineering Format to write the inspection record. [Architecture and project setup](docs/architecture/overview.md)
 
@@ -42,9 +40,15 @@ Choose a **profile** for the discipline and a **skill** for the task. For exampl
 
 [Save and recall project evidence](docs/memory-and-knowledge.md) · [Sources and design references](docs/design-sources.md)
 
+## Engineering language
+
+The writing and review skills use Simplified Technical English. They check the meaning of technical terms, name the actor and keep quantities, units and operating conditions with each claim. The project records ASD-STE100 Issue 9 as a standard for edition-specific review. [Controlled-language procedures and examples](docs/controlled-language.md)
+
+The package also contains grammar models for French and German instructions. French examples cover infinitive commands and subject–verb agreement. German examples cover formal address and separable verbs. The language collection includes French, German, Italian and Portuguese writing references. The search research also covers Multilingual E5 text embeddings. [Language sources and models](BIBLIOGRAPHY.md#controlled-language-and-multilingual-models)
+
 ## Installation and use
 
-Start with a task prompt such as “Use Engineering Skills to review the architectural decisions and available evidence for this building.” Select a profile and procedure that match the task. Choose one installation route for the client. Build a native marketplace only for the client you intend to use.
+Start with a task prompt such as “Use Engineering Skills to review the architectural decisions and available evidence for this building.” Select a profile and procedure that match the task. Choose one installation route for the client. Build a native marketplace only for the selected client.
 
 ### General installation with Node.js and npx
 
@@ -102,7 +106,7 @@ Select the project knowledge data root separately when the project needs databas
 
 ### Register a native Codex or Claude Code plugin
 
-Run one marketplace build command from the Engineering Skills checkout. Set `HOST` to `codex` or `claude` for the one client you intend to use. Give the build a new marketplace directory outside the checkout:
+Run one marketplace build command from the Engineering Skills checkout. Set `HOST` to `codex` or `claude` for the selected client. Give the build a new marketplace directory outside the checkout:
 
 ```sh
 uv run --locked python -B installers/native/build.py HOST /path/to/new-marketplace
@@ -292,6 +296,8 @@ The shared Python environment uses `uv.lock`. Run scripts with `uv run`. Do not 
 Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for reusable parts, assemblies and drawings. Use the [3D CAD Modeling guides](https://leomrocha.github.io/3d-cad-modeling/) to inspect drawings, build geometry or translate model files.
 
 [Engineering Skills website](https://leomrocha.github.io/engineering-skills/)
+
+[Bibliography and project inspirations](BIBLIOGRAPHY.md) · [Roadmap and direction](ROADMAP.md)
 
 Use [manual validation](MANUAL-VALIDATION.md) for the recorded arithmetic review and software benchmark checks. The [source register](SOURCE-REGISTER.md) identifies source material and attribution.
 

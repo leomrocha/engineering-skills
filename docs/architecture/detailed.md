@@ -5,7 +5,7 @@ title: Detailed architecture
 
 # Detailed architecture
 
-Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. Your project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the seven views below.
+Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. The project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the seven views below.
 
 ## 1. System map
 
@@ -154,7 +154,7 @@ The ontology schema records entities, meanings, facts and rules. The discovery i
 
 ## 5. Project observations, calculations and reports
 
-Engineering Skills can supply a comparison procedure. Your project supplies the drawing limits, measurement and units. For an inference that uses an encoded rule, the project schema keeps the run, observations, evaluated premises and conclusion together.
+Engineering Skills can supply a comparison procedure. The project supplies the drawing limits, measurement and units. For an inference that uses an encoded rule, the project schema keeps the run, observations, evaluated premises and conclusion together.
 
 ```mermaid
 flowchart LR
@@ -174,7 +174,7 @@ In the bore example, the drawing gives inclusive limits of 19.95 mm and 20.05 mm
 
 ## 6. Private work and optional contributions
 
-You choose whether to share a reusable change. Installation settings belong to the local installation. Drawings, measurements, decisions and trial logs belong to the project. A reusable change can start as a local candidate and stay there.
+The project owner chooses whether to share a reusable change. Installation settings belong to the local installation. Drawings, measurements, decisions and trial logs belong to the project. A reusable change can start as a local candidate and stay there.
 
 ```mermaid
 flowchart TD
