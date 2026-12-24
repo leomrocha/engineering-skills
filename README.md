@@ -1,6 +1,6 @@
 # Engineering Skills
 
-Engineering Skills gives an AI assistant procedures and tools for engineering work. Ask it to check a measurement against a drawing, find the source of a requirement, or write a technical report. With project setup, the assistant can also reopen earlier decisions and show which evidence it used.
+Engineering Skills gives an AI assistant procedures and tools for engineering work. Ask it to review requirements, trace decisions to their sources, or write a technical report. With project setup, the assistant can also reopen earlier decisions and show which evidence it used.
 
 ## TLDR Install
 
@@ -12,20 +12,9 @@ npx skills add leomrocha/engineering-skills
 
 Then tell the agent to use those skills.
 
-### Check a bore diameter
-
-For this example, select **Feature Tolerances** in the installer. Paste this request into the assistant:
-
-> Use Feature Tolerances. Drawing A allows a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Does the bore meet the drawing limits?
-
-**Expected answer:** `WITHIN`. The example measurement of 20.03 mm falls between the two drawing limits.
-
-[![Bore diameter on a millimetre scale. The 20.03 mm measurement falls inside the inclusive interval from 19.95 to 20.05 mm.](images/bore-diameter-check.svg)](skills/feature-tolerances/SKILL.md#scalar-record-and-operation)
-
 ## Contents
 
 - [TLDR Install](#tldr-install)
-  - [Check a bore diameter](#check-a-bore-diameter)
 - [Architecture](#architecture)
 - [Memory, recall and knowledge search](#memory-recall-and-knowledge-search)
 - [Engineering language](#engineering-language)
@@ -43,7 +32,7 @@ For this example, select **Feature Tolerances** in the installer. Paste this req
 
 ## Architecture
 
-The assistant follows the selected skill. A local script can do the calculation: in the bore example, the script compares the measured diameter with the drawing limits. A project with the runtime configured can also save the result or look up a source.
+The assistant follows the selected skill. Local scripts run checks on the project inputs. A project with the runtime configured can also save the result or look up a source.
 
 [![The assistant calls local tools. Scripts check project inputs. The knowledge reader opens enabled sources, and the project keeps its task records and reports.](images/engineering-skills-overview.png)](docs/architecture/detailed.md)
 
@@ -51,7 +40,7 @@ The assistant follows the selected skill. A local script can do the calculation:
 
 ## Memory, recall and knowledge search
 
-**Resume earlier work.** A task ID leads back to the project's recorded decisions and observations. If the drawing changes, the assistant can trace which checks used the earlier revision. An exact logbook reference opens the original entry.
+**Resume earlier work.** A task ID leads back to the project's recorded decisions and observations. If a requirement changes, the assistant can trace which checks used the earlier revision. An exact logbook reference opens the original entry.
 
 **Find a source.** Knowledge Search looks in the collections the project owner enables. It returns the procedure with its edition and section, so the reader can check the source.
 
@@ -66,8 +55,6 @@ The writing and review skills use Simplified Technical English. They check the m
 The package also contains grammar models for French and German instructions. French examples cover infinitive commands and subject–verb agreement. German examples cover formal address and separable verbs. The language collection includes French, German, Italian and Portuguese writing references. The search study examines Multilingual E5 for finding text across languages. [Language sources and models](BIBLIOGRAPHY.md#controlled-language-and-multilingual-models)
 
 ## Examples
-
-[Check a bore diameter](#check-a-bore-diameter) uses only the supplied drawing limits and measurement.
 
 ### Review verification readiness
 
@@ -105,7 +92,7 @@ For native plugins, startup hooks, local commands and updates, see the [installa
 
 ### Profiles
 
-A profile defines the role the assistant takes on a task, such as architect or mechanical engineer. The [13-profile catalogue](profiles/README.md) lists the available roles. The [package reference](contracts/package.md) gives the commands for selecting a profile and a procedure.
+A profile defines the role the assistant takes on a task, such as architect or software engineer. The [13-profile catalogue](profiles/README.md) lists the available roles. The [package reference](contracts/package.md) gives the commands for selecting a profile and a procedure.
 
 ### Skills
 

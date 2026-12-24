@@ -80,6 +80,7 @@
 
 ## Source editions and worked records
 
+- [Mechanical engineering use case: check a bore diameter](mechanical-bore-inspection.md)
 - [run0520 architecture — Curzon Street Station drawings](../kb/engineering/depth/curzon-drawings/README.md)
 - [scope](../kb/engineering/depth/ecss-annex-l/scope.md)
 - [scope](../kb/engineering/depth/ecss-annex-n/scope.md)
