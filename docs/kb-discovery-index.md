@@ -1,5 +1,7 @@
 # Offline knowledge-base discovery index
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 Observation date: 2026-12-17. Implementation model: `gpt-6-luna`.
 
 `kb/discovery.py` prepares external source evidence and imports it into the same SQLite file as the canonical knowledge base. It creates `discovery_source`, `discovery_record` and in-file FTS5 tables. It does not create ontology facts. The catalog MCP and HTTP servers open that SQLite file read-only; only these explicit offline commands write discovery rows.

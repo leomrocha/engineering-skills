@@ -5,7 +5,11 @@ title: Detailed architecture
 
 # Detailed architecture
 
+[Engineering Skills](../../README.md) › [Architecture and implementation](../../DOCUMENTATION.md#architecture-and-implementation)
+
 Engineering Skills supplies procedures, executable tools and knowledge-base schemas. The client runs the agent and its enabled hooks. The project supplies the drawings, observations and permissions, and keeps the results. A bore inspection illustrates how those parts work together across the seven views below.
+
+**On this page** — [System map](#1-system-map) · [Client hooks and runtime enforcement](#2-client-hooks-and-runtime-enforcement) · [Project memory and recall](#3-project-memory-and-recall) · [Knowledge-base schemas and source evidence](#4-knowledge-base-schemas-and-source-evidence) · [Project observations, calculations and reports](#5-project-observations-calculations-and-reports) · [Private work and optional contributions](#6-private-work-and-optional-contributions) · [Design sources and inspirations](#7-design-sources-and-inspirations)
 
 ## 1. System map
 

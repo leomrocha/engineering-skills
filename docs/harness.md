@@ -1,6 +1,10 @@
 # Engineering operation launcher
 
+[Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
+
 The local operator runs `scripts/eng_sk.py` from the package or the project binding. The CLI controls authorization. A host that gives a model unrestricted access to the operator shell, user state or project configuration can bypass this boundary. Restrict those paths and the shell in the host. The knowledge service continues to answer read-only queries.
+
+**On this page** — [Capture workflow evidence](#capture-workflow-evidence) · [Installation and controls](#installation-and-controls) · [Stage and recover an installed CAD reader](#stage-and-recover-an-installed-cad-reader) · [Read task status and scoped recall](#read-task-status-and-scoped-recall) · [Authorize a stage and check a repeated result](#authorize-a-stage-and-check-a-repeated-result) · [Compare engineering procedures](#compare-engineering-procedures) · [Register a project procedure](#register-a-project-procedure) · [Optional model dispatch](#optional-model-dispatch) · [Receipt conflict notices and decisions](#receipt-conflict-notices-and-decisions) · [Upgrade existing callers](#upgrade-existing-callers) · [Benchmark source identity](#benchmark-source-identity) · [Host limits](#host-limits) · [Select questions and assess individual characteristics](#select-questions-and-assess-individual-characteristics)
 
 ## Capture workflow evidence
 

@@ -1,5 +1,7 @@
 # Search registered DBpedia and Wikipedia editions
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 MCP `search_kbs` reads each registered edition directly. Set `providers` in the project’s `.engineering-skills/data.json`. Each `dbpedia` or `wikipedia` entry requires `path`, `edition`, `source_url` and `attribution`. Use the actual edition or retrieval date. Set the path relative to the project or use an absolute path to a direct regular file. Register only files the project owner has authorized for local use. Preserve the issuer’s attribution and dataset terms.
 
 1. DBpedia accepts N-Triples, including gzip or bzip2 compression. Search matches serialized subject, predicate and object terms. Results retain the edition attribution. [DBpedia downloads](https://www.dbpedia.org/resources/downloads/) and [RDF 1.1 N-Triples](https://www.w3.org/TR/n-triples/).

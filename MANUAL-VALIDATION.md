@@ -1,5 +1,7 @@
 # Manual validation — Engineering Skills 0.5.23
 
+[Engineering Skills](README.md) › [Sources, validation and direction](DOCUMENTATION.md#sources-validation-and-direction)
+
 Development pauses at this checkpoint. Leo owns the decision to approve, request a correction, or revise the plan. Record that decision below.
 
 ## Install and test the offline package

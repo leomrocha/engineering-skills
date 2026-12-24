@@ -1,5 +1,7 @@
 # Engineering Skills — Codex CLI setup reference candidate
 
+[Engineering Skills](../../README.md) › [Setup and client controls](../../DOCUMENTATION.md#setup-and-client-controls)
+
 The Engineering Skills 0.5.24 controlled-language candidate 3 uses the Codex CLI project setup adapter. The adapter installs project skills and the local runtime with hooks disabled.
 
 ## Scope and dependency ownership

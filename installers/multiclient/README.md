@@ -1,5 +1,7 @@
 # Engineering Skills multi-client project setup
 
+[Engineering Skills](../../README.md) › [Setup and client controls](../../DOCUMENTATION.md#setup-and-client-controls)
+
 The Engineering Skills 0.5.24 controlled-language candidate 3 includes eight skills. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
 
 ## Build the runtime

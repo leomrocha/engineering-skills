@@ -5,6 +5,8 @@ title: Save and recall project evidence
 
 # Save and recall project evidence
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 ## Reopen a logbook entry
 
 1. **Save the observation.** Start with an initialized private project logbook. Ask the assistant to append a test record for the bore. Include the drawing revision, both diameter limits, the measured diameter and the comparison result. [Logbook setup and append example](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)

@@ -1,5 +1,7 @@
 # Build local Engineering Skills marketplaces
 
+[Engineering Skills](../../README.md) › [Setup and client controls](../../DOCUMENTATION.md#setup-and-client-controls)
+
 From the Engineering Skills checkout, build a marketplace for one selected host in a new directory outside the checkout:
 
 ```sh

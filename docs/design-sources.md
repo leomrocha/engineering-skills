@@ -5,6 +5,8 @@ title: Sources and design references
 
 # Sources and design references
 
+[Engineering Skills](../README.md) › [Sources, validation and direction](../DOCUMENTATION.md#sources-validation-and-direction)
+
 ## Cognitive science and neuroscience
 
 **Working memory.** Alan Baddeley’s *Working Memory* (1992) describes the temporary storage and manipulation of information during cognitive tasks. A useful comparison in Engineering Skills is the task view: the reader can inspect the records relevant to one request while the project retains the originals. [Science paper](https://doi.org/10.1126/science.1736359)

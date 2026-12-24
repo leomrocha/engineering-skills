@@ -1,5 +1,7 @@
 # Reference-only multimedia interface
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 ## Record storage
 
 `kb/media_reference.sql` adds the optional `media_reference` and `media_segment` tables to an existing common knowledge database. `media_reference` stores a stable `(provider, record_id, revision)` identity, pinned record URI, optional media and source-page URIs, media type and MIME type, title, language, duration in milliseconds, creator, per-record license and attribution, observation timestamp, linked source statement and optional passage, local relative path, locator JSON and provider metadata JSON. `media_segment` stores transcript, caption, chapter, description, page and figure text with language, time interval in milliseconds, page number, coordinate-frame region, source locator and attribution. These tables store no image, audio, video or PDF bytes.

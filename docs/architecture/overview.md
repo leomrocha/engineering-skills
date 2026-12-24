@@ -5,11 +5,15 @@ title: Engineering Skills architecture
 
 # How Engineering Skills handles a request
 
+[Engineering Skills](../../README.md) › [Architecture and implementation](../../DOCUMENTATION.md#architecture-and-implementation)
+
 State the requested decision or deliverable, project revision, permitted changes and decisions reserved for the project owner. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
 
 ![Engineering Skills context. The owner defines authority, the workflow consults project evidence and uses approved tools, and the owner receives the results.](engineering-context.svg)
 
 **Figure 1.** The client supplies the request. The project keeps its engineering evidence and deliverables. The available connections depend on the installation and the permissions for this project.
+
+[Detailed architecture diagrams](detailed.md) · [Agent implementation guide](agent-guide.md)
 
 ## Component map
 

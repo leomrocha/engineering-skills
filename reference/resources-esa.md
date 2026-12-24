@@ -1,0 +1,307 @@
+# ESA engineering resources
+
+[Engineering Skills](../README.md) › [Engineering resource catalogue](engineering-resources.md)
+
+- [Guide to the software architectural design phase](#guide-to-the-software-architectural-design-phase) (137)
+- [Guide to the software requirements definition phase](#guide-to-the-software-requirements-definition-phase) (145)
+- [What is concurrent engineering?](#what-is-concurrent-engineering) (3)
+
+## Guide to the software architectural design phase
+
+ESA. [Catalogue](engineering-resources.md)
+
+- [Architectural Transformation](../kb/engineering/markdown/R-ESA-AD-ARCHITECTURAL-TRANSFORMATION-v1.md) · `R-ESA-AD-ARCHITECTURAL-TRANSFORMATION-v1`
+- [Architecture Entry](../kb/engineering/markdown/R-ESA-AD-ARCHITECTURE-ENTRY-v1.md) · `R-ESA-AD-ARCHITECTURE-ENTRY-v1`
+- [Architecture Trace](../kb/engineering/markdown/R-ESA-AD-ARCHITECTURE-TRACE-v1.md) · `R-ESA-AD-ARCHITECTURE-TRACE-v1`
+- [Assess a maintenance-based exception for a compiler extension](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-v1.md) · `R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-v1`
+- [Assess readiness for detailed design.](../kb/engineering/markdown/R-ESA-AD-DETAIL-STOP-AT-SEQUENTIAL-v1.md) · `R-ESA-AD-DETAIL-STOP-AT-SEQUENTIAL-v1`
+- [Baseline Change](../kb/engineering/markdown/R-ESA-AD-BASELINE-CHANGE-v1.md) · `R-ESA-AD-BASELINE-CHANGE-v1`
+- [Booch Processor Allocation](../kb/engineering/markdown/R-ESA-AD-BOOCH-PROCESSOR-ALLOCATION-v1.md) · `R-ESA-AD-BOOCH-PROCESSOR-ALLOCATION-v1`
+- [Calculate graph complexity for a single connected component](../kb/engineering/markdown/R-ESA-AD-ITEMS-CYCLOMATIC-v1.md) · `R-ESA-AD-ITEMS-CYCLOMATIC-v1`
+- [Carry the allocated requirement to detailed design.](../kb/engineering/markdown/R-ESA-AD-DETAIL-DEFERRED-ALLOCATION-v1.md) · `R-ESA-AD-DETAIL-DEFERRED-ALLOCATION-v1`
+- [Case Interchange](../kb/engineering/markdown/R-ESA-AD-CASE-INTERCHANGE-v1.md) · `R-ESA-AD-CASE-INTERCHANGE-v1`
+- [Check the historical software production package duration](../kb/engineering/markdown/R-ESA-AD-ITEMS-WORK-PACKAGE-DURATION-v1.md) · `R-ESA-AD-ITEMS-WORK-PACKAGE-DURATION-v1`
+- [Choose the appropriate architectural view for the reviewer](../kb/engineering/markdown/R-ESA-AD-ITEMS-CHOOSING-VIEWS-v1.md) · `R-ESA-AD-ITEMS-CHOOSING-VIEWS-v1`
+- [Classify observations against the seven historical design metrics](../kb/engineering/markdown/R-ESA-AD-ITEMS-METRIC-v1.md) · `R-ESA-AD-ITEMS-METRIC-v1`
+- [Classify the cohesion a component actually exhibits](../kb/engineering/markdown/R-ESA-AD-ITEMS-COHESION-CLASS-v1.md) · `R-ESA-AD-ITEMS-COHESION-CLASS-v1`
+- [Classify the polling path and examine elapsed time.](../kb/engineering/markdown/R-ESA-AD-DETAIL-POLLING-CLASSIFICATION-v1.md) · `R-ESA-AD-DETAIL-POLLING-CLASSIFICATION-v1`
+- [Coad Design Views](../kb/engineering/markdown/R-ESA-AD-COAD-DESIGN-VIEWS-v1.md) · `R-ESA-AD-COAD-DESIGN-VIEWS-v1`
+- [Compare a proposed mixed-language design with its maintenance cost](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-v1.md) · `R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-v1`
+- [Compare the two illustrated abstraction hierarchies](../kb/engineering/markdown/R-ESA-AD-ITEMS-LAYERS-v1.md) · `R-ESA-AD-ITEMS-LAYERS-v1`
+- [Component Clarity](../kb/engineering/markdown/R-ESA-AD-COMPONENT-CLARITY-v1.md) · `R-ESA-AD-COMPONENT-CLARITY-v1`
+- [Component Coupling](../kb/engineering/markdown/R-ESA-AD-COMPONENT-COUPLING-v1.md) · `R-ESA-AD-COMPONENT-COUPLING-v1`
+- [Component Coupling](../kb/engineering/markdown/R-ESA-AD-COMPONENT-COUPLING-v2.md) · `R-ESA-AD-COMPONENT-COUPLING-v2`
+- [Component Purpose](../kb/engineering/markdown/R-ESA-AD-COMPONENT-PURPOSE-v1.md) · `R-ESA-AD-COMPONENT-PURPOSE-v1`
+- [Component Purpose](../kb/engineering/markdown/R-ESA-AD-COMPONENT-PURPOSE-v2.md) · `R-ESA-AD-COMPONENT-PURPOSE-v2`
+- [Control Path](../kb/engineering/markdown/R-ESA-AD-CONTROL-PATH-v1.md) · `R-ESA-AD-CONTROL-PATH-v1`
+- [Data Structure](../kb/engineering/markdown/R-ESA-AD-DATA-STRUCTURE-v1.md) · `R-ESA-AD-DATA-STRUCTURE-v1`
+- [Dd Configuration Scope](../kb/engineering/markdown/R-ESA-AD-DD-CONFIGURATION-SCOPE-v1.md) · `R-ESA-AD-DD-CONFIGURATION-SCOPE-v1`
+- [Dd Qa Plan](../kb/engineering/markdown/R-ESA-AD-DD-QA-PLAN-v1.md) · `R-ESA-AD-DD-QA-PLAN-v1`
+- [Dd Verification Plan](../kb/engineering/markdown/R-ESA-AD-DD-VERIFICATION-PLAN-v1.md) · `R-ESA-AD-DD-VERIFICATION-PLAN-v1`
+- [Dd Work Plan](../kb/engineering/markdown/R-ESA-AD-DD-WORK-PLAN-v1.md) · `R-ESA-AD-DD-WORK-PLAN-v1`
+- [Decompose Components](../kb/engineering/markdown/R-ESA-AD-DECOMPOSE-COMPONENTS-v1.md) · `R-ESA-AD-DECOMPOSE-COMPONENTS-v1`
+- [Define language and compiler boundaries](../kb/engineering/markdown/R-ESA-AD-ITEMS-COMPILER-PIN-v1.md) · `R-ESA-AD-ITEMS-COMPILER-PIN-v1`
+- [Design Author](../kb/engineering/markdown/R-ESA-AD-DESIGN-AUTHOR-v1.md) · `R-ESA-AD-DESIGN-AUTHOR-v1`
+- [Design Consistency](../kb/engineering/markdown/R-ESA-AD-DESIGN-CONSISTENCY-v1.md) · `R-ESA-AD-DESIGN-CONSISTENCY-v1`
+- [Design Distribution](../kb/engineering/markdown/R-ESA-AD-DESIGN-DISTRIBUTION-v1.md) · `R-ESA-AD-DESIGN-DISTRIBUTION-v1`
+- [Design Document Readiness](../kb/engineering/markdown/R-ESA-AD-DESIGN-DOCUMENT-READINESS-v1.md) · `R-ESA-AD-DESIGN-DOCUMENT-READINESS-v1`
+- [Design Document Tool](../kb/engineering/markdown/R-ESA-AD-DESIGN-DOCUMENT-TOOL-v1.md) · `R-ESA-AD-DESIGN-DOCUMENT-TOOL-v1`
+- [Design Review](../kb/engineering/markdown/R-ESA-AD-DESIGN-REVIEW-v1.md) · `R-ESA-AD-DESIGN-REVIEW-v1`
+- [Design Trace Practices](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRACE-PRACTICES-v1.md) · `R-ESA-AD-DESIGN-TRACE-PRACTICES-v1`
+- [Design Trace Practices](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRACE-PRACTICES-v2.md) · `R-ESA-AD-DESIGN-TRACE-PRACTICES-v2`
+- [Design Trade](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRADE-v1.md) · `R-ESA-AD-DESIGN-TRADE-v1`
+- [Distinguish edition date and approval date](../kb/engineering/markdown/R-ESA-AD-ITEMS-ISSUE-DATES-v1.md) · `R-ESA-AD-ITEMS-ISSUE-DATES-v1`
+- [Distinguish service use and internal access](../kb/engineering/markdown/R-ESA-AD-ITEMS-OODLE-RELATION-v1.md) · `R-ESA-AD-ITEMS-OODLE-RELATION-v1`
+- [Distinguish subordination from execution constraints](../kb/engineering/markdown/R-ESA-AD-ITEMS-CHILD-DEPENDENCY-v1.md) · `R-ESA-AD-ITEMS-CHILD-DEPENDENCY-v1`
+- [Duplicate Design](../kb/engineering/markdown/R-ESA-AD-DUPLICATE-DESIGN-v1.md) · `R-ESA-AD-DUPLICATE-DESIGN-v1`
+- [Duplicate Design](../kb/engineering/markdown/R-ESA-AD-DUPLICATE-DESIGN-v2.md) · `R-ESA-AD-DUPLICATE-DESIGN-v2`
+- [Feature Prototype](../kb/engineering/markdown/R-ESA-AD-FEATURE-PROTOTYPE-v1.md) · `R-ESA-AD-FEATURE-PROTOTYPE-v1`
+- [Formal Design Prerequisite](../kb/engineering/markdown/R-ESA-AD-FORMAL-DESIGN-PREREQUISITE-v1.md) · `R-ESA-AD-FORMAL-DESIGN-PREREQUISITE-v1`
+- [Function Allocation](../kb/engineering/markdown/R-ESA-AD-FUNCTION-ALLOCATION-v1.md) · `R-ESA-AD-FUNCTION-ALLOCATION-v1`
+- [Hand off the four DD plan sections.](../kb/engineering/markdown/R-ESA-AD-NEXT-PHASE-SET-HIST-v1.md) · `R-ESA-AD-NEXT-PHASE-SET-HIST-v1`
+- [Hidden Decisions](../kb/engineering/markdown/R-ESA-AD-HIDDEN-DECISIONS-v1.md) · `R-ESA-AD-HIDDEN-DECISIONS-v1`
+- [Hidden Decisions](../kb/engineering/markdown/R-ESA-AD-HIDDEN-DECISIONS-v2.md) · `R-ESA-AD-HIDDEN-DECISIONS-v2`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-AD-ITEMS-PRACTICE-1-v1.md) · `R-ESA-AD-ITEMS-PRACTICE-1-v1`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-AD-ITEMS-PRACTICE-13-v1.md) · `R-ESA-AD-ITEMS-PRACTICE-13-v1`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-AD-ITEMS-PRACTICE-19-v1.md) · `R-ESA-AD-ITEMS-PRACTICE-19-v1`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-AD-ITEMS-PRACTICE-7-v1.md) · `R-ESA-AD-ITEMS-PRACTICE-7-v1`
+- [Identify the historical trace matrix fields](../kb/engineering/markdown/R-ESA-AD-ITEMS-MATRIX-FORM-v1.md) · `R-ESA-AD-ITEMS-MATRIX-FORM-v1`
+- [Identify the optional document overview in the ADD](../kb/engineering/markdown/R-ESA-AD-ITEMS-OVERVIEW-OPTION-v1.md) · `R-ESA-AD-ITEMS-OVERVIEW-OPTION-v1`
+- [Identify the source of component coupling](../kb/engineering/markdown/R-ESA-AD-ITEMS-COUPLING-CLASS-v1.md) · `R-ESA-AD-ITEMS-COUPLING-CLASS-v1`
+- [Integration Plan](../kb/engineering/markdown/R-ESA-AD-INTEGRATION-PLAN-v1.md) · `R-ESA-AD-INTEGRATION-PLAN-v1`
+- [Interface Design](../kb/engineering/markdown/R-ESA-AD-INTERFACE-DESIGN-v1.md) · `R-ESA-AD-INTERFACE-DESIGN-v1`
+- [Interface Design](../kb/engineering/markdown/R-ESA-AD-INTERFACE-DESIGN-v2.md) · `R-ESA-AD-INTERFACE-DESIGN-v2`
+- [Interpret the historical document tree](../kb/engineering/markdown/R-ESA-AD-ITEMS-TREE-v1.md) · `R-ESA-AD-ITEMS-TREE-v1`
+- [Jackson Continuity](../kb/engineering/markdown/R-ESA-AD-JACKSON-CONTINUITY-v1.md) · `R-ESA-AD-JACKSON-CONTINUITY-v1`
+- [Keep feasibility estimates and requirements trace links separate](../kb/engineering/markdown/R-ESA-AD-ITEMS-ESTIMATE-MATRIX-v1.md) · `R-ESA-AD-ITEMS-ESTIMATE-MATRIX-v1`
+- [Language Review](../kb/engineering/markdown/R-ESA-AD-LANGUAGE-REVIEW-v1.md) · `R-ESA-AD-LANGUAGE-REVIEW-v1`
+- [Locate the authoritative interface data description](../kb/engineering/markdown/R-ESA-AD-ITEMS-INTERFACE-DUPLICATION-v1.md) · `R-ESA-AD-ITEMS-INTERFACE-DUPLICATION-v1`
+- [Map four Yourdon model views to their historical phases](../kb/engineering/markdown/R-ESA-AD-ITEMS-YOURDON-v1.md) · `R-ESA-AD-ITEMS-YOURDON-v1`
+- [Map JSD activities to the historical phases](../kb/engineering/markdown/R-ESA-AD-ITEMS-JSD-v1.md) · `R-ESA-AD-ITEMS-JSD-v1`
+- [Match the physical-model tool to the selected parts of the design method](../kb/engineering/markdown/R-ESA-AD-ITEMS-METHOD-COVERAGE-v1.md) · `R-ESA-AD-ITEMS-METHOD-COVERAGE-v1`
+- [Model Repository](../kb/engineering/markdown/R-ESA-AD-MODEL-REPOSITORY-v1.md) · `R-ESA-AD-MODEL-REPOSITORY-v1`
+- [Monitor current work against its phase plans.](../kb/engineering/markdown/R-ESA-AD-ACTIVE-PLAN-BASELINE-HIST-v1.md) · `R-ESA-AD-ACTIVE-PLAN-BASELINE-HIST-v1`
+- [Omt Allocation](../kb/engineering/markdown/R-ESA-AD-OMT-ALLOCATION-v1.md) · `R-ESA-AD-OMT-ALLOCATION-v1`
+- [Oodle Class Model](../kb/engineering/markdown/R-ESA-AD-OODLE-CLASS-MODEL-v1.md) · `R-ESA-AD-OODLE-CLASS-MODEL-v1`
+- [Operator Interface](../kb/engineering/markdown/R-ESA-AD-OPERATOR-INTERFACE-v1.md) · `R-ESA-AD-OPERATOR-INTERFACE-v1`
+- [Operator Interface](../kb/engineering/markdown/R-ESA-AD-OPERATOR-INTERFACE-v2.md) · `R-ESA-AD-OPERATOR-INTERFACE-v2`
+- [Order Dependent Functions](../kb/engineering/markdown/R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS-v1.md) · `R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS-v1`
+- [Order Dependent Functions](../kb/engineering/markdown/R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS-v2.md) · `R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS-v2`
+- [Place interface data at the right design stage](../kb/engineering/markdown/R-ESA-AD-ITEMS-DATA-DEPTH-v1.md) · `R-ESA-AD-ITEMS-DATA-DEPTH-v1`
+- [Platform Isolation](../kb/engineering/markdown/R-ESA-AD-PLATFORM-ISOLATION-v1.md) · `R-ESA-AD-PLATFORM-ISOLATION-v1`
+- [Platform Isolation](../kb/engineering/markdown/R-ESA-AD-PLATFORM-ISOLATION-v2.md) · `R-ESA-AD-PLATFORM-ISOLATION-v2`
+- [Preserve the outline when a numbered section is inapplicable](../kb/engineering/markdown/R-ESA-AD-ITEMS-OUTLINE-v1.md) · `R-ESA-AD-ITEMS-OUTLINE-v1`
+- [Record availability of the required design skills.](../kb/engineering/markdown/R-ESA-AD-DETAIL-PHASE-COMPETENCE-v1.md) · `R-ESA-AD-DETAIL-PHASE-COMPETENCE-v1`
+- [Record predictive evidence and its calibration.](../kb/engineering/markdown/R-ESA-AD-DETAIL-RELIABILITY-EVIDENCE-v1.md) · `R-ESA-AD-DETAIL-RELIABILITY-EVIDENCE-v1`
+- [Record the four applicable design considerations.](../kb/engineering/markdown/R-ESA-AD-DETAIL-OPERATOR-DESIGN-v1.md) · `R-ESA-AD-DETAIL-OPERATOR-DESIGN-v1`
+- [Record the observed result alongside the estimate.](../kb/engineering/markdown/R-ESA-AD-DETAIL-IO-TIME-BASIS-v1.md) · `R-ESA-AD-DETAIL-IO-TIME-BASIS-v1`
+- [Record the platform-specific component.](../kb/engineering/markdown/R-ESA-AD-DETAIL-PORTABILITY-EXCEPTION-v1.md) · `R-ESA-AD-DETAIL-PORTABILITY-EXCEPTION-v1`
+- [Record variations of the selected architectural design method](../kb/engineering/markdown/R-ESA-AD-ITEMS-METHOD-DEVIATIONS-v1.md) · `R-ESA-AD-ITEMS-METHOD-DEVIATIONS-v1`
+- [Reopen a design decision affected by lower-level findings](../kb/engineering/markdown/R-ESA-AD-ITEMS-LAYER-REOPEN-v1.md) · `R-ESA-AD-ITEMS-LAYER-REOPEN-v1`
+- [Repair Time Evidence](../kb/engineering/markdown/R-ESA-AD-REPAIR-TIME-EVIDENCE-v1.md) · `R-ESA-AD-REPAIR-TIME-EVIDENCE-v1`
+- [Repair Time Evidence](../kb/engineering/markdown/R-ESA-AD-REPAIR-TIME-EVIDENCE-v2.md) · `R-ESA-AD-REPAIR-TIME-EVIDENCE-v2`
+- [Replay the single sequential path example](../kb/engineering/markdown/R-ESA-AD-ITEMS-CYCLO-v1.md) · `R-ESA-AD-ITEMS-CYCLO-v1`
+- [Resource Estimate](../kb/engineering/markdown/R-ESA-AD-RESOURCE-ESTIMATE-v1.md) · `R-ESA-AD-RESOURCE-ESTIMATE-v1`
+- [Retain the alternatives as project history.](../kb/engineering/markdown/R-ESA-AD-DETAIL-OPTIONS-ARCHIVE-v1.md) · `R-ESA-AD-DETAIL-OPTIONS-ARCHIVE-v1`
+- [Retain the file-level boundary.](../kb/engineering/markdown/R-ESA-AD-DETAIL-INTERFACE-ABSTRACTION-v1.md) · `R-ESA-AD-DETAIL-INTERFACE-ABSTRACTION-v1`
+- [Retain the project rationale with the selected approach.](../kb/engineering/markdown/R-ESA-AD-DETAIL-METHOD-CHOICE-v1.md) · `R-ESA-AD-DETAIL-METHOD-CHOICE-v1`
+- [Retain the reviewed exception.](../kb/engineering/markdown/R-ESA-AD-DETAIL-FAN-OUT-EXCEPTION-v1.md) · `R-ESA-AD-DETAIL-FAN-OUT-EXCEPTION-v1`
+- [Retain the three report classes.](../kb/engineering/markdown/R-ESA-AD-DETAIL-PHASE-ARCHIVE-v1.md) · `R-ESA-AD-DETAIL-PHASE-ARCHIVE-v1`
+- [Reuse Quality](../kb/engineering/markdown/R-ESA-AD-REUSE-QUALITY-v1.md) · `R-ESA-AD-REUSE-QUALITY-v1`
+- [Reuse Quality](../kb/engineering/markdown/R-ESA-AD-REUSE-QUALITY-v2.md) · `R-ESA-AD-REUSE-QUALITY-v2`
+- [Review a component description using its type](../kb/engineering/markdown/R-ESA-AD-ITEMS-TYPE-FUNCTION-v1.md) · `R-ESA-AD-ITEMS-TYPE-FUNCTION-v1`
+- [Review a one-way control path](../kb/engineering/markdown/R-ESA-AD-ITEMS-ONE-WAY-MESSAGE-v1.md) · `R-ESA-AD-ITEMS-ONE-WAY-MESSAGE-v1`
+- [Review a portability exception for a compiler extension](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRADE-EXTENSION-v1.md) · `R-ESA-AD-DESIGN-TRADE-EXTENSION-v1`
+- [Review a required grouping of components that execute together](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRADE-PACKAGING-v1.md) · `R-ESA-AD-DESIGN-TRADE-PACKAGING-v1`
+- [Review an architectural description under historical ESA guidance](../kb/engineering/markdown/R-PSS-05-04-v1.md) · `R-PSS-05-04-v1`
+- [Review available implementation and analysis tools during language selection](../kb/engineering/markdown/R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-v1.md) · `R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-v1`
+- [Review consistent application of the documented method.](../kb/engineering/markdown/R-ESA-AD-DETAIL-RECOGNIZED-METHOD-v1.md) · `R-ESA-AD-DETAIL-RECOGNIZED-METHOD-v1`
+- [Review selectable consistency checking and concurrent nonlocal edits](../kb/engineering/markdown/R-ESA-AD-ITEMS-CHECKING-MODE-v1.md) · `R-ESA-AD-ITEMS-CHECKING-MODE-v1`
+- [Review the arrangements for integration testing](../kb/engineering/markdown/R-ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-v1.md) · `R-ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-v1`
+- [Review the component evidence for the intended reuse.](../kb/engineering/markdown/R-ESA-AD-DETAIL-REUSE-QUALITY-REVIEW-v1.md) · `R-ESA-AD-DETAIL-REUSE-QUALITY-REVIEW-v1`
+- [Review the detailed-design configuration scope](../kb/engineering/markdown/R-ESA-AD-ITEMS-CONFIGURATION-SET-v1.md) · `R-ESA-AD-ITEMS-CONFIGURATION-SET-v1`
+- [Review the detailed-design planning evidence](../kb/engineering/markdown/R-ESA-AD-ITEMS-DD-COST-NETWORK-v1.md) · `R-ESA-AD-ITEMS-DD-COST-NETWORK-v1`
+- [Review the disposition gate before detailed design](../kb/engineering/markdown/R-ESA-AD-ITEMS-RID-CLOSURE-v1.md) · `R-ESA-AD-ITEMS-RID-CLOSURE-v1`
+- [Review the grouping as one meaningful interface object.](../kb/engineering/markdown/R-ESA-AD-DETAIL-MEANINGFUL-AGGREGATION-v1.md) · `R-ESA-AD-DETAIL-MEANINGFUL-AGGREGATION-v1`
+- [Review the missing safety requirement at design time](../kb/engineering/markdown/R-ESA-AD-ITEMS-OMITTED-SAFETY-v1.md) · `R-ESA-AD-ITEMS-OMITTED-SAFETY-v1`
+- [Review the selected CASE-tool capability profile](../kb/engineering/markdown/R-ESA-AD-ITEMS-CASE-1-v1.md) · `R-ESA-AD-ITEMS-CASE-1-v1`
+- [Review the selected CASE-tool capability profile](../kb/engineering/markdown/R-ESA-AD-ITEMS-CASE-15-v1.md) · `R-ESA-AD-ITEMS-CASE-15-v1`
+- [Review the selected CASE-tool capability profile](../kb/engineering/markdown/R-ESA-AD-ITEMS-CASE-29-v1.md) · `R-ESA-AD-ITEMS-CASE-29-v1`
+- [Review the simulator and its interface as external verification artifacts.](../kb/engineering/markdown/R-ESA-AD-DETAIL-EXTERNAL-SIMULATOR-v1.md) · `R-ESA-AD-DETAIL-EXTERNAL-SIMULATOR-v1`
+- [Review the stable identity of a component](../kb/engineering/markdown/R-ESA-AD-ITEMS-COMPONENT-NAMING-v1.md) · `R-ESA-AD-ITEMS-COMPONENT-NAMING-v1`
+- [Route external interface descriptions separately from project background](../kb/engineering/markdown/R-ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-v1.md) · `R-ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-v1`
+- [Route historical SSADM activities to ESA phases](../kb/engineering/markdown/R-ESA-AD-ITEMS-SSADM-PHASE-v1.md) · `R-ESA-AD-ITEMS-SSADM-PHASE-v1`
+- [Route the integration test plan for review.](../kb/engineering/markdown/R-ESA-AD-TEST-PLAN-HANDOFF-HIST-v1.md) · `R-ESA-AD-TEST-PLAN-HANDOFF-HIST-v1`
+- [Sadt Design Behavior](../kb/engineering/markdown/R-ESA-AD-SADT-DESIGN-BEHAVIOR-v1.md) · `R-ESA-AD-SADT-DESIGN-BEHAVIOR-v1`
+- [Safety Operating States](../kb/engineering/markdown/R-ESA-AD-SAFETY-OPERATING-STATES-v1.md) · `R-ESA-AD-SAFETY-OPERATING-STATES-v1`
+- [Safety Operating States](../kb/engineering/markdown/R-ESA-AD-SAFETY-OPERATING-STATES-v2.md) · `R-ESA-AD-SAFETY-OPERATING-STATES-v2`
+- [Separate environmental resources and processing detail](../kb/engineering/markdown/R-ESA-AD-ITEMS-PROCESS-DEPTH-v1.md) · `R-ESA-AD-ITEMS-PROCESS-DEPTH-v1`
+- [Service Performance](../kb/engineering/markdown/R-ESA-AD-SERVICE-PERFORMANCE-v1.md) · `R-ESA-AD-SERVICE-PERFORMANCE-v1`
+- [Service Performance](../kb/engineering/markdown/R-ESA-AD-SERVICE-PERFORMANCE-v2.md) · `R-ESA-AD-SERVICE-PERFORMANCE-v2`
+- [Specialist Handoff](../kb/engineering/markdown/R-ESA-AD-SPECIALIST-HANDOFF-v1.md) · `R-ESA-AD-SPECIALIST-HANDOFF-v1`
+- [Ssadm Cross Check](../kb/engineering/markdown/R-ESA-AD-SSADM-CROSS-CHECK-v1.md) · `R-ESA-AD-SSADM-CROSS-CHECK-v1`
+- [System Prototype](../kb/engineering/markdown/R-ESA-AD-SYSTEM-PROTOTYPE-v1.md) · `R-ESA-AD-SYSTEM-PROTOTYPE-v1`
+- [Test Interface](../kb/engineering/markdown/R-ESA-AD-TEST-INTERFACE-v1.md) · `R-ESA-AD-TEST-INTERFACE-v1`
+- [Test Interface](../kb/engineering/markdown/R-ESA-AD-TEST-INTERFACE-v2.md) · `R-ESA-AD-TEST-INTERFACE-v2`
+- [Trace approved inputs to phase deliverables](../kb/engineering/markdown/R-ESA-AD-ITEMS-FLOW-v1.md) · `R-ESA-AD-ITEMS-FLOW-v1`
+- [Trace the identified historical practice to its parent standard.](../kb/engineering/markdown/R-ESA-AD-PRACTICE-ORIGIN-HIST-v1.md) · `R-ESA-AD-PRACTICE-ORIGIN-HIST-v1`
+- [Use the matching metric definition.](../kb/engineering/markdown/R-ESA-AD-DETAIL-COMPLEXITY-TABLE-v1.md) · `R-ESA-AD-DETAIL-COMPLEXITY-TABLE-v1`
+- [Yourdon Physical Design](../kb/engineering/markdown/R-ESA-AD-YOURDON-PHYSICAL-DESIGN-v1.md) · `R-ESA-AD-YOURDON-PHYSICAL-DESIGN-v1`
+
+## Guide to the software requirements definition phase
+
+ESA. [Catalogue](engineering-resources.md)
+
+- [Access Requirement](../kb/engineering/markdown/R-ESA-SR-ACCESS-REQUIREMENT-v1.md) · `R-ESA-SR-ACCESS-REQUIREMENT-v1`
+- [Ad Cm Scope](../kb/engineering/markdown/R-ESA-SR-AD-CM-SCOPE-v1.md) · `R-ESA-SR-AD-CM-SCOPE-v1`
+- [Ad Qa Plan](../kb/engineering/markdown/R-ESA-SR-AD-QA-PLAN-v1.md) · `R-ESA-SR-AD-QA-PLAN-v1`
+- [Ad Trace Plan](../kb/engineering/markdown/R-ESA-SR-AD-TRACE-PLAN-v1.md) · `R-ESA-SR-AD-TRACE-PLAN-v1`
+- [Ad Work Plan](../kb/engineering/markdown/R-ESA-SR-AD-WORK-PLAN-v1.md) · `R-ESA-SR-AD-WORK-PLAN-v1`
+- [Allocate requirements authorship and review opportunities](../kb/engineering/markdown/R-ESA-SR-ITEMS-PARTICIPATION-v1.md) · `R-ESA-SR-ITEMS-PARTICIPATION-v1`
+- [Apply the guide’s small-project exception](../kb/engineering/markdown/R-ESA-SR-ITEMS-CASE-EXCEPTION-v1.md) · `R-ESA-SR-ITEMS-CASE-EXCEPTION-v1`
+- [Author Responsibility](../kb/engineering/markdown/R-ESA-SR-AUTHOR-RESPONSIBILITY-v1.md) · `R-ESA-SR-AUTHOR-RESPONSIBILITY-v1`
+- [Calculate availability from the stated means](../kb/engineering/markdown/R-ESA-SR-ITEMS-AVAILABILITY-v1.md) · `R-ESA-SR-ITEMS-AVAILABILITY-v1`
+- [Carry the domain model into design.](../kb/engineering/markdown/R-ESA-SR-DETAIL-OBJECT-ANALYSIS-v1.md) · `R-ESA-SR-DETAIL-OBJECT-ANALYSIS-v1`
+- [Case Interchange](../kb/engineering/markdown/R-ESA-SR-CASE-INTERCHANGE-v1.md) · `R-ESA-SR-CASE-INTERCHANGE-v1`
+- [Case Interchange](../kb/engineering/markdown/R-ESA-SR-CASE-INTERCHANGE-v2.md) · `R-ESA-SR-CASE-INTERCHANGE-v2`
+- [Change Control](../kb/engineering/markdown/R-ESA-SR-CHANGE-CONTROL-v1.md) · `R-ESA-SR-CHANGE-CONTROL-v1`
+- [Check the decomposition basis before design](../kb/engineering/markdown/R-ESA-SR-ITEMS-DECOMPOSITION-BIAS-v1.md) · `R-ESA-SR-ITEMS-DECOMPOSITION-BIAS-v1`
+- [Check the explanatory text for a logical model](../kb/engineering/markdown/R-ESA-SR-ITEMS-MODEL-WALKTHROUGH-v1.md) · `R-ESA-SR-ITEMS-MODEL-WALKTHROUGH-v1`
+- [Check the functional node-to-requirement mapping](../kb/engineering/markdown/R-ESA-SR-ITEMS-NODE-MAPPING-v1.md) · `R-ESA-SR-ITEMS-NODE-MAPPING-v1`
+- [Check the interval in the historical reporting example](../kb/engineering/markdown/R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-v1.md) · `R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-v1`
+- [Check the model at successive decomposition iterations](../kb/engineering/markdown/R-ESA-SR-ITEMS-RESTRUCTURE-v1.md) · `R-ESA-SR-ITEMS-RESTRUCTURE-v1`
+- [Check the source and audience of the requirements introduction](../kb/engineering/markdown/R-ESA-SR-ITEMS-INTRODUCTION-CONTENTS-v1.md) · `R-ESA-SR-ITEMS-INTRODUCTION-CONTENTS-v1`
+- [Check the stopping criterion when an existing product is proposed](../kb/engineering/markdown/R-ESA-SR-ITEMS-COTS-STOP-v1.md) · `R-ESA-SR-ITEMS-COTS-STOP-v1`
+- [Check the verification environment constraint](../kb/engineering/markdown/R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-v1.md) · `R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-v1`
+- [Compare separate and combined performance wording](../kb/engineering/markdown/R-ESA-SR-ITEMS-PERFORMANCE-FORM-v1.md) · `R-ESA-SR-ITEMS-PERFORMANCE-FORM-v1`
+- [Consider Z for the stated sequential specification.](../kb/engineering/markdown/R-ESA-SR-DETAIL-Z-APPLICABILITY-v1.md) · `R-ESA-SR-DETAIL-Z-APPLICABILITY-v1`
+- [Construct the OMT functional view](../kb/engineering/markdown/R-ESA-SR-ITEMS-OMT-FUNCTIONAL-v1.md) · `R-ESA-SR-ITEMS-OMT-FUNCTIONAL-v1`
+- [Continue decomposition.](../kb/engineering/markdown/R-ESA-SR-DETAIL-LEVEL-REVIEW-v1.md) · `R-ESA-SR-DETAIL-LEVEL-REVIEW-v1`
+- [Critical Function](../kb/engineering/markdown/R-ESA-SR-CRITICAL-FUNCTION-v1.md) · `R-ESA-SR-CRITICAL-FUNCTION-v1`
+- [Criticality Trace](../kb/engineering/markdown/R-ESA-SR-CRITICALITY-TRACE-v1.md) · `R-ESA-SR-CRITICALITY-TRACE-v1`
+- [Decide the disposition of an exploratory prototype](../kb/engineering/markdown/R-ESA-SR-ITEMS-THROWAWAY-v1.md) · `R-ESA-SR-ITEMS-THROWAWAY-v1`
+- [Decide where an implementation sketch belongs](../kb/engineering/markdown/R-ESA-SR-ITEMS-WARD-BOUNDARY-v1.md) · `R-ESA-SR-ITEMS-WARD-BOUNDARY-v1`
+- [Describe the authorized access record](../kb/engineering/markdown/R-ESA-SR-ITEMS-AUTHORIZATION-RECORD-v1.md) · `R-ESA-SR-ITEMS-AUTHORIZATION-RECORD-v1`
+- [Distinguish desirability from phased-delivery timing](../kb/engineering/markdown/R-ESA-SR-ITEMS-PRIORITY-DESIRABILITY-v1.md) · `R-ESA-SR-ITEMS-PRIORITY-DESIRABILITY-v1`
+- [Distinguish document organization from product background](../kb/engineering/markdown/R-ESA-SR-ITEMS-OVERVIEW-ROUTING-v1.md) · `R-ESA-SR-ITEMS-OVERVIEW-ROUTING-v1`
+- [Distinguish edition date and approval date](../kb/engineering/markdown/R-ESA-SR-ITEMS-ISSUE-DATES-v1.md) · `R-ESA-SR-ITEMS-ISSUE-DATES-v1`
+- [Distinguish operator-facing requirements from implementation choices](../kb/engineering/markdown/R-ESA-SR-ITEMS-OPERATIONAL-SCOPE-v1.md) · `R-ESA-SR-ITEMS-OPERATIONAL-SCOPE-v1`
+- [Distinguish review preparations from the formal disposition](../kb/engineering/markdown/R-ESA-SR-ITEMS-REVIEW-READINESS-v1.md) · `R-ESA-SR-ITEMS-REVIEW-READINESS-v1`
+- [Distinguish source needs from the developer baseline](../kb/engineering/markdown/R-ESA-SR-ITEMS-BASELINE-VIEWS-v1.md) · `R-ESA-SR-ITEMS-BASELINE-VIEWS-v1`
+- [Distinguish target and development conditions](../kb/engineering/markdown/R-ESA-SR-ITEMS-ENVIRONMENT-v1.md) · `R-ESA-SR-ITEMS-ENVIRONMENT-v1`
+- [Distinguish the first model from later behavioral coverage](../kb/engineering/markdown/R-ESA-SR-ITEMS-ROUTINE-FIRST-v1.md) · `R-ESA-SR-ITEMS-ROUTINE-FIRST-v1`
+- [Distinguish the seven historical method summaries](../kb/engineering/markdown/R-ESA-SR-ITEMS-FORMAL-v1.md) · `R-ESA-SR-ITEMS-FORMAL-v1`
+- [Distinguish the whole-project and architectural estimates](../kb/engineering/markdown/R-ESA-SR-ITEMS-COST-ESTIMATE-v1.md) · `R-ESA-SR-ITEMS-COST-ESTIMATE-v1`
+- [Document Audience](../kb/engineering/markdown/R-ESA-SR-DOCUMENT-AUDIENCE-v1.md) · `R-ESA-SR-DOCUMENT-AUDIENCE-v1`
+- [Document why the method suits this project.](../kb/engineering/markdown/R-ESA-SR-DETAIL-METHOD-RATIONALE-v1.md) · `R-ESA-SR-DETAIL-METHOD-RATIONALE-v1`
+- [Domain Analysis](../kb/engineering/markdown/R-ESA-SR-DOMAIN-ANALYSIS-v1.md) · `R-ESA-SR-DOMAIN-ANALYSIS-v1`
+- [Duplicate Trace](../kb/engineering/markdown/R-ESA-SR-DUPLICATE-TRACE-v1.md) · `R-ESA-SR-DUPLICATE-TRACE-v1`
+- [Electronic Delivery](../kb/engineering/markdown/R-ESA-SR-ELECTRONIC-DELIVERY-v1.md) · `R-ESA-SR-ELECTRONIC-DELIVERY-v1`
+- [Event Response Model](../kb/engineering/markdown/R-ESA-SR-EVENT-RESPONSE-MODEL-v1.md) · `R-ESA-SR-EVENT-RESPONSE-MODEL-v1`
+- [Exploratory Prototype](../kb/engineering/markdown/R-ESA-SR-EXPLORATORY-PROTOTYPE-v1.md) · `R-ESA-SR-EXPLORATORY-PROTOTYPE-v1`
+- [External Interface](../kb/engineering/markdown/R-ESA-SR-EXTERNAL-INTERFACE-v1.md) · `R-ESA-SR-EXTERNAL-INTERFACE-v1`
+- [Follow the reference to establish the affected scope.](../kb/engineering/markdown/R-ESA-SR-DETAIL-NONFUNCTIONAL-LINK-v1.md) · `R-ESA-SR-DETAIL-NONFUNCTIONAL-LINK-v1`
+- [Formal Method](../kb/engineering/markdown/R-ESA-SR-FORMAL-METHOD-v1.md) · `R-ESA-SR-FORMAL-METHOD-v1`
+- [Formal Wording](../kb/engineering/markdown/R-ESA-SR-FORMAL-WORDING-v1.md) · `R-ESA-SR-FORMAL-WORDING-v1`
+- [Function Behavior](../kb/engineering/markdown/R-ESA-SR-FUNCTION-BEHAVIOR-v1.md) · `R-ESA-SR-FUNCTION-BEHAVIOR-v1`
+- [Function Boundary](../kb/engineering/markdown/R-ESA-SR-FUNCTION-BOUNDARY-v1.md) · `R-ESA-SR-FUNCTION-BOUNDARY-v1`
+- [Hand off the four AD plan sections.](../kb/engineering/markdown/R-ESA-SR-NEXT-PHASE-SET-HIST-v1.md) · `R-ESA-SR-NEXT-PHASE-SET-HIST-v1`
+- [Identify both distinct published reliability examples](../kb/engineering/markdown/R-ESA-SR-ITEMS-MTBF-v1.md) · `R-ESA-SR-ITEMS-MTBF-v1`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-SR-ITEMS-PRACTICE-1-v1.md) · `R-ESA-SR-ITEMS-PRACTICE-1-v1`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-SR-ITEMS-PRACTICE-13-v1.md) · `R-ESA-SR-ITEMS-PRACTICE-13-v1`
+- [Identify historical practice scope before reviewing project evidence](../kb/engineering/markdown/R-ESA-SR-ITEMS-PRACTICE-7-v1.md) · `R-ESA-SR-ITEMS-PRACTICE-7-v1`
+- [Identify supplemental SR outputs for the project archive](../kb/engineering/markdown/R-ESA-SR-ITEMS-PROJECT-ARCHIVE-v1.md) · `R-ESA-SR-ITEMS-PROJECT-ARCHIVE-v1`
+- [Identify the historical trace matrix fields](../kb/engineering/markdown/R-ESA-SR-ITEMS-MATRIX-FORM-v1.md) · `R-ESA-SR-ITEMS-MATRIX-FORM-v1`
+- [Implementation Constraint](../kb/engineering/markdown/R-ESA-SR-IMPLEMENTATION-CONSTRAINT-v1.md) · `R-ESA-SR-IMPLEMENTATION-CONSTRAINT-v1`
+- [Interpret the historical document tree](../kb/engineering/markdown/R-ESA-SR-ITEMS-TREE-v1.md) · `R-ESA-SR-ITEMS-TREE-v1`
+- [Keep the capacity limit as the constraint.](../kb/engineering/markdown/R-ESA-SR-DETAIL-RESOURCE-CEILING-v1.md) · `R-ESA-SR-DETAIL-RESOURCE-CEILING-v1`
+- [Label the nominal performance and its margin.](../kb/engineering/markdown/R-ESA-SR-DETAIL-RANGE-DISPOSITION-v1.md) · `R-ESA-SR-DETAIL-RANGE-DISPOSITION-v1`
+- [Locate the JSD requirements-phase activities](../kb/engineering/markdown/R-ESA-SR-ITEMS-JSD-v1.md) · `R-ESA-SR-ITEMS-JSD-v1`
+- [Logical Model Tool](../kb/engineering/markdown/R-ESA-SR-LOGICAL-MODEL-TOOL-v1.md) · `R-ESA-SR-LOGICAL-MODEL-TOOL-v1`
+- [Make changes in a revised draft visible](../kb/engineering/markdown/R-ESA-SR-ITEMS-DRAFT-DIFF-v1.md) · `R-ESA-SR-ITEMS-DRAFT-DIFF-v1`
+- [Match information, lifecycle and action-level views](../kb/engineering/markdown/R-ESA-SR-ITEMS-SHLAER-VIEWS-v1.md) · `R-ESA-SR-ITEMS-SHLAER-VIEWS-v1`
+- [Monitor current work against its phase plans.](../kb/engineering/markdown/R-ESA-SR-ACTIVE-PLAN-BASELINE-HIST-v1.md) · `R-ESA-SR-ACTIVE-PLAN-BASELINE-HIST-v1`
+- [Object Services](../kb/engineering/markdown/R-ESA-SR-OBJECT-SERVICES-v1.md) · `R-ESA-SR-OBJECT-SERVICES-v1`
+- [Omt Event Trace](../kb/engineering/markdown/R-ESA-SR-OMT-EVENT-TRACE-v1.md) · `R-ESA-SR-OMT-EVENT-TRACE-v1`
+- [Operating Context](../kb/engineering/markdown/R-ESA-SR-OPERATING-CONTEXT-v1.md) · `R-ESA-SR-OPERATING-CONTEXT-v1`
+- [Performance Measure](../kb/engineering/markdown/R-ESA-SR-PERFORMANCE-MEASURE-v1.md) · `R-ESA-SR-PERFORMANCE-MEASURE-v1`
+- [Performance Path](../kb/engineering/markdown/R-ESA-SR-PERFORMANCE-PATH-v1.md) · `R-ESA-SR-PERFORMANCE-PATH-v1`
+- [Physical Resource Limit](../kb/engineering/markdown/R-ESA-SR-PHYSICAL-RESOURCE-LIMIT-v1.md) · `R-ESA-SR-PHYSICAL-RESOURCE-LIMIT-v1`
+- [Place predecessor and replacement information](../kb/engineering/markdown/R-ESA-SR-ITEMS-PROJECT-CONTEXT-v1.md) · `R-ESA-SR-ITEMS-PROJECT-CONTEXT-v1`
+- [Porting Target](../kb/engineering/markdown/R-ESA-SR-PORTING-TARGET-v1.md) · `R-ESA-SR-PORTING-TARGET-v1`
+- [Preserve the outline when a numbered section is inapplicable](../kb/engineering/markdown/R-ESA-SR-ITEMS-OUTLINE-v1.md) · `R-ESA-SR-ITEMS-OUTLINE-v1`
+- [Recognize the instrument information exchanged by functions X and Y](../kb/engineering/markdown/R-ESA-SR-INTERFACE-EXAMPLE-DATA-v1.md) · `R-ESA-SR-INTERFACE-EXAMPLE-DATA-v1`
+- [Record assumptions in a derived reliability target](../kb/engineering/markdown/R-ESA-SR-ITEMS-RELIABILITY-MARGIN-v1.md) · `R-ESA-SR-ITEMS-RELIABILITY-MARGIN-v1`
+- [Record the confirmed contents.](../kb/engineering/markdown/R-ESA-SR-DETAIL-PROTOTYPE-QUESTION-v1.md) · `R-ESA-SR-DETAIL-PROTOTYPE-QUESTION-v1`
+- [Record the developers' confirmation.](../kb/engineering/markdown/R-ESA-SR-DETAIL-UNATTENDED-REVIEW-v1.md) · `R-ESA-SR-DETAIL-UNATTENDED-REVIEW-v1`
+- [Record the operational constraint.](../kb/engineering/markdown/R-ESA-SR-DETAIL-OPERATOR-CONSTRAINT-v1.md) · `R-ESA-SR-DETAIL-OPERATOR-CONSTRAINT-v1`
+- [Reliability Context](../kb/engineering/markdown/R-ESA-SR-RELIABILITY-CONTEXT-v1.md) · `R-ESA-SR-RELIABILITY-CONTEXT-v1`
+- [Repair Conditions](../kb/engineering/markdown/R-ESA-SR-REPAIR-CONDITIONS-v1.md) · `R-ESA-SR-REPAIR-CONDITIONS-v1`
+- [Replacement Model](../kb/engineering/markdown/R-ESA-SR-REPLACEMENT-MODEL-v1.md) · `R-ESA-SR-REPLACEMENT-MODEL-v1`
+- [Replay the example failure classification](../kb/engineering/markdown/R-ESA-SR-ITEMS-CLASS-v1.md) · `R-ESA-SR-ITEMS-CLASS-v1`
+- [Requirements Document Tool](../kb/engineering/markdown/R-ESA-SR-REQUIREMENTS-DOCUMENT-TOOL-v1.md) · `R-ESA-SR-REQUIREMENTS-DOCUMENT-TOOL-v1`
+- [Requirements Phase](../kb/engineering/markdown/R-ESA-SR-REQUIREMENTS-PHASE-v1.md) · `R-ESA-SR-REQUIREMENTS-PHASE-v1`
+- [Requirements Repository](../kb/engineering/markdown/R-ESA-SR-REQUIREMENTS-REPOSITORY-v1.md) · `R-ESA-SR-REQUIREMENTS-REPOSITORY-v1`
+- [Requirements Review](../kb/engineering/markdown/R-ESA-SR-REQUIREMENTS-REVIEW-v1.md) · `R-ESA-SR-REQUIREMENTS-REVIEW-v1`
+- [Resolve inherited nonfunctional requirements within the guide’s hierarchy](../kb/engineering/markdown/R-ESA-SR-ITEMS-LOCAL-OVERRIDE-v1.md) · `R-ESA-SR-ITEMS-LOCAL-OVERRIDE-v1`
+- [Retain a logical view at requirements review.](../kb/engineering/markdown/R-ESA-SR-DETAIL-BOOCH-PHASE-v1.md) · `R-ESA-SR-DETAIL-BOOCH-PHASE-v1`
+- [Retain the internal interface in the SRD.](../kb/engineering/markdown/R-ESA-SR-DETAIL-EXTERNAL-ICD-v1.md) · `R-ESA-SR-DETAIL-EXTERNAL-ICD-v1`
+- [Retain the service constraint pending design allocation.](../kb/engineering/markdown/R-ESA-SR-DETAIL-TIMING-ALLOCATION-v1.md) · `R-ESA-SR-DETAIL-TIMING-ALLOCATION-v1`
+- [Retain the target reader profile.](../kb/engineering/markdown/R-ESA-SR-DETAIL-READER-PROFILE-v1.md) · `R-ESA-SR-DETAIL-READER-PROFILE-v1`
+- [Retain the trace when coverage is demonstrable.](../kb/engineering/markdown/R-ESA-SR-DETAIL-COVERAGE-CARDINALITY-v1.md) · `R-ESA-SR-DETAIL-COVERAGE-CARDINALITY-v1`
+- [Retrieve the instrument interface protocol named by the example](../kb/engineering/markdown/R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-v1.md) · `R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-v1`
+- [Review design-phase configuration scope before the handoff](../kb/engineering/markdown/R-ESA-SR-ITEMS-CONFIGURATION-SET-v1.md) · `R-ESA-SR-ITEMS-CONFIGURATION-SET-v1`
+- [Review established subsystem resource allocations](../kb/engineering/markdown/R-ESA-SR-ITEMS-RESOURCE-ALLOCATION-v1.md) · `R-ESA-SR-ITEMS-RESOURCE-ALLOCATION-v1`
+- [Review historical software-to-user requirement coverage](../kb/engineering/markdown/R-PSS-05-03-v1.md) · `R-PSS-05-03-v1`
+- [Review portability over the expected service life](../kb/engineering/markdown/R-ESA-SR-ITEMS-PORTABILITY-LIFETIME-v1.md) · `R-ESA-SR-ITEMS-PORTABILITY-LIFETIME-v1`
+- [Review proof obligations and accessibility](../kb/engineering/markdown/R-ESA-SR-ITEMS-PROOF-REVIEW-v1.md) · `R-ESA-SR-ITEMS-PROOF-REVIEW-v1`
+- [Review selectable consistency checking and concurrent nonlocal edits](../kb/engineering/markdown/R-ESA-SR-ITEMS-CHECKING-MODE-v1.md) · `R-ESA-SR-ITEMS-CHECKING-MODE-v1`
+- [Review simple interfaces at the leaves.](../kb/engineering/markdown/R-ESA-SR-DETAIL-LOW-LEVEL-INTERFACE-v1.md) · `R-ESA-SR-DETAIL-LOW-LEVEL-INTERFACE-v1`
+- [Review technique classification for identify entities](../kb/engineering/markdown/R-ESA-SR-ITEMS-STRUCT-IDENTIFY_ENTITIES-v1.md) · `R-ESA-SR-ITEMS-STRUCT-IDENTIFY_ENTITIES-v1`
+- [Review technique classification for identify functions](../kb/engineering/markdown/R-ESA-SR-ITEMS-STRUCT-IDENTIFY_FUNCTIONS-v1.md) · `R-ESA-SR-ITEMS-STRUCT-IDENTIFY_FUNCTIONS-v1`
+- [Review technique classification for organise entities](../kb/engineering/markdown/R-ESA-SR-ITEMS-STRUCT-ORGANISE_ENTITIES-v1.md) · `R-ESA-SR-ITEMS-STRUCT-ORGANISE_ENTITIES-v1`
+- [Review technique classification for organise functions](../kb/engineering/markdown/R-ESA-SR-ITEMS-STRUCT-ORGANISE_FUNCTIONS-v1.md) · `R-ESA-SR-ITEMS-STRUCT-ORGANISE_FUNCTIONS-v1`
+- [Review technique classification for specify entities](../kb/engineering/markdown/R-ESA-SR-ITEMS-STRUCT-SPECIFY_ENTITIES-v1.md) · `R-ESA-SR-ITEMS-STRUCT-SPECIFY_ENTITIES-v1`
+- [Review technique classification for specify functions](../kb/engineering/markdown/R-ESA-SR-ITEMS-STRUCT-SPECIFY_FUNCTIONS-v1.md) · `R-ESA-SR-ITEMS-STRUCT-SPECIFY_FUNCTIONS-v1`
+- [Review the contract against the state invariants.](../kb/engineering/markdown/R-ESA-SR-DETAIL-VDM-CONTRACT-v1.md) · `R-ESA-SR-DETAIL-VDM-CONTRACT-v1`
+- [Review the direct execution mapping.](../kb/engineering/markdown/R-ESA-SR-DETAIL-JSD-DIRECT-EXECUTION-v1.md) · `R-ESA-SR-DETAIL-JSD-DIRECT-EXECUTION-v1`
+- [Review the indicated exchanges.](../kb/engineering/markdown/R-ESA-SR-DETAIL-FLOW-INTERFACES-v1.md) · `R-ESA-SR-DETAIL-FLOW-INTERFACES-v1`
+- [Review the nine historical logical-model guidelines](../kb/engineering/markdown/R-ESA-SR-ITEMS-FUNCTION-GUIDE-v1.md) · `R-ESA-SR-ITEMS-FUNCTION-GUIDE-v1`
+- [Review the requirement-level description of an interface](../kb/engineering/markdown/R-ESA-SR-ITEMS-INTERFACE-EXPRESSION-v1.md) · `R-ESA-SR-ITEMS-INTERFACE-EXPRESSION-v1`
+- [Review the scope and structure of a historical logical model](../kb/engineering/markdown/R-ESA-SR-ITEMS-MODEL-STRUCTURE-v1.md) · `R-ESA-SR-ITEMS-MODEL-STRUCTURE-v1`
+- [Review the scope of outstanding actions at the SR phase boundary](../kb/engineering/markdown/R-ESA-SR-ITEMS-OPEN-ACTIONS-v1.md) · `R-ESA-SR-ITEMS-OPEN-ACTIONS-v1`
+- [Review the selected CASE-tool capability profile](../kb/engineering/markdown/R-ESA-SR-ITEMS-CASE-1-v1.md) · `R-ESA-SR-ITEMS-CASE-1-v1`
+- [Review the selected CASE-tool capability profile](../kb/engineering/markdown/R-ESA-SR-ITEMS-CASE-15-v1.md) · `R-ESA-SR-ITEMS-CASE-15-v1`
+- [Review the selected CASE-tool capability profile](../kb/engineering/markdown/R-ESA-SR-ITEMS-CASE-29-v1.md) · `R-ESA-SR-ITEMS-CASE-29-v1`
+- [Review the separated properties.](../kb/engineering/markdown/R-ESA-SR-DETAIL-LOTOS-CONSTRAINT-STYLE-v1.md) · `R-ESA-SR-DETAIL-LOTOS-CONSTRAINT-STYLE-v1`
+- [Review the separately identifiable attributes.](../kb/engineering/markdown/R-ESA-SR-DETAIL-QUALITY-SEPARATION-v1.md) · `R-ESA-SR-DETAIL-QUALITY-SEPARATION-v1`
+- [Route failure frequency and consequence requirements](../kb/engineering/markdown/R-ESA-SR-ITEMS-FAILURE-RESPONSE-v1.md) · `R-ESA-SR-ITEMS-FAILURE-RESPONSE-v1`
+- [Route the constraint to transfer-phase verification.](../kb/engineering/markdown/R-ESA-SR-DETAIL-ACCEPTANCE-PHASE-v1.md) · `R-ESA-SR-DETAIL-ACCEPTANCE-PHASE-v1`
+- [Route the system test plan for review.](../kb/engineering/markdown/R-ESA-SR-TEST-PLAN-HANDOFF-HIST-v1.md) · `R-ESA-SR-TEST-PLAN-HANDOFF-HIST-v1`
+- [Sadt Boundary](../kb/engineering/markdown/R-ESA-SR-SADT-BOUNDARY-v1.md) · `R-ESA-SR-SADT-BOUNDARY-v1`
+- [Select the SADT flows for historical requirements review](../kb/engineering/markdown/R-ESA-SR-ITEMS-SADT-FLOWS-v1.md) · `R-ESA-SR-ITEMS-SADT-FLOWS-v1`
+- [Separate a published repair mean from a worst-case limit](../kb/engineering/markdown/R-ESA-SR-ITEMS-REPAIR-EXAMPLE-v1.md) · `R-ESA-SR-ITEMS-REPAIR-EXAMPLE-v1`
+- [Separate instability, origin and objective verification](../kb/engineering/markdown/R-ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-v1.md) · `R-ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-v1`
+- [Separate system-test planning from per-requirement procedures](../kb/engineering/markdown/R-ESA-SR-ITEMS-TEST-PLAN-DETAIL-v1.md) · `R-ESA-SR-ITEMS-TEST-PLAN-DETAIL-v1`
+- [Separate usual review participants by deliverable](../kb/engineering/markdown/R-ESA-SR-ITEMS-REVIEW-ROLES-v1.md) · `R-ESA-SR-ITEMS-REVIEW-ROLES-v1`
+- [Set the onset of SRD change control](../kb/engineering/markdown/R-ESA-SR-ITEMS-TEAM-BASELINE-v1.md) · `R-ESA-SR-ITEMS-TEAM-BASELINE-v1`
+- [Srd Review Content](../kb/engineering/markdown/R-ESA-SR-SRD-REVIEW-CONTENT-v1.md) · `R-ESA-SR-SRD-REVIEW-CONTENT-v1`
+- [System Test Plan](../kb/engineering/markdown/R-ESA-SR-SYSTEM-TEST-PLAN-v1.md) · `R-ESA-SR-SYSTEM-TEST-PLAN-v1`
+- [Tailor analysis when there is no current predecessor to model](../kb/engineering/markdown/R-ESA-SR-ITEMS-ABSENT-PREDECESSOR-v1.md) · `R-ESA-SR-ITEMS-ABSENT-PREDECESSOR-v1`
+- [Take the result to the requirements owner.](../kb/engineering/markdown/R-ESA-SR-DETAIL-FEASIBILITY-PROTOTYPE-v1.md) · `R-ESA-SR-DETAIL-FEASIBILITY-PROTOTYPE-v1`
+- [Terminology Consistency](../kb/engineering/markdown/R-ESA-SR-TERMINOLOGY-CONSISTENCY-v1.md) · `R-ESA-SR-TERMINOLOGY-CONSISTENCY-v1`
+- [Trace approved inputs to phase deliverables](../kb/engineering/markdown/R-ESA-SR-ITEMS-FLOW-v1.md) · `R-ESA-SR-ITEMS-FLOW-v1`
+- [Trace the hardware constraint to the user.](../kb/engineering/markdown/R-ESA-SR-DETAIL-HARDWARE-EXCEPTION-v1.md) · `R-ESA-SR-DETAIL-HARDWARE-EXCEPTION-v1`
+- [Trace the identified historical practice to its parent standard.](../kb/engineering/markdown/R-ESA-SR-PRACTICE-ORIGIN-HIST-v1.md) · `R-ESA-SR-PRACTICE-ORIGIN-HIST-v1`
+- [Urd Handoff](../kb/engineering/markdown/R-ESA-SR-URD-HANDOFF-v1.md) · `R-ESA-SR-URD-HANDOFF-v1`
+- [User Trace](../kb/engineering/markdown/R-ESA-SR-USER-TRACE-v1.md) · `R-ESA-SR-USER-TRACE-v1`
+- [User Trace](../kb/engineering/markdown/R-ESA-SR-USER-TRACE-v2.md) · `R-ESA-SR-USER-TRACE-v2`
+- [Verification Facility](../kb/engineering/markdown/R-ESA-SR-VERIFICATION-FACILITY-v1.md) · `R-ESA-SR-VERIFICATION-FACILITY-v1`
+
+## What is concurrent engineering?
+
+ESA. [Catalogue](engineering-resources.md)
+
+- [Cdf Session Model](../kb/engineering/markdown/R-CDF-SESSION-MODEL-v1.md) · `R-CDF-SESSION-MODEL-v1`
+- [Plan a concurrent design review across affected disciplines](../kb/engineering/markdown/R-ESA-CDF-v1.md) · `R-ESA-CDF-v1`
+- [Review a shared-parameter change in a CDF-style study](../kb/engineering/markdown/R-ESA-CDF-PRACTICE-SHARED-CHANGE-v1.md) · `R-ESA-CDF-PRACTICE-SHARED-CHANGE-v1`

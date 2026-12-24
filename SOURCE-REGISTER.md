@@ -1,5 +1,7 @@
 # Source and reuse register
 
+[Engineering Skills](README.md) › [Sources, validation and direction](DOCUMENTATION.md#sources-validation-and-direction)
+
 Keep the repository's MIT LICENSE and copyright notice with the software. The seed gives exact public URLs, editions, locators and original paraphrases for every record. Third-party publications, illustrations, original PDFs, purchased standards and private project records are excluded. The MIT license does not grant rights to those publications.
 
 | Source | Material shipped and limit |

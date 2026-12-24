@@ -1,5 +1,7 @@
 # Engineering personas, specialties and skills
 
+[Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
+
 Working design, 23 November 2026. The first development objective is a mechanical engineering discussion profile. The later stages extend the same design to other professions, evidence retrieval, engineering software and local knowledge bases.
 
 ## Profile catalogue

@@ -14,6 +14,18 @@ Then tell the agent to use those skills.
 
 For the local knowledge base and task recall, follow [Set up a client project](README.md#set-up-a-client-project). That setup adds the project launcher and connects it to a versioned runtime.
 
+## Documentation
+
+| Task | Guide |
+|---|---|
+| Start an inspection | [Bore diameter example](#first-task-check-a-bore-diameter) · [Roles and skills](DOCUMENTATION.md#tasks-roles-and-reports) |
+| Configure a project or client | [Setup and controls](DOCUMENTATION.md#setup-and-client-controls) |
+| Recover earlier work or find a source | [Memory and knowledge](DOCUMENTATION.md#memory-and-knowledge) · [Engineering resource catalogue](reference/engineering-resources.md) |
+| Understand the components | [Architecture diagrams](docs/architecture/detailed.md) · [Implementation guides](DOCUMENTATION.md#architecture-and-implementation) |
+| Check a source or proposed change | [Bibliography](BIBLIOGRAPHY.md) · [Validation](MANUAL-VALIDATION.md) · [Roadmap](ROADMAP.md) |
+
+[Complete documentation index](DOCUMENTATION.md)
+
 ## First task: check a bore diameter
 
 > Use Feature Tolerances. Drawing A specifies a bore diameter from 19.95 mm to 20.05 mm, inclusive. The inspection record gives 20.03 mm. Compare the measurement with the drawing limits and identify the limits used in the comparison.
@@ -22,7 +34,7 @@ In this example, the comparison returns `WITHIN`. It applies to the measured dia
 
 ## Architecture
 
-![Client hooks supply procedures to the agent. Local checks draw on project records and knowledge sources and produce a report.](images/engineering-skills-overview.png)
+[![Client hooks supply procedures to the agent. Local checks draw on project records and knowledge sources and produce a report.](images/engineering-skills-overview.png)](docs/architecture/detailed.md)
 
 Engineering Skills supplies the profiles, skills and hooks. The client runs enabled hooks. The project launcher records operations and recalls task state. The knowledge reader retrieves source evidence from enabled collections. [Detailed architecture and data flows](docs/architecture/detailed.md)
 
@@ -30,7 +42,7 @@ Choose a **profile** for the discipline and a **skill** for the task. For exampl
 
 ## Memory, recall and knowledge search
 
-![Task recall follows project records. Knowledge search retrieves procedures and sources from enabled collections.](docs/architecture/recall-and-knowledge.svg)
+[![Task recall follows project records. Knowledge search retrieves procedures and sources from enabled collections.](docs/architecture/recall-and-knowledge.svg)](docs/memory-and-knowledge.md)
 
 **Read a saved observation.** Use the logbook entry reference to reopen the measurement and its drawing revision.
 

@@ -1,5 +1,7 @@
 # Engineering package format 1
 
+[Engineering Skills](../README.md) › [Architecture and implementation](../DOCUMENTATION.md#architecture-and-implementation)
+
 The package root contains engineering-package.json. Use Python 3.9 or later for the reference resolver. Resolve reads metadata and returns JSON. The operation's caller controls execution.
 
 1. **Distribution.** The manifest names the package, release version, integer format version, component list and exact file list. Build includes only the listed files. Create a zip using `uv run python scripts/package.py build dist/engineering-skills-0.2.1.zip`. Extract it into an empty directory to use a separate installation. The package root is the parent of the scripts directory.

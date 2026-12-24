@@ -1,5 +1,7 @@
 # SQLite indexed knowledge-base search backend
 
+[Engineering Skills](../README.md) › [Architecture and implementation](../DOCUMENTATION.md#architecture-and-implementation)
+
 Observation date: 2026-12-17. Actual implementation model: `gpt-6-luna`.
 
 ## Storage and index refresh

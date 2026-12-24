@@ -1,6 +1,10 @@
 # Bibliography and design references
 
+[Engineering Skills](README.md) › [Sources, validation and direction](DOCUMENTATION.md#sources-validation-and-direction)
+
 Engineering Skills uses different sources for different tasks. A design reference explains an architectural choice. An engineering source supplies the edition and passage behind a rule. A software comparison records an alternative that the project studied. The [source and reuse register](SOURCE-REGISTER.md) gives attribution and reuse terms.
+
+**On this page** — [Cognitive architecture and memory](#cognitive-architecture-and-memory) · [Project inspirations and related work](#project-inspirations-and-related-work) · [Semantic architectures and inference engines](#semantic-architectures-and-inference-engines) · [Controlled language and multilingual models](#controlled-language-and-multilingual-models) · [Engineering publications, standards and handbooks](#engineering-publications-standards-and-handbooks) · [Ontology methods, standards and software](#ontology-methods-standards-and-software) · [Language publications and specifications](#language-publications-and-specifications) · [Engineering source collection](#engineering-source-collection) · [Retrieval and model research](#retrieval-and-model-research) · [Client and installation references](#client-and-installation-references)
 
 ## Cognitive architecture and memory
 

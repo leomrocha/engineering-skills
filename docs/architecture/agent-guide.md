@@ -1,5 +1,7 @@
 # Engineering Skills agent guide
 
+[Engineering Skills](../../README.md) › [Architecture and implementation](../../DOCUMENTATION.md#architecture-and-implementation)
+
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
 ## Component map

@@ -1,5 +1,7 @@
 # Engineering practice research
 
+[Engineering Skills](../../README.md) › [Sources, validation and direction](../../DOCUMENTATION.md#sources-validation-and-direction)
+
 ## Plan results
 
 1. **Point 1.** Mechanical engineering, architecture, civil engineering and structural engineering workflows from guidance, project records and measurements. [Workflow study](workflows.md)

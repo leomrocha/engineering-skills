@@ -1,5 +1,7 @@
 # Local knowledge-base search research
 
+[Engineering Skills](../README.md) › [Sources, validation and direction](../DOCUMENTATION.md#sources-validation-and-direction)
+
 Observation date: 2026-12-16. Research assignments: 08–12, completed in sequence. Actual model: `gpt-6-luna`.
 
 Method: I inspected the existing search source, tests, Python environment, SQLite runtime, local model-file names and sizes, and current database-file sizes. I used official SQLite, DuckDB, Tantivy, FAISS, Lance, Sentence Transformers, Hugging Face model-card, Microsoft Research, Google and OpenAI sources. I read database files only through filesystem metadata; I did not inspect database contents, benchmark, download, install, or copy models or software.

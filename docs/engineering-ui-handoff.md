@@ -1,5 +1,7 @@
 # Engineering Skills local browser and MCP monitor
 
+[Engineering Skills](../README.md) › [Architecture and implementation](../DOCUMENTATION.md#architecture-and-implementation)
+
 The implementation agent implemented and tested the local interface on Linux on 14 December 2026. Branch `ui/local-explorer` contains the plan at `0ccfcfa` and the application and tests at `131b837`. The archive lists every commit through the documentation change in `commits.txt`. The tests stopped their server processes. The owner has not recorded acceptance.
 
 

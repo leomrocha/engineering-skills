@@ -1,5 +1,9 @@
 # Offline engineering resource interface
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
+[Browse the engineering resource catalogue](../reference/engineering-resources.md) for readable procedures grouped by publication.
+
 1. Run Python 3.11 or later from the installed package. The common reader opens the selected SQLite file read-only. CLI queries accept one JSON object on standard input. Every selection returns stable resource and encoding-revision IDs. The citation separately identifies the publisher's document, edition and section. Null dates mean unknown. A package snapshot is identified by its manifest and SHA-256.
 
 2. `RESOURCE_DB` is a database file of the old schema that the caller gives. Discover resources using `uv run python -B kb/resources.py --db RESOURCE_DB discover` with `{"term":"verification","kind":"checklist","method":"keyword","subject":"verification"}`. Methods are keyword (FTS5 BM25), phrase and exact. Exact accepts resource, statement, publication, edition or registered alias. Filters include goal, kind, subject, scope, source document, publisher, edition and snapshot. A protocol with checklist items is discoverable by checklist. Use history to include older resource revisions. An explicit as_of ISO date checks the resource applicability interval. Unknown boundaries stay unknown.
@@ -19,6 +23,8 @@
 9. For an explicitly authorized private record, `private-init NEW_PRIVATE_FILE` creates an owner-only SQLite file. `private-add PRIVATE_FILE` accepts id, rev, access_scope (PRIVATE or PROJECT), kind (note, observation, rule, decision or improvement), content and optional references [{id,rev,snapshot}]. `private-list PRIVATE_FILE` requires the selected access_scope. `private-impact PRIVATE_FILE` takes access_scope and the proposed common snapshot, compares pinned direct and linked dependencies and identifies decisions to reopen. Earlier revisions are retained. Access scope labels organize records inside an owner-controlled file; protect file access with the operating system. These operations are local commands and consume no model context or network access. Common export rejects project databases. Review candidates through verified-improvement before preparing any separately reviewed COMMON subset.
 
 Run `python -B kb/resources.py --db RESOURCE_DB verify-provenance` to check the current resource revisions. Use `--snapshot SNAPSHOT_ID` to inspect one historical set. The read-only command reports missing source-representation URLs and missing edition-and-digest matches. Advisory findings do not change the existing source review gate.
+
+**On this page** — [Add a reviewed source section to an issued snapshot](#add-a-reviewed-source-section-to-an-issued-snapshot) · [Compare source authority](#compare-source-authority) · [Query several knowledge bases through one MCP server](#query-several-knowledge-bases-through-one-mcp-server)
 
 ## Add a reviewed source section to an issued snapshot
 

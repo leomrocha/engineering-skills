@@ -1,5 +1,7 @@
 # Roadmap and direction
 
+[Engineering Skills](README.md) › [Sources, validation and direction](DOCUMENTATION.md#sources-validation-and-direction)
+
 Engineering Skills connects an engineering claim to the observation, source edition and procedure behind it. The table records current capabilities and proposes directions for further work. Each proposed direction has a check that can establish progress.
 
 | Area | Available now | Proposed direction and check |

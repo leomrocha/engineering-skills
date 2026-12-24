@@ -1,5 +1,7 @@
 # ChatGPT command guidance and local execution
 
+[Engineering Skills](../README.md) › [Setup and client controls](../DOCUMENTATION.md#setup-and-client-controls)
+
 Build the portable files from the Engineering Skills checkout. Supply a new output directory outside the checkout.
 
 ```sh

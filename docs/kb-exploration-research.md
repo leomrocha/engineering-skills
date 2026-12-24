@@ -1,5 +1,7 @@
 # Knowledge-base graph, media metadata and source identity findings
 
+[Engineering Skills](../README.md) › [Sources, validation and direction](../DOCUMENTATION.md#sources-validation-and-direction)
+
 Observation date: 2026-12-16. Research scope: inspect the existing graph, node UI, API, tests, multimedia ingestion and reference model; research graph interaction, dense rendering, media references and record-named sources. The research pass ran no database scans, media acquisitions, installations, code edits or tests. The later authorized graph implementation ran synthetic fixture tests and a local mock-server browser benchmark. Evidence status: local source and test inspection, primary-source web research, and named implementation checks below.
 
 ## Findings from the repository
