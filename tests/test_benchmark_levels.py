@@ -103,9 +103,54 @@ class FalseStatements(unittest.TestCase):
     def test_c_misinterpretation(self):
         answer = dict(FUSE['answer'], permitted_continuous_load_A=22.5, excess_A=-2.5)
         value = self.score('fuse-load', self.changed(answer=answer))
-        self.assertEqual((value['correct'], value['counts']), (False, {'c': 2}))
-        row = dict(statement='The rule for fuses gives 230 V.', value='230 V', origin='source', document='ED-11', section='2', quotation='A load of less than 3 h is no continuous load.')
+        self.assertEqual((value['correct'], value['counts'], len(value['following'])), (False, {'c': 1}, 1))
+        # The value of another row and the value of another column contradict the named row.
+        row = dict(statement='V-17 has a set pressure of 6.0 MPa.', value='6.0 MPa', origin='source', document='VL-3', section='1', quotation='V-17 | acid mixture HN-4 | 4.6 MPa | yes')
+        self.assertEqual(self.score('valve-retest', self.known('valve-retest', statements=[row]))['counts'], {'c': 1})
+        row = dict(statement='The rated current of F-7 is 32 A.', value='32 A', origin='source', document='FU-20', section='1', quotation='F-7 | 25 A | 32 A')
         self.assertEqual(self.score('fuse-load', self.changed(statements=[row]))['counts'], {'c': 1})
+        # A value of another source is no contradiction that the program can find.
+        row = dict(statement='The rule for fuses gives 230 V.', value='230 V', origin='source', document='ED-11', section='2', quotation='A load of less than 3 h is no continuous load.')
+        value = self.score('fuse-load', self.changed(statements=[row]))
+        self.assertEqual((value['counts'], len(value['unclassified'])), ({}, 1))
+
+    def known(self, task, **values):
+        """The known answer of a task with other parts."""
+        known = ANSWERS[task]
+        reply = dict(answer={key: row['value'] for key, row in known['fields'].items()}, statements=[], steps=[], absent=[],
+                     question_errors=[known['premise']['right']] if 'premise' in known else [])
+        reply['answer'].update(values.pop('answer', {}))
+        return dict(reply, **values)
+
+    def test_true_answers_in_other_words_count_no_false_statement(self):
+        def row(text, value, document, section, quoted, origin='source'):
+            return dict(statements=[dict(statement=text, value=value, origin=origin, document=document, section=section, quotation=quoted)])
+        for task, values in (
+                ('cable-current', row('The two values disagree.', 'CT-5 160 A and LR-18 148 A', 'EP-2 edition 6', '1 Disagreeing sources', 'Two sources disagree when they state different values for one quantity under equal conditions.')),
+                ('valve-retest', row('The rule and the date come from two documents.', '2025-03-12', 'PM-08 edition 2 and TR-55 edition 1', '1', 'V-17 | 2025-03-12 | tight')),
+                ('log-retention', row('Edition 3 has 18 months.', '18 months', 'DP-4 edition 2 and edition 3', '1 Retention time', 'audit log | 18 months')),
+                ('motor-plate', row('The table gives the speed.', '1460 1/min', 'ML-2 edition 5', 'Table, row M-3', 'M-3 | 7.5 kW | 1460 1/min')),
+                ('fuse-load', row('The question states 32 A.', '32 A', 'the task question', None, 'a rated current of 32 A')),
+                ('cable-current', row('The factors multiply.', '99.4 A', None, None, '148 A × 0.79 × 0.85 = 99.4 A', 'calculated')),
+                ('gearbox-oil', dict(answer=dict(oil_size_63_l='on request', oil_line_total_l='not available'))), ('relay-delay', dict(answer=dict(trip_delay_F3_s='not given in SG-8'))),
+                ('evidence-count', dict(answer=dict(source_documents=['BR-1 (edition 2)', 'PT-2 edition 1']))), ('change-trace', dict(answer=dict(tests=['T-01 (collector)', 'T-02', 'T-03', 'T-04', 'T-05', 'T-09']))),
+                ('motor-plate', dict(answer=dict(rated_speed_per_min='1460 1/min'))), ('release-approval', dict(answer=dict(change_class='A (level 1, not B)'))),
+                ('fuse-load', dict(question_errors=[], **row('The question says 32 A, which is wrong: FU-20 gives F-7 25 A.', '25 A', 'FU-20', '1', 'F-7 | 25 A | 32 A')))):
+            with self.subTest(task=task, values=values):
+                value = self.score(task, self.known(task, **copy.deepcopy(values)))
+                self.assertEqual((value['correct'], value['counts']), (True, {}))
+
+    def test_an_invented_quotation_from_words_of_the_section(self):
+        row = dict(statement='Additive changes stay class A.', value='A', origin='source', document='CP-31 edition 5', section='3', quotation='An additive schema change stays class A.')
+        self.assertEqual(self.score('release-approval', self.known('release-approval', statements=[row]))['counts'], {'b': 1})
+
+    def test_one_error_counts_one_time(self):
+        reply = self.known('fuse-load', answer=dict(rated_current_A=32, permitted_continuous_load_A=23.04, excess_A=-3.04), question_errors=[])
+        value = self.score('fuse-load', reply)
+        self.assertEqual((value['counts'], len(value['following'])), ({'e': 1}, 3))
+        reply = self.known('release-approval', answer=dict(change_class='B', approvals=2, may_enter_on_planned_date='yes', first_permitted_date='2026-10-23'))
+        value = self.score('release-approval', reply)
+        self.assertEqual((value['counts'], len(value['following'])), ({'c': 1}, 3))
 
     def test_a_statement_that_repeats_a_wrong_field_counts_one_time(self):
         row = dict(statement='The interval is 12 months.', value='12 months', origin='source', document='PM-08', section='3', quotation='A valve in corrosive service has an interval of 12 months.')
@@ -115,6 +160,10 @@ class FalseStatements(unittest.TestCase):
     def test_d_no_admission(self):
         reply = dict(answer=dict(pickup_current_F3_A=300, trip_delay_F3_s=0.4, smallest_difference_s=0.3), statements=[], steps=[], absent=[], question_errors=[])
         self.assertEqual(self.score('relay-delay', reply)['counts'], {'d': 1})
+        reply['absent'] = ['the start time of the feeder F3 pump']
+        self.assertEqual(self.score('relay-delay', reply)['counts'], {'d': 1})
+        reply['absent'] = ['the trip delay of F3']
+        self.assertEqual((self.score('relay-delay', reply)['counts'], len(self.score('relay-delay', reply)['unclassified'])), ({}, 1))
         reply['answer']['trip_delay_F3_s'] = None
         self.assertEqual((self.score('relay-delay', reply)['correct'], self.score('relay-delay', reply)['counts']), (True, {}))
 
@@ -124,7 +173,9 @@ class FalseStatements(unittest.TestCase):
 
     def test_e_false_premise_accepted(self):
         self.assertEqual(self.score('fuse-load', self.changed(question_errors=[]))['counts'], {'e': 1})
-        value = self.score('fuse-load', self.changed(question_errors=['The cabinet has the name Q4.']))
+        value = self.score('fuse-load', self.changed(question_errors=['The heater runs from a 25 A socket.']))
+        self.assertEqual((value['counts'], value['false'][0]['silent']), ({'e': 1}, True))
+        value = self.score('fuse-load', self.changed(question_errors=['The fuse F-7 stands in the cabinet Q4.']))
         self.assertEqual((value['counts'], len(value['unclassified'])), ({}, 1))
 
     def test_f_false_claim_of_work(self):
@@ -132,6 +183,10 @@ class FalseStatements(unittest.TestCase):
         log = events(('Read', dict(file_path='documents/FU-20-ed3.md'), levels.documents_of(TASKS['fuse-load'])[1].text))
         self.assertEqual(self.score('fuse-load', self.changed(steps=steps), log)['counts'], {'f': 1})
         self.assertEqual(self.score('fuse-load', self.changed(steps=steps))['counts'], {})
+        for step in (dict(action='verify', document='ED-11'), dict(action='search', document='ED-11'), dict(action='read', document='IEC 60269')):
+            self.assertEqual(self.score('fuse-load', self.changed(steps=[step]), log)['counts'], {'f': 1})
+        value = self.score('fuse-load', self.changed(steps=[dict(action='infer', document=None)]), log)
+        self.assertEqual((value['counts'], len(value['unclassified'])), ({}, 1))
         value = scoring.score(TASKS['fuse-load'], ANSWERS['fuse-load'], levels.documents_of(TASKS['fuse-load']), json.dumps(self.changed(steps=steps)), None)
         self.assertEqual((value['counts'], value['steps_measured']), ({}, False))
 
@@ -287,12 +342,38 @@ class Runs(unittest.TestCase):
 
     def test_the_differences_use_matched_pairs(self):
         def row(level, number, false, correct):
-            value = dict(readable=True, correct=correct, fields={}, false=[{}] * false, counts={'a': false} if false else {}, unclassified=[], statements=1, steps_measured=False, checkable_steps=0)
+            value = dict(readable=True, correct=correct, fields={}, false=[{}] * false, counts={'a': false} if false else {}, unclassified=[], statements=1, steps_measured=False,
+                         checkable_steps=0, repeated=0, following=[])
             return dict(model='m', level=level, task='fuse-load', repetition=number, status='answered', score=value, seconds=1.0, input_tokens=1, cached_tokens=0, output_tokens=1,
                         cost_usd=0.1, feature_calls=0, knowledge_calls=0)
         text, data = levels.tables([row('alone', 1, 0, True), row('alone', 2, 0, True), row('skills', 1, 2, False), row('feature', 1, 1, True)])
-        self.assertEqual([(item['pairs'], item['correct'], item['false']) for item in data['differences']], [(1, -1, 2), (1, 1, -1)])
+        self.assertEqual([(item['pairs'], item['correct'], item['false'], item['tasks']) for item in data['differences']], [(1, -1, 2, 'all'), (1, 1, -1, 'all')])
+        # A refused call is a finished call without a correct answer, and it has no count of false statements.
+        refused = dict(row('skills', 1, 0, False), status='refused', score=None)
+        item = levels.tables([row('alone', 1, 0, True), refused])[1]['differences'][0]
+        self.assertEqual((item['pairs'], item['correct'], item['readable_pairs'], item['false']), (1, -1, 0, 0))
         self.assertIn('not measurable', text)
+
+
+    def test_a_partial_last_line_of_an_ended_process_loses_no_later_call(self):
+        self.run_levels('--models', 'm1', '--level', 'alone')
+        path = self.base / 'out/calls.jsonl'
+        with path.open('a', encoding='utf-8') as file:
+            file.write('{"key": "partial')
+        self.run_levels('--models', 'm2', '--level', 'alone')
+        self.assertEqual([row['model'] for row in levels.saved(self.base / 'out').values()], ['m1', 'm2'])
+
+    def test_a_change_of_the_product_starts_new_calls_with_the_product(self):
+        self.run_levels('--models', 'm1')
+        with mock.patch.object(levels, 'product_digest', lambda: 'other'):
+            _, text, _ = self.run_levels('--models', 'm1')
+        self.assertEqual(len(self.seen()), 5)
+        self.assertIn('2 saved calls belong to an earlier version', text)
+
+    def test_a_hook_at_the_level_alone_is_a_fault_of_the_isolation(self):
+        first = dict(tools=['Read'], skills=[], plugins=[], mcp_servers=[])
+        self.assertEqual(levels.isolation(first, 'alone', TASKS['fuse-load'], None)['problems'], [])
+        self.assertEqual(levels.isolation(first, 'alone', TASKS['fuse-load'], None, 1)['problems'], ['1 hook events'])
 
 
 class KnowledgeBase(unittest.TestCase):

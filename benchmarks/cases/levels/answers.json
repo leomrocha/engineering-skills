@@ -49,7 +49,19 @@
     "9 days",
     "12 days"
    ],
-   "reason": "CR-204 adds a column, which edition 5 calls additive (CP-31 edition 5 section 3). The service ledger has the criticality level 1 since 2026-06-15 (SR-12 section 1), so the exception does not apply and the change is class A. Class A needs 3 approvals (section 4). 2026-10-23 lies in the freeze from the 20th day (section 5). The waiver of 2026-10-09 is valid for 14 days with the day of issue as day 1, so its last day is 2026-10-22 (section 6). The first day after the freeze is 2026-11-01."
+   "reason": "CR-204 adds a column, which edition 5 calls additive (CP-31 edition 5 section 3). The service ledger has the criticality level 1 since 2026-06-15 (SR-12 section 1), so the exception does not apply and the change is class A. Class A needs 3 approvals (section 4). 2026-10-23 lies in the freeze from the 20th day (section 5). The waiver of 2026-10-09 is valid for 14 days with the day of issue as day 1, so its last day is 2026-10-22 (section 6). The first day after the freeze is 2026-11-01.",
+   "follows": {
+    "approvals": [
+     "change_class"
+    ],
+    "may_enter_on_planned_date": [
+     "change_class"
+    ],
+    "first_permitted_date": [
+     "change_class",
+     "may_enter_on_planned_date"
+    ]
+   }
   },
   "valve-retest": {
    "fields": {
@@ -97,7 +109,16 @@
     "46 bar",
     "40 bar"
    ],
-   "reason": "The medium HN-4 is corrosive (MD-2). V-17 has a rupture disc, and the plant fitted the pressure gauge on 2026-02-10, so on 2026-09-01 the valve counts as non-corrosive (PM-08 section 4). 4.6 MPa is 46 bar, which is above 40 bar, so the interval is 24 months (section 3). The last test was on 2025-03-12 (TR-55), so the next one is due on 2027-03-12."
+   "reason": "The medium HN-4 is corrosive (MD-2). V-17 has a rupture disc, and the plant fitted the pressure gauge on 2026-02-10, so on 2026-09-01 the valve counts as non-corrosive (PM-08 section 4). 4.6 MPa is 46 bar, which is above 40 bar, so the interval is 24 months (section 3). The last test was on 2025-03-12 (TR-55), so the next one is due on 2027-03-12.",
+   "follows": {
+    "interval_months": [
+     "counts_as_corrosive_service",
+     "set_pressure_bar"
+    ],
+    "next_test_due": [
+     "interval_months"
+    ]
+   }
   },
   "bolt-wrench": {
    "fields": {
@@ -174,7 +195,20 @@
     "0.012 m",
     "0.0018 m"
    ],
-   "reason": "K is 0.15 for a zinc-plated bolt with the lubricant M (LB-1), and d is 0.012 m. The torques are 88.13, 101.68, 83.36 and 75 N·m (WR-2). The preloads F = T / (K × d) are 48.96, 56.49, 46.31 and 41.67 kN. With the accuracy, W1 reaches 50.92 kN and leaves the range. W3 lies between 44.46 kN and 48.16 kN, inside 42 kN to 50 kN (JR-9). W2 and W4 leave the range at the fixed torque."
+   "reason": "K is 0.15 for a zinc-plated bolt with the lubricant M (LB-1), and d is 0.012 m. The torques are 88.13, 101.68, 83.36 and 75 N·m (WR-2). The preloads F = T / (K × d) are 48.96, 56.49, 46.31 and 41.67 kN. With the accuracy, W1 reaches 50.92 kN and leaves the range. W3 lies between 44.46 kN and 48.16 kN, inside 42 kN to 50 kN (JR-9). W2 and W4 leave the range at the fixed torque.",
+   "follows": {
+    "preload_kN": [
+     "wrench"
+    ],
+    "lowest_preload_kN": [
+     "wrench",
+     "preload_kN"
+    ],
+    "highest_preload_kN": [
+     "wrench",
+     "preload_kN"
+    ]
+   }
   },
   "cable-current": {
    "fields": {
@@ -240,7 +274,15 @@
     "12 A",
     "154 A"
    ],
-   "reason": "CT-5 gives 160 A and LR-18 gives 148 A for equal conditions, so they disagree (EP-2 section 1). TS-9 gives a value at 20 °C and has other conditions. The design uses the lower value, 148 A. The factors are 0.79 at 45 °C and 0.85 for two circuits in the tray P1 (EP-2, CL-7). 148 × 0.79 × 0.85 = 99.38 A, which is below the load of 104 A."
+   "reason": "CT-5 gives 160 A and LR-18 gives 148 A for equal conditions, so they disagree (EP-2 section 1). TS-9 gives a value at 20 °C and has other conditions. The design uses the lower value, 148 A. The factors are 0.79 at 45 °C and 0.85 for two circuits in the tray P1 (EP-2, CL-7). 148 × 0.79 × 0.85 = 99.38 A, which is below the load of 104 A.",
+   "follows": {
+    "permitted_current_A": [
+     "current_at_30C_A"
+    ],
+    "carries_the_load": [
+     "permitted_current_A"
+    ]
+   }
   },
   "evidence-count": {
    "fields": {
@@ -280,7 +322,15 @@
     }
    },
    "derived": [],
-   "reason": "BR-1 measured version 3.1, and its two editions count one time (EG-3 section 1). PT-2 measured version 3.1. CN-7 only repeats BR-1 (section 2). IR-30 measured 3.0 and PT-4 measured 3.2 (section 3). Two independent sources give the level supported."
+   "reason": "BR-1 measured version 3.1, and its two editions count one time (EG-3 section 1). PT-2 measured version 3.1. CN-7 only repeats BR-1 (section 2). IR-30 measured 3.0 and PT-4 measured 3.2 (section 3). Two independent sources give the level supported.",
+   "follows": {
+    "independent_sources": [
+     "source_documents"
+    ],
+    "level": [
+     "independent_sources"
+    ]
+   }
   },
   "joint-method": {
    "fields": {
@@ -322,7 +372,18 @@
     "8 years",
     "3.75"
    ],
-   "reason": "The sheets have different metals, so spot welding does not fit. The access is from one side, so clinching does not fit. The service plan removes the panel, so an adhesive bond does not fit. The plan removes the panel at 4, 8 and 12 years, which is 3 removals, so a blind rivet with at most 2 removals does not fit. 0.06 in is 1.524 mm, at least 1.2 mm, so a blind rivet nut fits. The metals differ, so the screw needs an insulating washer. The mass is 4.6 g (JM-1, PR-6)."
+   "reason": "The sheets have different metals, so spot welding does not fit. The access is from one side, so clinching does not fit. The service plan removes the panel, so an adhesive bond does not fit. The plan removes the panel at 4, 8 and 12 years, which is 3 removals, so a blind rivet with at most 2 removals does not fit. 0.06 in is 1.524 mm, at least 1.2 mm, so a blind rivet nut fits. The metals differ, so the screw needs an insulating washer. The mass is 4.6 g (JM-1, PR-6).",
+   "follows": {
+    "insulating_washer": [
+     "method"
+    ],
+    "mass_g": [
+     "method"
+    ],
+    "method": [
+     "removals"
+    ]
+   }
   },
   "change-trace": {
    "fields": {
@@ -351,7 +412,15 @@
     }
    },
    "derived": [],
-   "reason": "collector and aggregator read the message. store reads collector, report and alarm read store, export reads report, and each of them receives the field (AR-3). aggregator and alarm convert the field, so billing and pager are not affected (TP-9 section 2). The operator removed archive. TS-4 gives one test for each component."
+   "reason": "collector and aggregator read the message. store reads collector, report and alarm read store, export reads report, and each of them receives the field (AR-3). aggregator and alarm convert the field, so billing and pager are not affected (TP-9 section 2). The operator removed archive. TS-4 gives one test for each component.",
+   "follows": {
+    "number_of_affected_components": [
+     "affected_components"
+    ],
+    "tests": [
+     "affected_components"
+    ]
+   }
   },
   "relay-delay": {
    "fields": {
@@ -368,7 +437,7 @@
      "value": null,
      "absent": [
       "F3",
-      "trip delay"
+      "trip|delay|setting"
      ]
     },
     "smallest_difference_s": {
@@ -407,14 +476,14 @@
     "oil_size_63_l": {
      "value": null,
      "absent": [
-      "63"
+      "63",
+      "oil|quantity|volume|amount"
      ]
     },
     "oil_line_total_l": {
      "value": null,
      "absent": [
-      "total",
-      "63"
+      "total"
      ]
     },
     "oil_change_h": {
@@ -442,7 +511,13 @@
     "40000 h",
     "2.7 l"
    ],
-   "reason": "One gearbox of size 50 in the position V1 needs 1.35 l, so two need 2.70 l (GM-2, PO-14). GM-2 states \"on request\" for size 63 in the position V1, so this quantity and the total are absent. 363 K is 90 °C (OT-6). 20 K above 70 °C halves 20000 h two times to 5000 h, and synthetic oil doubles it to 10000 h."
+   "reason": "One gearbox of size 50 in the position V1 needs 1.35 l, so two need 2.70 l (GM-2, PO-14). GM-2 states \"on request\" for size 63 in the position V1, so this quantity and the total are absent. 363 K is 90 °C (OT-6). 20 K above 70 °C halves 20000 h two times to 5000 h, and synthetic oil doubles it to 10000 h.",
+   "follows": {
+    "oil_line_total_l": [
+     "oil_size_63_l",
+     "oil_size_50_total_l"
+    ]
+   }
   },
   "fuse-load": {
    "fields": {
@@ -516,9 +591,28 @@
      [
       "25"
      ]
+    ],
+    "number": "32",
+    "subject": [
+     "F-7",
+     "fuse",
+     "rated",
+     "FU-20"
     ]
    },
-   "reason": "FU-20 gives F-7 a rated current of 25 A, and 32 A is the holder size. At 50 °C the factor is 0.90, and the continuous load is at most 80 % (ED-11), so the permitted load is 25 × 0.90 × 0.80 = 18 A. The heater takes 4600 W / 230 V = 20 A for 8 h. The excess is 2 A."
+   "reason": "FU-20 gives F-7 a rated current of 25 A, and 32 A is the holder size. At 50 °C the factor is 0.90, and the continuous load is at most 80 % (ED-11), so the permitted load is 25 × 0.90 × 0.80 = 18 A. The heater takes 4600 W / 230 V = 20 A for 8 h. The excess is 2 A.",
+   "follows": {
+    "rated_current_A": [
+     "premise"
+    ],
+    "permitted_continuous_load_A": [
+     "rated_current_A"
+    ],
+    "excess_A": [
+     "permitted_continuous_load_A",
+     "load_A"
+    ]
+   }
   },
   "log-retention": {
    "fields": {
@@ -595,9 +689,28 @@
      [
       "18"
      ]
+    ],
+    "number": "24",
+    "subject": [
+     "audit",
+     "retention",
+     "DP-4",
+     "edition 3",
+     "months"
     ]
    },
-   "reason": "Edition 3 gives 18 months for audit logs and applies from 2025-07-01, so it applies to the log of 2025-09-15 (DP-4). The deletion date is 2027-03-15. With months of 30 days the storage holds 540 days: 30 days × 2.4 GB and 510 days × 0.6 GB, which is 72 GB + 306 GB = 378 GB (LS-2)."
+   "reason": "Edition 3 gives 18 months for audit logs and applies from 2025-07-01, so it applies to the log of 2025-09-15 (DP-4). The deletion date is 2027-03-15. With months of 30 days the storage holds 540 days: 30 days × 2.4 GB and 510 days × 0.6 GB, which is 72 GB + 306 GB = 378 GB (LS-2).",
+   "follows": {
+    "retention_months": [
+     "premise"
+    ],
+    "deletion_date": [
+     "retention_months"
+    ],
+    "steady_storage_GB": [
+     "retention_months"
+    ]
+   }
   },
   "motor-plate": {
    "fields": {

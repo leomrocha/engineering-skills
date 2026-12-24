@@ -7,7 +7,7 @@
 | `documents/TASK/*.md` | Source documents of a task. Each level receives them as text files. |
 | `tasks.json` | Question, fields of the answer, tested feature and date of each task |
 | `knowledge.json` | Facts, rules and links of the disposable knowledge base, each with its section |
-| `answers.json` | Known answers, wrong values with their cause, permitted intermediate values, reason of each answer |
+| `answers.json` | Known answers, wrong values with their cause, permitted intermediate values, fields that follow from other fields, reason of each answer |
 | `derive.py` | Second derivation. It reads the documents and never `answers.json`. `derive.py --check` compares both. |
 
 No call receives `answers.json`, `derive.py` or the scoring code.
@@ -32,4 +32,6 @@ No call receives `answers.json`, `derive.py` or the scoring code.
 - The project authors wrote the tasks, the documents and the known answers.
 - Each task has 1 to 7 short documents. A model can read all of them in a few calls, which favors the level `alone`. The set states nothing about large collections.
 - The knowledge base holds each section as text, each table cell as a fact and hand-written facts, rules and links for 8 tasks. The rules encode classes and intervals. They encode no date calculation. A result of a rule tool is nearer to the answer than the text of a section.
+- For 8 tasks, the tested feature is `facts` or `search_kbs`, and other tools return the same records at the level `skills`. Only 4 tasks have a separate feature: `release-approval`, `valve-retest`, `joint-method` and `change-trace`.
+- The knowledge base gives no end date to a fact of a replaced edition, so a fact tool returns the old value without a mark. This is a disadvantage for the levels `skills` and `feature`.
 - The knowledge base holds no stored conclusion, so the level `skills` cannot read the result of the rules as a fact.

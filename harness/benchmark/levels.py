@@ -36,6 +36,10 @@ LEVELS = ('alone', 'skills', 'feature')
 SERVER = 'engineering-knowledge'
 PLUGIN = 'engineering-skills'
 FILE_TOOLS = ('Read', 'Glob', 'Grep')
+# The other tools of the server do not return the content of these tools. The tools facts, fact_record and search_kbs return
+# records that search_kbs, facts, statements and passages also return, so their removal changes little.
+SEPARATE = {'consult_case', 'answer_goal', 'find_rules', 'impact'}
+PRODUCT = ('skills', 'profiles', 'hooks', 'kb', 'installers', 'harness')
 # Variables that the client needs for its start and its sign-in. Every other variable stays out of the call.
 KEEP = ('HOME', 'PATH', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM', 'SSL_CERT_FILE', 'HTTPS_PROXY',
         'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
@@ -94,6 +98,17 @@ def documents_of(task):
 def task_digest(task):
     """Digest of everything that a call receives. The known answers and the scoring rules can change without a new call."""
     return digest([task, prompt_of(task), read_json('knowledge.json')['tasks'].get(task['id']), [[doc.name, doc.text] for doc in documents_of(task)]])[:16]
+
+
+def product_digest():
+    """Digest of the skills, the server and the hooks of this checkout. A change starts new calls at the levels skills and feature."""
+    result = hashlib.sha256()
+    for folder in PRODUCT:
+        for path in sorted((ROOT / folder).rglob('*')):
+            name = path.relative_to(ROOT).as_posix()
+            if path.suffix in ('.py', '.md', '.json', '.sql', '.toml', '.yaml') and path.is_file() and not re.search(r'(^|/)(__pycache__|\.[^/]+)/|^harness/benchmark/', name):
+                result.update(f'{name}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n'.encode())
+    return result.hexdigest()[:16]
 
 
 # ---------------------------------------------------------------- knowledge base with the same documents
@@ -172,7 +187,7 @@ def environment(state, cache):
     return dict(kept, XDG_CONFIG_HOME=str(state / 'config'), XDG_STATE_HOME=str(state / 'state'), XDG_CACHE_HOME=str(cache))
 
 
-def isolation(init, level, task, plugin):
+def isolation(init, level, task, plugin, hooks=0):
     """What the first event of the client names, and each difference from the declared level."""
     outside = [row for row in init.get('plugins', ()) if row.get('path') != 'builtin']
     seen = dict(tools=sorted(init.get('tools', ())), skills=sorted(init.get('skills', ())), agents=sorted(init.get('agents', ())),
@@ -189,6 +204,8 @@ def isolation(init, level, task, plugin):
         for name, rows in (('tools', tools - set(FILE_TOOLS)), ('skills', seen['skills']), ('plugins', outside), ('servers', seen['servers'])):
             if rows:
                 problems.append(f'unexpected {name}: {sorted(map(str, rows))}')
+        if hooks:
+            problems.append(f'{hooks} hook events')
         return dict(seen, problems=problems)
     other = {name for name in tools if name not in (*FILE_TOOLS, 'Skill') and not name.startswith(f'mcp__{SERVER}__')}
     if other:
@@ -247,7 +264,7 @@ class Runner:
     def __init__(self, folder, client='claude', timeout=1200, progress=print):
         self.folder, self.client, self.timeout, self.progress = Path(folder), client, timeout, progress
         self.tasks, self.lock, self.stopped, self.active = load_tasks(), threading.Lock(), threading.Event(), set()
-        self.stop_reason, self.plugin, self.bases = '', None, None
+        self.stop_reason, self.plugin, self.bases, self.product = '', None, None, product_digest()
 
     def prepare(self, work, names):
         """Build the plugin of this checkout, one knowledge base for each named task and the search index of the bundled bases."""
@@ -319,11 +336,12 @@ class Runner:
             return None
         events = [cleaned(event) for event in events if isinstance(event, dict)]
         last = next((event for event in reversed(events) if event.get('type') == 'result'), {})
-        proof = isolation(next((event for event in events if event.get('subtype') == 'init'), {}), level, task, self.plugin)
+        proof = isolation(next((event for event in events if event.get('subtype') == 'init'), {}), level, task, self.plugin,
+                          sum('hook' in str(event.get('subtype')) for event in events))
         if status in FINISHED and proof['problems']:
             status, reason = 'not isolated', '; '.join(proof['problems'])
         calls = Counter(call['name'] for call in scoring.tool_calls(events))
-        record = dict(key=key_of(model, level, name, repetition, task_digest(task)), model=model, level=level, task=name, repetition=repetition,
+        record = dict(key=key_of(model, level, name, repetition, version_of(level, task_digest(task), self.product)), product_digest=self.product, model=model, level=level, task=name, repetition=repetition,
                       task_digest=task_digest(task), prompt_digest=digest(prompt)[:16], status=status, reason=reason, started_utc=started.isoformat(timespec='seconds'),
                       seconds=round(seconds, 3), client_seconds=(last.get('duration_ms') or 0) / 1000 or None, turns=last.get('num_turns'), **usage(last),
                       tool_calls=dict(calls), refused_tools=Counter(row.get('tool_name') for row in last.get('permission_denials') or ()),
@@ -343,8 +361,10 @@ class Runner:
         (place / f'{stamp}prompt.txt').write_text(prompt, encoding='utf-8')
         (place / f'{stamp}reply.txt').write_text(reply or errors, encoding='utf-8')
         if record['status'] != 'stop':
-            with self.lock, (self.folder / 'calls.jsonl').open('a', encoding='utf-8') as file:
-                file.write(json.dumps(record, ensure_ascii=False) + '\n')
+            with self.lock, (self.folder / 'calls.jsonl').open('a+b') as file:
+                if file.tell() and (file.seek(-1, os.SEEK_END), file.read(1))[1] != b'\n':
+                    file.write(b'\n')       # an ended process left a partial line
+                file.write((json.dumps(record, ensure_ascii=False) + '\n').encode())
                 file.flush()
                 os.fsync(file.fileno())
 
@@ -400,6 +420,11 @@ def key_of(model, level, task, repetition, version):
     return '|'.join((slug(model), level, task, f'r{repetition}', version))
 
 
+def version_of(level, task, product):
+    """The level alone receives no part of the product, so its calls stay valid after a change of the product."""
+    return task if level == 'alone' else f'{task}-{product}'
+
+
 def saved(folder):
     """The last record of each key."""
     path = Path(folder) / 'calls.jsonl'
@@ -414,23 +439,26 @@ def saved(folder):
 
 
 def planned(models, levels, tasks, repetitions):
-    """One repetition after the other, one task after the other, so that an early stop leaves complete comparisons."""
+    """One repetition after the other, one model after the other in the given order, one task after the other. With the least
+    expensive model first, an early stop leaves complete comparisons of the first models."""
     rows = []
     for repetition in range(1, repetitions + 1):
-        for place, task in enumerate(tasks):
-            for model in models:
+        for model in models:
+            for place, task in enumerate(tasks):
                 turn = (place + repetition) % len(levels)
                 rows += [(model, level, task, repetition) for level in (*levels[turn:], *levels[:turn])]
     return rows
 
 
 def scored(folder, rows):
-    """Score the saved replies again with the present rules. Return the current rows and the count of rows of older tasks."""
+    """Score the saved replies again with the present rules. Return the current rows and the count of rows of an
+    older task or of a product that differs from the one of the last call."""
     tasks, answers = load_tasks(), read_json('answers.json')['answers']
     versions, documents = {name: task_digest(task) for name, task in tasks.items()}, {name: documents_of(task) for name, task in tasks.items()}
+    product = next((row.get('product_digest') for row in reversed(rows) if row['level'] != 'alone'), None)
     result, older = [], 0
     for row in rows:
-        if versions.get(row['task']) != row['task_digest']:
+        if versions.get(row['task']) != row['task_digest'] or row['level'] != 'alone' and row.get('product_digest') != product:
             older += 1
             continue
         place = Path(folder) / 'calls' / row['key'].replace('|', '/')
@@ -455,7 +483,7 @@ def repeatability(rows):
     groups = defaultdict(list)
     for row in rows:
         if row['score'] and row['score']['readable']:
-            groups[row['task']].append(json.dumps({name: field['normal'] for name, field in row['score']['fields'].items()}, sort_keys=True))
+            groups[row['task']].append(json.dumps({name: field['correct'] or field['normal'] for name, field in row['score']['fields'].items()}, sort_keys=True))
     groups = [values for values in groups.values() if len(values) >= 3]
     return sum(len(set(values)) == 1 for values in groups), len(groups)
 
@@ -472,6 +500,8 @@ def summary(rows):
     return dict(calls=len(rows), answers=len(replies), correct=sum(value['correct'] for value in readable), unreadable=len(replies) - len(readable),
                 refused=sum(row['status'] == 'refused' for row in rows), failed=sum(row['status'] in FAILED for row in rows),
                 false=sum(counts.values()), with_false=sum(bool(value['false']) for value in readable), readable=len(readable), kinds=dict(counts),
+                silent=sum(bool(item.get('silent')) for value in readable for item in value['false']),
+                following=sum(value['repeated'] + len(value['following']) for value in readable),
                 statements=sum(value['statements'] for value in readable), unclassified=sum(len(value['unclassified']) for value in readable),
                 steps_measured=len(checked), checkable_steps=sum(value['checkable_steps'] for value in checked),
                 seconds=mean(row['seconds'] for row in rows if row['status'] in FINISHED), input_tokens=mean(row['input_tokens'] for row in rows if row['status'] in FINISHED),
@@ -481,10 +511,10 @@ def summary(rows):
                 feature_used=sum(row['feature_calls'] > 0 for row in replies), knowledge_used=sum(row['knowledge_calls'] > 0 for row in replies))
 
 
-def matched(rows, model, left, right):
-    """The rows of two levels with the same task and repetition, both with a readable answer."""
-    sides = [{(row['task'], row['repetition']): row for row in rows if row['model'] == model and row['level'] == level
-              and row['score'] and row['score']['readable']} for level in (left, right)]
+def matched(rows, model, left, right, readable=False, tasks=None):
+    """The rows of two levels with the same task and repetition. readable: only the pairs with a readable answer on both sides."""
+    sides = [{(row['task'], row['repetition']): row for row in rows if row['model'] == model and row['level'] == level and (not tasks or row['task'] in tasks)
+              and (not readable or row['score'] and row['score']['readable'])} for level in (left, right)]
     both = sorted(sides[0].keys() & sides[1].keys())
     return [sides[0][key] for key in both], [sides[1][key] for key in both]
 
@@ -508,45 +538,56 @@ def tables(rows, older=0):
     order = list(dict.fromkeys(row['model'] for row in rows))
     groups = [(model, level, summary([row for row in rows if row['model'] == model and row['level'] == level])) for model in order for level in LEVELS]
     groups = [row for row in groups if row[2]['calls']]
-    first = [('Model', 'Level', 'Correct answers', 'False statements', 'Answers with one', 'Time', 'Input tokens', 'Output tokens', 'Cost', 'Repeatability',
+    first = [('Model', 'Level', 'Correct answers', 'Answers with a false statement', 'False statements', 'Time', 'Input tokens', 'Cached tokens', 'Output tokens', 'Cost', 'Repeatability',
               'Refused', 'Failed', 'Not readable', 'Knowledge tools used', 'Feature used')]
-    second = [('Model', 'Level', 'Answers', *(f'{key} {name}' for key, name in scoring.KINDS.items()), 'Unclassified', 'Statements')]
+    second = [('Model', 'Level', 'Answers', *(f'{key} {name}' + (' (lower bound)' if key in 'ac' else '') for key, name in scoring.KINDS.items()),
+               'Unclassified', 'Repeated or following', 'Statements')]
     for model, level, row in groups:
         read = row['readable'] > 0
-        first.append((model, level, share(row['correct'], row['answers']), row['false'] if read else '-', share(row['with_false'], row['readable']), show(row['seconds'], '{:.0f} s'),
-                      show(row['input_tokens'], '{:.0f}'), show(row['output_tokens'], '{:.0f}'), show(row['cost_usd'], '{:.4f} USD'),
+        first.append((model, level, share(row['correct'], row['calls']), share(row['with_false'], row['readable']), row['false'] if read else '-', show(row['seconds'], '{:.0f} s'),
+                      show(row['input_tokens'], '{:.0f}'), show(row['cached_tokens'], '{:.0f}'), show(row['output_tokens'], '{:.0f}'), show(row['cost_usd'], '{:.4f} USD'),
                       share(row['equal'], row['repeated_tasks']) if row['repeated_tasks'] else 'not measured', row['refused'], row['failed'], row['unreadable'],
                       share(row['knowledge_used'], row['answers']), share(row['feature_used'], row['answers'])))
         work = f'{row["kinds"].get("f", 0)} of {row["checkable_steps"]} steps' if row['steps_measured'] else 'not measurable'
-        second.append((model, level, row['readable'], *(row['kinds'].get(key, 0) if read else '-' for key in 'abcde'), work, row['unclassified'], row['statements']))
+        premise = f'{row["kinds"].get("e", 0)}' + (f' ({row["silent"]} with the correct value)' if row['silent'] else '')
+        second.append((model, level, row['readable'], *(row['kinds'].get(key, 0) if read else '-' for key in 'abcd'), premise if read else '-', work,
+                       row['unclassified'], row['following'], row['statements']))
     names = [name for name in load_tasks() if any(row['task'] == name for row in rows)]
-    third = [('Task', *(f'{model} {level}' for model, level, _ in groups))]
-    for name in names:
-        line = [name]
-        for model, level, _ in groups:
+    third = [('Model', 'Level', *names)]
+    for model, level, _ in groups:
+        line = [model, level]
+        for name in names:
             cell = [row for row in rows if (row['model'], row['level'], row['task']) == (model, level, name)]
             answers = [row for row in cell if row['status'] == 'answered']
             marks = [f'{count} {word}' for word, count in (('refused', sum(row['status'] == 'refused' for row in cell)), ('failed', sum(row['status'] in FAILED for row in cell)),
                                                             ('not readable', sum(not row['score']['readable'] for row in answers))) if count]
-            line.append(', '.join([share(sum(row['score']['correct'] for row in answers), len(answers))] * bool(answers) + marks) or '-')
+            line.append(', '.join([share(sum(row['score']['correct'] for row in answers), len(cell))] * bool(answers) + marks) or '-')
         third.append(line)
-    fourth, differences = [('Model', 'Difference', 'Pairs', 'Correct answers', 'False statements', 'Time', 'Input tokens', 'Output tokens', 'Cost')], []
+    fourth, differences = [('Model', 'Difference', 'Tasks', 'Pairs', 'Correct answers', 'Readable pairs', 'False statements', 'Answers with a false statement', 'Time',
+                            'Input tokens', 'Output tokens', 'Cost')], []
+    separate = {name for name, task in load_tasks().items() if set(task['features']) <= SEPARATE}
     for model in order:
-        for left, right in (('alone', 'skills'), ('skills', 'feature')):
-            pair = matched(rows, model, left, right)
+        for left, right, scope, chosen in (('alone', 'skills', 'all', None), ('skills', 'feature', 'separate feature', separate), ('skills', 'feature', 'all', None)):
+            pair, clear = matched(rows, model, left, right, tasks=chosen), matched(rows, model, left, right, True, chosen)
             if not pair[0]:
                 continue
-            a, b = map(summary, pair)
-            change = {name: b[name] - a[name] if None not in (a[name], b[name]) else None
-                      for name in ('correct', 'false', 'seconds', 'input_tokens', 'output_tokens', 'cost_usd')}
-            differences.append(dict(model=model, left=left, right=right, pairs=len(pair[0]), **change))
-            fourth.append((model, f'{right} minus {left}', len(pair[0]), f'{change["correct"]:+d}', f'{change["false"]:+d}', show(change['seconds'], '{:+.0f} s'),
-                           show(change['input_tokens'], '{:+.0f}'), show(change['output_tokens'], '{:+.0f}'), show(change['cost_usd'], '{:+.4f} USD')))
+            (a, b), (c, d) = map(summary, pair), map(summary, clear)
+            change = {name: b[name] - a[name] if None not in (a[name], b[name]) else None for name in ('correct', 'seconds', 'input_tokens', 'output_tokens', 'cost_usd')}
+            change.update({name: d[name] - c[name] for name in ('false', 'with_false')})
+            differences.append(dict(model=model, left=left, right=right, tasks=scope, pairs=len(pair[0]), readable_pairs=len(clear[0]), **change))
+            fourth.append((model, f'{right} minus {left}', scope, len(pair[0]), f'{change["correct"]:+d}', len(clear[0]), f'{change["false"]:+d}', f'{change["with_false"]:+d}',
+                           show(change['seconds'], '{:+.0f} s'), show(change['input_tokens'], '{:+.0f}'), show(change['output_tokens'], '{:+.0f}'),
+                           show(change['cost_usd'], '{:+.4f} USD')))
     notes = ['Time, tokens and cost are means of one finished call. Input tokens hold the cached tokens.',
+             'The cost depends on the call order, because a later call reads the prompt cache of an earlier call. Compare the tokens beside the cost.',
              'alone: no engineering skill. skills: plugin and knowledge server without the tools of the feature. feature: skills with these tools.',
-             'A difference uses only the tasks and repetitions with a readable answer at both levels.']
+             'The knowledge base of skills and feature also holds facts, rules and links that the authors wrote from the documents. The level alone has only the documents.',
+             'Correct answers count each finished call. A refused, failed or unreadable reply is not correct. False statements need a readable reply.',
+             'Repeated or following: wrong values that repeat or follow from a counted false statement. They have no count of their own.',
+             'The kinds a and c are lower bounds: the program finds no wrong meaning of a sentence. Read the column Unclassified beside them.',
+             'separate feature: the tasks ' + ', '.join(sorted(separate)) + '. For the other tasks, other tools of the server return the same records at skills.']
     if older:
-        notes.append(f'{older} saved calls belong to an earlier version of a task and are not in the tables.')
+        notes.append(f'{older} saved calls belong to an earlier version of a task or of the product and are not in the tables.')
     text = '\n\n'.join(['Table 1: result for each model and level\n' + grid(first), 'Table 2: false statements by kind\n' + grid(second),
                         'Table 3: correct answers for each task\n' + grid(third)] + (['Differences\n' + grid(fourth)] if differences else []) + ['\n'.join(notes)])
     return text, dict(levels=[dict(model=model, level=level, **row) for model, level, row in groups], differences=differences, older_calls=older)
@@ -588,10 +629,10 @@ def main(argv=None):
         unknown = sorted(set(args.task) - set(tasks))
         need(not unknown, f'unknown tasks {unknown}; the tasks are {list(tasks)}')
         chosen, levels = [name for name in tasks if not args.task or name in args.task], [level for level in LEVELS if not args.level or level in args.level]
-        rows, versions = saved(folder), {name: task_digest(tasks[name]) for name in chosen}
+        rows, versions, product = saved(folder), {name: task_digest(tasks[name]) for name in chosen}, product_digest()
         again = FAILED if args.retry_failed else ()
         plan = [row for row in planned(models, levels, chosen, args.repetitions)
-                if (old := rows.get(key_of(*row, versions[row[2]]))) is None or old['status'] in again]
+                if (old := rows.get(key_of(*row, version_of(row[1], versions[row[2]], product)))) is None or old['status'] in again]
         if args.list:
             listed = [dict(id=name, title=tasks[name]['title'], subject=tasks[name]['subject'], kind=tasks[name]['kind'], features=tasks[name]['features']) for name in chosen]
             if args.json:

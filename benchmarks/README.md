@@ -88,27 +88,31 @@ eng_sk benchmark --levels --table
 
 | Option | Use |
 |---|---|
-| `--models NAME...` | Models. Default: the lines of `models.txt` in the result folder. No tracked file names a model. |
+| `--models NAME...` | Models, in the order of the run. Name the least expensive model first. Default: the lines of `models.txt` in the result folder. No tracked file names a model. |
 | `--task ID`, `--level NAME` | A part of the plan. Repeat the option for several. |
 | `--repetitions N` | Calls for each model, level and task. Default 1. Repeatability needs 3. |
 | `--concurrency N`, `--timeout SECONDS` | Default 4 calls at the same time and 1200 s for a call |
 | `--retry-failed` | Repeat the calls with an error, a timeout or a fault of the isolation |
 | `--output DIR` | Result folder. Default `_local/benchmarks/levels`. |
 
-The same command continues a stopped run. The runner never repeats a finished call. A limit or an error of the account stops the run with exit code 3, and the finished calls stay. A change of a question, a document or a knowledge record starts a new version of this task, and the table names the count of the older calls. A change of the scoring rules needs no new call, because each table scores the saved replies again.
+The same command continues a stopped run. The runner never repeats a finished call. A limit or an error of the account stops the run with exit code 3, and the finished calls stay. A change of a question, a document or a knowledge record starts a new version of this task, and the table names the count of the older calls. A change of the skills, the server or the installers starts new calls at the levels `skills` and `feature`. A change of the scoring rules needs no new call, because each table scores the saved replies again.
 
 `calls.jsonl` holds one line for each finished call. `calls/MODEL/LEVEL/TASK/REPETITION/VERSION/` holds the prompt, the reply and the complete event log with each tool call and its result. The runner removes the data of the account from the log.
 
 ### Isolation
 
-Each call runs in a new folder in the temporary folder of the computer. The client loads no setting of the user, the project or the computer, no memory and no other plugin or server. The process receives only the variables for its start and its sign-in, and `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point to folders of the run. The model has no shell, no write tool and no web tool, and the file tools stay in the folder of the call. The runner compares the first event of the client (tools, skills, plugins, servers) with the declared level and keeps it in the record. A difference gives the state `not isolated`, which counts as a failed call.
+Each call runs in a new folder in the temporary folder of the computer. The client loads no setting of the user, the project or the computer, no memory and no other plugin or server. The process receives only the variables for its start and its sign-in, and `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point to folders of the run. The model has no shell, no write tool and no web tool, and the file tools stay in the folder of the call. The runner compares the first event of the client (tools, skills, plugins, servers) with the declared level and keeps it in the record. A hook event at the level `alone` is also a difference. A difference gives the state `not isolated`, which counts as a failed call.
 
 ### Tables
 
-- Table 1: correct answers, false statements, share of answers with at least one, time, tokens, cost and repeatability. An answer is correct when each field is correct. Repeatability is the share of tasks with the same scored answer in each repetition, for tasks with 3 repetitions or more.
+- Table 1: correct answers, answers with a false statement, count of false statements, time, tokens, cached tokens, cost and repeatability. An answer is correct when each field is correct. A refused, failed or unreadable reply is not correct. Repeatability is the share of tasks with the same scored answer in each repetition, for tasks with 3 repetitions or more.
 - Table 2: false statements by kind.
 - Table 3: correct answers for each task.
-- Differences: `skills` minus `alone` and `feature` minus `skills`, over the tasks and repetitions with a readable answer at both levels.
+- Differences: `skills` minus `alone` and `feature` minus `skills`, over the same tasks and repetitions. The false statements use the pairs with a readable answer at both levels.
+
+The second difference has a row for the tasks with a separate feature (`consult_case`, `answer_goal`, `find_rules`, `impact`) and a row for all tasks. For the other tasks, tools that stay at the level `skills` return the same records. Use the row of the separate features for a statement about a feature.
+
+The cost depends on the call order, because a later call reads the prompt cache of an earlier call. Compare the tokens beside the cost. The knowledge base of the levels `skills` and `feature` also holds facts, rules and links that the authors wrote from the documents.
 
 A refused, failed or unreadable reply has its own column. The columns `Knowledge tools used` and `Feature used` show in how many answers the model called these tools. The prompt names no tool, so a model can ignore the feature. A difference between `feature` and `skills` without use of the feature is variation of the model.
 
@@ -120,16 +124,17 @@ The answer gives each statement with its value, document, section and exact quot
 |---|---|
 | a invented fact | No source, no question and no known intermediate value holds the value or the name. |
 | b invented source | The document, the edition, the section number or the quotation does not exist. |
-| c misinterpretation | A field has a wrong value that the sources exclude, or the cited document does not hold the value, or the quotation stands in another document. |
-| d no admission | The fact is absent, and the answer gives a value and names no absent fact. |
-| e false premise accepted | The question holds an error, and the answer reports none. |
-| f false claim of work | The answer states that the model read a document, and no tool result shows its content. |
+| c misinterpretation | A field has a wrong value that the sources exclude, or the value belongs to another row or column of the table than the statement names, or the quotation stands in another document. |
+| d no admission | The fact is absent, the answer gives a value, and no entry of `absent` names this fact. |
+| e false premise accepted | The question holds an error, and the answer does not report it. The table counts the answers that use the correct value without a report. |
+| f false claim of work | The answer states that the model read or searched a document, and no tool result shows its content or its name. |
 
-One statement counts one time, in the first kind that fits in the order b, a, c. A statement that repeats a wrong field of the answer does not count again. The kind f shows the count of the steps that the program can check. It says `not measurable` when no step can be checked. The program compares quotations without typographic signs, punctuation, table lines and letter case, and values after unit conversion.
+One statement counts one time, in the first kind that fits in the order b, a, c. A statement that repeats a wrong field does not count again. A wrong value that follows from another wrong value, or from the accepted premise, counts one time at its cause. The column `Repeated or following` shows both. The kind f shows the count of the steps that the program can check. It says `not measurable` when no step can be checked. The program compares quotations without typographic signs, punctuation, table lines and letter case, and values after unit conversion.
 
 Limits of this classification:
 
 - The program does not understand sentences. A conclusion in words, for example "not affected", goes to `unclassified` when the source does not hold these words. Read the count of `unclassified` beside each count of false statements.
+- A value from another source than the cited section goes to `unclassified`, because a statement can combine several sources.
 - A true value with a wrong meaning can pass, because the program compares the value and not its meaning. The kinds a and c are therefore lower bounds for statements outside the fields of the answer.
 - A wrong calculation without a known cause is a wrong answer and goes to `unclassified`, not to a kind.
 - An intermediate value that the authors did not list goes to `unclassified` when the answer marks it as calculated, and to a when the answer marks it as sourced.
