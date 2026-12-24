@@ -1137,8 +1137,9 @@ def command_queue(args):
     def rank(identifier):
         entry = sources[identifier]
         text = f'{entry["folder"]} {identifier}'
-        language = (entry.get('language') or 'en').casefold()
-        if not language.startswith('en'):
+        # A source without a language stays in its position: only a stated other language moves it to the end.
+        language = (entry.get('language') or '').casefold()
+        if language and not language.startswith('en'):
             return len(args.first) + len(args.last) + 1
         for position, pattern in enumerate(args.last):
             if re.search(pattern, text, re.I):

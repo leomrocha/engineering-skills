@@ -112,8 +112,8 @@ def read_selection(selection, pages, source_id):
     if path.is_file():
         data = json.loads(path.read_text(encoding='utf-8'))
         if data['passages']:
-            return data.get('title') or source_id, data.get('language') or 'en', data['passages']
-    return source_id, 'en', read_jsonl(Path(pages) / f'{source_id}.jsonl')
+            return data.get('title') or source_id, data.get('language') or 'und', data['passages']
+    return source_id, 'und', read_jsonl(Path(pages) / f'{source_id}.jsonl')
 
 
 def join_lines(text):
@@ -177,7 +177,7 @@ def find_quote(quote, text):
     return words
 
 
-def build(source_id, lines, passages, entities, language='en', valid_from=None):
+def build(source_id, lines, passages, entities, language='und', valid_from=None):
     """(records, problems) of the lines of one source."""
     pages = {number(row): row for row in passages}
     key, own = source_key(source_id), {}

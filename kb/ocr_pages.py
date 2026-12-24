@@ -27,7 +27,7 @@ def installed_languages():
 
 def tesseract_language(tag, installed):
     """Tesseract code of a language tag; English when the tag is unknown or its data is not installed."""
-    code = TESSERACT_LANGUAGES.get((tag or 'en').split('-')[0].lower(), 'eng')
+    code = TESSERACT_LANGUAGES.get((tag or '').split('-')[0].lower(), 'eng')
     return code if code in installed else 'eng'
 
 

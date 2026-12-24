@@ -34,6 +34,7 @@ LIMIT = 60_000
 EDGE = 3            # lines at the top and at the bottom of a page that can hold a header or a footer
 TERMS = 40          # terms of a source that count as its own terms
 
+PATTERNS_WITHOUT_LANGUAGE = 'en'
 DEFINITIONS = {
     'en': r"\b(?:is|are|be) (?:\w+ )?defined (?:as|to be)\b|\bdefinitions?(?: [\d.]+)?\s*[:.(]|\brefers? to (?:a|an|the)\b"
           r"|\bmeans (?:a|an|the|that|any)\b|\bdenotes?\b|\b(?:is|are) (?:called|known as|termed)\b|\bwe (?:define|call)\b"
@@ -118,7 +119,8 @@ def source_words(path):
 
 def score_pages(pages, language, frequency, sources):
     """Return ``[(score, reasons)]`` for the pages of one source."""
-    base = (language or 'en').split('-')[0].lower()
+    # A source without a stated language uses the patterns of PATTERNS_WITHOUT_LANGUAGE; its language tag stays empty.
+    base = (language or PATTERNS_WITHOUT_LANGUAGE).split('-')[0].lower()
     definition = DEFINITIONS.get(base) and re.compile(DEFINITIONS[base], re.I)
     requirement = REQUIREMENTS.get(base) and re.compile(REQUIREMENTS[base], re.I)
     counts = [Counter(words(text)) for _, text, _ in pages]
@@ -166,7 +168,7 @@ def score_pages(pages, language, frequency, sources):
     return result
 
 
-def select(rows, language='en', frequency=None, sources=1, limit=LIMIT):
+def select(rows, language='', frequency=None, sources=1, limit=LIMIT):
     """Return ``(passages, dropped)`` for the page rows of one source."""
     dropped = {kind: [row['page_number'] for row in rows if row.get('page_kind') == kind]
                for kind in ('contents', 'index', 'blank', 'no_text')}
