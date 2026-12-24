@@ -1134,8 +1134,8 @@ class ExtractTest(unittest.TestCase):
         listing, out = make_sources(self.tmp)
         base = [sys.executable, "-B", str(ROOT / "kb" / "extract.py")]
         # The working directory self.tmp holds the default folder of the Docling extractions $PWD/_local/sources/NAME.
-        done = subprocess.run(base + ["--source-list", str(listing), "--out", str(out)], capture_output=True, text=True,
-                              cwd=self.tmp)
+        done = subprocess.run(base + ["--source-list", str(listing), "--out", str(out), "--pdf-route", "windows"],
+                              capture_output=True, text=True, cwd=self.tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         done = subprocess.run(base + ["plan", "--out", str(out), "--short-pdf-pages", "2"], capture_output=True,
                               text=True)
