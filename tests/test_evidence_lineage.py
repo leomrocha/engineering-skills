@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb'), str(ROOT / 'tests')]
 import lineage
-from harness import reporting
+from harness import operations, reporting
 from harness.decisions import produce_characteristic_delivery, weigh
 from test_consult import rule
 from test_consult_fresh import kb, record
@@ -229,6 +229,26 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result(handbook, {}), (2, [1], []))
         self.assertEqual(result(handbook, handbook), (1, None, [[0, 1]]))
         self.assertEqual(result(handbook, dict(publication=dict(book('Pump study'), document_id='doc:2'))), (2, None, []))
+
+    def test_two_editions_that_the_harness_reads_are_one_source(self):
+        records = {ident: dict(statement_id=ident, edition_id=edition, locator='Table 3', statement_text='The gap is 3 mm.',
+                               status='active', document_id=document, title=title, issuer='Seal institute')
+                   for ident, edition, document, title in (('s-1', 'ed-1', 'doc:1', 'Seal handbook'), ('s-2', 'ed-2', 'doc:1', 'Seal handbook'),
+                                                           ('s-3', 'ed-3', 'doc:2', 'Pump study'))}
+
+        def read(ident):
+            return dict(operations.read_provision(
+                lambda _, tool, args: dict(kb='rig', source_revision='r1', result=records[args['id']]),
+                dict(kb='rig', kind='statement', id=ident, revision='r1', source_revision='r1'), dict(kb='rig', kind='statement'), 'r1'),
+                claim='3 mm')
+
+        def count(*idents):
+            (row,), _ = reporting.answers_from_evidence([dict(id='q', question='Which gap?', evidence_requirement='e')],
+                                                        [dict(id='e', status='PASS', provisions=[read(ident) for ident in idents])])
+            return row['corroboration'], 'lineage_unknown' in row
+        self.assertEqual(count('s-1', 's-2'), (1, False))
+        self.assertEqual(count('s-1', 's-2', 's-3'), (2, False))
+        self.assertNotIn('publication', read('s-1')['pin'])
 
     def test_numeric_comparison_reads_the_publication_of_a_pin(self):
         def compare(*publications):

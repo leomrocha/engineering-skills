@@ -441,6 +441,9 @@ def read_provision(call, hit, spec, source_revision):
     result = dict(pin=dict(kb=kb, kind=kind, id=ident, revision=hit["revision"],
                            source_revision=source_revision, edition_id=edition, locator=locator),
                   content=content, content_sha256=digest(content), content_field=content_field)
+    publication = {key: primary[key] for key in ("document_id", "title", "issuer") if primary.get(key)}
+    if publication:
+        result["publication"] = publication
     if content_field == "indexed_paraphrase":
         result["original_fields"] = {key: primary[key] for key in (
             "text", "passage_text", "span_text", "statement_text") if primary.get(key)}
@@ -1083,6 +1086,8 @@ def investigation_result(contract, result, procedure_revision=None):
                 source["content_field"] = provision["content_field"]
             if provision.get("provision_pin"):
                 source["provision_pin"] = provision["provision_pin"]
+            if provision.get("publication"):
+                source["publication"] = provision["publication"]
             matching = contract["evidence_requirements"][group["id"]]["matching"]
             claim = dict(
                 **({"occurrence": group["occurrence"]} if "occurrence" in group else {}),
