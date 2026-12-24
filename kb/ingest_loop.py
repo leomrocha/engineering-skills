@@ -118,11 +118,16 @@ class Loop:
         self.files = {'records': (self.work / 'records', '.records.json'), 'pages': (self.work / 'pages', '.jsonl')}
         if media:
             self.files['media'] = (Path(media), '.media.jsonl')
+        stat = self.db_path.stat()
+        self.target = hashlib.sha256(f'{self.db_path}:{stat.st_dev}:{stat.st_ino}'.encode()).hexdigest()
+        self.pending_held = set()
         self.seen = {}        # (part, source ID) -> signature of the input files of the last run
         self.state = {}       # source ID -> content of loaded/ID.json
         self.merged = {}      # entity ID of a records file -> the stored entity that took its place
         for path in (self.work / 'loaded').glob('*.json'):
             self.state[path.stem] = state = json.loads(path.read_text(encoding='utf-8'))
+            if state.get('target') != self.target:
+                raise ValueError('the work folder has receipts for a different or unidentified database; use a separate work folder')
             self.merged.update((state.get('records') or {}).get('merged') or {})
         self.unclear = self.work / 'unclear.jsonl'
         self.unclear_known = merge_labels.unclear_keys(self.unclear)
@@ -222,6 +227,7 @@ class Loop:
                     self.add_language(line['source_id'], line['language'], self.language_file)
         self.list_digests = {str(path): digest(path) for path in self.source_lists if path.is_file()}
         self.lists_seen = marks
+        self.seen.clear()
 
     def add_language(self, source_id, language, path):
         try:
@@ -261,6 +267,7 @@ class Loop:
 
     def due(self):
         """The list of (part, source ID, key): the finished records first, then pages, then media references."""
+        self.read_lists()
         found = {}
         for part, (folder, end) in self.files.items():
             found[part], marked = {}, set()
@@ -279,6 +286,9 @@ class Loop:
                 # A marker without a records file gives one error line. A records file without a marker waits.
                 found[part] = {name: found[part].get(name) for name in marked}
         order, held = [], self.held()
+        for source in self.pending_held - held:
+            self.seen.pop(('records', source), None)
+        self.pending_held &= held
         for part in self.files:
             if part not in self.parts:
                 continue
@@ -294,6 +304,8 @@ class Loop:
     # One source
     def run_part(self, part, source_id, key):
         """Load one part of a source. The rows of its pages come first."""
+        if source_id in self.held():
+            return
         path = self.path(part, source_id)
         if part != 'pages':
             pages_key = signature(self.path('pages', source_id))
@@ -303,16 +315,26 @@ class Loop:
                     return            # another process holds the database: the next round takes the source again
         start, clock, counts, status = now(), time.perf_counter(), {}, 'loaded'
         try:
-            done = (self.state.get(source_id) or {}).get(part)
-            if done and path.is_file() and done.get('sha256') == digest(path):
-                self.seen[part, source_id] = key
-                return
             with self.lock():
                 self.refresh()
+                page_path = self.path('pages', source_id)
+                dependencies = dict(source=self.sources.get(source_id), language=self.languages.get('ed:' + source_id),
+                                    pages=digest(page_path) if part != 'pages' and page_path.exists() else None)
+                done = (self.state.get(source_id) or {}).get(part)
+                if (done and path.is_file() and done.get('sha256') == digest(path)
+                        and done.get('dependencies') == dependencies and not any(
+                            ident in self.index.kinds or ident in self.entity_of
+                            for row in self.waiting.get(source_id, ()) for ident in row['waiting_for'])):
+                    self.seen[part, source_id] = key
+                    return
+                if part != 'pages' and dependencies['pages']:
+                    receipt = self.state.get(source_id, {}).get('pages', {})
+                    if receipt.get('sha256') != dependencies['pages'] or receipt.get('dependencies', {}).get('source') != dependencies['source']:
+                        raise ValueError('the current pages lack a matching source receipt')
                 counts = getattr(self, 'load_' + part)(source_id, path)
             if counts is not None:
-                self.state.setdefault(source_id, dict(source_id=source_id))[part] = dict(
-                    counts, time=now(), seconds=round(time.perf_counter() - clock, 3))
+                self.state.setdefault(source_id, dict(source_id=source_id, target=self.target))[part] = dict(
+                    counts, dependencies=dependencies, time=now(), seconds=round(time.perf_counter() - clock, 3))
                 self.save(source_id)
             self.seen[part, source_id] = key
             if counts is None:        # the source of the media file has no passage: new pages start a new run
@@ -344,6 +366,8 @@ class Loop:
         db, entry = self.db, self.sources.get(source_id, {})
         found = db.execute("SELECT edition_id,source_sha256,metadata_json FROM discovery_source WHERE source_id=? "
                            "ORDER BY edition_id<>'ed:'||source_id,edition_id LIMIT 1", (source_id,)).fetchone()
+        if found and entry.get('sha256') and found[1] != entry['sha256']:
+            raise ValueError(f'{source_id}: the registered digest differs from the stored edition')
         edition = found[0] if found else 'ed:' + source_id
         meta = dict(json.loads(found[2]) if found else {})
         meta.update({k: v for k, v in entry.items() if v})
@@ -391,7 +415,13 @@ class Loop:
                     if not (all(isinstance(line[k], str) for k in ('passage_id', 'section_id', 'locator', 'text'))
                             and line['locator'] and type(line['ordinal']) is int):
                         raise ValueError('passage_id, section_id, locator and text are texts, and ordinal is an integer')
-                    line['sha256'] = line.get('sha256') or hashlib.sha256(line['text'].encode()).hexdigest()
+                    actual = hashlib.sha256(line['text'].encode()).hexdigest()
+                    if line.get('sha256', actual) != actual:
+                        raise ValueError('page text digest differs')
+                    expected = self.sources.get(source_id, {}).get('sha256')
+                    if expected and line.get('source_sha256', expected) != expected:
+                        raise ValueError('page source digest differs')
+                    line['sha256'] = actual
                     if line['passage_id'] in pages:
                         raise ValueError(f"a second line has the passage_id {line['passage_id']}")
                     pages[line['passage_id']] = line
@@ -674,6 +704,9 @@ class Loop:
             sources = {s for ident in new_ids for s in self.wanted.pop(ident, ())} & self.waiting.keys()
             new_ids = set()
             for source_id in sorted(sources):
+                if source_id in self.held():
+                    self.pending_held.add(source_id)
+                    continue
                 entries = self.waiting.pop(source_id)
                 try:
                     new_ids |= self.retry(source_id, entries)

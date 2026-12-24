@@ -669,18 +669,25 @@ def source_resolution(row,config):
         check(config is not None,'no pinned knowledge snapshot configured')
         path=Path(config['path'])
         with path.open('rb') as stream:
-            check(hashlib.file_digest(stream,'sha256').hexdigest()==config['sha256'],'snapshot digest changed')
+            # SQLite resolves the descriptor path at open time. Pin the reader
+            # before verifying the digest, while the named inode still exists.
             uri='file:/dev/fd/'+str(stream.fileno())+'?mode=ro&immutable=1'
             with contextlib.closing(sqlite3.connect(uri,uri=True)) as db:
+                before = os.fstat(stream.fileno())
+                check(os.path.samestat(before, path.stat()), 'snapshot replaced during open')
+                check(hashlib.file_digest(stream,'sha256').hexdigest()==config['sha256'],'snapshot digest changed')
                 for id_ in row['sources']:
                     hit=db.execute('SELECT s.statement_id,e.edition_id,e.revision,x.locator,e.url '
                         'FROM source_statement s JOIN document_section x USING(section_id) '
                         'JOIN document_edition e USING(edition_id) WHERE s.statement_id=?',(id_,)).fetchone()
                     check(hit and hit[1] in row['versions'],'unknown statement or edition: '+str(id_))
                     result['citations'].append(dict(zip(('statement','edition','revision','locator','url'),hit)))
+                after = os.fstat(stream.fileno())
+                check((before.st_mtime_ns,before.st_size)==(after.st_mtime_ns,after.st_size),
+                      'snapshot changed during lookup')
         result.update(state='verified',kb_sha256=config['sha256'])
     except (ValueError,OSError,sqlite3.Error,TypeError) as error:
-        result['reason']=str(error)
+        result.update(reason=str(error),citations=[])
     return result
 
 

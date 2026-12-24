@@ -6,7 +6,7 @@ MERGES holds a JSON list of {"from": ENTITY_ID, "to": ENTITY_ID, "reason": TEXT}
   1. Each meaning of the entity "from" becomes a meaning of the entity "to". The meaning keeps its ID, its source and its
      forms.
   2. Each fact with "from" as subject or object takes "to". The fact ID follows from the new triple. When the new triple
-     is stored, or when subject and object become equal, the fact leaves kb_fact.
+     already exists, the fact leaves kb_fact.
   3. Each rule that names "from" in its pattern or its query names "to".
   4. The entity "from" stays with the status deprecated, replaced_by = "to" and valid_until = today.
      The views of the current entities then leave it out.
@@ -63,13 +63,25 @@ def rename_in_rules(db, old, new, reason, today):
     rules = db.execute("""SELECT rule_id,version,body_pattern,body_sql FROM kb_inference_rule
         WHERE instr(coalesce(body_pattern,''),'"'||?1||'"') OR instr(coalesce(body_sql,''),''''||?1||'''')""",
                        (old,)).fetchall()
+    count = 0
     for rule_id, version, pattern, query in rules:
+        if not pattern:
+            raise ValueError(f'{old}: review the SQL-only rule {rule_id} before merging')
+        import merge_labels
+        parsed = json.loads(pattern)
+        triples = [parsed['head'], *parsed['body'], *(t for group in parsed.get('negated', []) for t in group)]
+        if any(t[1] == old for t in triples):
+            raise ValueError(f'{old}: rule {rule_id} uses the entity as a predicate')
+        updated = merge_labels.rewrite('rules', parsed, {old: new})
+        if updated == parsed:
+            continue
         key = 'rule_id=? AND version=?', (rule_id, version)
         keep_earlier(db, 'kb_inference_rule', *key, reason, today)
         write(db, 'kb_inference_rule', changes=dict(
-            body_pattern=pattern and pattern.replace(f'"{old}"', f'"{new}"'),
-            body_sql=query and query.replace(f"'{old}'", f"'{new}'")), where=key[0], params=key[1])
-    return len(rules)
+            body_pattern=json.dumps(updated, sort_keys=True, ensure_ascii=False),
+            body_sql=reasoning.compile_pattern(**updated)), where=key[0], params=key[1])
+        count += 1
+    return count
 
 
 def move_fact(db, row, old, new, reason, today):
@@ -79,7 +91,7 @@ def move_fact(db, row, old, new, reason, today):
     obj = new if kind == 'entity' and obj == old else obj
     terms = subject, predicate, obj, kind, datatype, language
     stored = reasoning.stored_fact_id(db, terms)
-    if stored or (kind == 'entity' and subject == obj):
+    if stored:
         used = db.execute('SELECT 1 FROM kb_fact_trace WHERE fact_id=?1 UNION '
                           'SELECT 1 FROM kb_fact_premise WHERE premise_fact_id=?1', (fact,)).fetchone()
         if used:

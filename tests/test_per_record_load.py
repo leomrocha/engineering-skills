@@ -53,6 +53,15 @@ class PerRecordLoad(unittest.TestCase):
     def one(self, sql):
         return self.db.execute(sql).fetchall()
 
+    def test_malformed_rule_shapes_preserve_valid_entities(self):
+        for i, bad in enumerate((dict(body=1), dict(head=1), dict(negated=1), dict(body=[None]))):
+            rule = dict(rule_id=f'r{i}', kind='kb', version=1, condition='c', action='a', passage_id=P,
+                        body=[['?x','a','b']], head=['?x','b','a'])
+            rule.update(bad)
+            result = self.load(dict(entities=[dict(entity_id=f'ex:Good{i}', kind='class')], rules=[rule]))
+            self.assertEqual(result['loaded']['entities'], 1)
+            self.assertEqual(len(result['refused']), 1)
+
     def test_wrong_records_stop_no_other_record(self):
         result = self.load(dict(
             entities=[dict(entity_id='ex:A', kind='class', replaced_by='ex:B'), dict(entity_id='ex:B', kind='class'),

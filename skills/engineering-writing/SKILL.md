@@ -17,6 +17,12 @@ From a project with a runtime binding, run `uv run --no-sync python -B "$PROJECT
 
 Apply coherence checks during live composition. Use a bounded check for drafts and additional passes the user requests. For final reports, review wording and meaning first, then recheck changes and the combined document. For a named standard, use the edition-specific audit and record checks that could not run.
 
+## Select an opening for the reader
+
+Show the intention and supported result together at first glance. Give a direct fact directly. For a report, use the requested audience, purpose, stage, scope and medium. A project may choose several forms. Use its adopted example for this use or inspect applicable reporting guidance through Knowledge Search before drafting. Compare what each alternative shows, needs and omits. Keep trials separate from adopted choices. Preserve mandatory forms and the owner's wording.
+
+Explain each result where the reader encounters it. Keep the condition, supporting observation, consequence, uncertainty and next check together when relevant. Group equivalent observations and keep distinct locations and exceptions. Use a trace, diagram, source passage or measured value when it helps locate a claim. Never require a particular illustration across domains. Keep report prose independent of the order of storage fields.
+
 ## Render supplied report records
 
 Use the typed report renderer when the task supplies structured result, progress, decision, inspection or diagnostic records. Send the original request, selected `view`, section kinds, structured data and requested fields to `eng_sk report --view markdown`. Use `--view json` when the caller needs section gaps and draft-review checks. Keep direct discussion answers direct; a report renderer handles supplied records and does not perform an implicit source lookup.

@@ -1,5 +1,7 @@
 # Engineering package format 1
 
+[Engineering Skills](../README.md) › [Architecture and implementation](../DOCUMENTATION.md#architecture-and-implementation)
+
 The package root contains engineering-package.json. Use Python 3.9 or later for the reference resolver. Resolve reads metadata and returns JSON. The operation's caller controls execution.
 
 1. **Distribution.** The manifest names the package, release version, integer format version, component list and exact file list. Build includes only the listed files. Create a zip using `uv run python scripts/package.py build dist/engineering-skills-0.2.1.zip`. Extract it into an empty directory to use a separate installation. The package root is the parent of the scripts directory.
@@ -24,7 +26,7 @@ A case review can pin indirect decisions under each prior decision's `dependenci
 
 Version 0.5.29 exports `eng_sk stage-cad OPERATION --manifest PATH` for the installed CAD reader package. The launcher checks its reader descriptor and bundles only the declared dependencies. It runs the regression cases for the isolated projection and purpose readers before offering a revision for review. The other descriptors identify a project runner. The reader consumes an `operation` and `inputs` envelope and returns the same operation, the result and the exact request digest.
 
-Version 0.5.30 adds the profile `software-engineer` and the skill `software-engineering`. Engineering Discussion includes the reference `references/change-impact.md`. The command `kb/resources.py impact` and the MCP tool `impact` list the records that depend on one knowledge base record. The command `kb/extract.py inventory` reports a source list before an extraction run. An extraction run continues after one failed conversion and records each entry in `extract-log.jsonl`.
+Version 0.5.40 adds local request suggestions, evidence comparisons and outcome review. A project can supply its own software engineering knowledge base through its catalog. The package includes the offline case consultation and curation programs. The source checkout retains the corpus registers, competency questions, improvement targets and benchmarks. The local request classifier uses the standard Python library and requires no model download.
 
 Action MCP execute and resume accept `request_id` and optional `response_mode` of `full` or `compact`. `eng_sk_summary` reads a compact result by request ID. `eng_sk_status` reads the whole record. The compact result separates the software status, engineering verdict, approval rule and authorization reference.
 

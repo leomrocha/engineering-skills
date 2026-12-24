@@ -349,10 +349,6 @@ def _open_index(source: sqlite3.Connection):
 
 
 def _fts_query(term: str, mode: str):
-    if mode=='question':
-        # Any subject word of a question. BM25 puts the records with more of the words first.
-        from discovery import question_match
-        return 'fts',question_match(None,term,set())[0]
     # The index stores normalized text. A query word needs the same form, for example without a voiced sound mark.
     raw=_normalize(term)
     if mode=='exact': return 'exact',_normalize(raw)

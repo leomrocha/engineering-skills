@@ -1,5 +1,7 @@
 # Engineering Skills browser and MCP monitor · implementation plan
 
+[Engineering Skills](../README.md) › [Sources, validation and direction](../DOCUMENTATION.md#sources-validation-and-direction)
+
 ## Current behavior and scope
 
 Codex checked the clean branch `ui/local-explorer` at `951d47a757e33010cd35cff0cd3e2408bde56658` on 14 December 2026. All three database digests matched the previous receipts. [Home](../kb/ui/index.html) lists catalogs without browse actions. [Catalog search](../kb/catalog_search.py) appends matches in source and type order. [Resource discovery](../kb/resource_store.py) uses full tokens or exact fields. The local coordinator returned 25 hits for `foot` but no resources and zero for `foot press`. All four example IDs resolved here. These observations cannot determine what failed on Leo’s installation.

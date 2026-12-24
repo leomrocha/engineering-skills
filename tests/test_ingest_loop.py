@@ -125,6 +125,51 @@ class Loop(LoopCase):
         listed = [json.loads(line) for line in (self.work / 'entities.jsonl').read_text().splitlines()]
         self.assertIn(dict(entity_id='ex:Gear', iri=None, kind='class', labels=[['gear', 'en', 'canonical']]), listed)
 
+    def test_page_repair_rechecks_unchanged_records(self):
+        for i, noun in enumerate(('spindle', 'valve', 'motor')):
+            source = f'S{i}'
+            self.give(source, records(source, entity=f'ex:T{i}', label=noun, definition=noun))
+        self.run_loop()
+        for i, noun in enumerate(('spindle', 'valve', 'motor')):
+            source = f'S{i}'
+            self.assertEqual(self.loaded(source)['records']['fields_removed'], 1)
+            self.pages(source, page(source, text=f'The {noun} rotates.'))
+        self.run_loop()
+        for i in range(3):
+            self.assertEqual(self.loaded(f'S{i}')['records']['fields_removed'], 0)
+
+    def test_bad_page_identity_leaves_independent_pages(self):
+        for index, bad in enumerate((dict(sha256='x'), dict(source_sha256='wrong'), dict(sha256=''))):
+            self.pages(f'S{index}', page(f'S{index}', **bad), page(f'S{index}', number=2))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT page_number FROM discovery_record'), [(2,)] * 3)
+        self.assertEqual(len([e for e in self.error_lines() if 'digest differs' in e['error']]), 3)
+
+    def test_another_target_cannot_reuse_receipts(self):
+        self.give('S0', records('S0'))
+        self.run_loop()
+        for name in ('second', 'replacement', 'another'):
+            target = self.dir / name
+            with closing(ontology.open_db(target, 'init')):
+                pass
+            with self.assertRaisesRegex(ValueError, 'different or unidentified database'):
+                ingest_loop.Loop(target, self.work, [self.list], self.errors)
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(1,)])
+
+    def test_hold_applies_to_a_dependency_retry_then_releases(self):
+        self.give('S0', records('S0', facts=[('ex:Gear', 'rdfs:subClassOf', 'ex:Late')]))
+        (self.work / 'entities.jsonl').write_text(json.dumps(dict(entity_id='ex:Late', iri=None, kind='class', labels=[])) + '\n')
+        loop, _ = self.run_loop()
+        loop.hold = self.dir / 'hold.json'
+        loop.hold.write_text('["S0"]')
+        self.give('S1', records('S1', entity='ex:Late', label='late', definition=''))
+        loop.run(once=True)
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_fact'), [(0,)])
+        loop.hold.write_text('[]')
+        loop.run(once=True)
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_fact'), [(1,)])
+
     def test_restart_and_corrected_file(self):
         self.give('S0', records('S0', definition='a pump'))
         self.run_loop()
@@ -248,7 +293,7 @@ class Loop(LoopCase):
         first = ingest_loop.Loop(self.db_path, self.work, [self.list], self.errors, self.media, parts=['pages'], hold=hold)
         self.addCleanup(first.db.close)
         self.assertEqual(first.run(once=True)['files'], {'pages': 1})
-        self.assertEqual(set(self.loaded('S0')), {'source_id', 'pages'})
+        self.assertEqual(set(self.loaded('S0')), {'source_id', 'target', 'pages'})
         self.assertFalse((self.work / 'loaded' / 'S1.json').exists())
         self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(0,)])
         hold.write_text('[]')

@@ -1,5 +1,9 @@
 # Controlled language for engineering text
 
+[Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
+
+**On this page** — [Select Writing, Discussion or Format](#select-writing-discussion-or-format) · [Review a reply and resolve an ambiguous term](#review-a-reply-and-resolve-an-ambiguous-term) · [Audit a release document](#audit-a-release-document) · [English imperative sentence fixture](#english-imperative-sentence-fixture) · [French infinitive instruction fixture](#french-infinitive-instruction-fixture) · [German key-press directive fixtures](#german-key-press-directive-fixtures) · [Resolve and pin a writing brief](#resolve-and-pin-a-writing-brief)
+
 ## Select Writing, Discussion or Format
 
 1. Invoke `engineering-writing` by skill ID when asking for a technical draft, revision, explanation or report. Example request with fixture log row 2 supplied: “Use Engineering Writing. What pressure did the fixture gauge indicate at the test port?” Example answer: “The fixture gauge indicated 8 kPa at the test port.”

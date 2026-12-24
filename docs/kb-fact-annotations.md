@@ -1,5 +1,7 @@
 # Public engineering fact annotations
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 The read-only catalog projects typed engineering annotations from `kb_fact.annotations`. Version 1 common fields appear by default on every KB alias. The catalog retains each fact literal, fact ID, passage ID, datatype, language and relationship edge. A rejected or private annotation key does not alter those fact fields.
 
 ## Version 1 fields

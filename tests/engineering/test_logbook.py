@@ -60,6 +60,18 @@ class LogbookHostTests(unittest.TestCase):
             result=log.source_resolution({'ref':'r','sources':['ST1'],'versions':['E1']},config)
         self.assertEqual((result['state'],result['citations'][0]['locator']),('verified','checked'),result)
 
+    def test_resolution_keeps_no_partial_citation_after_failure(self):
+        for i in range(3):
+            path=self.database(f'source-{i}.sqlite3',f'page-{i}')
+            config=dict(path=str(path),sha256=log.digest(path.read_bytes()))
+            row=dict(ref='r',sources=['ST1'],versions=['E1'])
+            result=log.source_resolution(row,config)
+            self.assertEqual(result['citations'][0]['locator'],f'page-{i}')
+            for request,pin in [(dict(row,sources=['ST1','absent']),config),
+                                (dict(row,versions=[]),config),(row,dict(config,sha256='x')),(row,None)]:
+                bad=log.source_resolution(request,pin)
+                self.assertEqual((bad['state'],bad['citations']),('unresolved',[]))
+
     def test_relocate_rejects_a_destination_inside_the_store(self):
         reader=self.base/'reader.json'
         reader.write_text(json.dumps(CONFIG))

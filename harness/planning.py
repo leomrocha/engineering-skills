@@ -704,6 +704,11 @@ def compare(request, alternatives, unavailable=()):
                 f"This route supplies a separate outcome: {selected['outcome']}."
             )
             condition = "A procedure supplies the intended result with applicable evidence."
+        if any(c.get("option_id") == selected["id"] for c in request.get("claims", [])):
+            weighed = weigh_routes(request, [selected], False)
+            if not weighed["recommendation"]["option_id"]:
+                open_reason = weighed["recommendation"]["reason"]
+                selected = None
     elif len(primary) > 1 and len(primary_groups) == 1 and request.get("criteria"):
         names = [row["id"] for row in criterion_records(request["criteria"])]
         weighed = weigh_routes(request, primary, primary_groups[0]["comparable_cost"] and "lower_cost" in names)

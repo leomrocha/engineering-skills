@@ -28,8 +28,12 @@ def operation_incident(store, job, status, *, attempt_id=None, output_digest=Non
                        expected=None, actual=None, failure_code=None, elapsed_s=None,
                        goal_id=None, goal_revision=None, reported_status=None, reused_from=None):
     """Append one observed operation transition and retain bounded retry links."""
-    fields = dict(request_id=job["request_id"], operation=job["operation"],
+    fields = dict(request_id=job["request_id"], operation=job["operation"], caller="managed",
                   status=status, input_digest=job["input_digest"])
+    if job.get("stage_ref"):
+        fields["work_revision"] = job["stage_ref"].get("artifact_revision")
+    if check := job.get("effect_check"):
+        fields["affected_field"] = check.get("field")
     stage_id = (job.get("stage_ref") or {}).get("stage_id")
     if stage_id is not None:
         fields["stage_id"] = stage_id
@@ -269,7 +273,7 @@ def evidence_policy(operation):
 
 
 def requirement_phases(spec):
-    """Yield the bounded methods in order. Synonyms need a project source pin."""
+    """Yield bounded authored and pinned methods in retrieval order."""
     record_id = spec.get("record_id")
     term = spec.get("term")
     if record_id:
@@ -278,6 +282,12 @@ def requirement_phases(spec):
     require(isinstance(aliases, list) and len(aliases) <= 8, "expected up to eight authored aliases")
     for alias in dict.fromkeys([*aliases, *([term] if term and not record_id else [])]):
         yield "authored-alias", text(alias), None
+    related = spec.get("related_terms", [])
+    require(isinstance(related, list) and len(related) <= 8,
+            "expected up to eight explicitly supplied related terms")
+    for related_term in dict.fromkeys(text(item) for item in related):
+        if related_term != term and related_term not in aliases and related_term != record_id:
+            yield "related-term", related_term, None
     if synonym := spec.get("synonym"):
         pin = synonym["pin"]
         require(type(pin) is dict and pin.get("id") and (pin.get("revision") is not None or pin.get("sha256"))
@@ -434,7 +444,20 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     if spec is None:
         return dict(receipt, reason="required evidence specification unavailable")
     require(type(spec) is dict and spec.get("kind") in PROVISION_TOOLS, "expected a supported exact evidence kind")
-    kb = text(spec["kb"])
+    requested_kb = text(spec["kb"])
+    alias_map = spec.get("alias_map", {})
+    require(type(alias_map) is dict, "alias_map must be an explicit mapping")
+    require(all(isinstance(key, str) and isinstance(value, str) for key, value in alias_map.items()),
+            "alias_map entries must map alias strings to alias strings")
+    alias_map = {text(key): text(value) for key, value in alias_map.items()}
+    kb = alias_map.get(requested_kb, requested_kb)
+    resolved_spec = dict(spec, kb=kb)
+    if kb not in aliases:
+        return dict(receipt, reason=f"source unavailable or unpinned: {kb}", lookup_status="alias_unavailable",
+                    requested_alias=requested_kb,
+                    next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
+    if kb != requested_kb:
+        receipt["alias_mapping"] = dict(requested=requested_kb, selected=kb, explicit=True)
     allowed = aliases.get(kb, {})
     if allowed.get("availability") != "available" or not allowed.get("revision"):
         return dict(receipt, reason=f"source unavailable or unpinned: {kb}",
@@ -444,7 +467,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
     eligible_keys = set()
     for item in prior:
         pin = item["pin"]
-        if item["obligation"] != identity or pin["source_revision"] != allowed["revision"]:
+        if (item["obligation"] != identity or pin["source_revision"] != allowed["revision"]
+                or pin.get("kb") != kb or pin.get("kind") != spec["kind"]):
             continue
         if spec.get("record_id") and pin["id"] != spec["record_id"]:
             continue
@@ -453,7 +477,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             if pin["kind"] == "discovery":
                 require(item.get("exact_lookup", {}).get("source_id"), "prior discovery source is unavailable")
                 hit["expand"] = {"arguments": item["exact_lookup"]}
-            provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+            provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
             require(provision["pin"] == pin and provision["content_sha256"] == item["content_sha256"]
                     and provision.get("provision_pin") == item.get("provision_pin"),
                     "prior evidence locator, edition or provision changed")
@@ -463,6 +487,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         if key not in eligible_keys:
             eligible.append(provision)
             eligible_keys.add(key)
+            seen.add((pin["kb"], pin["kind"], pin["id"], pin.get("revision")))
     # A same-request receipt can contain valid exact provisions from a page
     # that did not finish coverage, or from a completed phase whose result was
     # CONFLICT. Revalidate those pins above, then finish the recorded lookup
@@ -481,7 +506,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                        read_provisions=0)
         receipt["attempts"].append(attempt)
         try:
-            provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+            provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
         except CATALOGUE_ERRORS as error:
             attempt.update(failure_code="exact-provision-read-failed", observed=type(error).__name__,
                            reason=str(error))
@@ -602,7 +627,7 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                     continue
                 seen.add(key)
                 try:
-                    provision = read_provision(shared_call or call, hit, spec, allowed["revision"])
+                    provision = read_provision(shared_call or call, hit, resolved_spec, allowed["revision"])
                 except CATALOGUE_ERRORS as error:
                     excluded = isinstance(error, ProvisionExcluded)
                     receipt["rejected"].append(dict(
@@ -628,8 +653,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
                 else:
                     attempt["read_provisions"] += 1
                     eligible.append(provision)
-                    if method == "bibliography" and provision["pin"]["id"] == exact:
-                        found_bibliography.add(exact)
+                    if provision["pin"]["id"] in bibliography:
+                        found_bibliography.add(provision["pin"]["id"])
         except CATALOGUE_ERRORS as error:
             attempt.update(outcome="failed", failure=dict(
                 operation="search_kbs", failed_step="search-page-read",
@@ -669,7 +694,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
 
 def recover_original(call, identity, spec, aliases, shared_call, receipt):
     """Reuse the normal revision, paging and provision checks on each alternate route."""
-    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "synonym", "as_of") if key in spec}
+    query = {key: spec[key] for key in ("kb", "term", "exact_aliases", "related_terms", "synonym", "as_of",
+                                        "alias_map") if key in spec}
 
     def lookup(kind, **fields):
         row = recall_required_item(call, identity, dict(query, kind=kind, **fields),
@@ -683,8 +709,10 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
         return dict(receipt, status=discovery["status"], reason=discovery["reason"],
                     next_lookup=discovery.get("next_lookup"))
     receipt["discovery_pins"] = [item["pin"] for item in discovery["provisions"]]
+    receipt["source_ancestry"] = []
     originals = {}
-    for pin in receipt["discovery_pins"]:
+    for discovered in discovery["provisions"]:
+        pin = discovered["pin"]
         matching = dict(spec.get("matching", {}))
         location = {key: pin[key] for key in ("edition_id", "locator")}
         if any(matching.get(key, value) != value for key, value in location.items()):
@@ -693,7 +721,13 @@ def recover_original(call, identity, spec, aliases, shared_call, receipt):
         if passage["status"] == "UNKNOWN":
             return dict(receipt, reason=passage["reason"], next_lookup=passage.get("next_lookup"))
         for original in passage["provisions"]:
-            originals[digest(original["pin"])] = original
+            original_key = digest(original["pin"])
+            originals[original_key] = original
+            receipt["source_ancestry"].append(dict(
+                discovery_pin=pin,
+                discovery_lookup=discovered.get("exact_lookup"),
+                original_pin=original["pin"],
+            ))
     if not originals:
         return dict(receipt, reason="discovery match lacks an applicable original passage",
                     missing_original=receipt["discovery_pins"])
@@ -907,6 +941,7 @@ def investigation_result(contract, result, procedure_revision=None):
             "invalid investigation procedure revision")
     rows = {row["id"]: row for row in result.get("required_evidence", ())}
     groups = declaration["required_groups"]
+    require(len(rows) == len(result.get("required_evidence", ())), "duplicate investigation evidence receipt")
     require(set(rows) == {group["id"] for group in groups},
             f"retrieved evidence IDs differ from registered investigation groups: "
             f"expected {sorted(group['id'] for group in groups)}, got {sorted(rows)}")
@@ -938,7 +973,9 @@ def investigation_result(contract, result, procedure_revision=None):
             source = dict(pin, digest=provision["content_sha256"])
             if provision.get("provision_pin"):
                 source["provision_pin"] = provision["provision_pin"]
+            matching = contract["evidence_requirements"][group["id"]]["matching"]
             claim = dict(
+                **({"datum": matching["datum"]} if "datum" in matching else {}),
                 id=f"{group['id']}:{declaration_row['field']}:{pin['kind']}:{pin['id']}:{pin.get('revision')}:{claim_index}:{index}",
                 evidence_group=group["id"],
                 value=provision["claim"],
@@ -1024,6 +1061,8 @@ def investigation_result(contract, result, procedure_revision=None):
             **({"method_review": [dict(pin=lead["pin"], content_sha256=lead["content_sha256"])
                                   for lead in rows[group["id"]]["leads"]]}
                if rows[group["id"]].get("leads") else {}),
+            **({"source_ancestry": rows[group["id"]]["source_ancestry"]}
+               if rows[group["id"]].get("source_ancestry") else {}),
             **({"affects": group["affects"]} if group.get("affects") else {}),
             **({"rejected": rejected_by_group[group["id"]]}
                if rejected_by_group.get(group["id"]) else {}),
@@ -1333,7 +1372,8 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
         )
     contract_order = None
     if isinstance(functional_context, dict):
-        priorities = [row.get("evidence_requirement") for row in functional_context.get("questions", ())
+        priorities = [row.get("evidence_requirement") for row in functional_context.get("question_coverage")
+                      or functional_context.get("questions", ())
                       if isinstance(row, dict) and isinstance(row.get("evidence_requirement"), str)]
         specifications = contract.get("evidence_requirements")
         if (isinstance(specifications, dict) and priorities
@@ -1382,6 +1422,8 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
 
 def required_pins(contract, result):
     pins = {}
+    require(not result.get("functional_question_gaps"),
+            "functional question coverage has unresolved scoped checks")
     if "evidence_requirements" in contract or contract.get("operation") in REVIEW_EVIDENCE:
         if contract.get("investigation") is not None:
             investigation = result.get("investigation")
@@ -2168,21 +2210,8 @@ def suggestion_route(store, prompt):
     from .requests import suggest
 
     clauses, _, _ = active_clauses(prompt)
-    request = ". ".join(clauses)
-    suggestion = suggest(request) if clauses else None
-    # The words decide first. The optional local classifier fills only a part that the words leave empty.
-    model = {}
-    if clauses and not (suggestion and suggestion["question_type"] and suggestion["disciplines"]):
-        model = local_models.classify(request) or {}
-    suggestion = suggestion or dict(question_type=None, disciplines=[])
-    added = []
-    if not suggestion["question_type"] and model.get("question_type"):
-        suggestion["question_type"] = model["question_type"]
-        added.append(f'question type (probability {model["question_probability"]:.2f})')
-    if not suggestion["disciplines"] and model.get("discipline"):
-        suggestion["disciplines"] = [dict(id=model["discipline"], terms=[])]
-        added.append(f'discipline (probability {model["discipline_probability"]:.2f})')
-    if not suggestion["question_type"] and not suggestion["disciplines"]:
+    suggestion = suggest(". ".join(clauses)) if clauses else None
+    if suggestion is None:
         return {}
     state = store.snapshot()
     if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
@@ -2195,8 +2224,6 @@ def suggestion_route(store, prompt):
     if kind:
         parts.append(f"Question type: {kind}. For two or more possible answers, use the section 'Weigh options, values and causes' "
                      "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")
-    if added:
-        parts.append("The local classifier gave: " + ", ".join(added) + ".")
     return hook_context(" ".join(parts))
 
 
@@ -2439,6 +2466,69 @@ def publication_reference(job, request, size_bytes, authorization, *, role=None)
         dependencies=pins,
         size_bytes=size_bytes,
     )
+
+
+def retire_intermediates(store, lifetimes, *, authorized=()):
+    """Review caller-identified scratch outputs. Only exact, separately approved pins can retire."""
+    from contextlib import nullcontext
+    rows = []
+    grants = list(authorized)
+    with (store.transaction() if grants else nullcontext(store.snapshot())) as state:
+        if grants:
+            require(resolve(store, state)["harness"], "harness disabled")
+        for ident, lifetime in lifetimes.items():
+            job = state["jobs"].get(ident, {})
+            pub = job.get("publication", {})
+            ref = pub.get("reference", {})
+            owner = ref.get("owner", {})
+            name = pub.get("target")
+            if (owner.get("project") != store.key or owner.get("actor") != store.actor
+                    or job.get("session") != store.session or job.get("request_id") != ident):
+                continue
+            if pub.get("status") == "RETIRED":
+                continue
+            row = dict(request_id=ident, path=name, purpose=ref.get("purpose"),
+                       size_bytes=ref.get("size_bytes"), disposition="retained")
+            rows.append(row)
+            if (ref.get("retention") != "temporary" or not row["purpose"]
+                    or job.get("status") != "VERIFIED" or pub.get("status") != "PUBLISHED"
+                    or pub.get("previous_digest") is not None or pub.get("disposition")
+                    or pub.get("digest") != job.get("output_digest")
+                    or name != job.get("request", {}).get("output_path")
+                    or not isinstance(name, str) or not name.startswith("tmp/")
+                    or not isinstance(lifetime, dict) or lifetime.get("kind") != "intermediate"
+                    or lifetime.get("last_use_complete") is not True or lifetime.get("references") != []):
+                continue
+            pin = dict(request_id=ident, path=name, sha256=pub["digest"], revision=ref.get("revision"))
+            if not pin["revision"] or ref["revision"] != job.get("revision"):
+                continue
+            try:
+                path = target(store, name)
+                info = path.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or info.st_size != row["size_bytes"] or not publication_matches(path, pub)):
+                    continue
+                row.update(disposition="eligible", pin=pin)
+                if pin in grants:
+                    current = path.lstat()
+                    if (path.resolve(strict=True) != path or current.st_ctime_ns != info.st_ctime_ns
+                            or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)):
+                        row.update(disposition="retained", reason="file changed")
+                        continue
+                    path.unlink()
+                    pub.update(status="RETIRED", retired=pin)
+                    row["disposition"] = "removed"
+            except (OSError, ValueError, KeyError) as error:
+                row.update(disposition="retained", reason=type(error).__name__)
+    totals = {}
+    for row in rows:
+        key = row["disposition"]
+        totals.setdefault(key, 0)
+        if type(row["size_bytes"]) is int and totals[key] is not None:
+            totals[key] += row["size_bytes"]
+        else:
+            totals[key] = None
+    return dict(outputs=rows, bytes=totals, eligible=[r["pin"] for r in rows if r["disposition"] == "eligible"])
 
 
 def rejected_result(job, state=None):
@@ -2700,7 +2790,12 @@ def validate_goal(goal):
             "goal targets require IDs")
     require(all(type(row) is dict and row.get("id") for row in goal["completion_checks"]),
             "goal checks require IDs")
-    require(all(set(row) <= {"id", "request_id", "check_id", "expected"}
+    require(all(row.get("kind", "delivery") in ("delivery", "effect")
+                and (row.get("kind") != "effect" or
+                     ("expected" in row and row.get("request_id") and row.get("check_id")))
+                for row in goal["completion_checks"]),
+            "effect checks require an exact request, field and typed expected value")
+    require(all(set(row) <= {"id", "request_id", "check_id", "expected", "kind"}
                 for row in goal["completion_checks"]), "goal check has unsupported fields")
     require(all("expected" not in row or type(row["expected"]) in (str, int, float, bool, list, dict)
                 and (type(row["expected"]) is not float or math.isfinite(row["expected"]))
@@ -2720,6 +2815,11 @@ def validate_goal(goal):
         require(row.get("stage_id") is None or type(row["stage_id"]) is str,
                 "goal request stage ID must be text")
     request_ids = {row["request_id"] for row in goal["request_refs"]}
+    for check in goal["completion_checks"]:
+        if check.get("kind") == "effect":
+            require(text(check["request_id"]) in request_ids, "effect request outside the goal")
+            text(check["check_id"])
+            encode(check["expected"])
     choice_ids = set()
     chosen_request_ids = set()
     for choice in goal.get("decision_choices", []):
@@ -3274,7 +3374,7 @@ STAGE_FIELDS = {
     "stage_id",
     "artifact_revision",
 }
-EFFECT_FIELDS = {"effect_id", "target", "payload_digest", "parent_effect_id"}
+EFFECT_FIELDS = {"effect_id", "target", "payload_digest", "parent_effect_id", "expected_effect"}
 
 
 def sha256(value):
@@ -3922,6 +4022,10 @@ def decide(store, record):
                             effect["parent_effect_id"] in effects,
                             "declare the parent effect first",
                         )
+                    if "expected_effect" in effect:
+                        _effect_contract(effect["expected_effect"])
+                        require(encode(effect["expected_effect"]["artifact_revision"]) == encode(ref["artifact_revision"]),
+                                "expected effect artifact revision differs from stage")
                     validate_target(effect["target"])
                     sha256(effect["payload_digest"])
                     effects[effect_id] = effect
@@ -3971,6 +4075,68 @@ def mark_stale_effects(store, state, policy):
             row["cancel_requested"] = True
             if row["status"] == "PENDING":
                 row["guard"] = dict(status="BLOCKED", reason=str(exc))
+
+
+def _effect_contract(expected):
+    require(type(expected) is dict and set(expected) == {"target", "artifact_revision", "checks"},
+            "expected effect needs a target, artifact revision and checks")
+    text(expected["target"])
+    revision = expected["artifact_revision"]
+    require(type(revision) is int or isinstance(revision, str) and text(revision),
+            "expected effect needs an artifact revision")
+    checks = expected["checks"]
+    require(type(checks) is dict and checks, "expected effect needs at least one typed check")
+    for path, value in checks.items():
+        text(path)
+        require(value is not None, "a missing effect cannot satisfy a typed check")
+        encode(value)
+
+
+def check_effect(expected, observed):
+    """Compare the predeclared occurrence and typed properties with its actual readback."""
+    _effect_contract(expected)
+    if type(observed) is not dict:
+        return dict(status="UNKNOWN", field="readback", reason="missing effect observation")
+    for name in ("target", "artifact_revision"):
+        if encode(expected[name]) != encode(observed.get(name)):
+            return dict(status="UNKNOWN", field=name, expected=expected[name], actual=observed.get(name),
+                        reason="observation target or artifact revision differs")
+    if not isinstance(observed.get("evidence"), str) or not observed["evidence"].strip():
+        return dict(status="UNKNOWN", field="evidence", reason="missing observation locator")
+    for path, value in expected["checks"].items():
+        try:
+            actual = registry.field(observed.get("values", {}), path)
+        except (KeyError, TypeError, ValueError):
+            return dict(status="UNKNOWN", field=path, expected=value, reason="observation lacks required field")
+        if encode(actual) != encode(value):
+            return dict(status="NO_EFFECT", field=path, expected=value, actual=actual,
+                        reason="observed property differs from the requested value")
+    return dict(status="VERIFIED", target=expected["target"], artifact_revision=expected["artifact_revision"],
+                evidence=observed["evidence"], checks=list(expected["checks"]))
+
+
+def record_direct_result(store, request, observed, *, elapsed_s=None, retry_of=None):
+    """The direct project caller records one completed attempt without creating a goal or executing work."""
+    expected = request["expected_effect"]
+    check = check_effect(expected, observed)
+    fields = dict(request_id=text(request["request_id"]), operation=text(request["operation"]),
+                  caller="direct", target=expected["target"], work_revision=expected["artifact_revision"],
+                  input_digest=digest(expected), output_digest=digest(observed),
+                  attempt_id=text(request["attempt_id"]), status=check["status"])
+    if check["status"] == "VERIFIED":
+        fields.update(expected="VERIFIED", actual=check["status"], evidence_digest=digest(check["evidence"]))
+    else:
+        fields.update(failure_code="effect_mismatch", affected_field=check["field"],
+                      expected=encode(check.get("expected")).decode(), actual=encode(check.get("actual")).decode())
+    if retry_of:
+        fields["retry_of"] = text(retry_of)
+    if elapsed_s is not None:
+        require(type(elapsed_s) in (float, int) and math.isfinite(elapsed_s) and elapsed_s >= 0,
+                "invalid operation duration")
+        fields["elapsed_s"] = elapsed_s
+    fields["event_id"] = digest([store.key, store.session, fields["request_id"], fields["operation"],
+                                 fields["attempt_id"], fields["target"], fields["work_revision"]])
+    return dict(check, event_id=incidents.emit(store, "operation", **fields))
 
 
 def validate_target(target):
@@ -4139,6 +4305,7 @@ def stage_result(store, request):
             "result_digest",
             "software_status",
             "engineering_verdict",
+            "observed_effect",
         }
         | RESULT_BINDING_FIELDS,
         "invalid CAD result request",
@@ -4177,6 +4344,8 @@ def stage_result(store, request):
             )
         reply = dict(handoff_id=row["handoff_id"], binding_verified=bool(provided))
         job = state["jobs"][row["request_id"]]
+        if "effect_check" in row:
+            reply["effect_check"] = row["effect_check"]
         if "receipt" in row:
             submitted = {
                 k: v for k, v in request.items() if k not in RESULT_BINDING_FIELDS
@@ -4192,7 +4361,8 @@ def stage_result(store, request):
                     reply, status="QUARANTINED", current=False, reason=row["gap"]
                 )
             statuses = {"HANDED_OFF", "VERIFIED"}
-            if recorded["software_status"] not in RESULT_PASS:
+            if (recorded["software_status"] not in RESULT_PASS
+                    or row.get("effect_check", {}).get("status", "VERIFIED") != "VERIFIED"):
                 statuses.add("FAILED")
             try:
                 current_cad_result(store, state, policy, row, job, statuses)
@@ -4237,9 +4407,24 @@ def stage_result(store, request):
             )
             job.update(status="QUARANTINED", gap=str(exc))
         else:
+            declared = next(item for item in authority["effects"] if item["effect_id"] == row["effect_id"])
+            expected = declared.get("expected_effect")
+            require(expected or "observed_effect" not in request,
+                    "effect observation lacks a predeclared requirement")
+            outcome = request["software_status"]
+            if expected and outcome in RESULT_PASS:
+                require(provided, "checked effects require a complete result binding")
+                observed = request.get("observed_effect")
+                if observed is not None:
+                    require(digest(observed) == request["result_digest"], "observed effect digest differs")
+                check = check_effect(expected, observed)
+                row["effect_check"] = reply["effect_check"] = check
+                outcome = check["status"]
             row.update(status="RECORDED", receipt=request)
-            if request["software_status"] in {"FAILED", "UNKNOWN", "NO_EFFECT"}:
-                job.update(status="FAILED", gap=request["software_status"])
+            if outcome in {"FAILED", "UNKNOWN", "NO_EFFECT"}:
+                job.update(status="FAILED", gap=outcome)
+                if "effect_check" in row:
+                    job["effect_check"] = row["effect_check"]
             elif all(
                 related.get(item["effect_id"], {}).get("status") == "RECORDED"
                 for item in authority["effects"]
@@ -4259,17 +4444,17 @@ def stage_result(store, request):
                 **operation_goal_fields(store, state, job["request_id"]),
             )
             return dict(reply, status=row["status"], current=False, reason=row["gap"])
-        incident_status = (request["software_status"]
-                           if request["software_status"] in {"FAILED", "NO_EFFECT", "UNKNOWN"}
+        incident_status = (outcome
+                           if outcome in {"FAILED", "NO_EFFECT", "UNKNOWN"}
                            else "VERIFIED" if job["status"] == "VERIFIED" else row["status"])
-        # A VERIFIED stage result rests on the caller's receipt. No check observes the effect here.
-        reported = incident_status == "VERIFIED"
+        reported = incident_status == "VERIFIED" and "effect_check" not in row
         operation_incident(
             store, job, incident_status, attempt_id=row["handoff_id"],
-            output_digest=request.get("result_digest"), expected=None if reported else "current result",
-            actual=None if reported else request["software_status"],
+            output_digest=request.get("result_digest"),
+            expected=None if reported else "PASS" if incident_status == "VERIFIED" else "current result",
+            actual=None if reported else outcome,
             reported_status=request["software_status"] if reported else None,
-            failure_code=("stage_result_" + request["software_status"].casefold()
+            failure_code=("stage_result_" + outcome.casefold()
                           if incident_status in {"FAILED", "NO_EFFECT", "UNKNOWN"} else None),
             **operation_goal_fields(store, state, job["request_id"]),
         )
@@ -4488,28 +4673,165 @@ def prepare_functional_context(request, active, stage_ref, route_record):
             pin_ids = sorted(set(pin_ids) | set(pin.get("source_refs", [])))
     functional = functional_context(request, sources, required)
     functional["questions"] = select_functional_questions(request, active, functional)
+    supplied_pairs = {(row.get("id"), row.get("evidence_requirement")) for row in request.get("questions", ())
+                      if isinstance(row, dict)} if isinstance(request.get("questions", []), list) else set()
+    functional["question_coverage"] = [
+        {"question_id": row["id"], "evidence_requirement": row["evidence_requirement"],
+         "origin": "prepared" if (row["id"], row["evidence_requirement"]) in supplied_pairs else "derived"}
+        for row in functional["questions"] if isinstance(row, dict)
+        and isinstance(row.get("id"), str)
+        and isinstance(row.get("evidence_requirement"), str)
+    ]
+    conditions = functional["conditions"]
+    if (active.get("investigation") or {}).get("decision_type") in {"failure", "design"}:
+        checks = []
+        for field, question in (
+            ("mating_faces", "Which faces must engage, including pairs with no detected intersection?"),
+            ("assembly_direction", "What free insertion travel remains after adjacent parts are fixed?"),
+            ("exposure", "How does exposure affect the required function during service?")):
+            if conditions.get(field):
+                checks.append(dict(id=f"verify-{field}", question=f"{question} Check {conditions[field]}."))
+        functional["follow_up"] = checks
+        for item in checks:
+            matches = [row for row in functional["question_coverage"] if row["question_id"] == item["id"]]
+            if len(matches) == 1:
+                item["evidence_requirement"] = matches[0]["evidence_requirement"]
+            elif not matches:
+                functional["question_coverage"].append(
+                    dict(question_id=item["id"], evidence_requirement=item["id"], origin="follow_up"))
     return functional, route_current
 
 
 def select_functional_questions(request, active, functional):
-    """Select mapped investigation questions for the exact prepared duty and interface."""
+    """Keep covered questions and fill mapped omissions for the exact duty and interface."""
     questions = request.get("questions", [])
     if not isinstance(questions, list):
         return []
+    investigation = active.get("investigation") or {}
+    if investigation.get("decision_type") == "factual":
+        return list(questions)
     conditions = functional.get("conditions", {})
     duty, interface = conditions.get("function"), conditions.get("interface")
-    if not isinstance(duty, str) or not isinstance(interface, str):
+    duties = set()
+    if isinstance(duty, str) and isinstance(interface, str):
+        duties.add((duty, interface))
+    extra = request.get("input", {}).get("functional_duties", [])
+    if investigation and extra:
+        require(type(extra) is list, "functional_duties requires explicit duty and interface pairs")
+        for pair in extra:
+            require(type(pair) is dict, "invalid functional duty")
+            duties.add((text(pair.get("function")), text(pair.get("interface"))))
+    if not duties:
         return []
-    mappings = (active.get("investigation") or {}).get("required_groups", [])
-    selected_ids = {
-        group.get("question_id"): group.get("id") for group in mappings if isinstance(group, dict)
-        and group.get("affects") == duty and group.get("scope") == interface
-        and isinstance(group.get("question_id"), str)
+    mappings = investigation.get("required_groups", [])
+    scoped = [group for group in mappings if isinstance(group, dict)
+              and (group.get("affects"), group.get("scope")) in duties
+              and isinstance(group.get("id"), str)]
+    if not scoped:
+        if investigation.get("decision_type") not in {"failure", "design"} or not duty or not interface:
+            return []
+        return [dict(id="duty", question=f"Under what conditions must {interface} {duty}? "
+                     "Which observation would establish failure and its consequence?", origin="derived")]
+
+    selected = []
+    supplied_by_pair = {
+        (row.get("id"), row.get("evidence_requirement")): row for row in questions
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
     }
-    by_id = {row.get("id"): row for row in questions if isinstance(row, dict)
-             and isinstance(row.get("id"), str)}
-    return [by_id[ident] for ident, key in selected_ids.items()
-            if ident in by_id and by_id[ident].get("evidence_requirement") == key]
+    for group in scoped:
+        duty, interface = group["affects"], group["scope"]
+        evidence_id = group["id"]
+        question_id = group.get("question_id") or f"check-{evidence_id}"
+        supplied = supplied_by_pair.get((question_id, evidence_id))
+        if supplied is not None:
+            item = supplied
+        else:
+            item = dict(id=question_id, evidence_requirement=evidence_id,
+                        question=f"What does {evidence_id} establish about the ability of {interface} to {duty}? "
+                                 "Compare the observation with the requirement and explain the effect of failure.")
+        selected.append(item)
+    if investigation.get("decision_type") in {"design", "failure"}:
+        covered = {(row["affects"], row["scope"]) for row in scoped}
+        for function, feature in sorted(duties - covered):
+            key = "unmapped-" + digest([function, feature])[:16]
+            selected.append(dict(id=key, evidence_requirement=key, origin="derived",
+                                 question=f"Which procedure and evidence verify that {feature} can {function}?"))
+    return selected
+
+
+def record_functional_question_coverage(functional, evidence_result):
+    """Attach observed evidence rows to each scoped expected question."""
+    rows = evidence_result.get("required_evidence", ()) if isinstance(evidence_result, dict) else ()
+    by_id = {}
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            by_id.setdefault(row["id"], []).append(row)
+    coverage = []
+    for expected in functional.get("question_coverage", ()):
+        if not isinstance(expected, dict):
+            continue
+        expected = {key: expected[key] for key in ("question_id", "evidence_requirement", "origin")
+                    if key in expected}
+        evidence_id = expected["evidence_requirement"]
+        matches = by_id.get(evidence_id, [])
+        if len(matches) > 1:
+            coverage.append(dict(expected, performed=True, status="UNKNOWN",
+                                 gap="multiple evidence records for this requirement"))
+            continue
+        observed = matches[0] if matches else None
+        if observed is None:
+            coverage.append(dict(expected, performed=False, status="NOT_RUN",
+                                 gap="expected evidence requirement absent from operation result"))
+            continue
+        pins = [item.get("pin") or item.get("provision_pin") for item in observed.get("provisions", ())
+                if isinstance(item, dict) and (item.get("pin") or item.get("provision_pin"))]
+        status = observed.get("status", "UNKNOWN")
+        if status == "PASS" and not pins:
+            status = "UNKNOWN"
+        coverage.append(dict(expected, performed=True, status=status, evidence_pins=pins,
+                             **({"gap": observed.get("reason", "PASS evidence row has no pinned provision"
+                                                     if observed.get("status") == "PASS"
+                                                     else "required evidence unresolved")}
+                                if status != "PASS" else {})))
+    functional["question_coverage"] = coverage
+    functional["scoped_gaps"] = [dict(question_id=row["question_id"],
+                                       evidence_requirement=row["evidence_requirement"],
+                                       status=row["status"], gap=row["gap"])
+                                 for row in coverage if row.get("status") != "PASS"]
+    evidence_result["functional_question_coverage"] = coverage
+    evidence_result["functional_question_gaps"] = functional["scoped_gaps"]
+    return functional
+
+
+def registered_command_input(store, state, op, data):
+    """Return the capability input types and evidence pins that a command input supplies."""
+    if op == "plan":
+        from .planning import VERSION, case_request
+
+        planning = case_request(store.project, data)
+        if (type(planning) is dict and type(planning.get("version")) is int
+                and planning["version"] == VERSION):
+            return ("planning-case",), {"planning-input": dict(id="planning-case", sha256=digest(planning))}
+    elif op == "report":
+        report = data.get("report_request", data)
+        ident = report.get("request_id") if type(report) is dict else None
+        if type(ident) is str and ident.strip():
+            if (any(report.get(key) for key in ("sections", "questions", "investigation", "delivery"))
+                    or ident in state["jobs"]):
+                return (("report-request", "evidence-records"),
+                        {"report-records": dict(id=ident, sha256=digest(data))})
+            return ("report-request",), {}
+    elif (data.keys() == {"operation", "request"} and type(data["operation"]) is str
+          and type(data["request"]) is dict):
+        revision = state["active"].get(data["operation"])
+        return ("operation-request",), (
+            {"procedure-pin": dict(id=data["operation"], revision=revision)} if revision else {})
+    return (), {}
+
+
+def execute_next(op):
+    return (f"Run eng_sk execute {op} with this request in the trusted local terminal. "
+            "This reply queues no job for the request ID.")
 
 
 def registered_command_input(store, state, op, data):
@@ -4882,8 +5204,12 @@ def prepare(store, op, request):
             job["evidence"] = evidence(
                 dict(contract, prior_evidence=pins, prior_lookups=prior_lookups),
                 data, project=store.project, store=store, procedure_revision=revision,
-                **({"functional_context": functional} if functional.get("questions") else {}),
+                **({"functional_context": functional}
+                   if functional.get("questions") or functional.get("question_coverage") else {}),
             )
+            if functional.get("question_coverage"):
+                record_functional_question_coverage(functional, job["evidence"])
+                job["functional_context"] = functional
             if retry_valid:
                 old_rows = {
                     row["id"]: row for row in retry_receipt.get("evidence", {}).get("required_evidence", ())
@@ -6047,6 +6373,15 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
     goals = [goal for goal in state.get("decision_goals", {}).values()
              if goal.get("status") == "ACTIVE" and goal.get("session") == store.session
              and any(ref.get("request_id") == request_id for ref in goal.get("request_refs", []))]
+    if len(goals) > 1:
+        return dict(status="BLOCKED", request_id=request_id, gap="multiple active goals claim this request",
+                    goal_ids=sorted(goal["goal_id"] for goal in goals))
+    if via_mcp and not goals:
+        if request_id not in state["jobs"]:
+            return dict(status="BLOCKED", request_id=request_id, gap="prepared job unavailable",
+                        next="Run eng_sk prepare OPERATION in the trusted local terminal. When its reply is AVAILABLE, "
+                             "it queues no job: run eng_sk execute OPERATION with the same request.")
+        return run(store, request_id, resume=resume, via_mcp=True)
     initial = state["jobs"].get(request_id)
     if not initial:
         return dict(status="BLOCKED", request_id=request_id, gap="prepared job unavailable",

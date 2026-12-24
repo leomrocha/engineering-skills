@@ -63,7 +63,7 @@ Use this procedure when a question has two or more possible answers: a choice be
 3. **Write one claim for each piece of evidence.** Give `option_id`, `side`, `criterion_id`, the value with its unit and uncertainty, and `evidence_id`. Write the claims against the preferred option too. When two sources disagree, write both claims. Never drop, average or merge them.
 4. **Mark what is no observation.** Give an assumed test result the origin `assumption`. Leave `set_by` and `confirmed_by` absent for each weight, grade or attack that the project owner did not state.
 5. **Read the result.** Report the recommendation with the reasons for and against it, the contradictions with `conflict_effect`, the open options, the absent evidence and the condition that changes the result. When the result has no recommendation, report what the decision needs. Ask at most three questions at a time, and start with the one that separates the most options.
-6. **For a cause, run the test that separates the causes.** `next_test` names it. Write the prediction of each cause before the test. After the test, add the observation and weigh again. After the repair, check that the fault is absent under the conditions that produced it.
+6. **For a cause, identify the test that separates the causes.** `next_test` names it. Write the prediction of each cause before the test. Run the test only within the authorized scope. Record the test ID, result, origin and evidence ID of each observation and weigh again. After the repair, check that the fault is absent under the conditions that produced it.
 7. **Leave the decision to the project owner.** The owner can choose each option. Prepare the `select_option` record with the reasons that the owner states and an `expected_outcome` that a later observation can contradict. The owner records it with `eng_sk decide` in the local terminal. When the observation exists, prepare the `outcome` record. A result `not_met` opens the question again.
 
 Example with invented values. Two sources disagree on the latency of the queue:
@@ -91,6 +91,14 @@ The result recommends no option. It lists the contradiction between `c1` and `c2
 7. **Give a recommendation and follow its consequences.** Give a recommendation when the project owner requests a conclusion or a recommendation. State the conclusion, the evidence that carries the most weight, the principal trade-off and any condition that could reverse it. Identify who owns the decision and who needs its outcome. For a proposed change, define how to verify that the delivered design meets the requirement and how to establish that it works in its intended use. When results become available, compare prediction with observation and reconsider assumptions where they differ. Preserve the distinction between an engineer's recommendation, the owner's decision, an executed change and a verified result.
 
 For a concept review preceding detailed design, compare available products and reusable designs with the independent concepts requested. Trace the operating sequence through each transition and loaded state. Where relevant, examine alignment, fit, retention, release, load paths, contamination, guarding and service connections in the state where each matters. Start detailed modeling or calculation at the authorized review outcome. Bound further iterations by the project's review criteria and stopping point.
+
+## Prepare functional questions for the current duty
+
+At preparation, distinguish the user's requested operation from the subject's engineering function. Resolve the occurrence, interface, revision, conditions and evidence from current project records and applicable procedure pins. Keep conflicts and missing conditions explicit. Do not infer a function from an object name, material or shape.
+
+For each applicable duty, select its mapped evidence questions. Preserve supplied questions that match the duty and evidence requirement, then add only mapped questions that the supplied list omitted. Keep repeated labels distinct by question and evidence IDs. For a factual lookup, retain the exact question and stop without adding investigation questions.
+
+At the existing consumer, compare expected evidence requirements with the evidence rows the operation actually performed. A question counts as answered only when its required evidence row passes and carries its evidence pins. Report absent rows as `NOT_RUN`; report failed or unresolved rows with their recorded status and reason. Scope each gap to its question and evidence requirement so one missing fact does not erase other answers or block independent work.
 
 ## Discuss a subject with the project owner
 

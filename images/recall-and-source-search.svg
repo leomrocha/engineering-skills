@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="278" viewBox="0 0 880 278" role="img" aria-labelledby="title description">
+  <title id="title">Project memory and knowledge search</title>
+  <desc id="description">A task ID leads through project records to earlier decisions and observations. A procedure query searches an enabled collection for a source edition and section.</desc>
+  <g font-family="DejaVu Sans, Arial, sans-serif">
+<rect x="0" y="0" width="880" height="278" rx="18" fill="#f1f5f7"/>
+<rect x="16" y="16" width="848" height="116" rx="12" fill="#ffffff"/>
+<rect x="16" y="28" width="6" height="92" rx="3" fill="#205477"/>
+<text x="40" y="47" text-anchor="start" font-size="23" fill="#205477" font-weight="700">Project memory</text>
+<rect x="40" y="63" width="196" height="51" rx="10" fill="#ddecf7"/>
+<text x="138.0" y="96" text-anchor="middle" font-size="21" fill="#152f42" font-weight="600">Task ID</text>
+<rect x="284" y="63" width="256" height="51" rx="10" fill="#ddecf7"/>
+<text x="412.0" y="96" text-anchor="middle" font-size="21" fill="#152f42" font-weight="600">Project records</text>
+<path d="M 244 89 L 271 89" fill="none" stroke="#205477" stroke-width="3"/>
+<path d="M 265 82 l 8 7 -8 7" fill="none" stroke="#205477" stroke-width="3"/>
+<path d="M 549 89 L 576 89" fill="none" stroke="#205477" stroke-width="3"/>
+<path d="M 570 82 l 8 7 -8 7" fill="none" stroke="#205477" stroke-width="3"/>
+<text x="596" y="83" text-anchor="start" font-size="22" fill="#152f42" font-weight="700">Earlier decisions</text>
+<text x="596" y="110" text-anchor="start" font-size="21" fill="#152f42" font-weight="400">and observations</text>
+<rect x="16" y="146" width="848" height="116" rx="12" fill="#ffffff"/>
+<rect x="16" y="158" width="6" height="92" rx="3" fill="#175b4d"/>
+<text x="40" y="177" text-anchor="start" font-size="23" fill="#175b4d" font-weight="700">Knowledge search</text>
+<rect x="40" y="193" width="196" height="51" rx="10" fill="#d5eee3"/>
+<text x="138.0" y="226" text-anchor="middle" font-size="21" fill="#152f42" font-weight="600">Search terms</text>
+<rect x="284" y="193" width="256" height="51" rx="10" fill="#d5eee3"/>
+<text x="412.0" y="226" text-anchor="middle" font-size="21" fill="#152f42" font-weight="600">Enabled collection</text>
+<path d="M 244 219 L 271 219" fill="none" stroke="#175b4d" stroke-width="3"/>
+<path d="M 265 212 l 8 7 -8 7" fill="none" stroke="#175b4d" stroke-width="3"/>
+<path d="M 549 219 L 576 219" fill="none" stroke="#175b4d" stroke-width="3"/>
+<path d="M 570 212 l 8 7 -8 7" fill="none" stroke="#175b4d" stroke-width="3"/>
+<text x="596" y="213" text-anchor="start" font-size="22" fill="#152f42" font-weight="700">Source edition</text>
+<text x="596" y="240" text-anchor="start" font-size="21" fill="#152f42" font-weight="400">and section</text>
+  </g>
+</svg>

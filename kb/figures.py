@@ -107,7 +107,11 @@ def read_sources(paths):
             if not path.is_file():
                 errors.append({'source_id': identifier, 'error': f'the file does not exist: {entry["path"]}'})
                 continue
-            entry = {**entry, 'file': str(path), 'folder': path.parent.name}
+            actual = digest(path)
+            if entry.get('sha256') and entry['sha256'] != actual:
+                errors.append({'source_id': identifier, 'error': 'the source file digest differs from the register'})
+                continue
+            entry = {**entry, 'file': str(path), 'folder': path.parent.name, 'sha256': actual}
             first = digests.setdefault(entry.get('sha256') or digest(path), identifier)
             if first != identifier:
                 duplicates.append({'source_id': identifier, 'same_file_as': first})
@@ -695,7 +699,16 @@ def command_find(args):
     sources, duplicates, errors = read_sources(args.sources)
     write_lines(args.out / 'duplicates.jsonl', duplicates)
     folder = args.out / 'found'
-    todo = {i: (entry,) for i, entry in sources.items() if args.force or not (folder / f'{i}.json').exists()}
+    todo = {}
+    for i, entry in sources.items():
+        current = folder / f'{i}.json'
+        if current.exists() and not args.force:
+            try:
+                if json.loads(current.read_text()).get('source_sha256') == entry['sha256']:
+                    continue
+            except (ValueError, AttributeError):
+                pass
+        todo[i] = (entry,)
     todo = dict(sorted(todo.items(), key=lambda item: -os.path.getsize(item[1][0]['file'])))
     for name, result, error in run_isolated(find_source, todo, args.workers, args.timeout):
         if error:
@@ -731,19 +744,26 @@ def load_figures(args):
         if not path.exists():
             continue
         found = json.loads(path.read_text(encoding='utf-8'))
+        if found.get('source_sha256') != entry['sha256']:
+            continue
         rows = list(found['figures'])
         added = args.out / 'imported' / f'{identifier}.json'
         if added.exists():
-            rows += json.loads(added.read_text(encoding='utf-8'))
+            rows += [item for item in json.loads(added.read_text(encoding='utf-8'))
+                     if item.get('source_sha256') == entry['sha256']]
         rendered = args.out / 'rendered' / f'{identifier}.json'
         rendered = json.loads(rendered.read_text(encoding='utf-8')) if rendered.exists() else {}
         for row in sorted(rows, key=lambda r: (r['page_number'], r['name'])):
+            image = args.out / 'png' / identifier / (row['name'] + '.png')
+            saved = rendered.get(row['name'], {})
+            verified = (saved.get('source_sha256') == entry['sha256'] and saved.get('region') == row['region']
+                        and image.exists() and digest(image) == saved.get('sha256'))
             figures[row['figure_id']] = {
                 'figure_id': row['figure_id'], 'source_id': identifier, 'edition_id': found['edition_id'],
                 'source_sha256': found['source_sha256'], 'page_number': row['page_number'],
                 'passage_id': f'psg:{identifier}:page-{row["page_number"]:06d}', 'region': row['region'],
                 'image_file': f'png/{identifier}/{row["name"]}.png',
-                'image_sha256': rendered.get(row['name'], {}).get('sha256'),
+                'image_sha256': saved['sha256'] if verified else None,
                 'figure_label': row['figure_label'], 'caption': row['caption'],
                 'mentioned_on_pages': row['mentioned_on_pages'], 'region_method': row['region_method'],
                 'json_file': f'json/{identifier}/{row["name"]}.json', 'found_at': found['found_at']}
@@ -761,9 +781,9 @@ def render_source(file, figures, out, dpi, side, force):
     document, errors, pages = pdfium.PdfDocument(file), [], defaultdict(list)
     for figure in figures:
         name, target = Path(figure['image_file']).stem, out / figure['image_file']
-        key = {'region': figure['region'], 'dpi': dpi, 'max_side': side}
+        key = {'source_sha256': figure['source_sha256'], 'region': figure['region'], 'dpi': dpi, 'max_side': side}
         old = states.get(name)
-        if force or not old or not target.exists() or {k: old.get(k) for k in key} != key:
+        if force or not old or not target.exists() or {k: old.get(k) for k in key} != key or digest(target) != old.get('sha256'):
             pages[figure['page_number']].append((figure, name, target, key))
     for number, items in sorted(pages.items()):
         try:
@@ -861,12 +881,14 @@ def match_figure(box, figures):
 def command_import(args):
     """Descriptions of the pictures in window output files. Each window list is a JSON list of objects with
     source_id, start_page, end_page, page_sizes and output."""
-    for path in (args.out / 'imported').glob('*.json'):
-        path.unlink()
     sources, figures = load_figures(args)
     by_page, added, errors, counts = defaultdict(list), defaultdict(list), [], Counter()
     for figure in figures.values():
         by_page[figure['source_id'], figure['page_number']].append(figure)
+    for source in sources:
+        previous = args.out / 'imported' / f'{source}.json'
+        if previous.exists():
+            added[source].extend(json.loads(previous.read_text(encoding='utf-8')))
     pictures, seen = [], set()
     for name in args.windows:
         for window in json.loads(Path(name).read_text(encoding='utf-8')):
@@ -930,6 +952,7 @@ def command_import(args):
                    'region': region_of(item['box'], *item['size'], pad=0), 'region_method': 'imported',
                    'figure_label': parsed[0] if parsed else '', 'number': parsed[1] if parsed else None,
                    'caption': item['caption'], 'mentioned_on_pages': []}
+            row['source_sha256'] = sources[source]['sha256']
             added[source].append(row)
             found = json.loads((args.out / 'found' / f'{source}.json').read_text(encoding='utf-8'))
             figure = {**row, 'source_id': source, 'edition_id': found['edition_id'],
@@ -980,9 +1003,9 @@ def check_description(value, figure, entities=None):
             test(value[key] == figure[key], key, f'the value differs from the figure: {figure[key]}', True)
     for key in ('edition_id', 'source_sha256', 'region'):
         if key in value:
-            test(value[key] == figure[key], key, 'the value differs from the figure')
-    if value.get('image_sha256') and figure.get('image_sha256'):
-        test(value['image_sha256'] == figure['image_sha256'], 'image_sha256', 'the digest differs from the PNG file')
+            test(value[key] == figure[key], key, 'the value differs from the figure', True)
+    if value.get('image_sha256'):
+        test(value['image_sha256'] == figure.get('image_sha256'), 'image_sha256', 'the digest differs from the PNG file', True)
     if 'kind' in value:
         test(isinstance(value['kind'], str) and value['kind'] in KINDS, 'kind', f'allowed: {", ".join(sorted(KINDS))}', True)
     if 'useful' in value:
@@ -1207,8 +1230,9 @@ def command_refs(args):
     refuses a second version of the same identity; --rebuild writes every row again."""
     from media_reference import normalize
     sources, figures = load_figures(args)
-    valid, _, _ = read_descriptions(args, figures)
-    rows, errors, counts = defaultdict(list), [], Counter()
+    valid, issues, _ = read_descriptions(args, figures)
+    rows, errors, counts = defaultdict(list), list(issues), Counter()
+    invalid = {issue['file'] for issue in issues if issue['blocking']}
     old = {}
     if not args.rebuild:
         for path in (args.out / 'refs').glob('*.media.jsonl'):
@@ -1224,6 +1248,8 @@ def command_refs(args):
         try:
             row = reference_of(figure, sources[figure['source_id']], value)
             before = old.get(identifier)
+            if before and figure['json_file'] in invalid:
+                continue
             if before and before['revision'] == row['revision']:
                 kept = [s for s in before['segments'] if s['segment_type'] != 'description']
                 row = {**before, 'segments': kept + [s for s in row['segments'] if s['segment_type'] == 'description']}
@@ -1235,10 +1261,10 @@ def command_refs(args):
         counts['rows'] += 1
         counts['with_description'] += bool(value)
     for source, items in rows.items():
-        write_lines(args.out / 'refs' / f'{source}.media.jsonl', items)
-    for path in (args.out / 'refs').glob('*.media.jsonl'):
-        if path.name.removesuffix('.media.jsonl') not in rows:
-            path.unlink()
+        target = args.out / 'refs' / f'{source}.media.jsonl'
+        previous = {item['record_id']: item for item in read_lines(target)} if target.exists() else {}
+        previous.update((item['record_id'], item) for item in items)
+        write_lines(target, list(previous.values()))
     record_errors(args.out, 'refs', errors)
     return {'files': len(rows), **counts, 'errors': len(errors)}
 

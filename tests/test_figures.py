@@ -103,6 +103,25 @@ class Fixture(unittest.TestCase):
 
 
 class FigureTests(Fixture):
+    def test_partial_run_keeps_other_sources_and_rejects_mismatched_identity(self):
+        self.run_command('find', '--workers', 1)
+        for name in ('FIRST', 'SECOND', 'THIRD'):
+            figures.write_lines(self.out / 'refs' / (name + '.media.jsonl'), [dict(record_id=name)])
+            figures.write_json(self.out / 'imported' / (name + '.json'), [])
+        self.run_command('refs')
+        windows = self.root / 'windows.json'
+        windows.write_text('[]')
+        self.run_command('import', '--windows', windows, '--root', self.root)
+        for name in ('FIRST', 'SECOND', 'THIRD'):
+            self.assertEqual(figures.read_lines(self.out / 'refs' / (name + '.media.jsonl')), [dict(record_id=name)])
+            self.assertTrue((self.out / 'imported' / (name + '.json')).exists())
+        self.run_command('render', '--workers', 1)
+        first = self.found()['figures'][0]
+        for field in ('source_sha256','image_sha256','edition_id','region'):
+            value, path = self.description(first, **{field: 'wrong'})
+            figures.write_json(path, value)
+            self.assertGreater(self.run_command('check', '--fill')['blocking_errors'], 0)
+
     def test_find_render_check_and_refs(self):
         result = self.run_command('find', '--workers', 2)
         self.assertEqual((result['sources'], result['pages'], result['duplicates']), (1, 7, 1))

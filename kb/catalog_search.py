@@ -630,15 +630,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     source_deadline=[deadline]
     def source_stopped():
         return stopped() or time.monotonic()>=source_deadline[0]
-    def indexed_with_fallback(db,alias,local_args,question=False):
-        # A question has words that no record holds together. The joined search takes any subject word at once; the mode
-        # auto takes any subject word when no record holds all words.
-        rows,index_state=([],None) if question else indexed_search(db,alias,local_args,source_deadline[0])
-        if question or (not rows and index_state.get('index')=='ready' and local_args.get('mode','auto')=='auto'
-                        and not local_args.get('annotation_filters') and '"' not in term):
-            found,question_state=indexed_search(db,alias,{**local_args,'mode':'question'},source_deadline[0])
-            if question or found:
-                rows,index_state=found,dict(question_state,words='any subject word')
+    def indexed_with_fallback(db,alias,local_args):
+        rows,index_state=indexed_search(db,alias,local_args,source_deadline[0])
         if index_state.get('index') == 'ready':
             used_sidecar.add(alias)
         if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:

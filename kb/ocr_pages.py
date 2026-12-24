@@ -95,19 +95,31 @@ def main(argv=None):
     parser.add_argument('--min-confidence', type=float, default=70.0)
     parser.add_argument('--workers', type=int, default=os.cpu_count())
     args = parser.parse_args(argv)
-    sources = {}
+    sources, registered = {}, {}
     for source_list in args.source_list:
         for line in source_list.read_text(encoding='utf-8').splitlines():
             if line.strip():
                 entry = json.loads(line)
+                registered.setdefault(entry['id'], entry.get('sha256'))
                 sources.setdefault(entry['id'], (os.path.normpath(source_list.parent / entry['path']), entry.get('language')))
+    detected = {row['source_id']: row.get('language') for row in
+                (json.loads(args.languages.read_text(encoding='utf-8')) if args.languages else [])}
     installed = installed_languages()
-    wanted, jobs, report = json.loads(args.scan_pages.read_text()), [], {}
+    wanted, jobs, report, revisions = json.loads(args.scan_pages.read_text()), [], {}, {}
     for source_id, pages in wanted.items():
         if source_id not in sources:
             report[source_id] = {'error': 'absent in the source lists'}
             continue
         path, tag = sources[source_id]
+        try:
+            with open(path, 'rb') as pdf:
+                revisions[source_id] = hashlib.file_digest(pdf, 'sha256').hexdigest()
+            if registered[source_id] and registered[source_id] != revisions[source_id]:
+                raise ValueError('the PDF differs from the register')
+        except (ValueError, OSError) as exc:
+            report[source_id] = {'error': str(exc)}
+            continue
+        tag = tag or detected.get(source_id)
         tag = tag[0] if isinstance(tag, list) and tag else tag
         jobs += [(source_id, path, page, tesseract_language(tag, installed), args.dpi) for page in pages]
     results = {}
@@ -116,7 +128,16 @@ def main(argv=None):
             results.setdefault(source_id, {})[page] = (text, confidence, error)
     for source_id, pages in results.items():
         target = args.pages / f'{source_id}.jsonl'
-        rows = [json.loads(line) for line in target.read_text(encoding='utf-8').splitlines()]
+        try:
+            rows = [json.loads(line) for line in target.read_text(encoding='utf-8').splitlines()]
+            with open(sources[source_id][0], 'rb') as pdf:
+                if hashlib.file_digest(pdf, 'sha256').hexdigest() != revisions[source_id]:
+                    raise ValueError('the PDF changed during OCR')
+            if any(row.get('source_sha256') != revisions[source_id] for row in rows):
+                raise ValueError('the cached pages lack a matching source digest')
+        except (OSError, ValueError, AttributeError) as exc:
+            report[source_id] = {'error': str(exc)}
+            continue
         report[source_id] = update_rows(rows, pages, args.min_confidence)
         errors = {page: value[2] for page, value in pages.items() if value[2]}
         if errors:

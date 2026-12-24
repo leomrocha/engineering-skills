@@ -548,7 +548,11 @@ def no_early_closure():
 def sole_examined_cause_is_recommended():
     """The other cause is infeasible. The remaining supported cause is recommended."""
     rows = [CAUSES[0], dict(name='heap', feasible=False, reason='heap is constant')]
-    return delivered([claim('a', 1)], alternatives=rows)['recommendation']['alternative'] == 'leak'
+    unsupported = delivered([claim('a', 1)], alternatives=rows)
+    rows[0] = dict(rows[0], claim_ids=['a', 'method'], method_claim_id='method')
+    method = claim('method', 'Inspect the handle lifetime.', unit='text', use='method_only')
+    supported = delivered([claim('a', 1), method], alternatives=rows)
+    return not unsupported.get('recommendation') and supported['recommendation']['alternative'] == 'leak'
 
 
 TESTS = [dict(id='restart', predictions=dict(leak='recovers', lock='recovers'), cost=1),
@@ -574,7 +578,7 @@ def useless_tests_are_refused():
 def observation_excludes_a_cause():
     """The observed result contradicts the prediction of one cause. That cause is excluded with the test as reason."""
     result = weigh(question_type='cause', options=options('leak', 'lock'), tests=TESTS,
-                   observations=[dict(test_id='count handles', result='rise', evidence_id='log')])
+                   observations=[dict(test_id='count handles', result='rise', origin='log', evidence_id='log')])
     return (result['excluded'] == [dict(option_id='lock', excluded_by=['count handles'])]
             and 'other' in result['close_options'])
 
@@ -602,7 +606,7 @@ def opinion_excludes_no_cause():
 def all_causes_excluded_leaves_other():
     """The observation contradicts each named cause. The cause is unknown and no cause is recommended."""
     result = weigh(question_type='cause', options=options('leak', 'lock'), tests=TESTS,
-                   observations=[dict(test_id='count handles', result='falls', evidence_id='log')])
+                   observations=[dict(test_id='count handles', result='falls', origin='log', evidence_id='log')])
     return result['close_options'] == ['other'] and result['recommendation']['option_id'] is None
 
 
@@ -643,7 +647,7 @@ class Journal:
 
     def observe(self, value, unit='ms', decision='e1', **fields):
         return self.record('outcome', decision_event_id=decision, evidence_id='load test',
-                           observed=dict(value=value, unit=unit, **fields))['result']
+                           observed=dict(quantity='latency', value=value, unit=unit, **fields))['result']
 
     def recalled(self, item='intake', session='later'):
         store = self.store(session)

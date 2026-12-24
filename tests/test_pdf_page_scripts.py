@@ -94,11 +94,23 @@ class PdfPagesTests(Folder):
             'passage_id': 'psg:WIDGET:page-000002', 'section_id': 'sec:WIDGET', 'ordinal': 2,
             'locator': 'PDF physical page 2', 'page_number': 2, 'text': 'Second page of the invented widget manual',
             'sha256': pdf_pages.text_sha256('Second page of the invented widget manual'), 'in_discovery': False,
-            'page_kind': 'body'})
+            'page_kind': 'body', 'source_sha256': hashlib.sha256(content).hexdigest()})
         self.assertEqual(json.loads((self.root / 'scan.json').read_text()), {'WIDGET': [4]})
         log = select_passages.read_jsonl(self.root / 'logs/pdf-pages.jsonl')
         self.assertEqual({(line['source_id'], line['stage']) for line in log}, {('BROKEN', 'source')})
         self.assertEqual(self.run_main(pdf_pages, *arguments)[1]['skipped'], 1)
+
+    def test_mismatched_register_and_page_digests_keep_prior_files(self):
+        for i in range(3):
+            source = self.root / f'input{i}.pdf'
+            source.write_bytes(pdf_bytes([f'Page {i} of the file that the reader checks.']))
+            row = dict(id=f'R{i}', file=str(source), sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+            self.assertFalse(pdf_pages.build_source(row, None, self.root)['failed'])
+            target = self.root / 'pages' / f'R{i}.jsonl'
+            before = target.read_bytes()
+            source.write_bytes(b'changed')
+            self.assertTrue(pdf_pages.build_source(row, None, self.root, force=bool(i))['failed'])
+            self.assertEqual(target.read_bytes(), before)
 
     def test_text_layer_replaces_a_failed_command(self):
         file = self.root / 'a.pdf'

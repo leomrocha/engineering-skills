@@ -210,7 +210,6 @@ TOOL_ARGUMENTS.update({
 
 
 # File path -> stamp, layers and tools of the last file that passed capabilities in this process.
-# ('passed', file path) -> stamp of the last file version that passed check_file.
 CHECKED_FILES = {}
 FILE_CHECK_VERSION = 1      # a change of check_file gets a new number
 
@@ -628,83 +627,19 @@ def store_file_check(path):
     return True
 
 
-class FileChecks:
-    """Run check_file for changed files on one thread beside the answers of the server.
-
-    A file that passed once and changed later is a file of a running load. Its schema gets a check in the call, and the
-    full read runs here. A failed read refuses the next call, and a file with a failed check waits for its new check.
-    """
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.running = {}      # file path -> thread
-        self.failed = {}       # file path -> stamp and reason of the last failed check
-
-    def start(self, path, foreign_keys):
-        with self.lock:
-            thread = self.running.get(str(path))
-            if thread is not None and thread.is_alive():
-                return thread
-            thread = threading.Thread(target=self.run, args=(path, foreign_keys), daemon=True,
-                                      name='knowledge-base-file-check')
-            self.running[str(path)] = thread
-            thread.start()
-            return thread
-
-    def run(self, path, foreign_keys):
-        stamp = catalog_file_stamp(path)
-        reason = None
-        try:
-            with closing(dbopen(path)) as db:
-                check_file(db, foreign_keys=foreign_keys)
-        except sqlite3.OperationalError:
-            return      # a locked or replaced file: the next call starts a new check
-        except (ValueError, OSError, sqlite3.Error) as error:
-            reason = str(error)
-        with self.lock:
-            if reason is not None:
-                self.failed[str(path)] = reason
-            elif catalog_file_stamp(path) == stamp:
-                CHECKED_FILES['passed', str(path)] = stamp
-
-
-FILE_CHECKS = FileChecks()
-
-
-def file_identity(stamp):
-    """Device and inode of the database file of a stamp, or None for an absent file."""
-    return list(stamp[0][:2]) if stamp and stamp[0] else None
-
-
 def checked_capabilities(db, path):
     """Return capabilities(db), and keep the result of one file until its stamp changes.
 
-    check_file reads the whole file: on a file of 1 GB it takes 5 seconds from the memory cache and up to one minute
-    from the disk. The call runs check_file for a file without an earlier passed check. For a changed file with an
-    earlier passed check of the same inode, FILE_CHECKS runs it beside the answers. The schema checks run in the call.
+    check_file reads the whole file: on a file of 1 GB outside the memory cache it takes up to one minute. A file with
+    a passed check of store_file_check skips check_file. The schema checks run in each process.
     """
     stamp = catalog_file_stamp(path)
-    name = str(path)
-    known = CHECKED_FILES.get(name)
-    failed = FILE_CHECKS.failed.pop(name, None)
-    if failed is not None:
-        CHECKED_FILES.pop(name, None)
-        CHECKED_FILES.pop(('passed', name), None)
-        raise ValueError(failed)
+    known = CHECKED_FILES.get(str(path))
     if known is not None and known[0] == stamp:
-        if CHECKED_FILES.get(('passed', name)) != stamp:
-            FILE_CHECKS.start(path, 'resources' not in known[1])
         return list(known[1]), list(known[2])
-    if read_passed_check(path) == passed_check(stamp):
-        CHECKED_FILES['passed', name] = stamp
-    earlier = known is not None and file_identity(known[0]) == file_identity(stamp) is not None
-    layers, ops = capabilities(db, file_checked=earlier or CHECKED_FILES.get(('passed', name)) == stamp)
+    layers, ops = capabilities(db, file_checked=read_passed_check(path) == passed_check(stamp))
     if catalog_file_stamp(path) == stamp:
-        CHECKED_FILES[name] = stamp, tuple(layers), tuple(ops)
-        if not earlier:
-            CHECKED_FILES['passed', name] = stamp
-    if CHECKED_FILES.get(('passed', name)) != stamp:
-        FILE_CHECKS.start(path, 'resources' not in layers)
+        CHECKED_FILES[str(path)] = stamp, tuple(layers), tuple(ops)
     return layers, ops
 
 

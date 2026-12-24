@@ -1659,8 +1659,12 @@ class RecordLoader:
         if field == 'facts' and isinstance(record.get('triple'), list):
             terms = record['triple'][:3 if record.get('object_kind', 'entity') == 'entity' else 2]
         elif field == 'rules':
-            groups = [record.get('body'), [record.get('head')], *(record.get('negated') or [])]
-            terms = [term for group in groups for triple in group or [] for term in (triple or [])[:3]]
+            negated = record.get('negated')
+            groups = [record.get('body'), [record.get('head')]]
+            if isinstance(negated, list):
+                groups.extend(negated)
+            terms = [term for group in groups if isinstance(group, list) for triple in group
+                     if isinstance(triple, list) for term in triple[:3]]
         found.extend(('triple' if field == 'facts' else 'body', 'kb_entity', 'entity_id', term) for term in terms
                      if isinstance(term, str) and term in self.own_entities)
         return found

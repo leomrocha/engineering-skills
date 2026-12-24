@@ -15,6 +15,43 @@ import reasoning_cases as cases  # noqa: E402
 
 
 class ReasoningCaseTests(unittest.TestCase):
+    def test_only_route_still_needs_consistent_constraints(self):
+        from harness.planning import compare
+        for scope, constraint in [('board', 'voltage'), ('server', 'latency'), ('gear', 'fit')]:
+            route = dict(id='route', purpose='check', outcome='result', scope=scope, cost=None, rationale='inspect')
+            req = dict(decision='use', purpose='check', intended_result='result',
+                       criteria=[dict(id=constraint, kind='constraint')])
+            def side(value):
+                return dict(id=value, option_id='route', criterion_id=constraint, side=value, evidence_id=scope)
+            for sides, expected in [(['for'], 'route'), (['against'], None), (['against', 'for'], None)]:
+                result = compare(dict(req, claims=list(map(side, sides))), [route])[1]
+                self.assertEqual(result['route_id'], expected)
+
+    def test_diagnosis_rejects_anonymous_observations(self):
+        for origin, evidence in [('log','L'), ('measurement','M'), ('inspection','I')]:
+            row = dict(test_id='count handles', result='rise', origin=origin, evidence_id=evidence)
+            def diagnose(item):
+                return cases.weigh(question_type='cause', options=cases.options('leak','lock'),
+                                   tests=cases.TESTS, observations=[item])
+            self.assertTrue(diagnose(row)['excluded'])
+            for bad in (dict(row, evidence_id=''), dict(row, origin=None), dict(row, result=None),
+                        dict(row, evidence_id=' ')):
+                with self.assertRaises(ValueError):
+                    diagnose(bad)
+            self.assertFalse(diagnose(dict(row,origin='assumption'))['excluded'])
+
+    def test_later_outcome_matches_the_expected_quantity_and_conditions(self):
+        from harness.decisions import compare_outcome
+        for quantity, unit, other in [('latency','s','duration'),('height','mm','depth'),('load','N','thrust')]:
+            observed = dict(quantity=quantity, value=1, unit=unit, conditions='normal')
+            def check(data):
+                return compare_outcome(dict(observed, direction='at_most'), dict(evidence_id='log', observed=data))['result']
+            self.assertEqual(check(observed), 'met')
+            self.assertEqual(check(dict(observed,value=1.0000000001)), 'not_met')
+            for bad in (dict(observed, quantity=other), dict(observed, quantity=None), dict(observed, conditions='dry'),
+                        dict(observed, datum='surface'), dict(observed, uncertainty=0.1)):
+                self.assertEqual(check(bad), 'unknown')
+
     def test_each_case_gives_the_expected_behavior(self):
         for row in cases.run():
             with self.subTest(case=row['name']):

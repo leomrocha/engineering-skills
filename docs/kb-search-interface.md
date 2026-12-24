@@ -1,5 +1,7 @@
 # Knowledge-base search interface
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 ## Search controls
 
 The search form sends local requests through the read-only `/api/call` endpoint. The primary row contains the query, one source selector, search mode and Search button. The filter panel contains record kind, subject, language, media type, page size and common fact annotation filters. The provider panel retains the source list, access level, public phrase and explicit DBpedia resource fields.

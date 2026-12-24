@@ -5,39 +5,57 @@ title: Engineering Skills architecture
 
 # How Engineering Skills handles a request
 
-Start with the decision or deliverable you want. Say which project and revision matter, what may change and which choices you want to make yourself. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
+[Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Architecture and implementation](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#architecture-and-implementation)
+
+State the requested decision or deliverable, project revision, permitted changes and decisions reserved for the project owner. A profile identifies the discipline. A skill supplies instructions for a task. The local runtime adds tools that a project can invoke.
 
 ![Engineering Skills context. The owner defines authority, the workflow consults project evidence and uses approved tools, and the owner receives the results.](engineering-context.svg)
 
 **Figure 1.** The client supplies the request. The project keeps its engineering evidence and deliverables. The available connections depend on the installation and the permissions for this project.
 
+[Detailed architecture diagrams](https://leomrocha.github.io/engineering-skills/architecture/detailed.html) · [Agent implementation guide](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/agent-guide.md)
+
 ## Component map
 
 ![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
 
-The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.
+The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule. The planner checks applicable evidence even for a single route. A later observation can reopen a decision when the quantity and conditions match.
+
+```mermaid
+flowchart LR
+    Request --> Scope[Scope and authority]
+    Request -. suggestions .-> Planner
+    Scope --> Planner
+    Evidence[Source passages and dated proofs] --> Planner
+    Planner --> Review[Options and constraints]
+    Review --> Choice[Owner decision]
+    Choice --> Gate[Execution permission check]
+    Gate --> Result[Observed result]
+    Result --> Recheck[Compare quantity and conditions]
+    Recheck --> Review
+```
 
 ## Choose a setup
 
 - **Individual skills.** Use the skills installer to make selected instructions and bundled helpers available to a client. Ask for the skill by name.
 - **Project runtime.** Use project setup for a versioned runtime, the project launcher and managed guidance. Choose the permitted knowledge collections separately. Existing installations can adopt matching skill folders.
-- **Native plugin.** Use the marketplace for your client when you need its plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
+- **Native plugin.** Use the client marketplace for native plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
 
-The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/README.md#installation-and-use) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
+The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
 
 ## Follow one request
 
-> Review the inspection record against the current drawing limits. Show what you used and leave the drawing unchanged.
+> Review the inspection record against the current drawing limits. Identify the source records and leave the drawing unchanged.
 
 1. **Route.** The engineering router selects the discipline and relevant procedures. A request to load a role alone waits for the task.
 2. **Find evidence.** The project can use its records or query a configured knowledge collection through the Model Context Protocol (MCP). Keep source revisions and locators with each claim. A drawing limit needs the right feature, units, revision and boundary conditions.
 3. **Reuse.** The Associative Memory and Retrieval Module returns scoped references for five record roles: working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, and decisions with route or stage results. Each candidate keeps its provenance and eligibility. A previous comparison belongs to its original inputs. If only a limit changes, the measurement can still apply while the verdict needs a new comparison.
 4. **Act within scope.** The tolerance tool can compare the supplied value and limits. The launcher can reuse a matching verified read-only calculation after checking its authority and pinned basis. A review leaves the product unchanged. An authorized operation through the launcher checks its own prerequisites and records an outcome.
-5. **Read the result.** Look for the feature, observed value, applicable rule, result and source. Typed reports group claims by required evidence group and preserve missing groups and conflicts. Completion checks compare typed values with explicit expected values when supplied. If two revisions disagree, check which one governs. If the record omits the unit, the report should say which comparison depends on it. Independent work can continue.
+5. **Read the result.** Look for the feature, observed value, applicable rule, result and source. Typed reports group claims by required evidence group and preserve missing groups and conflicts. For an edit, [declare the effect](../harness.md#verify-the-requested-effect) and compare the target readback with each expected value. A successful command can still leave the requested feature missing. If two revisions disagree, check which one governs. If the record omits the unit, the report should say which comparison depends on it. Independent work can continue.
 
 ## Compare two reports from one investigation
 
-A caller that supports [report comparison](../reporting.md) can deliver the ordinary report and a separate file such as `README.pipeline.md`. Both use the same findings revision. Compare each decision, its evidence, the next action and any missing input. The owner chooses which wording to keep. If one file is missing, check that path’s error before repeating any engineering work.
+A caller that supports [report comparison](https://github.com/leomrocha/engineering-skills/blob/master/docs/reporting.md) can deliver the ordinary report and a separate file such as `README.pipeline.md`. Both use the same findings revision. Compare each decision, its evidence, the next action and any missing input. The owner chooses which wording to keep. If one file is missing, check that path’s error before repeating any engineering work.
 
 ## Inspect controls and recover work
 
@@ -56,7 +74,7 @@ If a command is absent from the chat menu, check the [operator controls](https:/
 
 A project owner can enable optional incident capture in the private `.engineering-skills/capture.json` file. The owner selects an existing private Markdown file under `_local/`; the launcher records selected submission, route, interaction and operation events there. The launcher makes no model request to capture or summarize those events.
 
-Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report links event IDs to matching current-session jobs and available procedure, goal and evidence references. It reports repeated causes, suspected duplicate checks, explicit completion mismatches and questions only when captured evidence supports them. It identifies missing coverage and log diagnostics; missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](../harness.md#capture-workflow-evidence).
+Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report links event IDs to matching current-session jobs and available procedure, goal and evidence references. It reports repeated causes, suspected duplicate checks, explicit completion mismatches and questions only when captured evidence supports them. It identifies missing coverage and log diagnostics; missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#capture-workflow-evidence).
 
 ## Know where work runs
 

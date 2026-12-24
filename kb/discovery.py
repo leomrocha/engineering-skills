@@ -1715,9 +1715,7 @@ ADDED_FORMS = 40
 UPPERCASE_FORM_ROWS = 5000
 # Result tiers. A tier number divided by 4 is the lower bound of the score of its rows.
 # A contents or index page has a quarter of that score, so it follows each other row.
-EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
-# A search with fewer rows than QUESTION_ROWS adds up to QUESTION_LIMIT_ROWS rows with any subject word of the question.
-QUESTION_ROWS, QUESTION_LIMIT_ROWS = 10, 500
+EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER = 4, 3, 2, 1
 EXCERPT_WINDOW = 400
 
 LEADER = re.compile(r'(?:[.\u2024\uff0e\u30fb\u00b7_][ \u00a0]?){5,}|\u2026{2,}')
@@ -1826,32 +1824,6 @@ def _match_query(query):
     return f'{WORD_COLUMNS} : "{body}"' + ('*' if prefix else ''), f'ngram_text : "{ngrams}"' if ngrams else ''
 
 
-def _form_words(db):
-    """Return the IDs of the stored written forms for each word sequence."""
-    result = {}
-    for form_id, written in db.execute('SELECT form_id,written_form FROM kb_lexical_form ORDER BY form_id'):
-        words = _words(written)
-        if words:
-            result.setdefault(words, []).append(form_id)
-    return result
-
-
-def _form_meanings(db):
-    """Return the meaning IDs of each written form. The table has no index on form_id."""
-    result = {}
-    for form_id, meaning in db.execute('SELECT form_id,meaning_id FROM kb_meaning_form ORDER BY form_id,meaning_id'):
-        result.setdefault(form_id, []).append(meaning)
-    return result
-
-
-def entity_meanings(db):
-    """Return the meaning IDs of each entity. The table has no index on entity_id."""
-    result = {}
-    for entity, meaning in db.execute('SELECT entity_id,meaning_id FROM kb_meaning ORDER BY entity_id,meaning_id'):
-        result.setdefault(entity, []).append(meaning)
-    return result
-
-
 def expand_query(db, query, tables, as_of=None):
     """Return, per entity, the other written forms of the current meanings that have the query as a form.
 
@@ -1864,27 +1836,27 @@ def expand_query(db, query, tables, as_of=None):
     from passages import current_filter
     condition, dates = current_filter(db, as_of or datetime.now(timezone.utc).date().isoformat())
     current = ' AND ' + condition if condition else ''
-    same = file_value(db, 'form_words', _form_words).get(wanted, [])
+    length = len(query)
+    same = [row[0] for row in db.execute(
+        'SELECT form_id,written_form FROM kb_lexical_form WHERE length(written_form) BETWEEN ? AND ?',
+        (length - 4, length + 4)) if _words(row[1]) == wanted]
     if not same:
         return []
-    by_form = file_value(db, 'form_meanings', _form_meanings)
-    meanings = sorted({meaning for form_id in same for meaning in by_form.get(form_id, ())})
+    marks = ','.join('?' for _ in same)
     entities = [row[0] for row in db.execute(
-        f'SELECT DISTINCT m.entity_id FROM kb_meaning m '
-        f'WHERE m.meaning_id IN (SELECT value FROM json_each(?)){current} ORDER BY m.entity_id',
-        (json.dumps(meanings), *dates))]
+        f'SELECT DISTINCT m.entity_id FROM kb_meaning_form mf JOIN kb_meaning m USING(meaning_id) '
+        f'WHERE mf.form_id IN ({marks}){current} ORDER BY m.entity_id', (*same, *dates))]
     if not entities:
         return []
-    by_entity = file_value(db, 'entity_meanings', entity_meanings)
-    meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
+    marks = ','.join('?' for _ in entities)
     found = {entity: [] for entity in entities}
     for entity, form, language, form_type in db.execute(
             f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type FROM kb_meaning m
-                CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id)
-                WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
+                JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form f USING(form_id)
+                WHERE m.entity_id IN ({marks}) AND mf.form_type<>'misspelling'{current}
                 ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
                          WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
-            (json.dumps(meanings), *dates)):
+            (*entities, *dates)):
         found[entity].append({'form': form, 'language': language, 'form_type': form_type})
     groups = []
     for entity, forms in found.items():
@@ -1897,57 +1869,6 @@ def expand_query(db, query, tables, as_of=None):
         if added:
             groups.append({'entity_id': entity, 'label': forms[0]['form'], 'forms': added})
     return groups
-
-
-# Words of a question that name no subject. They occur on most pages and say nothing about the answer.
-QUESTION_WORDS = frozenset("""
-a about after all an and any are as at be been before being between both but by can could did do does doing done during
-each for from get had has have having how i if in into is it its just like many may me might more most much must my need
-no not of off on once one only or our out over should show so some such than that the their them then there these they
-this those through to under until up use used using was we were what when where which while who whom whose why will with
-within without would you your
-ai alors apres au aucun aussi autre aux avant avec avoir c ce cela ces cet cette ceux chaque comme comment d dans de des
-donc dont du elle elles en encore entre es est et etait etre eu fait faire faut il ils j je l la le les leur leurs lors
-lorsque lui m mais meme mes moins mon n ne nos notre nous on ont ou par parce pas pendant peut peuvent plus plusieurs
-pour pourquoi puis qu quand que quel quelle quelles quels qui quoi s sa sans se ses si son sont sous sur t ta te tous
-tout toute toutes un une utilise utiliser vers voir vos votre vous y
-""".split())
-# Limits of one question: subject words, other written forms, words of one stored term.
-QUESTION_LIMIT, QUESTION_FORMS, QUESTION_TERM_WORDS = 24, 24, 5
-
-
-def question_match(db, query, tables, as_of=None):
-    """Return a full-text match for any subject word of a question, the subject words and the added written forms.
-
-    A run of words of the question that is a stored written form adds the other forms of the same entity, for example the
-    English form of a French term. The match is '' for a question with fewer than two subject words.
-    """
-    sequence = _words(query).split()
-    subject = [word for word in dict.fromkeys(sequence) if word not in QUESTION_WORDS][:QUESTION_LIMIT]
-    if len(subject) < 2:
-        return '', subject, []
-    added, taken = [], set()
-    if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
-        stored = file_value(db, 'form_words', _form_words)
-        for length in range(min(QUESTION_TERM_WORDS, len(sequence)), 0, -1):
-            for start in range(len(sequence) - length + 1):
-                places = set(range(start, start + length))
-                run = sequence[start:start + length]
-                term = ' '.join(run)
-                if places & taken or term not in stored or all(word in QUESTION_WORDS for word in run):
-                    continue
-                groups = expand_query(db, term, tables, as_of)
-                if length > 1:
-                    taken |= places
-                added.extend(item['form'] for group in groups for item in group['forms']
-                             if not _uppercase_form(item['form']))
-    forms = []
-    for form in added:
-        words = _words(form)
-        if words and words not in subject and words not in forms:
-            forms.append(words)
-    forms = forms[:QUESTION_FORMS]
-    return ' OR '.join(f'"{words}"' for words in [*subject, *forms]), subject, forms
 
 
 def _form_matches(groups):
@@ -2011,11 +1932,9 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     """Search indexed acquisition evidence on the caller's existing SQLite connection.
 
     Order of the rows: exact discovery ID or source ID, rows with the typed words, rows with an added form of the same
-    entity, rows with the typed text inside a longer word, rows with any subject word of a question, contents and index
-    pages. Rows of several sources with one
+    entity, rows with the typed text inside a longer word, contents and index pages. Rows of several sources with one
     source_sha256 and one locator give one row, and other_source_ids names the other sources.
-    mode: 'auto' (default) adds the other forms and the subject words; each other mode searches the typed text only.
-    ranked_ids gives the rows of another search, from discovery ID to score; the filters apply and no match runs.
+    mode: 'auto' (default) adds the other forms; each other mode searches the typed text only.
     """
     query = str(args.get('query', args.get('term', ''))).strip()
     page_size = args.get('page_size', args.get('limit', 10))
@@ -2071,27 +1990,16 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 if rowid not in found or score > found[rowid][0]:
                     found[rowid] = (score, *identity)
 
-        ranked_ids = args.get('ranked_ids')
-        if ranked_ids is not None:
-            for row in db.execute(f"""SELECT {fields} FROM discovery_record r
-                    WHERE r.discovery_id IN (SELECT value FROM json_each(?)) AND {where}""",
-                                  (json.dumps(list(ranked_ids)), *params)):
-                found[row[0]] = (ranked_ids[row[4]], *row[1:])
-            match_text = False
-        else:
-            match_text = True
         for row in db.execute(f"""SELECT {fields} FROM discovery_record r
                 WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}""",
                               (query, query, *params)):
-            if match_text:
-                found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
-        if match_text:
-            keep(matching(words), TYPED_TIER)
+            found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
+        keep(matching(words), TYPED_TIER)
         unspaced = bool(UNSPACED_SCRIPT.search(query))
-        if match_text and substring and unspaced:
+        if substring and unspaced:
             keep(matching(substring), TYPED_TIER)
         groups = expand_query(db, query, tables) if args.get('mode', 'auto') == 'auto' and not query.endswith('*') else []
-        plain, uppercase, skipped = _form_matches(groups) if match_text else ('', [], [])
+        plain, uppercase, skipped = _form_matches(groups)
         if plain:
             keep(matching(plain), FORM_TIER)
         for form in uppercase:
@@ -2103,16 +2011,10 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 continue
             keep(matching(match, condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)),
                  FORM_TIER)
-        if match_text and substring and not unspaced:
+        if substring and not unspaced:
             # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
             ranked = len(found) < SEARCH_LIMIT and ' ' not in query
             keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER)
-        question = []
-        if match_text and args.get('mode', 'auto') == 'auto' and len(found) < QUESTION_ROWS and not query.endswith('*'):
-            match, question, _ = question_match(db, query, set())
-            if match:
-                keep(matching(f'{WORD_COLUMNS} : ({match})', condition=f' ORDER BY {BM25},r.rowid LIMIT ?',
-                              values=(QUESTION_LIMIT_ROWS,)), QUESTION_TIER)
 
         # found: row number -> score, source ID, file digest, locator, discovery ID
         order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
@@ -2148,9 +2050,6 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
 
         typed = query.rstrip('*').strip()
         typed_patterns = [_word_pattern(typed, prefix=query.endswith('*'), substring=unspaced)]
-        if not match_text:
-            question = question_match(db, query, set())[1]
-        question_patterns = [_word_pattern(word) for word in sorted(question, key=lambda word: (-len(word), word))]
         output = []
         for rowid, role in chosen:
             row = db_rows[rowid]
@@ -2172,8 +2071,7 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
             form_patterns = [_word_pattern(item['form'], substring=bool(UNSPACED_SCRIPT.search(item['form'])))
                              for item in added]
             row['excerpt'] = _excerpt(content or row['title'] or metadata_text,
-                                      [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True),
-                                       *question_patterns])
+                                      [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True)])
             if role:
                 row['page_role'] = role
             if row['source_sha256'] in shared:
@@ -2196,8 +2094,6 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                         'outcome': 'incomplete', 'reason': 'search cancelled'}
         state = {'index': 'ready', 'count': count, 'has_more': offset + len(output) < count,
                  'offset': offset, 'outcome': 'complete'}
-        if question and match_text:
-            state['subject_words'] = question
         if groups:
             state['added_forms'] = groups
         if skipped:

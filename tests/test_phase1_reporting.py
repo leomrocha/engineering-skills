@@ -138,6 +138,90 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("After", result["markdown"])
         self.assertEqual(result["sections"][1]["markdown"], "")
 
+    def test_scoped_consequence_tables_and_multiple_registered_details(self):
+        for feature, effect, next_step in (("relay", "The relay stayed open.", "Repeat the trip test."),
+                                            ("parser", "The reader dropped a row.", "Check the row count."),
+                                            ("joint", "The seat lost contact.", "Measure the gap.")):
+            with self.subTest(case=feature):
+                names = [feature+"-location.png",feature+"-detail.jpg"]
+                views = [dict(name=name, caption=caption) for name,caption in zip(names, ["Locator","Detail"])]
+                row = dict(id=feature, identity=feature, subject=feature, scope="fixture", scope_role="target",
+                           verdict="FAIL", evidence_status="incomplete", function="support the test",
+                           action="Unverified repair.", conditions="test", consequence=effect, check=next_step,
+                           figure=views, evidence=[dict(source="fixture",locator=feature,claim=effect)])
+                task = dict(request_id="inspect", original_request="Check "+feature, delivery=[row],
+                            survey=dict(images={n:"a"*64 for n in names}), report_choice=dict(result_table=True))
+                body = reporting.report(task)["markdown"]
+                lead, detail = body.split("### ",1)
+                self.assertIn(effect, lead)
+                self.assertIn(next_step, lead)
+                self.assertNotIn(row["action"], lead)
+                self.assertLess(detail.index(names[0]),detail.index(names[1]))
+                for view in views:
+                    self.assertIn("!["+view["caption"]+"]("+view["name"]+")",detail)
+                for field in ("figure","images","survey"):
+                    restricted = reporting.report(dict(task,visibility=[rule(field,"hide")]))["markdown"]
+                    self.assertTrue(all(name not in restricted for name in names))
+                    self.assertNotIn("Locator",restricted)
+                for replacement in [dict(views[1], caption=""),dict(views[1],name="../private.png"),None]:
+                    changed = dict(row,figure=[views[0],replacement])
+                    result = reporting.report(dict(task,delivery=[changed]))["markdown"]
+                    self.assertNotIn("![Detail]",result)
+                    self.assertIn("![Locator]",result)
+                basic = reporting.report(dict(task,report_choice={}))["markdown"]
+                self.assertNotIn("Proposed action or check",basic)
+                self.assertEqual(task["delivery"][0]["figure"],views)
+                unknown = dict(row, verdict="UNKNOWN", function="Verify "+feature, scope_role="control",
+                               missing_facts=[dict(fact="test pressure", decision="Verify "+feature,
+                                                   impact="The pressure was not recorded.")])
+                review = reporting.report(dict(task, delivery=[unknown]))["markdown"]
+                self.assertNotIn("The Verify",review)
+                self.assertIn("Verification needs evidence for test pressure.", review)
+                self.assertIn("Outside correction scope",review)
+
+    def test_first_glance_and_local_evidence_follow_reader_intent(self):
+        cases = [
+            ("Reproduce a parser error", "Parser", "Read a tab.", "Build 6 stopped at a tab.",
+             "The importer skipped the next record.", "rerun.png", "parser log"),
+            ("Inspect the water circuit", "Inlet", "Supply the pump.", "Pressure measured 2 bar.",
+             "The valve could not open.", "inlet.png", "pressure chart"),
+            ("Check installation", "Beam", "Support the ceiling.", "The end missed the seat.",
+             "The beam lacks end support.", "seat.jpg", "station 3")]
+        for purpose, subject, duty, observed, effect, figure, locator in cases:
+            with self.subTest(subject=subject):
+                record = dict(id="internal-001", subject=subject, function=duty, requirement=duty,
+                              scope="trial", scope_role="target", verdict="FAIL", evidence_status="complete",
+                              action="Repeat the check.", identity="internal-location",
+                              conditions="as tested", figure=figure, observation=observed, consequence=effect,
+                              evidence=[dict(source="Inspection", locator=locator, claim=observed)])
+                task = dict(request_id="review", original_request=purpose, delivery=[record],
+                            survey=dict(images={figure:"a"*64}, assumptions="See trial record."))
+                result = reporting.report(task)
+                markdown = result["markdown"]
+                opening, detail = markdown.split("### ", 1)
+                self.assertIn(purpose, opening)
+                self.assertIn(subject, opening)
+                self.assertIn("defects", opening)
+                self.assertIn(subject, detail)
+                for fact in (duty, observed, effect, locator, f"![{subject}]({figure})"):
+                    self.assertEqual(detail.count(fact), 1)
+                for key in ("internal-001", "internal-location", "Function —", "Evidence status", "Action —"):
+                    self.assertNotIn(key, markdown)
+                self.assertEqual(result["writing"]["calls"], 0)
+                for key in ("figure", "images", "survey"):
+                    restricted = reporting.report(dict(task, visibility=[rule(key, "hide")]))
+                    self.assertNotIn(figure, restricted["markdown"])
+                    self.assertIn(effect, restricted["markdown"])
+                with self.subTest(failure="vague limit"):
+                    rejected = reporting.report(dict(task, delivery=[dict(record, notes="Fit remains provisional.")]))
+                    self.assertEqual(rejected["status"], "BLOCKED")
+                    self.assertNotIn("remains provisional", rejected["markdown"])
+                    self.assertIn(effect, rejected["markdown"])
+                    self.assertEqual(rejected["delivery"]["occurrences"][0]["notes"], "Fit remains provisional.")
+                wrong = reporting.report(dict(task, survey=dict(images={figure:"not a digest"})))
+                self.assertNotIn(figure, wrong["markdown"])
+                self.assertIn(locator, wrong["markdown"])
+
     def test_grouped_delivery_preserves_occurrences_and_requires_supported_correction(self):
         evidence = [dict(source="inspection-R2", locator="View 4, contact A", claim="Measured contact exceeds limit.")]
         base = dict(subject="Roof contact A", function="support contact", scope="roof model",
@@ -282,7 +366,8 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertNotIn("internal-contact-id", result["markdown"])
         self.assertIn("The contact exceeds the limit", result["markdown"])
         self.assertIn("Measure clearance", result["markdown"])
-        self.assertIn("method unavailable", result["markdown"])
+        self.assertIn("needs evidence for method", result["markdown"])
+        self.assertNotIn("method unavailable", result["markdown"])
         self.assertEqual(result["delivery"]["occurrences"][0]["identity"], "internal-contact-id")
         self.assertNotIn("identity", result["delivery"]["selected_occurrences"][0])
 
@@ -342,6 +427,28 @@ class ReportProjectionTests(unittest.TestCase):
         with patch("sys.stdin", io.StringIO(json.dumps(envelope))):
             with self.assertRaisesRegex(ValueError, "remaining targets"):
                 cli.invoke(store, SimpleNamespace(action="report"))
+
+    def test_direct_envelope_checks_effect_without_writing_state(self):
+        store = Store(self.project)
+        for task, checks, mismatch in (
+                ("export", {"revision": "build-3"}, {"revision": "build-2"}),
+                ("position", {"inserted": True}, {"inserted": False}),
+                ("contact", {"collision": False}, {"collision": 0})):
+            with self.subTest(task=task):
+                payload = dict(remaining=[], expected_effect=dict(target=task, artifact_revision="A", checks=checks),
+                               report_request=dict(request_id=task, original_request="Read back " + task,
+                                                   sections=[legacy(task)]))
+                for values in (mismatch, checks):
+                    observation = dict(target=task, artifact_revision="A", values=values, evidence="trace")
+                    payload["readback"] = dict(operation_id=task, status="completed", observed_effect=observation)
+                    with patch("sys.stdin", io.StringIO(json.dumps(payload))), \
+                            patch.object(store, "transaction", side_effect=AssertionError("journal write")):
+                        if values is checks:
+                            result = cli.invoke(store, SimpleNamespace(action="report"))
+                            self.assertIn(task, result["markdown"])
+                        else:
+                            with self.assertRaisesRegex(ValueError, "report delivery failed"):
+                                cli.invoke(store, SimpleNamespace(action="report"))
 
     def test_lookup_permission_and_partial_markdown_recovery(self):
         self.control("/eng_sk_skills disable knowledge-search")
@@ -667,6 +774,72 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(result["disposition"]["gaps"][0]["claim_ids"], ["claim-1", "claim-2", "claim-3"])
         self.assertEqual(result["disposition"]["independent_source_count"], 3)
         self.assertEqual(result["typed_values"][0]["source"]["locator"], "Detail drawing-A")
+
+    def test_numeric_source_comparison_keeps_originals_and_distinguishes_conditions(self):
+        for quantity, base, small, magnitude, unit, value in (
+                ("length", "flange", "mm", 250, "m", 0.25),
+                ("latency", "gateway", "ms", 5, "s", 0.005),
+                ("pressure", "inlet", "Pa", 100000, "kPa", 100)):
+            with self.subTest(quantity=quantity):
+                first = dict(id="observed", quantity=quantity, value=magnitude, unit=small,
+                             applicability=dict(scope=base, conditions="rated"),
+                             source=dict(kind="trace", id=base, revision="7", locator="page 1"))
+                other = dict(first, id="converted", unit=unit, value=value,
+                             source=dict(kind="trace", id="reference", revision="R4", locator="calibration"))
+                def compare(second):
+                    return reporting.compare_investigation_claims([first, second])
+                equal = compare(other)
+                self.assertEqual(equal["disposition"]["status"], "PASS")
+                self.assertEqual([(r["unit"], r["value"]) for r in equal["typed_values"]],
+                                 [(small, magnitude), (unit, value)])
+                for delta in (-0.001, 0.001):
+                    mismatch = compare(dict(other, value=value+delta))
+                    self.assertEqual(mismatch["disposition"]["status"], "CONFLICT")
+                    conflict, = mismatch["disposition"]["conflicts"]
+                    self.assertEqual(conflict["sources"], [first["source"], other["source"]])
+                    self.assertEqual(conflict["unit"], {"pressure": "Pa", "latency": "s", "length": "m"}[quantity])
+                for different in (dict(other, unit="unknown"), dict(other, datum="remote datum"),
+                                  dict(other, applicability=dict(scope=base, conditions="idle")),
+                                  dict(other, quantity="second characteristic")):
+                    result = compare(different)["disposition"]
+                    self.assertFalse(result["conflicts"])
+                    self.assertEqual(result["status"], "UNKNOWN")
+                reproduction = dict(other, source=dict(other["source"], provision_pin=first["source"]))
+                self.assertEqual(compare(reproduction)["disposition"]["independent_source_count"], 1)
+
+    def test_factual_answers_count_originals_and_retain_all_distinct_locators(self):
+        for topic, value, primary, other in (("timer", "4 s", "Device manual 4", "Trace 3"),
+                                             ("bearing", "flush", "Sheet 7", "Inspection 8"),
+                                             ("release", "build 9", "Change log", "Manifest")):
+            with self.subTest(topic=topic):
+                first = dict(kb=topic,kind="statement",id="first",revision=1,source_revision="r1",
+                             locator=primary,edition_id="A")
+                copy = dict(first,kind="passage",id="copy",locator="index")
+                second = dict(first,id="second",locator=other)
+                question = dict(id=topic,evidence_requirement=topic,question="Which value applies?")
+                def answer(*provisions):
+                    results, sections = reporting.answers_from_evidence([question],[
+                        dict(id=topic,status="PASS",provisions=list(provisions))])
+                    return results[0],sections
+                source = dict(claim=value,pin=first)
+                reproduction = dict(claim=value,pin=copy,provision_pin=first)
+                independent = dict(claim=value,pin=second)
+                for inputs in ((source,reproduction),(reproduction,source),(source,source)):
+                    result, sections = answer(*inputs)
+                    self.assertEqual(result["corroboration"],1)
+                    self.assertEqual(len(result["supporting_pins"]),2)
+                    self.assertEqual(sections[0]["data"]["locator"],"A, "+primary)
+                result, sections = answer(source,reproduction,independent)
+                self.assertEqual(result["corroboration"],2)
+                self.assertEqual(result["source"],"A, "+primary+" · A, "+other)
+                self.assertEqual(sections[0]["data"]["answers"],[value])
+                for broken in (dict(pin={}),dict(provision_pin=None),dict(pin=dict(second,locator=12))):
+                    result, sections = answer(source,dict(independent,**broken))
+                    self.assertEqual(result["status"],"UNKNOWN")
+                    self.assertFalse(sections)
+                result, sections = answer(source,dict(independent,claim="other"))
+                self.assertEqual(result["status"],"CONFLICT")
+                self.assertFalse(sections)
 
     def test_investigation_reuses_one_source_and_reports_missing_impact(self):
         same = dict(id="claim-1", value=8.0, unit="mm", quantity="pin diameter",

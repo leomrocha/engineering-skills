@@ -1,5 +1,7 @@
 # Engineering Skills agent guide
 
+[Engineering Skills](../../README.md) › [Architecture and implementation](../../DOCUMENTATION.md#architecture-and-implementation)
+
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
 ## Component map
@@ -83,3 +85,37 @@ Apply this procedure to every development change, including fixes, removals and 
 | Distribution or generated content | Check the [package inventory](../../engineering-package.json) and canonical sources. Keep packaged references usable at the installed location. Follow the applicable package procedure for generated outputs. |
 
 Keep user documentation understandable without a source checkout. Keep implementation details and internal command contracts in the agent guide or the owning reference. Check repository and site links in their respective contexts.
+
+## Derive decisions before parallel report delivery
+
+The caller selects the [comparison entry point](../reporting.md#run-one-investigation-and-compare-both-reports). Each branch receives the same revision. The ordinary writer remains independent.
+
+```mermaid
+flowchart TD
+    A[Duty, reader and scope] --> B[Expected checks and questions]
+    A --> P{Applicable project choice}
+    P -->|Absent, stale or restricted| Q[Check examples against permitted original sources]
+    P -->|Yes| C[Assess evidence against the requested checks]
+    Q --> C
+    B --> C
+    C --> V{Requested effect}
+    V -->|Direct| X[Compare worklist with target readback]
+    V -->|Managed| Y[Check stage binding and typed goal conditions]
+    V -->|Report only| R[Apply disclosure limits]
+    X --> R
+    Y --> R
+    R --> D[Ordinary writer]
+    R --> E[Save private findings]
+    E --> F[Render selected sections, optional summary and registered figures]
+    D --> H[Notify ordinary result]
+    F --> I[Notify pipeline result]
+    H --> G[Check both documents against task criteria, required values and image digests]
+    I --> G
+    G --> J[Check remaining consumers and evidence references]
+    J --> K[Preview owned temporary outputs]
+    K -->|Exact cleanup authority and verified identity| L[Retire approved intermediates]
+```
+
+For design or failure work supply current conditions. Mark mating_faces, assembly_direction and exposure when applicable. Read `question_coverage` and `scoped_gaps` for each expected group and follow-up. Resolve duplicate evidence records and map uncovered duties to the applicable procedure before closing the affected check. Supply the missing observation or procedure where the caller found no supporting record. An unavailable alias requires checking the permitted catalogue. A literal miss leaves related originals open for review.
+
+For a one-axis check supply limit_check with observed and limit claim IDs, unit, bound (minimum or maximum), application and adjustments. Each adjustment needs a travel claim, an applicable method-only claim, a name, direction (reduce or increase), required application values in `requires`, explicit `one_to_one` and `compatible` flags and supporting `constraint_claim_ids`. Check the datum and any asymmetric uncertainty against the observation. Keep a point verdict separate when the interval crosses the limit. Use the registered investigation’s `applicability.conditions` and the datum from the verified matching rule. An additional explicit condition must agree. Compare independent observations and limits in their own investigations before combining transfers. Keep every supporting pin, and count a linked passage and its original provision once. Preserve source identifiers, scope, conditions and quantity. Mixed units, withheld transfers and unresolved choices require review. The calculation supplies a minimum change under the stated conditions. It grants no modification authority.

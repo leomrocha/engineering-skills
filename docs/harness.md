@@ -1,6 +1,10 @@
 # Engineering operation launcher
 
+[Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
+
 The local operator runs `scripts/eng_sk.py` from the package or the project binding. The CLI controls authorization. A host that gives a model unrestricted access to the operator shell, user state or project configuration can bypass this boundary. Restrict those paths and the shell in the host. The knowledge service continues to answer read-only queries.
+
+**On this page** — [Capture workflow evidence](#capture-workflow-evidence) · [Installation and controls](#installation-and-controls) · [Stage and recover an installed CAD reader](#stage-and-recover-an-installed-cad-reader) · [Read task status and scoped recall](#read-task-status-and-scoped-recall) · [Authorize a stage and check a repeated result](#authorize-a-stage-and-check-a-repeated-result) · [Compare engineering procedures](#compare-engineering-procedures) · [Register a project procedure](#register-a-project-procedure) · [Optional model dispatch](#optional-model-dispatch) · [Receipt conflict notices and decisions](#receipt-conflict-notices-and-decisions) · [Upgrade existing callers](#upgrade-existing-callers) · [Benchmark source identity](#benchmark-source-identity) · [Host limits](#host-limits) · [Select questions and assess individual characteristics](#select-questions-and-assess-individual-characteristics)
 
 ## Capture workflow evidence
 
@@ -23,6 +27,8 @@ python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id 
 The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
 
 The report links each captured operation event ID to a matching current-session job, available goal and procedure revision, expected and actual values, and compact evidence references. A missing or mismatched project, actor or session leaves job context unavailable. It groups repeated failure causes by operation, stage, procedure revision, input digest, cause and outcome while retaining every event ID and retry link. It marks identical verified operation inputs and outputs as suspected duplicate checks only when no retry link or reason appears. A reused calculation records `reused_from` and is not a duplicate check. A `VERIFIED` stage result records the caller's `reported_status` and no expected or actual value. The report marks each `VERIFIED` event without these values as `completion support unknown`. It reports completion mismatches and questions only when captured fields establish them; a question event can record `explicit_answer_available` and an evidence event ID without prompt text. Resource-use review reads a complete review record from `job.request.input.review_case` or from the input itself and calls the existing `scripts/package.py` `review_case` function in memory. Missing conditions or observed use remain `UNKNOWN`. The report does not inspect prompt text or infer absent events.
+
+For example, after a failed measurement and a successful retry, filter by the original request. The reader counts a recovery only when it finds the earlier failure in the same request, operation, stage and goal revision. Check the original receipt for each ID in `invalid_retry_events`. The reader counts each attempt duration once. If an interval lacks a duration or two transitions disagree, `elapsed_s` shows `UNKNOWN` and `observed_s` sums only supported intervals. Without host submissions the reader cannot assess intervention coverage. Preserve partial frames when repairing capture and repeat the same event identity. The next complete event starts on a new line.
 
 Use `status REQUEST_ID --detail task` to inspect one launcher request and its recorded recovery reference. Use the indicated `recover`, `resume` or other task action separately when authorized. A workflow-usage report is aggregate evidence; it does not change task status or execute recovery.
 
@@ -225,6 +231,43 @@ printf '%s\n' '{"request_id":"compare-1","input":{"measurement":{"object":"fixtu
 
 A `stage_findings` report section accepts a stage with `required_findings`, source records, and separate `draft` and `report` artifacts. Each finding cites its source kind, ID, revision and locator. Each artifact supplies its ID, text and structured findings with text quotes. The tool records the exact supplied artifacts and reports omissions, contradictory values and attribution errors independently.
 
+### Review temporary outputs
+
+The project caller can preview `operations.retire_intermediates(store, lifetimes)` on its known publications. For each request ID supply the artifact kind, whether its last use has finished and the complete list of remaining references. For example, `{"crop":{"kind":"intermediate","last_use_complete":true,"references":[]}}` declares a finished scratch output. Include open incidents, recovery inputs, citations, other jobs and deliverables among the references. Leave the lifetime unknown when coverage is incomplete.
+
+Read the eligible paths, byte counts and exact approval records. Only pass specific records in `authorized` when project cleanup authority covers those exact outputs. This separate call removes only verified, newly created, singly linked temporary JSON outputs for the same project, actor and session after checking their target, method revision, file identity and digest. A changed output requires a new review. Ordinary execution and preview preserve the files.
+
+Workflow usage counts unique timed attempts separately from recorded transitions. Status and caller counts describe transitions. A direct verification records the comparison status and a digest of its evidence locator. The operation retains the original locator. A verified retry must match the failed target, caller, request, operation and revisions.
+
+### Verify the requested effect
+
+Declare the affected occurrence, artifact revision and required properties before the operation. For example, an insertion at revision `R1` must preserve the mounting face and produce no collision.
+
+```json
+{
+  "target": "bracket-4",
+  "artifact_revision": "R1",
+  "checks": {"inserted": true, "collision": false, "mount.face": "A"}
+}
+```
+
+Include this object as `expected_effect` in the authorized CAD effect. Supply the original effect ID, target and payload digest with the stage result. Set `result_digest` to the digest of the following `observed_effect` object using `harness.state.digest`.
+
+```json
+{
+  "target": "bracket-4",
+  "artifact_revision": "R1",
+  "values": {"inserted": true, "collision": false, "mount": {"face": "A"}},
+  "evidence": "Editor readback 17, bracket-4"
+}
+```
+
+Check `effect_check` on the receipt. The journal records a failed job if the observation differs or lacks evidence, even when the editor reports success. Inspect the failed property before authorizing a correction. For a lost receipt, reconcile the original handoff and read the actual target before requesting another write. A prior stage without a declared effect check records only its existing software checks.
+
+For direct project work, supply the same `expected_effect` in the worklist item and the same `observed_effect` inside the report envelope’s `readback`. The report command compares them without writing to the journal. The owning operation can call `harness.operations.record_direct_result(store, item, observed, elapsed_s=seconds)` with its `request_id`, `operation` and unique `attempt_id`. Keep that attempt identity for a replay. On a new attempt pass the earlier failure event ID as `retry_of`. This function records the observation under the project capture policy. It grants no authority and starts no work.
+
+For a managed goal use `kind: "effect"` on consequential completion checks. Supply an exact request ID, registered check ID and typed expected value. Declare units and protected properties in additional checks when applicable. Data delivery can continue to use a field presence check. When several active goals claim one request, identify the governing goal before execution.
+
 ## Compare engineering procedures
 
 Send a version 1 [planning request](../contracts/engineering-plan.json) to `eng_sk plan` on standard input. Pass a project-relative JSON file as a positional argument to read an existing case. Use `/eng_sk_plan CASE.json` or `/eng_sk_plan JSON` in the project prompt hook. The installed wrapper accepts `eng_sk /eng_sk_plan` on standard input and `eng_sk /eng_sk_plan CASE.json`.
@@ -316,7 +359,9 @@ An option without evidence stays open. Two sources that give two values widen th
 
 `eng_sk decide` records the choice through the confirmation on `/dev/tty`. The record of the action `select_option` holds `event_id`, `question` with an `id`, `option_id`, `reasons`, and optionally `rejected` (option ID to reason), `expected_outcome` and `previous_decision_id` of the current choice for this question. The owner can choose each option. The journal keeps the question, every option and claim, the recommendation and its difference from the choice. A later change of a case file changes none of them.
 
-`expected_outcome` holds `quantity`, `value`, `unit`, `direction` (`at_least`, `at_most` or `equal`) and optionally `uncertainty` and `check_by`. The action `outcome` holds `event_id`, `decision_event_id`, `observed` (value, unit, uncertainty) and `evidence_id`. The result is `met`, `not_met` or `unknown`. `not_met` marks the choice `reopen` and changes nothing else. The recall of a later task on the same `object` lists the choice and its state for the same user. These records grant no stage authority.
+Diagnosis uses the test ID, result, origin and evidence ID of each observation. An assumption cannot exclude a cause. A single route with a contrary or disputed constraint still requires resolution.
+
+`expected_outcome` holds `quantity`, `value`, `unit`, `direction` (`at_least`, `at_most` or `equal`) and optionally `uncertainty` and `check_by`. The action `outcome` holds `event_id`, `decision_event_id`, `observed` (quantity, value, unit, uncertainty and any declared scope, conditions or datum) and `evidence_id`. The result is `met`, `not_met` or `unknown`. `not_met` marks the choice `reopen` and changes nothing else. The recall of a later task on the same `object` lists the choice and its state for the same user. These records grant no stage authority.
 
 ## Receipt conflict notices and decisions
 
@@ -376,6 +421,12 @@ requirement match the group's `question_id` and `id`, its function matches
 at a sensing port can prioritize a range question. Isolation at a shutoff port
 can prioritize leakage. The request keeps every explicit question. Required
 evidence still applies to managed operations.
+
+When an operation has more than one duty, its input can include `functional_duties` as a list of `function` and `interface` pairs. The selector checks each pair against the procedure groups. A group can connect an observation to a generated question by using `verify-mating_faces`, `verify-exposure` or `verify-assembly_direction` as its `question_id`. The caller reads the group's own evidence requirement. Inspect `scoped_gaps` for any check without a pinned answer.
+
+For a known project alias, supply an explicit `alias_map` on the evidence requirement. The target must belong to the permitted inventory. For example, map `manual` to `plant` only if the catalog lists `plant` for this request. A missing target leaves that requirement without support. Keep the independent checks. Use `related_terms` for up to eight local search phrases. A prior provision still needs the applicable edition, scope and revision. A required bibliography entry stays mandatory after an early hit.
+
+Compare equivalent lengths in mm, cm and m, times in ms and s, pressures in Pa, kPa and MPa, and forces in N and kN only when quantity, scope and conditions agree. The comparison keeps the original units. Inspect the source basis for other unit combinations.
 
 After an applicable term search misses, the selected investigation can use
 local discovery and check an original passage at the same edition and locator.

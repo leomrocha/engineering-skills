@@ -1,6 +1,10 @@
 # Check an engineering report
 
+[Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
+
 The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
+
+**On this page** — [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)
 
 ## Render typed report views
 
@@ -230,10 +234,10 @@ provider, purpose, input and call conditions. Check owner authorization,
 permissions, privacy and spending limits. Never pass model configuration
 or executable callbacks through report JSON.
 
-The callback receives one batch of selected IDs, reasons and consequences
+The callback receives one batch of selected IDs, observations, reasons and consequences
 with writing instructions and an optional approved terminology mapping.
 Return a mapping of IDs to explanations composed from the supplied clauses.
-The renderer rejects new claims and falls back per section. It never retries.
+For an observation the callback can instead return `{"order":"evidence_first"}` or `{"order":"impact_first"}` for its ID. The renderer composes the section from the exact observation and explanation. The renderer rejects new claims and falls back per section. It never retries.
 Persist `receipt["pipeline"]["writing"]["cache"]` privately and pass it as
 `cache` for the next revision. The renderer rechecks cached clauses against
 the selected text and instructions. The receipt gives writer calls, input
@@ -243,3 +247,47 @@ When delivery records already describe the individual decisions, hide
 `investigation_details` to omit the repeated investigation trace. Different
 measurement scopes still carry a comparison warning. Conflicts, missing
 groups and other interpretation gaps keep the full trace.
+
+### Run one investigation and compare both reports
+
+Use a fresh output directory for each revision. For example, an audit of a measured clearance can supply a pinned observation, maximum and available adjustment travel. For a measured 0.8 mm against a maximum of 0.6 mm the required reduction is 0.2 mm. The example uses synthetic values. A correction requires a compatible, supported method. With unknown travel, keep the failure and report the missing adjustment evidence.
+
+Call `harness.comparison.investigate_and_compare(request, path, investigate, write_current, revision=revision)` in a report-producing application. The investigation callback returns the same request ID, work revision and findings. Supply delivery records or assessments with an investigation or independent investigations. The ordinary callback takes the path, revision and its own findings snapshot. It writes the report and returns the revision. The pipeline saves result.json and renders the sibling .pipeline.md. The read-only report command remains unchanged.
+
+Review each branch separately. Preserve edits and retry in a new directory after a failure. The receipt measures elapsed seconds including investigation and worker overlap. Literal omissions can include paraphrases. Check them manually. Reported reuse and intervention counts come from supplied measurements. Missing counters remain unknown.
+
+Survey records can supply units, frame_definition, assumptions, exclude, hits_definition, assembly_sequence and images keyed by local PNG or JPEG filenames with SHA-256 values. The renderer places a matching `figure` at its first finding and links the same file at later findings. It lists other supplied references separately. A `hide` rule for `survey` suppresses the entire survey. Use `images` to hide just the images or `figure` for an occurrence. Verify file contents, revision, location and permission at the project caller. The renderer checks the reference syntax only. A scope statement and the result open an occurrence report. The renderer keeps internal identity, evidence status and administration in the work record unless a display rule or field request selects them.
+
+### Select a report for the reader
+
+Pass `report_use` in the task when the project has several report conventions. Supply the project, reader, purpose and medium. Include stage, domain, report ID and revisions for source, procedure and disclosure rights when they affect the choice. The application supplies current project decisions and an optional authorized lookup. For example, a commissioning project can use a field issue log for the crew and a turnover index for the operator.
+
+```python
+request["report_use"] = dict(project="plant", reader="crew", purpose="field issue",
+                             medium="markdown", source_revision="R7")
+request["expected_checks"] = [
+    dict(id="alarm", target="panel 4", criterion="Trip the alarm at panel 4")
+]
+receipt = investigate_and_compare(
+    request, directory / "field.md", investigate, write_current, revision="R7",
+    decisions=project_decisions, lookup=read_reporting_examples, on_ready=show_result,
+)
+```
+
+The caller applies an explicit `instruction` or a single adopted decision matching the entire scope. Check current rights and revision at the project entry point. Mark a withdrawn decision or source with `permitted=False` or `current=False` to exclude it. A malformed or out-of-scope example leaves other candidates available. Two competing decisions require arbitration. Otherwise the project lookup receives just the scope. It searches permitted collections and inspects original examples. Return `status` and `examples` with an ID, permission, currency, source, revision, locator, benefit, evidence required, limits and cost. A complete lookup can suggest a trial with `preferred` and `rationale` when the owner delegates the choice. Keep the decision in the existing project records. A trial never changes a project default. A failed lookup leaves the original request in force.
+
+A request instruction, adopted decision or selected example can include `section_order`. Give the exact list of section IDs in the order the reader needs. Each section must occur once. For example, an operator might need the action before test details. Supply an explicit `overview_image` and `overview_caption` when the selected report needs orientation. The renderer uses only a registered image in the visible survey. It does not infer a view from a project name.
+
+A factual answer lists distinct source locations and counts a passage linked to the original provision only once. The structured answer preserves the individual references. A malformed second reference requires review even when the first is valid. For instance, an indexed passage and its cited manual supply one original. An independent test record can supply a second.
+
+If an observation belongs to an incomplete evidence group, recover the missing evidence before assessing that limit. An unrelated passing characteristic keeps its own result. For adjustments, compare available travel on the same measurement basis and cite the separate constraint that the change must preserve.
+
+For a scoped list of defects, set `result_table=True` in the selected presentation when the reader needs consequences and next steps at a glance. The table uses an action only for a supported proposal. It uses the next check when the method is unresolved. Leave the option unset for other uses.
+
+An occurrence can name one `figure` or provide an ordered list such as `[{"name":"location.png","caption":"Location on the test stand"},{"name":"detail.png","caption":"Pressure taps at the inlet"}]`. Register each filename and digest in the survey. A captioned illustration includes a full-size link. A second occurrence can link the first illustration. Check labels, scale and viewpoint against the actual source with the project reviewer.
+
+For a fixed requirement such as a displayed unit, supply `required_literals=["5 bar"]` on the expected check. For an illustration use `required_images={"panel.png": image_sha256}` with an approved local filename and its digest. Use `evidence_revision` to check a specific source revision against the performed record. After independent notifications the caller reads both saved documents and checks the declared values and inline image references. See each branch's `publication_gaps`. A missing value, missing illustration, changed file or unresolved project choice prevents comparison. These checks cover simple Markdown syntax and file integrity. For technical interpretation, visual content or another medium, pass `review_document(path, revision, scope)` returning a list of issues. Leave free prose to that review so an equivalent paraphrase can pass.
+
+The investigation reads `report_choice` and prepares its own sections, order, evidence and medium for that use. Return `check_results` with each criterion ID, target, revision, actual status and evidence. A failed test counts as a performed check. Both writers receive `coverage_gaps` for missing, disputed or stale checks. Read each notification before offering its output. Check `comparable` before comparing files. A clean sample cannot certify omitted checks.
+
+For confidential material, restrict the inputs in the project caller first. Use `withhold_fields` for additional exact field names at any depth in the investigation snapshot. Remove private free text and restrict attachment access at the source. Keep mandatory facts in every permitted version. Display settings control presentation only. The ordinary callback in `compare_reports` owns its separate project inputs. It must enforce the same limits. The pipeline omits links to the private JSON. If the project needs a fixed form or another medium, its ordinary writer can still deliver it. The pipeline reports the unsupported medium independently.

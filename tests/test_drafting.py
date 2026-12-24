@@ -55,5 +55,39 @@ class DraftingTests(unittest.TestCase):
         self.assertEqual(failed_receipt["calls"], 1)
 
 
+    def test_composition_preserves_observations_and_reuses_unchanged_sections(self):
+        rows = [
+            dict(id="service", deviation="Build 23 returned 503.", consequence="The queue stopped."),
+            dict(id="port", observation="The gauge read 5 bar.", reason="The valve opened."),
+            dict(id="sill", deviation="The gap measures 0 mm.", consequence="The faces touch."),
+        ]
+        for order in ("impact_first", "evidence_first"):
+            batches = []
+            def writer(payload):
+                batches.append(payload["sections"])
+                return {item["id"]: {"order": order} for item in payload["sections"]}
+            prose, receipt = draft_sections(rows, writer=writer)
+            self.assertEqual(len(batches), 1)
+            self.assertEqual(receipt["composed"], ["service", "port", "sill"])
+            for subject, observation, explanation in [
+                ("service", "Build 23 returned 503.", "The queue stopped."),
+                ("port", "The gauge read 5 bar.", "The valve opened."),
+                ("sill", "The gap measures 0 mm.", "The faces touch.")]:
+                self.assertEqual(prose[subject], " ".join(
+                    [observation, explanation] if order == "evidence_first" else [explanation, observation]))
+            revised = [rows[0], dict(rows[1], observation="The gauge read 4 bar."), rows[2]]
+            updated, second = draft_sections(revised, cache=receipt["cache"], writer=writer)
+            self.assertEqual(second["reused"], 2)
+            self.assertEqual([x["id"] for x in batches[-1]], ["port"])
+            self.assertIn("4 bar", updated["port"])
+            self.assertNotIn("5 bar", updated["port"])
+            invalid = {"service": {"order": "impact_first", "claim": "safe"},
+                       "port": "The pressure rose to 6 bar.", "sill": {"order": "omit_evidence"}}
+            _, failed = draft_sections(rows, writer=lambda _: invalid)
+            self.assertEqual(failed["fallback"], ["service", "port", "sill"])
+            self.assertEqual(failed["calls"], 1)
+            self.assertFalse(failed["composed"])
+
+
 if __name__ == "__main__":
     unittest.main()

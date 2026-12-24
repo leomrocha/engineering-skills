@@ -206,6 +206,69 @@ class CurrentDerivationTests(unittest.TestCase):
                            self.fact('rc:A', SUBCLASS, 'rc:C', 'p:old', valid_until='2020-01-01'),
                            self.fact('rc:Q', SUBCLASS, 'rc:C', 'p:control'), *more])
 
+    def test_consultation_uses_current_assertions_without_writing_the_database(self):
+        import consult
+        self.reason(facts=[self.fact('rc:B', SUBCLASS, 'rc:C', 'p:bc')])
+        before = self.path.read_bytes()
+        with closing(ontology.open_db(self.path, 'read')) as db:
+            for origin, entity in [('document', 'rc:Manual'), ('measurement', 'rc:Sample'),
+                                   ('log', 'rc:Event'), ('assumption', 'rc:Trial')]:
+                row = dict(id='step', triple=[entity, SUBCLASS, 'rc:B'], origin=origin, evidence_id='receipt')
+                result = consult.consult(db, [row])
+                proof = next(x for x in result['conclusions'] if x['triple'] == [entity, SUBCLASS, 'rc:C'])
+                self.assertEqual(proof['assumptions'], ['step'] if origin == 'assumption' else [])
+                self.assertFalse(result['stored_conclusions_used'])
+            for bad in ([], [dict(row, id=' ')], [row, row], [dict(row, triple=['?x', 'p', 'o'])],
+                        [dict(row, origin='log', evidence_id=' ')], [row]*201):
+                with self.assertRaises(ValueError):
+                    consult.consult(db, bad)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_expired_premise_cannot_survive_through_an_intermediate_conclusion(self):
+        import consult
+        self.reason(facts=[self.fact('rc:A', SUBCLASS, 'rc:B', 'p:ab'),
+                           self.fact('rc:B', SUBCLASS, 'rc:C', 'p:bc')])
+        with closing(ontology.open_db(self.path, 'load')) as db, db:
+            db.execute("UPDATE kb_fact SET valid_until='2019-01-01' WHERE passage_id='p:bc'")
+        with closing(ontology.open_db(self.path, 'read')) as db:
+            result = consult.consult(db, [dict(id='case', triple=['rc:X', SUBCLASS, 'rc:A'], origin='assumption')])
+            triples = [x['triple'] for x in result['conclusions']]
+            self.assertIn(['rc:X', SUBCLASS, 'rc:B'], triples)
+            self.assertNotIn(['rc:X', SUBCLASS, 'rc:C'], triples)
+        target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
+        self.assertEqual(self.view('SELECT 1 FROM current_fact WHERE fact_id=?', target), [])
+
+    def test_absence_after_positive_rules_does_not_activate_negation(self):
+        for depth in (0, 1, 2, 4):
+            def unless(name, head, absent, level):
+                return self.gate_rule(rule_id=name, stratum=level, body=[['?m', 'ct:is', 'ct:Pump']],
+                    head=['?m', head, 'ct:On'], negated=[[['?m', absent, 'ct:On']]],
+                    exceptions=[dict(negated_predicate=absent, description='exception', passage_id='p:exception')])
+            rules = [unless('ct:bad', 'ct:p0', 'ct:p0', 0),
+                     unless('ct:alarm', 'ct:alarm', f'ct:p{depth}', 3)]
+            for i in range(depth):
+                rules.append(self.gate_rule(rule_id=f'ct:r{i}', stratum=1, negated=[], exceptions=[],
+                    body=[['?m', f'ct:p{i}', 'ct:On']], head=['?m', f'ct:p{i+1}', 'ct:On']))
+            with tempfile.TemporaryDirectory() as folder:
+                path = new_kb(folder)
+                for rule in rules:
+                    rule['passage_id'] = PASSAGE
+                    for ex in rule['exceptions']:
+                        ex['passage_id'] = PASSAGE
+                load(path, dict(rules=rules, facts=facts([('ct:x', 'ct:is', 'ct:Pump')])))
+                result = build.run_step('reason', path, None, folder, None)
+                self.assertEqual({e['rule_id'] for e in result['excluded_rules']}, {'ct:bad','ct:alarm'})
+
+    def test_gap_search_reaches_all_candidates(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE active_fact(fact_id,subject,predicate,object)')
+            for size in (1, 199, 200, 201, 230):
+                db.execute('DELETE FROM active_fact')
+                db.executemany("INSERT INTO active_fact VALUES(?,?,'p',?)", [(i,i,i) for i in range(size)])
+                db.execute("INSERT INTO active_fact VALUES(999,?,'q','yes')", (size-1,))
+                result = reasoning.smallest_gap(db, [['?s','p','?o'], ['?o','q','?a']], {})
+                self.assertFalse(result[0])
+
     def test_the_current_views_read_the_dates_at_the_date_of_the_read(self):
         target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
         self.reason(facts=[self.fact('rc:A', SUBCLASS, 'rc:B', 'p:ab'),

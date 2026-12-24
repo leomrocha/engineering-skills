@@ -78,6 +78,19 @@ class GapTests(unittest.TestCase):
         write(self.root / 'loop/findings.jsonl', 'no json')
         self.assertIn('improvement loop', [row['items'][0] for row in self.groups() if row['kind'] == 'unreadable'])
 
+    def test_bad_checks_leave_independent_findings_readable(self):
+        path = self.database()
+        self.measure('measure', ['Q'])
+        with closing(ontology.open_db(path)) as db:
+            reasoning.reason(db, '2026-12-24')
+        for bad in ('{', [], 0, None):
+            write(self.root / ENTRY['kb'] / 'checks.json', bad)
+            kinds = {row['kind'] for row in self.groups()}
+            self.assertTrue({'unreadable','failing_question'} <= kinds)
+        for day in ('2026-12-23','2026-12-25','2027-01-01'):
+            write(self.root / ENTRY['kb'] / 'checks.json', dict(as_of=day))
+            self.assertIn('stale_reasoning', {row['kind'] for row in self.groups()})
+
     def test_command_changes_no_database(self):
         path = self.database()
         before = path.read_bytes()

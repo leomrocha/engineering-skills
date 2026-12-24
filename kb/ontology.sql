@@ -292,16 +292,17 @@ CREATE VIEW IF NOT EXISTS current_fact AS
          CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.valid_until END AS valid_until,
          CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.annotations END AS annotations,
          f._created_at,f._last_updated_at
-  FROM kb_fact f WHERE ((f.valid_from IS NULL OR f.valid_from<=as_of_date())
+  FROM kb_fact f WHERE (f.origin='asserted' AND (f.valid_from IS NULL OR f.valid_from<=as_of_date())
     AND (f.valid_until IS NULL OR f.valid_until>as_of_date()))
     OR (EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=f.fact_id
-      AND t.run_id=(SELECT u.run_id FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1))
+      AND t.run_id=(SELECT u.run_id FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1)
+      AND as_of_date()=(SELECT u.as_of FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1))
     -- No premise of the proof is outside its dates without a trace of its own.
     AND NOT EXISTS(WITH RECURSIVE proof(fact_id) AS (
         SELECT f.fact_id
         UNION
         SELECT p.premise_fact_id FROM proof JOIN kb_fact_premise p USING(fact_id) JOIN kb_fact x USING(fact_id)
-        WHERE x.fact_id=f.fact_id OR x.valid_from>as_of_date() OR x.valid_until<=as_of_date())
+        WHERE x.fact_id=f.fact_id OR x.origin='derived' OR x.valid_from>as_of_date() OR x.valid_until<=as_of_date())
       SELECT 1 FROM proof JOIN kb_fact y USING(fact_id)
       WHERE (y.valid_from>as_of_date() OR y.valid_until<=as_of_date())
         AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=y.fact_id)));

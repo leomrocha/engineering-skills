@@ -1,5 +1,7 @@
 # Preparing OCR or transcription for a discovery page
 
+[Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
+
 `kb/ocr.py` prepares text for one physical PDF page whose `discovery_record` row has empty content and `ocr_status='pending'`. The helper reads the canonical SQLite file through a read-only connection and writes all rendered images, raw recognition output, DoclingDocument JSON and completion metadata to the selected output directory. It does not update SQLite.
 
 ## Offline OCR

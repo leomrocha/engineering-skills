@@ -222,8 +222,6 @@ def build_source(row, database, out, force=False):
     import pypdfium2
     source_id, target = row['id'], Path(out) / 'pages' / f"{row['id']}.jsonl"
     result = {'source_id': source_id, 'pages': 0, 'added': 0, 'skipped': False, 'failed': False, 'log': []}
-    if target.exists() and not force:
-        return {**result, 'skipped': True}
 
     def log(page, stage, error, action):
         result['log'].append({'time': utc_now(), 'script': 'pdf_pages.py', 'source_id': source_id, 'page_number': page,
@@ -231,7 +229,13 @@ def build_source(row, database, out, force=False):
     try:
         digest = discovery._digest(row['file'])
         if row.get('sha256') and digest != row['sha256']:
-            log(None, 'digest', ValueError('the file digest differs from the source list'), 'file read')
+            raise ValueError('the file digest differs from the source list')
+        if target.exists() and not force:
+            cached = [json.loads(line) for line in target.read_text(encoding='utf-8').splitlines() if line.strip()]
+            if cached and all(page.get('source_sha256') == digest
+                              and page.get('sha256') == text_sha256(page['text']) for page in cached):
+                return {**result, 'skipped': True}
+            raise ValueError('page identity differs or is missing; review the source before using --force')
         stored = stored_pages(database, source_id, digest)
         with pypdfium2.PdfDocument(row['file']) as document:
             total = len(document)
@@ -250,7 +254,9 @@ def build_source(row, database, out, force=False):
                     kind = 'no_text' if picture else 'body' if re.search(r'[^\W\d_]{3}', text) else 'blank'
                 lines.append({'passage_id': f'psg:{source_id}:page-{page:06d}', 'section_id': f'sec:{source_id}',
                               'ordinal': page, 'locator': f'PDF physical page {page}', 'page_number': page, 'text': text,
-                              'sha256': text_sha256(text), 'in_discovery': page in stored, 'page_kind': kind})
+                              'source_sha256': digest, 'sha256': text_sha256(text), 'in_discovery': page in stored, 'page_kind': kind})
+        if discovery._digest(row['file']) != digest:
+            raise ValueError('source changed during extraction')
         write_atomic(target, ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines))
         result.update(pages=total, added=len(missing))
     except Exception as error:

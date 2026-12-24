@@ -98,8 +98,8 @@ def _reasoning(db, add, as_of):
     if date is None:
         return add('stale_reasoning', 1, ['no reasoning run'])
     rules = reasoning.active_rules(db, date, ('owl2rl', 'kb'))
-    if run is None or run[1] != reasoning.rule_digest(db, reasoning.active_rules(db, run[0], ('owl2rl', 'kb'))):
-        add('stale_reasoning', 1, ['no reasoning run' if run is None else f'run of {run[0]} used other rules'])
+    if run is None or date != run[0] or run[1] != reasoning.rule_digest(db, reasoning.active_rules(db, run[0], ('owl2rl', 'kb'))):
+        add('stale_reasoning', 1, ['no reasoning run' if run is None else f'run of {run[0]} differs in date or rules'])
     excluded = reasoning.runnable_rules(db, rules)[1]
     add('faulty_rule', len(excluded), sorted(excluded))
 
@@ -135,11 +135,17 @@ def gaps(root, entry, limit=20):
     attempt('improvement loop', _loop_gaps, root / entry['loop_dir'], path, add)
     if path.is_file():
         checks = root / entry['kb'] / 'checks.json'
-        as_of = json.loads(checks.read_text(encoding='utf-8')).get('as_of') if checks.is_file() else None
-        with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)) as db:
-            attempt('value conflicts', _conflicts, db, add)
-            attempt('reasoning', _reasoning, db, add, as_of)
-            attempt('gap tables', _tables, db, add)
+        def inspect_db():
+            with closing(sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)) as db:
+                attempt('value conflicts', _conflicts, db, add)
+                attempt('gap tables', _tables, db, add)
+                def inspect_rules():
+                    settings = json.loads(checks.read_text(encoding='utf-8')) if checks.is_file() else {}
+                    if not isinstance(settings, dict):
+                        raise ValueError('checks must be an object')
+                    attempt('reasoning', _reasoning, db, add, settings.get('as_of'))
+                attempt('checks', inspect_rules)
+        attempt('database', inspect_db)
     else:
         add('unreadable', 1, ['database'], reason=f"no file {entry['db']}")
     order = list(KINDS)
