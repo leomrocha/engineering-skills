@@ -6,11 +6,19 @@ Work directory --work (the worker files and the state):
                              method (the reader of the text), error, ocr_confidence, ocr_state
   records/ID.records.json    input: the ontology records of source ID (the form of `kb/ontology.py load`)
   records/ID.done            input: marker, the records file is complete
+  records/ID.abbreviations.records.json  input: proposed forms of source ID (kb/abbreviations.py)
+  items/ID.items.jsonl       input: captions and headings of source ID (kb/links.py), rows of src_document_item
+  items/ID.docling.items.jsonl  input: items of the converted document (kb/document_items.py)
+  links/ID.links.jsonl       input: mentions of figures, tables, sections and standards (kb/links.py)
+  links/ID.entity_links.jsonl        input: mentions of entities (kb/entity_links.py)
+  links/ID.abbreviation_links.jsonl  input: abbreviations with a long form (kb/abbreviations.py)
+                             The rows of the three link files are rows of src_passage_link
   entities.jsonl             input and output: entity IDs for the workers. The file can list entities that the database
                              does not hold yet. The loop appends each stored entity that the file does not list
   checked/ID.*.json          output: the accepted, waiting and rejected records (kb/check_records.py)
   loaded/ID.json             output and state: the counts and the digest of each loaded input file
   unclear.jsonl              output: entities with an equal label and no decision (kb/merge_labels.py)
+  links.pending              state: the loop has links without a target to read again
   logs/pipeline.jsonl        output: one line per source and part, with start, end, seconds and counts
   STOP                       input: the loop ends after the current source and removes the file
 
@@ -19,7 +27,7 @@ Work directory --work (the worker files and the state):
 
 Order for one source: document, edition, section and evidence rows; passages; discovery rows of the pages with
 in_discovery false; then the records: check, merge of labels, load of each record in its own savepoint; then the media
-references. The loop takes sources with finished records first, then the pages of the other sources, then media files.
+references, the items, the links and the proposed forms. The loop takes sources with finished records first, then the pages of the other sources, then media files.
 Each part goes in the order of the source IDs, so that equal files give equal rows: the first source ID keeps a record
 ID that two files share. This rule does not cover files that arrive during a run.
 A file loads again only when its digest changes: a corrected records file or a pages file with new scan text.
@@ -32,10 +40,16 @@ field_removed, source_failed, note (a stored passage has another text than the p
 loaded (a record that waited before and is now in the database). An error of a whole
 source gives one line, and the next source continues.
 
+A row of an items or a link file loads only when its text_sha256 is the digest of the stored passage. The header of the
+file names the passages that the method read: the stored rows of this method that the file no longer holds go to
+hist_record_withdrawal. A new text of a passage moves its rows there too. A link to an item or a document that the
+database does not hold loads as open, with the reason target_absent. When the queue is empty, the loop looks for the
+targets of the open and ambiguous links by their target_key (kb/links.py complete) and reads no text.
+
 The loop holds the lock file DB.source-batch.lock during the work on one source and releases it after each source.
 
   ingest_loop.py --db FILE --work DIR --source-list FILE [FILE ...] --error-log FILE [--media DIR]
-                 [--languages FILE] [--parts records pages media] [--hold FILE] [--once]
+                 [--languages FILE] [--parts PART ...] [--hold FILE] [--once]
 """
 import argparse
 from collections import Counter
@@ -55,6 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 import check_records  # noqa: E402
 import discovery  # noqa: E402
+import links  # noqa: E402
 import export_entities  # noqa: E402
 import load_sources  # noqa: E402
 import media_reference  # noqa: E402
@@ -106,7 +121,8 @@ def is_scan(line):
     return line.get('read_by') in READINGS or line.get('text_changed') is True
 
 
-PARTS = ('records', 'pages', 'media')
+PARTS = ('records', 'pages', 'media', 'items', 'docling_items', 'links', 'entity_links', 'abbreviation_links', 'forms')
+LINK_BATCH = 1000
 CAN_CHANGE = "(length(content)<:n OR evidence_json LIKE '%\"reading_sha256\"%')"
 
 
@@ -117,11 +133,17 @@ class Loop:
         self.db_path, self.work = Path(db_path).resolve(), Path(work)
         self.source_lists, self.error_log = [Path(p) for p in source_lists], Path(error_log)
         self.media_root, self.language_file = media_root, Path(languages) if languages else None
-        for name in ('pages', 'records', 'checked', 'loaded', 'logs'):
+        for name in ('pages', 'records', 'checked', 'loaded', 'logs', 'items', 'links'):
             (self.work / name).mkdir(parents=True, exist_ok=True)
         self.files = {'records': (self.work / 'records', '.records.json'), 'pages': (self.work / 'pages', '.jsonl')}
         if media:
             self.files['media'] = (Path(media), '.media.jsonl')
+        self.files.update(items=(self.work / 'items', '.items.jsonl'),
+                          docling_items=(self.work / 'items', '.docling.items.jsonl'), links=(self.work / 'links', '.links.jsonl'),
+                          entity_links=(self.work / 'links', '.entity_links.jsonl'),
+                          abbreviation_links=(self.work / 'links', '.abbreviation_links.jsonl'),
+                          forms=(self.work / 'records', '.abbreviations.records.json'))
+        self.links_pending, self.links_held = self.work / 'links.pending', None
         stat = self.db_path.stat()
         self.target = hashlib.sha256(f'{self.db_path}:{stat.st_dev}:{stat.st_ino}'.encode()).hexdigest()
         self.pending_held = set()
@@ -149,6 +171,7 @@ class Loop:
         with self.lock():
             if not self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='discovery_record'").fetchone():
                 discovery._install_schema(self.db)
+            ontology.add_link_tables(self.db)
             public_only(self.db)
             self.read_lists()
             self.loader = ontology.RecordLoader(self.db, self.languages, lambda e: self.meanings_of.get(e, ()))
@@ -281,6 +304,8 @@ class Loop:
                 for entry in entries:
                     if entry.name.startswith('.'):
                         continue
+                    if part == 'items' and entry.name.endswith('.docling.items.jsonl'):
+                        continue
                     if entry.name.endswith(end):
                         stat = entry.stat()
                         found[part][entry.name[:-len(end)]] = (stat.st_mtime_ns, stat.st_size)
@@ -340,6 +365,9 @@ class Loop:
                 self.state.setdefault(source_id, dict(source_id=source_id, target=self.target))[part] = dict(
                     counts, dependencies=dependencies, time=now(), seconds=round(time.perf_counter() - clock, 3))
                 self.save(source_id)
+                if counts.get('open_targets') or part in ('items', 'docling_items', 'records', 'pages', 'forms'):
+                    self.links_pending.touch()
+                    self.links_held = None
             self.seen[part, source_id] = key
             if counts is None:        # the source of the media file has no passage: new pages start a new run
                 return
@@ -477,6 +505,8 @@ class Loop:
             with db:
                 for ident, sha in scans:
                     write(db, 'src_source_passage', changes={'span_sha256': sha}, where='passage_id=?', params=(ident,))
+                    for table in ontology.LINK_TABLES:
+                        self.withdraw(table, 'passage_id=? AND text_sha256<>?', (ident, sha), 'The text of the passage changed.')
         return len(rows)
 
     def is_page_text(self, source_id, line):
@@ -793,6 +823,189 @@ class Loop:
                                record.get('record_id') if isinstance(record, dict) else None, record=record)
         return dict(sha256=sha256, **{k: counts[k] for k in ('loaded', 'stored', 'segments', 'refused')})
 
+    # Items and links
+    def withdraw(self, table, where, params, reason):
+        """Move rows of an item or a link table to hist_record_withdrawal. A link to a withdrawn item gets open."""
+        db, today = self.db, datetime.now(timezone.utc).date().isoformat()
+        columns = links.ITEM_COLUMNS if table == 'src_document_item' else links.LINK_COLUMNS
+        rows = db.execute(f"SELECT {','.join(columns)} FROM {table} WHERE {where} ORDER BY 1", params).fetchall()
+        for row in rows:
+            text = json.dumps(dict(zip(columns, row)), sort_keys=True, ensure_ascii=False)
+            ontology.insert(db, 'hist_record_withdrawal', (ontology.identity('wd', table, text, today), table, text, reason, today))
+            if table == 'src_document_item':
+                write(db, 'src_passage_link', changes=dict(target_item_id=None, status='open', reason='target_absent',
+                                                           candidates_json='[]'), where='target_item_id=?', params=row[:1])
+                write(db, table, changes=dict(parent_item_id=None), where='parent_item_id=?', params=row[:1])
+        for row in rows:
+            write(db, table, delete=True, where=f'{columns[0]}=?', params=row[:1])
+        return len(rows)
+
+    def read_rows(self, source_id, path, table):
+        """The header of an items or a link file, and its rows as (line number, row)."""
+        head, rows = {}, []
+        with open(path, encoding='utf-8') as lines:
+            for number, text in enumerate(lines, 1):
+                if not text.strip():
+                    continue
+                try:
+                    row = json.loads(text)
+                    if not isinstance(row, dict):
+                        raise ValueError('a line is one JSON object')
+                    if row.get('header'):
+                        head = row
+                    else:
+                        rows.append((number, row))
+                except ValueError as error:
+                    self.log_error(source_id, path, f'line {number}: {error}', table, record=text[:500])
+        return head, rows
+
+    def load_rows(self, source_id, path, table, change=None):
+        """Load the rows of one items or link file, each in its own savepoint. change: function of a row before its load."""
+        db, columns = self.db, links.ITEM_COLUMNS if table == 'src_document_item' else links.LINK_COLUMNS
+        known = {ident: (sha, edition) for ident, sha, edition in db.execute(
+            'SELECT passage_id,span_sha256,edition_id FROM src_source_passage JOIN document_section USING(section_id) '
+            'JOIN document_edition USING(edition_id) WHERE document_id=?', ('doc:' + source_id,))}
+        if not known:
+            return None
+        counts, key = Counter(), columns[0]
+        head, rows = self.read_rows(source_id, path, table)
+        names = {str(row.get(key)) for _, row in rows}
+        for first in range(0, len(rows), LINK_BATCH):
+            errors = []
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                for number, record in rows[first:first + LINK_BATCH]:
+                    db.execute('SAVEPOINT one_row')
+                    try:
+                        sha, edition = known.get(record.get('passage_id'), (None, None))
+                        if edition is None:
+                            raise ValueError(f"{record.get('passage_id')} is no passage of the source")
+                        if record.get('text_sha256') != sha:
+                            raise ValueError('the stored passage has another text')
+                        if record.get('edition_id', edition) != edition:
+                            raise ValueError(f'the passage belongs to the edition {edition}')
+                        counts[self.load_row(table, columns, change(record) if change else record)] += 1
+                    except ontology.RECORD_ERRORS as error:
+                        db.execute('ROLLBACK TO one_row')
+                        errors.append((number, record, error))
+                    db.execute('RELEASE one_row')
+            for number, record, error in errors:
+                counts['refused'] += 1
+                self.log_error(source_id, path, f'line {number}: {error}', table, record.get(key), record=record)
+        with db:
+            for passage, sha in sorted((head.get('pages') or {}).items()):
+                if known.get(passage, (None,))[0] == sha:
+                    absent = [ident for ident, in db.execute(f'SELECT {key} FROM {table} WHERE passage_id=? '
+                                                             "AND (method=? OR substr(method,1,length(?)+1)=?||':')",
+                                                             (passage, *[head['method']] * 3)) if ident not in names]
+                    for ident in absent:
+                        counts['withdrawn'] += self.withdraw(table, f'{key}=?', (ident,), 'A later run of the method gives no such row.')
+        return dict(sha256=digest(path), method_version=head.get('method_version'), skipped_forms=head.get('skipped_forms'),
+                    **{k: counts[k] for k in ('loaded', 'changed', 'stored', 'refused', 'withdrawn')})
+
+    def load_row(self, table, columns, row):
+        """Insert or change one row. Return loaded, changed or stored."""
+        unknown = row.keys() - set(columns)
+        if unknown:
+            raise ValueError(f'unknown fields: {sorted(unknown)}')
+        row = {name: row.get(name) for name in columns}
+        stored = self.db.execute(f"SELECT {','.join(columns)} FROM {table} WHERE {columns[0]}=?", (row[columns[0]],)).fetchone()
+        if stored is None:
+            write(self.db, table, list(row.values()), columns=columns)
+            return 'loaded'
+        changes = {name: value for (name, value), old in zip(row.items(), stored) if value != old}
+        if changes:
+            write(self.db, table, changes=changes, where=f'{columns[0]}=?', params=(row[columns[0]],))
+        return 'changed' if changes else 'stored'
+
+    def load_items(self, source_id, path):
+        parents = {}
+
+        def without_parent(row):
+            # The parent can follow in the file: its ID enters after all rows.
+            if row.get('parent_item_id'):
+                parents[row['item_id']] = row
+            old = self.db.execute('SELECT parent_item_id FROM src_document_item WHERE item_id=?', (row.get('item_id'),)).fetchone()
+            return dict(row, parent_item_id=old[0] if old else None)
+        counts = self.load_rows(source_id, path, 'src_document_item', without_parent)
+        if counts is not None:
+            stored = {ident for ident, in self.db.execute(
+                'SELECT item_id FROM src_document_item JOIN document_edition USING(edition_id) WHERE document_id=?', ('doc:' + source_id,))}
+            with self.db:
+                for ident, row in parents.items():
+                    parent = row['parent_item_id']
+                    if parent in stored and ident in stored:
+                        write(self.db, 'src_document_item', changes=dict(parent_item_id=parent), where='item_id=? AND parent_item_id IS NOT ?',
+                              params=(ident, parent))
+            for ident, row in parents.items():
+                if row['parent_item_id'] not in stored:
+                    self.log_error(source_id, path, f"the parent {row['parent_item_id']} is not stored", 'src_document_item',
+                                   ident, 'parent_item_id', row, status='field_removed')
+        return counts
+
+    load_docling_items = load_items
+
+    def load_links(self, source_id, path):
+        entities, tables = dict(self.replaced), dict(target_item_id=('src_document_item', 'item_id'),
+                                                     target_document_id=('source_document', 'document_id'),
+                                                     target_entity_id=('kb_entity', 'entity_id'),
+                                                     target_passage_id=('src_source_passage', 'passage_id'))
+        entities.update((new, old) for new, old in self.merged.items() if new not in self.index.kinds)
+
+        def with_target(row):
+            if row.get('target_entity_id') in entities:
+                row = dict(row, target_entity_id=entities[row['target_entity_id']])
+            for name, (table, key) in tables.items():
+                ident = row.get(name)
+                if ident and not self.db.execute(f'SELECT 1 FROM {table} WHERE {key}=?', (ident,)).fetchone():
+                    if row['link_kind'] == 'entity':
+                        raise ValueError(f'{ident} is not stored')
+                    return dict(row, **{name: None}, status='open', reason='target_absent', candidates_json=json.dumps([{key: ident}]))
+            return row
+        counts = self.load_rows(source_id, path, 'src_passage_link', with_target)
+        if counts is not None:
+            counts['open_targets'] = self.db.execute(
+                "SELECT count(*) FROM src_passage_link WHERE status<>'resolved' AND passage_id IN (SELECT passage_id FROM "
+                'src_source_passage JOIN document_section USING(section_id) JOIN document_edition USING(edition_id) '
+                'WHERE document_id=?)', ('doc:' + source_id,)).fetchone()[0]
+        return counts
+
+    load_entity_links = load_abbreviation_links = load_links
+
+    def load_forms(self, source_id, path):
+        """Load the proposed forms of kb/abbreviations.py. A form that does not load goes to the error log."""
+        page_file = self.path('pages', source_id)
+        data, error = check_records.read_records(path)
+        if error:
+            raise ValueError(error)
+        result = self.load_data(source_id, path, data, self.read_pages(source_id, page_file) if page_file.is_file() else {})
+        self.log_entries(source_id, path, result['waiting'] + result['rejected'])
+        self.after_source(result['new_ids'])
+        return dict(sha256=digest(path), loaded=result['loaded'], stored=result['stored'],
+                    **self.tally(result['waiting'], result['rejected']))
+
+    def complete_links(self):
+        """Look for the targets of the links without one. The rows of a held source wait."""
+        held = {'doc:' + name for name in self.held()}
+        if not self.links_pending.exists() or self.links_held == held:
+            return
+        start, clock, counts = now(), time.perf_counter(), Counter()
+        with self.lock():
+            rows = list(links.complete(self.db, held))
+            for first in range(0, len(rows), LINK_BATCH):
+                with self.db:
+                    self.db.execute('BEGIN IMMEDIATE')
+                    for row in rows[first:first + LINK_BATCH]:
+                        ident = row.pop('link_id')
+                        write(self.db, 'src_passage_link', changes=row, where='link_id=?', params=(ident,))
+                        counts[row['status']] += 1
+        self.links_held = held
+        if not held:
+            self.links_pending.unlink()
+        ontology.append_lines(self.work / 'logs/pipeline.jsonl', [dict(
+            source_id=None, stage='complete-links', status='loaded', start=start, end=now(),
+            seconds=round(time.perf_counter() - clock, 3), **counts)])
+
     # The loop
     def run(self, once=False, poll=5.0, rescan=2.0):
         """Load until the file STOP exists, or, with once, until no input is left. Return the counts of the run."""
@@ -800,6 +1013,11 @@ class Loop:
         while not stop.exists():
             order, scanned = self.due(), time.perf_counter()
             if not order:
+                try:
+                    self.complete_links()
+                except sqlite3.OperationalError as error:
+                    if not is_busy(error):
+                        raise
                 if once:
                     break
                 time.sleep(poll)

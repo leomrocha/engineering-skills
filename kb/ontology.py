@@ -329,6 +329,20 @@ def _table_sql(script, table, name=None):
     return sql.replace(head, f'CREATE TABLE {name}(', 1) if name else sql
 
 
+LINK_TABLES = ('src_document_item', 'src_passage_link')
+
+
+def add_link_tables(db):
+    """Create the tables of LINK_TABLES and their indexes in a layer of an earlier version."""
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='src_passage_link'").fetchone():
+        script = (ROOT / 'ontology.sql').read_text()
+        with db:
+            for table in LINK_TABLES:
+                db.execute(_table_sql(script, table))
+                for index in re.findall(rf'CREATE INDEX IF NOT EXISTS \w+ ON {table}\([^;]*', script):
+                    db.execute(index)
+
+
 def decision_key_is_old(db):
     """True when tmp_build_form_decision still has the key form_id (a layer before `init` of schema version 5)."""
     return 'form_id' in _columns(db, 'tmp_build_form_decision')
@@ -3198,7 +3212,7 @@ def check_owl(path):
 # so a layer of an earlier version without these rows keeps its digest.
 LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review',
                 'kb_vocabulary_gap')
-LATER_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
+LATER_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap', 'src_document_item', 'src_passage_link')
 
 
 def rows_digest(db):
