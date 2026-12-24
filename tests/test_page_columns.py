@@ -104,6 +104,13 @@ class PageColumns(unittest.TestCase):
         self.assertEqual(self.run_all(dry=True)[0]['changed_pages'], 1)
         self.assertEqual((self.line('S'), self.line('T')), before)
 
+    def test_a_page_of_the_document_stays(self):
+        self.known_text()
+        self.source('S', [(40, LEFT), (320, RIGHT)], method='docling')
+        before = self.line('S')
+        self.assertEqual(self.run_all()[0]['mixed_pages'], 0)
+        self.assertEqual(self.line('S'), before)
+
     def test_absent_pdf_gives_an_error_and_the_others_go_on(self):
         self.known_text()
         self.source('S', [(40, LEFT), (320, RIGHT)])

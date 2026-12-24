@@ -72,6 +72,15 @@ class GapTests(unittest.TestCase):
             reasoning.reason(db, '2026-12-24')
         self.assertEqual(self.groups(), [])
 
+    def test_each_group_names_every_item(self):
+        self.database()
+        self.measure('measure', [f'Q{number:03}' for number in range(120)])
+        write(self.root / 'loop/findings.jsonl', '\n'.join(
+            json.dumps(dict(check='source.closure.x', item=f'i{number}', status='open')) for number in range(30)))
+        found = {row['kind']: row for row in self.groups()}
+        for kind, count in (('failing_question', 120), ('open_finding', 30)):
+            self.assertEqual((found[kind]['count'], len(found[kind]['items'])), (count, count))
+
     def test_absent_database_and_damaged_file_are_no_empty_result(self):
         self.assertEqual([row['kind'] for row in self.groups()], ['unreadable'])
         self.database()

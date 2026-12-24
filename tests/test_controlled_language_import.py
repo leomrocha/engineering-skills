@@ -305,6 +305,7 @@ class Project:
             "relational.py",
             "resource_store.py",
             "resource_model.py",
+            "units.py",
             "row_write.py",
             "schema.sql",
             "seed.json",

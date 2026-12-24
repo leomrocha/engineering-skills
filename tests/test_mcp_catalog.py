@@ -81,7 +81,7 @@ class Catalog(unittest.TestCase):
         schema = next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name'] == 'impact')
         exact_record_tools = {"fact_record", "private_record_exact"}
         self.assertTrue(exact_record_tools <= CATALOG_TOOLS.keys())
-        self.assertEqual(len(CATALOG_TOOLS.keys() - exact_record_tools), 18)
+        self.assertEqual(len(CATALOG_TOOLS.keys() - exact_record_tools), 21)
         self.assertEqual(schema['inputSchema']['properties']['relations']['type'], 'array')
         self.assertEqual(schema['inputSchema']['properties']['depth']['type'], 'integer')
         self.assertEqual(schema['inputSchema']['required'], ['kb', 'kind', 'id'])
@@ -155,7 +155,7 @@ class Catalog(unittest.TestCase):
                 self.assertNotIn('impact', aliases[alias]['tools'])
                 with self.assertRaises(ValueError):
                     dispatch({'sample':db},'impact',dict(kb=alias, kind='statement', id='id-a'))
-            for field,value in [('relation',['uses']),('rev',3),('limit',201),('depth','1')]:
+            for field,value in [('relation',['uses']),('rev',3),('limit',0),('depth','1')]:
                 payload = dict(kind='statement',id='id-a',**{field:value})
                 cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
                                      input=json.dumps(payload), text=True, capture_output=True)
@@ -367,7 +367,7 @@ class Catalog(unittest.TestCase):
                        check=True, capture_output=True)
         helper = self.root/'.engineering-skills/run.py'
         self.assertFalse(list(self.root.rglob('*.sqlite3')))
-        with client('mcp', launcher=helper) as send:
+        with client('mcp', launcher=helper, cwd=self.root) as send:
             for row in self.call(send, 'list_kbs'):
                 self.assertIn('no designated', row['error'])
         data = self.root/'data'
@@ -378,7 +378,7 @@ class Catalog(unittest.TestCase):
             db.executescript((KB/'schema.sql').read_text())
         owner_file = helper.parent/'data.json'
         owner_file.write_text(json.dumps(dict(data_root=str(data))))
-        with client('mcp', launcher=helper) as send:
+        with client('mcp', launcher=helper, cwd=self.root) as send:
             rows = {row['kb']: row for row in self.call(send, 'list_kbs')}
             self.assertIn('expected ontology', rows['engineering']['error'])
             self.assertIn('missing file', rows['controlled-language']['error'])
@@ -389,7 +389,7 @@ class Catalog(unittest.TestCase):
         self.assertNotEqual(deny.returncode, 0)
         self.assertIn('bound MCP', deny.stderr)
         private_digest = digest(wrong)
-        with client('mcp', launcher=helper) as send:
+        with client('mcp', launcher=helper, cwd=self.root) as send:
             tools = send('tools/list')['tools']
             self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
             listed = {r['kb']: r for r in self.call(send, 'list_kbs')}
@@ -436,7 +436,7 @@ class Catalog(unittest.TestCase):
             shutil.copy(script, runtime)
         for relative in (
             'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
-            'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
+            'harness/local_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
         ):
             target = runtime.parent / relative
             target.parent.mkdir(exist_ok=True)
@@ -545,6 +545,8 @@ TOOL_REQUIRED = {
     'fact_record': ['kb', 'id'], 'private_record_exact': ['kb', 'id', 'revision'],
     'media_record': ['kb', 'id'], 'discovery_record': ['kb', 'source_id'], 'statement_source': ['kb', 'id'],
     'passage_source': ['kb', 'id'], 'impact': ['kb', 'kind', 'id'],
+    'answer_goal': ['kb', 'triple'], 'consult_case': ['kb', 'observations'],
+    'find_rules': ['kb', 'task'],
 }
 
 

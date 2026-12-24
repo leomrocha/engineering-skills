@@ -1,11 +1,15 @@
 """Search selected local catalogs and follow exact stored links in one request."""
-from collections import deque
-from contextlib import contextmanager
-from itertools import islice
+from array import array
+from base64 import b64decode
+from collections import OrderedDict, deque
+from contextlib import closing, contextmanager
+from heapq import heappop, heappush
 import json
 import hashlib
 from pathlib import Path
 import sqlite3
+import sys
+import threading
 import time
 import re
 import secrets
@@ -26,6 +30,8 @@ ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resour
 SEARCH_SECONDS = 30
 SOURCE_SECONDS = 6
 LINK_SECONDS = 10
+# Links in one reply of a search with pages. link_page.next_offset leads to the next links.
+LINK_PAGE = 200
 
 
 def node(alias, kind, record):
@@ -134,14 +140,19 @@ def catalog_revision(db, info, *, cache=False):
     return revision, identity
 
 
+SNAPSHOT_MISMATCH = 'search snapshot mismatch or unavailable, restart at offset 0 without snapshot'
+
+
 def _page_receipt(result, databases, catalog, args, before):
-    query = {key: value for key, value in args.items() if not key.startswith('_') and key not in ('snapshot', 'offset')}
+    query = {key: value for key, value in args.items() if not key.startswith('_') and key not in ('snapshot', 'offset', 'link_offset')}
     versions = []
-    stable = result['outcome'] == 'complete'
+    stable = True
     for state in result['sources']:
         alias = state['kb']
         revision, identity = before.get(alias, (None, None))
         indexed = state.pop('_used_sidecar', False)
+        # A mode that a record type does not support gives the same reply again. A time limit does not.
+        stable = state.pop('_repeatable', False) and stable
         if alias in databases:
             try:
                 after, current_cache = catalog_revision(databases[alias], catalog.get(alias, {}), cache=indexed)
@@ -154,25 +165,29 @@ def _page_receipt(result, databases, catalog, args, before):
         state.update(revision=revision, cache_identity=identity if indexed else None)
         if revision is None or (indexed and identity is None):
             stable = False
-        versions.append((alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause')))
+        version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'))
+        semantic = state.get('semantic')
+        # A page of the joined search continues only with the same vectors.
+        versions.append(version if semantic is None else (*version, [semantic.get(key) for key in (
+            'index', 'model', 'size', 'full_size', 'source')]))
     snapshot = _token([query, versions]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
-        raise ValueError('search snapshot mismatch or unavailable, restart at offset 0 without snapshot')
+        raise ValueError(SNAPSHOT_MISMATCH)
     result['page']['snapshot'] = snapshot
     result['query'] = {**query, 'offset': result['page']['offset']}
+    if args.get('link_offset'):
+        result['query']['link_offset'] = args['link_offset']
     return result
 
 
-REFERENCE_LIMIT = 20
 REFERENCE_DEFAULT = 10
 SEARCH_WIRE_LIMIT = 16_384
 INVENTORY_WIRE_LIMIT = 8_192
 COMPACT_ALIAS_LIMIT = 8
-SEARCH_OFFSET_LIMIT = 400
 EXACT_REFERENCE_TOOLS = {
     'resource': 'get', 'statement': 'statement_source', 'passage': 'passage_source',
     'media': 'media_record', 'discovery': 'discovery_record', 'private': 'private_record_exact',
-    'fact': 'fact_record',
+    'fact': 'fact_record', 'rule': 'passage_source',
 }
 REFERENCE_FIELDS = (
     'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
@@ -182,15 +197,17 @@ REFERENCE_FIELDS = (
 )
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
-    'has_more', 'index', 'indexes', 'index_cause', 'revision', 'cache_identity', 'action',
+    'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
+    'subject_words_omitted', 'rules',
 )
+ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
 
 def compact_search_sources(args):
     aliases = args.get('sources')
     if (type(aliases) is not list or not 1 <= len(aliases) <= COMPACT_ALIAS_LIMIT
-            or any(not isinstance(alias, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', alias)
-                   for alias in aliases) or len(aliases) != len(set(aliases))):
+            or any(not isinstance(alias, str) or not ALIAS.fullmatch(alias) for alias in aliases)
+            or len(aliases) != len(set(aliases))):
         return None
     if args.get('access', 'local') != 'local' or args.get('public_query') or args.get('dbpedia_resource'):
         return None
@@ -199,11 +216,18 @@ def compact_search_sources(args):
 
 def compact_search_scope_gap(args):
     aliases = args.get('sources')
-    exact = [alias for alias in aliases[:64] if isinstance(alias, str) and len(alias) <= 80] if isinstance(aliases, list) else []
+    exact = list(dict.fromkeys(alias for alias in aliases if isinstance(alias, str) and ALIAS.fullmatch(alias))
+                 ) if isinstance(aliases, list) else []
+    following = dict(diagnostic='explicit-local-alias-selection-required',
+                     next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)))
+    first = dict({key: value for key, value in args.items() if key not in {'offset', 'snapshot'} and not key.startswith('_')},
+                 sources=exact[:COMPACT_ALIAS_LIMIT])
+    if len(exact) > COMPACT_ALIAS_LIMIT and len(exact) == len(aliases) and compact_search_sources(first):
+        # One call names at most eight sources. The caller repeats the search for the remaining sources.
+        following = dict(diagnostic='more-than-eight-sources', next_lookup=dict(tool='search_kbs', arguments=first),
+                         remaining_sources=exact[COMPACT_ALIAS_LIMIT:])
     return dict(detail='references', outcome='incomplete', sources=[], matches=[], selected=[],
-                requested_count=len(aliases) if isinstance(aliases, list) else 0,
-                diagnostic='explicit-local-alias-selection-required',
-                next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)),
+                requested_count=len(aliases) if isinstance(aliases, list) else 0, **following,
                 page=dict(offset=args.get('offset', 0), page_size=args.get('page_size', REFERENCE_DEFAULT),
                           snapshot=None, next_offset=None, has_more=False))
 
@@ -226,6 +250,8 @@ def reference_row(hit, versions=None):
                 'rule_id', 'version', 'as_of', 'freshness', 'assertion_active', 'incomplete_count') if name in proof}
         if record.get('conflict_count'):
             metadata['conflict_count'] = record['conflict_count']
+    if kind == 'rule':
+        metadata.update((name, record[name]) for name in ('condition', 'action', 'source') if record.get(name) is not None)
     if metadata:
         reference['metadata'] = metadata
     if versions is not None:
@@ -234,8 +260,10 @@ def reference_row(hit, versions=None):
                  'path_incomplete', 'valid_until_passed'):
         if name in hit:
             reference[name] = hit[name]
+    if kind == 'rule' and not record.get('passage_id'):
+        return reference        # The reference holds the complete rule, and the rule names no passage.
     tool = EXACT_REFERENCE_TOOLS[kind]
-    arguments = dict(kb=hit['kb'], id=hit['id'])
+    arguments = dict(kb=hit['kb'], id=record['passage_id'] if kind == 'rule' else hit['id'])
     if kind == 'discovery':
         arguments = dict(kb=hit['kb'], source_id=record.get('source_id') or hit['id'])
         if metadata.get('edition_id'):
@@ -255,11 +283,12 @@ def reference_state(state):
     row = {name: state[name] for name in SOURCE_STATE_FIELDS if name in state}
     if state.get('reason') and not state.get('outcome', '').startswith('complete'):
         row['reason'] = state.get('availability', 'source-read-incomplete')
+    if state.get('semantic'):
+        row['semantic'] = state['semantic']['index']
     return row
 
 
-def compact_page(base, rows, key, *, wire_limit, offset_limit=None, allow_continue=True,
-                 diagnostic_tool=None, wrap=None):
+def compact_page(base, rows, key, *, wire_limit, allow_continue=True, diagnostic_tool=None, wrap=None):
     """Emit the longest entire prefix permitted by the final serialized tool result."""
     from resource_mcp import result_bytes
 
@@ -271,15 +300,11 @@ def compact_page(base, rows, key, *, wire_limit, offset_limit=None, allow_contin
     for count in range(len(rows), -1, -1):
         more = count < len(rows) or prior.get('has_more', False)
         after = offset + count
-        at_end = more and offset_limit is not None and (offset >= offset_limit or after > offset_limit)
         response = dict(base, **{key: rows[:count]})
         response['page'] = dict(prior, has_more=more, next_offset=(
-            after if count and more and allow_continue and not at_end else None
+            after if count and more and allow_continue else None
         ))
-        if at_end:
-            response['diagnostic'] = 'offset-limit'
-            response['next_lookup'] = dict(action='narrow authorized query', tool=diagnostic_tool)
-        elif more and not allow_continue:
+        if more and not allow_continue:
             response['next_lookup'] = dict(action='restart at offset 0 after repairing source coverage',
                                            tool=diagnostic_tool)
         if count == 0 and rows:
@@ -294,6 +319,9 @@ def compact_page(base, rows, key, *, wire_limit, offset_limit=None, allow_contin
     diagnostic = dict(detail='references', outcome='incomplete', diagnostic='reference-envelope-limit',
                       blocked_reference=locator, next_lookup=lookup, **{key: []},
                       page=dict(prior, has_more=False, next_offset=None, snapshot=None))
+    if rows and allow_continue and prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
+        # The blocked reference has its own lookup. The page continues with the reference after it.
+        diagnostic['page'] = dict(prior, has_more=True, next_offset=offset + 1)
     if measured(diagnostic) <= wire_limit:
         return diagnostic
     diagnostic.update(blocked_reference={'identity_sha256': _token(locator)},
@@ -305,15 +333,90 @@ def compact_search_result(result):
     states = result['sources']
     versions = {row['kb']: row.get('revision') for row in states}
     rows = [reference_row(hit, versions) for hit in result['matches']]
-    clean = result['outcome'] == 'complete' and result['page'].get('snapshot') is not None
+    clean = result['page'].get('snapshot') is not None
     result.update(detail='references', sources=[reference_state(row) for row in states],
                   linked=[], links=[], link_expansion='deferred')
-    if not clean:
-        result['page']['snapshot'] = None
+    result.pop('link_page', None)
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id') if k in row} for row in result['gaps']]
     return compact_page(result, rows, 'matches', wire_limit=SEARCH_WIRE_LIMIT,
-                        offset_limit=SEARCH_OFFSET_LIMIT, allow_continue=clean, diagnostic_tool='search_kbs')
+                        allow_continue=clean, diagnostic_tool='search_kbs')
+
+
+def kinds_of(args):
+    kinds = args.get('kinds') or [args.get('kind')]
+    return kinds if isinstance(kinds, list) else []
+
+
+def count_rules(db):
+    """Return the count of the rules that rule_search.read_rules gives for today, and None when the source cannot give it."""
+    try:
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_inference_rule'").fetchone():
+            return 0
+        return db.execute("""SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'
+            AND (valid_from IS NULL OR valid_from<=:day) AND (valid_until IS NULL OR valid_until>:day)""",
+                          dict(day=time.strftime('%Y-%m-%d', time.gmtime()))).fetchone()[0]
+    except sqlite3.Error:
+        return None
+
+
+def search_rules(databases, catalog, args, dispatch, records, providers, observe):
+    """Page through every active text rule of the selected sources, in the reading order of kb/rule_search.py for the term."""
+    from rule_search import read_rules, reading_order
+    if kinds_of(args) != ['rule'] or args.get('kind') not in {None, 'rule'}:
+        raise ValueError('kind rule needs a search without another kind')
+    filters = sorted({'mode', 'language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id',
+                      'source_kind', 'discovery_status', 'text_status', 'link_offset'} & {key for key in args if args[key]})
+    if filters:
+        raise ValueError('kind rule does not support ' + ', '.join(filters))
+    size, offset, term = args['page_size'], args.get('offset', 0), args.get('term', '')
+    if type(size) is not int or size < 1:
+        raise ValueError('page_size must be a positive integer')
+    if type(offset) is not int or offset < 0:
+        raise ValueError('offset must be a nonnegative integer')
+    if not isinstance(term, str) or len(term) > 512:
+        raise ValueError('term must be a string of at most 512 characters')
+    day, states, ranked = time.strftime('%Y-%m-%d', time.gmtime()), [], []
+    selected = args.get('sources') or list(catalog)
+    for alias in selected:
+        info = catalog.get(alias, {})
+        if alias not in databases:
+            states.append(dict(kb=alias, outcome='unavailable', match_count=0, reason=info.get('error', 'unknown KB alias'),
+                               availability=info.get('_availability', 'unavailable' if info else 'absent')))
+            continue
+        state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules of ' + day])
+        try:
+            revision, _ = catalog_revision(databases[alias], info)
+            key = _token(['text rules', alias, revision, day, term])
+            ordered = _known_ranking(key) if revision else None
+            if ordered is None:
+                rules = read_rules(databases[alias], day) if count_rules(databases[alias]) != 0 else []
+                ordered = [rules[number] for number in reading_order(rules, term)]
+                if revision:
+                    _keep_ranking(key, (ordered, {}))
+            else:
+                ordered = ordered[0]
+            ranked += [(place, alias, rule) for place, rule in enumerate(ordered, 1)]
+            state.update(outcome='complete_with_results' if ordered else 'complete_no_match', match_count=len(ordered),
+                         rules=len(ordered), _repeatable=True)
+        except sqlite3.Error as error:
+            state.update(outcome='incomplete', match_count=0, reason=str(error))
+        states.append(state)
+    ranked.sort(key=lambda row: (row[0], row[1]))
+    matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
+                           {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source')}),
+                    rank_score=1.0 / (RANK_BASE + place),
+                    match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
+                                           method='reading order of the text rules', source_rank=place))
+               for place, alias, rule in ranked[offset:offset + size]]
+    more = offset + len(matches) < len(ranked)
+    for state in states:
+        state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
+    return dict(requested=list(args.get('sources', [])), selected=selected, sources=states, matches=matches, linked=[], links=[],
+                link_page=dict(offset=0, limit=LINK_PAGE, has_more=False, next_offset=None), skipped=[],
+                outcome='complete' if all(row['outcome'].startswith('complete') for row in states) else 'incomplete',
+                page=dict(offset=offset, page_size=size, total=len(ranked), has_more=more,
+                          next_offset=offset + len(matches) if more else None))
 
 
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
@@ -330,8 +433,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         if compact_search_sources(args) is None:
             return compact_search_scope_gap(args)
         args = dict(args, page_size=args.get('page_size', REFERENCE_DEFAULT))
-        if type(args['page_size']) is not int or not 1 <= args['page_size'] <= REFERENCE_LIMIT:
-            raise ValueError(f'compact page_size must be from 1 to {REFERENCE_LIMIT}')
+        if type(args['page_size']) is not int or args['page_size'] < 1:
+            raise ValueError('compact page_size must be a positive integer')
         if args.get('offset') and 'snapshot' not in args:
             raise ValueError('compact continuation requires a search snapshot, restart at offset 0')
         providers = None
@@ -352,11 +455,16 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 # A reader still refers to the previous file. Keep independent aliases available.
                 databases = {name: db for name, db in databases.items() if name != alias}
                 catalog = {**catalog, alias: {'error': str(exc)}}
-        result = search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+        search = search_rules if 'rule' in kinds_of(args) else search_bounded
+        result = search(databases,catalog,args,dispatch,records,providers,observe)
         result = _page_receipt(result, databases, catalog, args, before)
         return compact_search_result(result) if compact else result
+    if 'rule' in kinds_of(args):
+        raise ValueError('kind rule requires page_size')
     if 'snapshot' in args:
         raise ValueError('search snapshot requires page_size')
+    if 'link_offset' in args:
+        raise ValueError('link_offset requires page_size')
     if args.get('annotation_filters'):
         raise ValueError('structured annotation filters require page_size')
     if args.get('mode') in {'semantic','hybrid'}:
@@ -387,21 +495,21 @@ def add_media_matches(result,databases,catalog,args):
     for alias in selected:
         if alias not in databases or 'media_record' not in catalog.get(alias,{}).get('tools',[]):
             continue
-        for record in search_media(databases[alias],args.get('term',''),media_types,args.get('language'),
-                                   args.get('page_size',30),args.get('offset',0)):
+        for record in search_media(databases[alias],args.get('term',''),media_types,args.get('language')):
             shaped_row={'kb':alias,'kind':'media','id':record['media_reference_id'],'revision':None,'record':record}
             result['matches'].append(shaped_row)
     rank(result.get('matches',[]),args.get('term',''))
     return result
 
 
-def search_media(db,term='',media_types=None,language=None,limit=30,offset=0):
+def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
+    """Return the media records that hold a text, in the order of the title. limit=None gives all of them."""
     if not isinstance(term,str) or len(term)>512:
         raise ValueError('term must be a string of at most 512 characters')
-    if type(limit) is not int or not 1<=limit<=100:
+    if limit is not None and (type(limit) is not int or not 1<=limit<=100):
         raise ValueError('media result limit must be from 1 to 100')
-    if type(offset) is not int or not 0<=offset<=400:
-        raise ValueError('media result offset must be from 0 to 400')
+    if type(offset) is not int or offset<0:
+        raise ValueError('media result offset must be a nonnegative integer')
     if media_types is not None and (not isinstance(media_types,list) or any(t not in
             {'image','audio','video','document','drawing','transcript','other'} for t in media_types)):
         raise ValueError('unsupported media type filter')
@@ -423,9 +531,9 @@ def search_media(db,term='',media_types=None,language=None,limit=30,offset=0):
           'WHERE s.media_reference_id=m.media_reference_id AND instr(lower(s.text),lower(?))>0))')
         params.extend([term]*(len(fields)+1))
     where=' WHERE '+' AND '.join(filters) if filters else ''
-    params.extend([limit,offset])
+    params.extend([-1 if limit is None else limit,offset])
     return [dict(row) for row in db.execute('SELECT m.* FROM media_reference m'+where+
-            ' ORDER BY m.title COLLATE NOCASE,m.provider,m.record_id,m.revision LIMIT ? OFFSET ?',params)]
+            ' ORDER BY m.title COLLATE NOCASE,m.provider,m.record_id,m.revision,m.media_reference_id LIMIT ? OFFSET ?',params)]
 
 
 def media_record(db,identifier):
@@ -447,9 +555,15 @@ INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering
                'kb/search_index.py build --db "$KB_PATH"')
 INDEX_ACTIONS = {
     'cancelled': 'Repeat the same query.',
-    'deadline-exceeded': 'Repeat the query with one alias in sources, or follow page.next_offset.',
+    'deadline-exceeded': ('Repeat the query with one alias in sources and with one record kind in kinds. The matches of '
+                          'this source are incomplete.'),
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
+    'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
+    'semantic-loading': 'Repeat the same query. The local model process keeps the model after the first load.',
+    'semantic-missing': ('Build the vectors offline after authorization: kb/vector_index.py build --db "$KB_PATH". '
+                         'Until then, repeat the query with mode auto.'),
+    'semantic-filter-unsupported': 'Repeat the query with no language, subject and annotation filter, or with mode auto.',
     'private-semantic-unsupported': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'unsupported-mode': 'Repeat the discovery query with mode auto, exact, phrase, substring or prefix.',
     'annotation-filter-unsupported': 'Repeat the query with kinds ["fact"] for annotation_filters.',
@@ -465,8 +579,11 @@ def index_action(state):
     index = state.get('index')
     if index is None or index == 'ready':
         return None
+    if index == 'stale-with-changes':
+        return ('No step is necessary for this query. The offline build makes the index current: ' + INDEX_BUILD)
     causes = state.get('index_causes') or ([state['index_cause']] if state.get('index_cause') else [])
-    unbuilt = {'missing', 'stale', 'unavailable'}
+    unbuilt = {'missing', 'unavailable'} if 'stale-with-changes' in state.get('indexes', []) else {
+        'missing', 'stale', 'unavailable'}
     if index in {'missing', 'stale'} or set(causes) & unbuilt or set(state.get('indexes', [])) & unbuilt:
         return ('Build the search index file offline after authorization, then repeat the query: ' + INDEX_BUILD +
                 ' with $KB_PATH set to the SQLite file of the alias ' + str(state.get('kb')) +
@@ -477,19 +594,223 @@ def index_action(state):
     return 'Read reason, correct the cause that reason names, and repeat the query.'
 
 
-def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
-    """Search with a bounded page, then hydrate and expand only that page."""
-    from search_index import MAX_PAGE, bounded_fallback, search as indexed_search, validate_annotation_filters
+# Weight of a rank of the word search beside the weight 1 of a vector rank. docs/kb-vector-search.md gives the measurement.
+WORD_WEIGHT = 0.3
+# The time that one source waits for the vectors. A search during the load of a model gives the rows of the word search.
+VECTOR_SECONDS = 1.0
 
-    page_size=args['page_size'];offset=args.get('offset',0)
-    if type(page_size) is not int or not 1<=page_size<=100:
-        raise ValueError('page_size must be an integer from 1 to 100')
-    if type(offset) is not int or not 0<=offset<=400:
-        raise ValueError('offset must be an integer from 0 to 400')
+
+def option_settings():
+    """The module harness/local_models.py. A caller can run this file with only the folder kb/ on its path."""
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.append(root)
+    from harness import local_models
+    return local_models
+
+
+def vectors_wanted(term):
+    """True for a query without a mode when vector search is ON and the query has three words or more."""
+    local_models = option_settings()
+
+    return len(re.findall(r'[^\W_]+', term)) >= 3 and local_models.settings()['vectors']
+
+
+def _vector_records(db):
+    return [(kind, ident, revision or None) for kind, ident, revision in db.execute(
+        'SELECT DISTINCT kind,id,revision FROM record_part ORDER BY kind,id,revision')]
+
+
+def vector_search(db, text, kinds):
+    """Return every record of the kinds by similarity, and the state of the vector index.
+
+    The resident process compares the vectors. It answers with record numbers of the vector file, so that the reply for
+    all records stays small. The value is a list of (kind, ID, revision, similarity).
+    """
+    local_models = option_settings()
+    from file_cache import file_value
+    from search_index import _source_token
+
+    settings = local_models.settings()
+    if not settings['vectors']:
+        return [], dict(index='semantic-off', outcome='incomplete', reason='vector search is OFF')
+    filename = db.execute('PRAGMA database_list').fetchone()[2]
+    if not filename:
+        return [], dict(index='semantic-missing', outcome='incomplete', reason='the source has no file')
+    model, size, full_size, path = local_models.vector_choice(settings, filename)
+    state = dict(model=model, size=size, full_size=full_size)
+    if not path.is_file():
+        return [], dict(state, index='semantic-missing', outcome='incomplete', reason='the source has no vector index')
+    try:
+        answer = local_models.request('search', VECTOR_SECONDS, wait=True, index=str(path), model=model, size=size,
+                                      full_size=full_size, text=text, kinds=kinds, numbers=True)
+        if answer is not None:
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as index:
+                names = file_value(index, 'vector_records', _vector_records)
+            if len(names) != answer['known']:
+                answer = None       # a build replaced the vectors between the two reads
+    except (ValueError, sqlite3.Error) as error:
+        return [], dict(state, index='semantic-unavailable', outcome='incomplete', reason=str(error))
+    if answer is None:
+        return [], dict(state, index='semantic-loading', outcome='incomplete',
+                        reason='the local model process loads the model or the vectors')
+    numbers, similarities = array('i'), array('f')
+    numbers.frombytes(b64decode(answer['numbers']))
+    similarities.frombytes(b64decode(answer['similarities']))
+    state.update(index='ready', outcome='complete', count=len(numbers), source=answer['source'],
+                 full_size=answer['full_size'])
+    if answer['source'] != _source_token(db):
+        state['behind'] = 'the source changed after the vector build; records without a vector come from the word search'
+    return [(*names[number], similarity) for number, similarity in zip(numbers, similarities)], state
+
+
+# The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
+RANK_BASE = 60
+# States of a source that repeat for the same query and the same files.
+REPEATABLE = {'unsupported-mode', 'discovery-unavailable', 'annotation-filter-unsupported',
+              'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
+              'private-semantic-unsupported', 'semantic-off', 'semantic-missing', 'semantic-filter-unsupported', 'missing'}
+
+
+class Ranking:
+    """The complete order of the matches of one source.
+
+    keys holds (kind, ID, revision) in the order of the points. The role of a page needs its text, so the class reads
+    the roles only as far as a caller asks. A contents page or an index page then gets a quarter of its points.
+    """
+
+    def __init__(self, points, pages, private=()):
+        self.order = sorted((-value, key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
+        self.order += [(0.0, 'private', str(key[1]), key[2] or 0, key) for key in private]
+        self.pages = pages          # discovery ID -> (row number, score)
+        self.position, self.later, self.final, self.roles = 0, [], [], {}
+        self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
+        self.lock = threading.Lock()
+
+    def __len__(self):
+        return len(self.order)
+
+    def movable(self, row):
+        return row[1] == 'discovery' and self.pages[row[4][1]][1] != 1.0
+
+    def advance(self, db, count):
+        """Fix the first count places."""
+        from discovery import page_roles
+        with self.lock:
+            count = min(count, len(self.order))
+            while len(self.final) < count:
+                row = self.order[self.position] if self.position < len(self.order) else None
+                if row is None or self.later and self.later[0] < row:
+                    self.final.append(heappop(self.later))
+                    continue
+                if self.movable(row):
+                    rowid = self.pages[row[4][1]][0]
+                    if rowid not in self.roles:
+                        ahead = self.order[self.position:self.position + max(20, min(200, count - len(self.final)))]
+                        rowids = [self.pages[item[4][1]][0] for item in ahead if self.movable(item)]
+                        found = page_roles(db, rowids)      # an interruption here leaves the ranking as it is
+                        self.roles.update(dict.fromkeys(rowids, '') | found)
+                    if self.roles[rowid]:
+                        heappush(self.later, (row[0] * 0.25, *row[1:]))
+                        self.position += 1
+                        continue
+                self.final.append(row)
+                self.position += 1
+
+
+# The last complete orders, so that the next page of a query needs no new search.
+RANKINGS = OrderedDict()
+RANKING_ROWS = 400_000
+_RANKING_LOCK = threading.Lock()
+
+
+def _known_ranking(key):
+    with _RANKING_LOCK:
+        if key in RANKINGS:
+            RANKINGS.move_to_end(key)
+            return RANKINGS[key]
+    return None
+
+
+def _keep_ranking(key, value):
+    with _RANKING_LOCK:
+        RANKINGS[key] = value
+        while len(RANKINGS) > 1 and (len(RANKINGS) > 16 or sum(len(row[0]) for row in RANKINGS.values()) > RANKING_ROWS):
+            RANKINGS.popitem(last=False)
+
+
+def _vector_stamp(db):
+    """The settings and the vector file that a ranking with vectors depends on."""
+    local_models = option_settings()
+    settings = local_models.settings()
+    filename = db.execute('PRAGMA database_list').fetchone()[2]
+    if not settings['vectors'] or not filename:
+        return None
+    model, size, full_size, path = local_models.vector_choice(settings, filename)
+    return [model, size, full_size, _file_revision(path) if path.is_file() else None]
+
+
+def record_key(kind, ident, revision):
+    """The identity of a match. A media record has one identity for its text and for its picture."""
+    return kind, ident, None if kind == 'media' else revision
+
+
+def rank_source(db, lexical, match, vectors, filters, private, weight):
+    """Join the ordered lists of one source. Each list has its own ranks, because the scales of the scores differ.
+
+    lexical holds (key, score, detail), match the pages of the word search, vectors (kind, ID, revision, similarity) or
+    None. weight is the weight of a word rank beside the weight 1 of a vector rank.
+    """
+    points, pages, words, similarity, copies = {}, {}, {}, {}, {}
+    for place, (key, score, detail) in enumerate(lexical, 1):
+        if key not in words:
+            words[key] = score, detail
+            points[key] = weight / (RANK_BASE + place)
+    known = None
+    if vectors is not None and (match and match['rows'] or any(row[0] == 'discovery' for row in vectors)):
+        from discovery import page_keys
+        known = page_keys(db, filters)
+    for place, (rowid, score, ident) in enumerate(match['rows'] if match else (), 1):
+        pages[ident] = rowid, score
+        points['discovery', ident, None] = weight / (RANK_BASE + place)
+        if known is not None and ident in known and known[ident][2] is not None:
+            copies.setdefault(known[ident][2], ident)
+    place = 0
+    for kind, ident, revision, value in vectors or ():
+        key = record_key(kind, ident, revision)
+        if kind == 'discovery':
+            page = known.get(ident)
+            if page is None:
+                continue            # removed, excluded, or outside the filters
+            if page[2] is not None:
+                ident = copies.setdefault(page[2], ident)
+                key = kind, ident, None
+            pages.setdefault(ident, (known[ident][0], 0.0))
+        if key in similarity:
+            continue
+        place += 1
+        similarity[key] = round(value, 6)
+        points[key] = points.get(key, 0) + 1 / (RANK_BASE + place)
+    ranking = Ranking(points, pages, private)
+    ranking.words, ranking.similarity = words, similarity
+    return ranking
+
+
+def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
+    """Order every match, then read the records and the links of one page only."""
+    from discovery import describe_discoveries, match_discoveries, question_match
+    from search_index import Hits, bounded_fallback, match_keys, read_changes, validate_annotation_filters
+
+    page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
+    if type(page_size) is not int or page_size<1:
+        raise ValueError('page_size must be a positive integer')
+    for name,value in (('offset',offset),('link_offset',link_offset)):
+        if type(value) is not int or value<0:
+            raise ValueError(name+' must be a nonnegative integer')
     term=args.get('term','')
     if not isinstance(term,str) or len(term)>512:
         raise ValueError('term must be a string of at most 512 characters')
-    mode=args.get('mode','auto')
+    mode=args.get('mode') or ('hybrid' if vectors_wanted(term) else 'auto')
     if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
         raise ValueError('unsupported search mode')
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
@@ -511,31 +832,180 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     selected=requested or list(catalog)
     deadline=time.monotonic()+SEARCH_SECONDS
     cancel_event=args.get('_cancel_event')
+    def cancelled():
+        return cancel_event is not None and cancel_event.is_set()
     def stopped():
-        return time.monotonic()>=deadline or (cancel_event is not None and cancel_event.is_set())
-    used_sidecar = set()
+        return time.monotonic()>=deadline or cancelled()
     source_deadline=[deadline]
     def source_stopped():
         return stopped() or time.monotonic()>=source_deadline[0]
-    def indexed_with_fallback(db,alias,local_args):
-        rows,index_state=indexed_search(db,alias,local_args,source_deadline[0])
-        if index_state.get('index') == 'ready':
-            used_sidecar.add(alias)
-        if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
-            cause=index_state.get('index','unavailable')
+    @contextmanager
+    def limited(connections,stop):
+        for connection in connections:
+            connection.set_progress_handler(lambda:int(stop()),1000)
+        try:
+            yield
+        finally:
+            for connection in connections:
+                connection.set_progress_handler(None,0)
+
+    def word_matches(db,alias,local_args,question=False):
+        """Return the ordered word matches, the Hits object of an index and the state."""
+        # A question has words that no record holds together. The joined search takes any subject word at once; the mode
+        # auto takes any subject word when no record holds all words.
+        hits,state=(Hits(),None) if question else match_keys(db,alias,local_args,source_deadline[0],changes=True)
+        answered=state is not None and state.get('index') in {'ready','stale-with-changes'}
+        if question or (not hits.rows and answered and local_args.get('mode','auto')=='auto'
+                        and not local_args.get('annotation_filters') and '"' not in term):
+            found,question_state=match_keys(db,alias,{**local_args,'mode':'question'},source_deadline[0],changes=True)
+            if question or found.rows:
+                hits,state=found,dict(question_state,words='any subject word')
+        if state.get('index') not in {'ready','stale-with-changes','cancelled','deadline-exceeded'}:
+            cause=state.get('index','unavailable')
             if local_args.get('annotation_filters'):
-                return [],dict(kb=alias,index=cause,outcome='incomplete',count=0,has_more=False,
-                               reason='structured annotation filters require a ready search index')
-            rows,fallback_state=bounded_fallback(db,alias,local_args,source_deadline[0],cap=per_source)
-            fallback_reason=fallback_state.get('reason')
-            fallback_state['index_cause']=cause
-            fallback_state['reason']=f'search index is {cause}; bounded read-only fallback used'
-            if fallback_reason:
-                fallback_state['fallback_reason']=fallback_reason
-            index_state=fallback_state
-        return rows,index_state
-    per_source=min(MAX_PAGE,offset+page_size+1)
-    candidates=[];states=[]
+                return [],None,dict(kb=alias,index=cause,outcome='incomplete',count=0,has_more=False,
+                                    reason='structured annotation filters require a ready search index')
+            rows,fallback=bounded_fallback(db,alias,local_args,source_deadline[0],cap=None)
+            if fallback.get('reason'):
+                fallback['fallback_reason']=fallback['reason']
+            fallback.update(index_cause=cause,reason=f'search index is {cause}; bounded read-only fallback used')
+            if local_args.get('mode','auto')=='auto' and '"' not in term:
+                words=question_match(None,term,set())[1]
+                if len(words)>1 and not source_stopped() and len(bounded_fallback(
+                        db,alias,{**local_args,'mode':'question'},source_deadline[0],cap=len(rows)+1)[0])>len(rows):
+                    fallback['subject_words_omitted']=words
+            rows.sort(key=lambda row:(row['score'],row['kind'],str(row['id']),row.get('revision') or 0))
+            return ([(record_key(row['kind'],row['id'],row.get('revision')),row['score'],row['matches']) for row in rows],
+                    None,fallback)
+        return [(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state
+
+    def search_source(db,alias,info):
+        """Return the ranking and the state of one source."""
+        supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
+        if 'media_record' in info.get('tools',[]):supported.add('media')
+        pages_known='discovery_record' in info.get('tools',[])
+        wants=lambda kind:requested_kinds is None or kind in requested_kinds
+        word_kinds=sorted(kind for kind in supported if wants(kind))
+        local_args={**args,'kinds':word_kinds}
+        for name in ('kind','offset','page_size'):
+            local_args.pop(name,None)
+        parts=[]                # (index name, outcome) of each part of the search
+        causes=[];fallback_reasons=[];reasons={}
+        def skip(index,reason):
+            parts.append((index,'incomplete'));reasons[index]=reason
+        filters={key:args[key] for key in ('source_id','edition_id','source_kind','language','discovery_status','text_status')
+                 if key in args}
+        match=discovery_state=None
+        if not pages_known and requested_kinds is not None and 'discovery' in requested_kinds:
+            discovery_state=dict(index='discovery-unavailable',outcome='incomplete',count=0,
+                                 reason='discovery records are unavailable for this source')
+        elif pages_known and wants('discovery') and annotation_filters:
+            discovery_state=dict(index='annotation-filter-unsupported',outcome='incomplete',count=0,
+                                 reason='structured annotation filters apply to fact records')
+        elif pages_known and wants('discovery') and mode!='semantic':
+            query=term.strip();page_mode='auto' if mode=='hybrid' else mode
+            if mode=='prefix' and query and not query.endswith('*'):
+                query+='*'
+            if mode=='auto' and len(query)>1 and query[0]==query[-1]=='"':
+                page_mode='phrase'
+            if mode=='typo' or mode=='wildcard' and ('?' in query or query.count('*')!=1 or not query.endswith('*')):
+                discovery_state=dict(index='unsupported-mode',outcome='incomplete',count=0,
+                    reason='discovery search accepts plain text for automatic, exact, phrase and substring queries; prefix or one terminal wildcard is supported')
+            else:
+                if mode not in {'prefix','wildcard'}:
+                    query=query.rstrip('* ') or query
+                match,discovery_state=match_discoveries(db,{**filters,'query':query,'mode':page_mode,
+                    '_cancel_event':cancel_event},source_deadline[0],catalog_order=True)
+        if discovery_state is not None:
+            parts.append((discovery_state.get('index','unavailable'),
+                          'complete' if discovery_state.get('outcome')=='complete' else 'incomplete'))
+        private=[]
+        if 'private_records' in info.get('tools',[]) and wants('private'):
+            if annotation_filters:
+                skip('private-annotation-filter-unsupported','structured annotation filters are unavailable for private records')
+            elif mode=='semantic':
+                skip('private-semantic-unsupported','private record content does not support semantic retrieval')
+            elif args.get('language') or args.get('subject'):
+                skip('private-filter-unsupported','language and subject filters are unavailable for private records')
+            else:
+                with limited([db],source_stopped):
+                    rows=dispatch(databases,'private_candidates',{**local_args,'kb':alias,'limit':2**63-1})['result']
+                private=[('private',row['record_id'],row['revision']) for row in rows]
+                parts.append(('bounded-private-scan','complete'))
+                reasons['bounded-private-scan']='private record content uses a bounded read-only scan'
+        if annotation_filters and 'media' in word_kinds:
+            skip('media-annotation-filter-unsupported','structured annotation filters apply to fact records')
+        lexical,hits,lexical_state=[],None,dict(kb=alias,index='skipped',count=0,has_more=False)
+        if word_kinds and mode!='semantic':
+            word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
+            lexical,hits,lexical_state=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
+            if lexical_state.get('index_cause'):
+                causes.append(lexical_state['index_cause'])
+                if lexical_state.get('fallback_reason'):
+                    fallback_reasons.append(lexical_state['fallback_reason'])
+            parts.append((lexical_state.get('index','unavailable'),
+                          'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
+        vectors=semantic_state=None
+        if mode in {'semantic','hybrid'}:
+            if language or args.get('subject') or annotation_filters:
+                semantic_state=dict(index='semantic-filter-unsupported',outcome='incomplete',
+                                    reason='language, subject and annotation filters apply to the word search')
+            else:
+                vector_kinds=word_kinds+(['discovery'] if pages_known and wants('discovery') else [])
+                found,semantic_state=vector_search(db,term,vector_kinds)
+                if semantic_state['outcome']=='complete':
+                    vectors=found
+            semantic_state['kb']=alias
+            if vectors is not None:
+                parts.append(('ready','complete'))
+            elif args.get('mode'):
+                # A query that names no mode gets the word search. The state semantic keeps the reason.
+                skip(semantic_state['index'],semantic_state['reason'])
+        with limited([db],source_stopped):
+            ranking=rank_source(db,lexical,match,vectors,filters,private,WORD_WEIGHT if mode in {'semantic','hybrid'} else 1)
+        ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip())
+        ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None else lexical_state.get('index')
+        names=[name for name,_ in parts]
+        state=dict(kb=alias,index=names[0] if len(set(names))==1 else 'mixed' if names else 'ready',indexes=names)
+        if discovery_state is not None:
+            state['discovery']=discovery_state
+            if discovery_state.get('outcome')!='complete' and discovery_state.get('reason'):
+                state['reason']=discovery_state['reason']
+        if len(causes)==1:
+            state['index_cause']=causes[0]
+        if semantic_state is not None:
+            state['semantic']=semantic_state
+            if mode=='hybrid':state['lexical']=lexical_state
+        for name,reason in reasons.items():
+            state['reason']=reason
+        if 'cancelled' in names:
+            state['reason']='search cancelled'
+        if 'deadline-exceeded' in names:
+            state['reason']='search deadline reached'
+        if 'stale-with-changes' in names:
+            state['reason']=(f"the search index is older than the source; {lexical_state['changed_records']} changed records "
+                             'come from the source'+('' if lexical_state['changes_exact'] else
+                             '. A removed alias, subject or written form, and a row that was written with an earlier time, '
+                             'stay as they were until the next build'))
+        elif causes:
+            state['reason']=f'search index is {causes[0]}; bounded read-only fallback used'
+            if fallback_reasons:
+                state['fallback_reason']=fallback_reasons[0]
+        omitted=list(dict.fromkeys([*(discovery_state or {}).get('subject_words_omitted',()),
+                                    *lexical_state.get('subject_words_omitted',())]))
+        if omitted:
+            state['subject_words_omitted']=omitted
+        rules=count_rules(db)
+        if rules!=0:
+            state['rules']=rules
+        complete=all(outcome=='complete' for _,outcome in parts)
+        state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
+                     outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
+                     _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'},
+                     _repeatable=all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
+        return ranking,state
+
+    rankings={};states=[]
     for alias in selected:
         info=catalog.get(alias,{})
         if alias not in databases:
@@ -548,237 +1018,136 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         db=databases[alias]
         if stopped():
             states.append(dict(kb=alias,outcome='incomplete',match_count=0,
-                               reason='search cancelled' if cancel_event is not None and cancel_event.is_set() else 'search deadline reached'))
+                               reason='search cancelled' if cancelled() else 'search deadline reached',
+                               index='cancelled' if cancelled() else 'deadline-exceeded'))
             continue
         if not requested and len(selected)>1:
+            # The first query after a change of a file reads the changed records. The next queries reuse them, so the
+            # time limit of one source starts after this step.
+            read_changes(db)
             source_deadline[0]=min(deadline,time.monotonic()+SOURCE_SECONDS)
-        supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
-        if 'media_record' in info.get('tools',[]):supported.add('media')
-        if 'discovery_record' in info.get('tools',[]):supported.add('discovery')
-        discovery_requested = 'discovery' in supported and (requested_kinds is None or 'discovery' in requested_kinds)
-        media_requested = 'media' in supported and (requested_kinds is None or 'media' in requested_kinds)
-        local_args={**args,'page_size':per_source,'offset':0,'kinds':sorted(supported-{'discovery'})}
-        if requested_kinds is not None:
-            local_args['kinds']=sorted((supported-{'discovery'}).intersection(requested_kinds))
         try:
-            rows=[];discovery_candidates=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[];index_causes=[];fallback_reasons=[]
-            discovery_state=None
-            if requested_kinds is not None and 'discovery' in requested_kinds and not discovery_requested:
-                discovery_state=dict(index='discovery-unavailable',outcome='incomplete',count=0,has_more=False,
-                                     reason='discovery records are unavailable for this source')
-                index_states.append('discovery-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
-            elif discovery_requested and args.get('annotation_filters'):
-                discovery_state=dict(index='annotation-filter-unsupported',outcome='incomplete',count=0,has_more=False,
-                                     reason='structured annotation filters apply to fact records')
-                index_states.append('annotation-filter-unsupported');more_flags.append(False);index_outcomes.append('incomplete')
-            elif discovery_requested and mode != 'semantic':
-                from discovery import search_discoveries
-                query_args={key:args[key] for key in ('source_id','edition_id','source_kind','language',
-                    'discovery_status','text_status') if key in args}
-                discovery_query=term
-                if mode=='prefix' and discovery_query and not discovery_query.endswith('*'):
-                    discovery_query+='*'
-                wildcard_supported=(mode=='wildcard' and discovery_query.endswith('*') and
-                    discovery_query.count('*')==1 and '?' not in discovery_query)
-                discovery_mode_supported=mode in {'auto','phrase','exact','prefix','substring','hybrid'} or wildcard_supported
-                malformed_wildcard = ('?' in discovery_query or
-                    ('*' in discovery_query and mode not in {'prefix','wildcard'}))
-                if malformed_wildcard:
-                    discovery_mode_supported=False
-                if not discovery_mode_supported:
-                    discovery_state=dict(index='unsupported-mode',outcome='incomplete',count=0,has_more=False,
-                        reason='discovery search accepts plain text for automatic, exact, phrase and substring queries; prefix or one terminal wildcard is supported')
-                    index_states.append('unsupported-mode');more_flags.append(False);index_outcomes.append('incomplete')
-                else:
-                    query_args.update(query=discovery_query,mode='auto' if mode=='hybrid' else mode)
-                    try:
-                        discovery_rows,discovery_state=search_discoveries(db,{**query_args,'page_size':per_source},
-                                                                          source_deadline[0],catalog_order=True)
-                    except ValueError as error:
-                        discovery_rows=[]
-                        discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
-                                             reason=str(error))
-                    if cancel_event is not None and cancel_event.is_set():
-                        discovery_state.update(index='cancelled',outcome='incomplete',reason='search cancelled')
-                    # Relevance rises with the rank of search_discoveries, so the candidate score keeps that order.
-                    for hit in discovery_rows:
-                        hit['relevance']=hit.pop('score',0.0)
-                        fields=hit.get('matches',{}).get('fields',[])
-                        hit['matches']=fields or ['discovery FTS5']
-                        discovery_candidates.append(dict(kind='discovery',id=hit['discovery_id'],revision=None,
-                            score=-float(hit['relevance']),matches=hit['matches'],
-                            fields={'title':hit.get('title',''),'body':hit.get('excerpt',''),
-                                    'alias':'','subject':''},_index='discovery-fts5',
-                            _discovery_record=hit))
-                    index_states.append('ready' if discovery_state.get('index')=='ready'
-                                        else discovery_state.get('index','unavailable'))
-                    more_flags.append(discovery_state.get('has_more',False))
-                    index_outcomes.append(discovery_state.get('outcome','incomplete'))
-            elif discovery_requested:
-                discovery_state=dict(index='semantic-unavailable',outcome='incomplete',count=0,has_more=False,
-                                     reason='discovery search uses lexical modes')
-                index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
-            private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
-            if private_requested and local_args.get('annotation_filters'):
-                index_states.append('private-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
-            elif private_requested and mode=='semantic':
-                index_states.append('private-semantic-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
-            elif private_requested and (args.get('language') or args.get('subject')):
-                index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
-            elif private_requested:
-                private_args={**local_args,'limit':per_source+1}
-                db.set_progress_handler(lambda:int(source_stopped()),1000)
-                try:
-                    found_private=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
-                finally:
-                    db.set_progress_handler(None,0)
-                private_more=len(found_private)>per_source
-                private_rows.extend(dict(kind='private',id=r['record_id'],revision=r['revision'],score=0.0,_index='bounded-private-scan',
-                                 matches=['bounded-private-scan'],fields={'title':'','body':'','alias':'','subject':''})
-                            for r in found_private[:per_source])
-                index_states.append('bounded-private-scan');more_flags.append(private_more);index_outcomes.append('complete')
-            if args.get('annotation_filters') and media_requested:
-                index_states.append('media-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
-            if mode in {'semantic','hybrid'}:
-                semantic_state=dict(kb=alias,index='semantic-unavailable',count=0,has_more=False,
-                                    reason='pretrained semantic encoder unavailable')
-                lexical_rows=[];lexical_state=dict(kb=alias,index='skipped',count=0,has_more=False)
-                if mode=='hybrid' and local_args['kinds']:
-                    lexical_args={**local_args,'mode':'auto'}
-                    lexical_rows,lexical_state=indexed_with_fallback(db,alias,lexical_args)
-                    if lexical_state.get('index_cause'):
-                        index_causes.append(lexical_state['index_cause'])
-                        if lexical_state.get('fallback_reason'):
-                            fallback_reasons.append(lexical_state['fallback_reason'])
-                if mode=='semantic':
-                    rows=[]
-                    index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
-                else:
-                    rows=lexical_rows+private_rows
-                    for row in lexical_rows:row['_index']='hybrid-lexical-fallback'
-                    index_states.extend((lexical_state.get('index','unavailable'),'semantic-unavailable'))
-                    more_flags.extend((lexical_state.get('has_more',False),False))
-                    index_outcomes.extend((lexical_state.get('outcome','complete'),'incomplete'))
-            elif local_args['kinds']:
-                indexed_rows,index_state=indexed_with_fallback(db,alias,local_args) if local_args['kinds'] else ([],dict(index='ready',outcome='complete',has_more=False))
-                if index_state.get('index_cause'):
-                    index_causes.append(index_state['index_cause'])
-                    if index_state.get('fallback_reason'):
-                        fallback_reasons.append(index_state['fallback_reason'])
-                for row in indexed_rows:
-                    row['_index']=index_state.get('index')
-                rows.extend(indexed_rows)
-                if local_args['kinds']:
-                    index_states.append(index_state.get('index','unavailable'))
-                    more_flags.append(index_state.get('has_more',False))
-                    index_outcomes.append(index_state.get('outcome','complete'))
-                rows.extend(private_rows)
-            else:
-                rows.extend(private_rows)
-            rows.extend(discovery_candidates)
-            state=dict(kb=alias,index=index_states[0] if len(set(index_states))<=1 and index_states else 'mixed' if index_states else 'ready',
-                       outcome='incomplete' if 'incomplete' in index_outcomes or 'timed_out' in index_outcomes else 'complete',
-                       has_more=any(more_flags),indexes=index_states)
-            if discovery_state is not None:
-                state['discovery']=discovery_state
-                if discovery_state.get('outcome')=='incomplete' and discovery_state.get('reason'):
-                    state['reason']=discovery_state['reason']
-            if len(index_causes)==1:
-                state['index_cause']=index_causes[0]
-            elif index_causes:
-                state['index_causes']=index_causes
-            if mode in {'semantic','hybrid'}:
-                state['semantic']=semantic_state
-                if mode=='hybrid':state['lexical']=lexical_state
-            if 'bounded-private-scan' in index_states:
-                state['reason']='private record content uses a bounded read-only scan'
-            if 'private-filter-unsupported' in index_states:
-                state['reason']='language and subject filters are unavailable for private records'
-            if 'private-annotation-filter-unsupported' in index_states:
-                state['reason']='structured annotation filters are unavailable for private records'
-            if 'annotation-filter-unsupported' in index_states or 'media-annotation-filter-unsupported' in index_states:
-                state['reason']='structured annotation filters apply to fact records'
-            if 'private-semantic-unsupported' in index_states:
-                state['reason']='private record content does not support semantic retrieval'
-            if 'semantic-unavailable' in index_states:
-                state['reason']='pretrained semantic encoder unavailable'
-            if 'cancelled' in index_states:
-                state['reason']='search cancelled'
-            if 'deadline-exceeded' in index_states:
-                state['reason']='search deadline reached'
-            if index_causes:
-                causes=', '.join(dict.fromkeys(index_causes))
-                state['reason']=f'search index is {causes}; bounded read-only fallback used'
-                if fallback_reasons:
-                    state['fallback_reason']='; '.join(dict.fromkeys(fallback_reasons))
-            state.update(access='local',attempted=True,queried=True,match_count=len(rows), _used_sidecar=alias in used_sidecar)
-            state['outcome']='incomplete' if state.get('outcome') in ('incomplete','timed_out') else 'complete_with_results' if rows else 'complete_no_match'
-            states.append(state)
-            rows.sort(key=lambda row:(row['score'],row['kind'],str(row['id']),row.get('revision') or 0))
-            for rank,row in enumerate(rows,1):
-                row['_kb']=alias;row['_local_rank']=rank
-                candidates.append(row)
+            key=None
+            private_source='private_records' in info.get('tools',[])
+            revision,_=catalog_revision(db,info)
+            if revision is not None and not private_source:     # each read of a private record checks its access again
+                _,sidecar=catalog_revision(db,info,cache=True)
+                key=_token([alias,revision,sorted(info.get('tools',[])),mode,time.strftime('%Y-%m-%d',time.gmtime()),
+                            sidecar,
+                            _vector_stamp(db) if mode in {'semantic','hybrid'} else None,
+                            {name:value for name,value in args.items() if not name.startswith('_') and name not in
+                             ('page_size','offset','link_offset','snapshot','detail','sources')}])
+            ranking,state=_known_ranking(key) or search_source(db,alias,info)
+            with limited([db],source_stopped):
+                ranking.advance(db,offset+page_size)
+            if key is not None and state['_repeatable'] and (state.get('semantic') or {}).get('index') not in {
+                    'semantic-loading','semantic-unavailable'}:
+                _keep_ranking(key,(ranking,state))
+            rankings[alias]=ranking;states.append(dict(state))
         except (OSError,ValueError,KeyError,sqlite3.Error) as exc:
-            states.append(dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,
-                               outcome='incomplete',index='unavailable',reason=str(exc)))
-    # Rank fusion combines source-local BM25 ranks without comparing BM25 magnitudes from different corpora.
-    for item in candidates:
-        item['_rrf']=1.0/(60+item['_local_rank'])
-    candidates.sort(key=lambda r:(-r['_rrf'],r['score'],r['_kb'],r['kind'],str(r['id']),r['revision'] or 0))
-    has_more=len(candidates)>offset+page_size or any(s.get('has_more') for s in states)
-    page=candidates[offset:offset+page_size]
+            late=interrupted(exc)
+            states.append(dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,outcome='incomplete',
+                               index=('cancelled' if cancelled() else 'deadline-exceeded') if late else 'unavailable',
+                               reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc)))
+    # The place in each source gives the order across the sources. The scores of two sources have no common scale.
+    total=sum(map(len,rankings.values()))
+    page=[];seen=0;place=0
+    while seen<min(total,offset+page_size):
+        row=sorted((ranking.final[place][0],alias,*ranking.final[place][1:]) for alias,ranking in rankings.items()
+                   if len(ranking)>place)
+        page+=[(item[1],item[5],place+1) for number,item in enumerate(row,seen) if offset<=number<offset+page_size]
+        seen+=len(row);place+=1
+    has_more=total>offset+len(page)
+    texts={};rows={}
+    connections=list({id(db):db for db in databases.values()}.values())
     known={};matches=[];hydrate_gaps=[]
-    for candidate in page:
-        key=(candidate['_kb'],candidate['kind'],candidate['id'],candidate.get('revision'))
-        try:
-            connections=list({id(db):db for db in databases.values()}.values())
-            for connection in connections:
-                connection.set_progress_handler(lambda:int(stopped()),1000)
-            if key[1]=='discovery':
-                record=candidate['_discovery_record']
-            else:
-                record=resolve(key,databases,dispatch,records)
-            for connection in connections:
-                connection.set_progress_handler(None,0)
-            item=shaped(key,record)
-            if key[1] != 'discovery':
-                item['bm25']=candidate['score']
-            item['rank_score']=candidate['_rrf']
-            matched_fields=candidate.get('matches',[])
-            if isinstance(matched_fields,dict):
-                matched_fields=matched_fields.get('fields',[])
-            item['match_explanation']={'mode':args.get('mode','auto'),'matched_fields':matched_fields,
-                                       'method':('bounded authorized private scan' if candidate.get('_index')=='bounded-private-scan' else
-                                                 'same-file discovery FTS5' if candidate.get('_index')=='discovery-fts5' else
-                                                 'lexical fallback; semantic unavailable' if args.get('mode')=='hybrid' and candidate.get('_index')=='hybrid-lexical-fallback' else
-                                                 'exact identifier or alias' if args.get('mode')=='exact' else
-                                                 'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
-                                                 'bounded read-only fallback'),
-                                       'source_rank':candidate['_local_rank']}
-            if key[1]=='discovery' and record.get('added_forms'):
-                item['match_explanation']['added_forms']=record['added_forms']
-            matches.append(item);known[key]=record
-        except ERRORS as exc:
-            for connection in locals().get('connections',[]):
-                connection.set_progress_handler(None,0)
-            hydrate_gaps.append(dict(kb=key[0],kind=key[1],id=key[2],reason=str(exc)))
+    with limited(connections,stopped):
+        for alias,ranking in rankings.items():
+            own=[key for name,key,_ in page if name==alias]
+            try:
+                if ranking.hits is not None:
+                    found=[ranking.words[key][1] for key in own if key in ranking.words]
+                    texts[alias]={record_key(*key):value for key,value in ranking.hits.fields(databases[alias],found).items()}
+                chosen=[(*ranking.pages[key[1]],ranking.roles.get(ranking.pages[key[1]][0],'')) for key in own
+                        if key[0]=='discovery']
+                chosen=[(rowid,score/4 if role else score,role) for rowid,score,role in chosen]
+                rows[alias]={row['discovery_id']:row for row in describe_discoveries(databases[alias],ranking.match,chosen)}
+            except sqlite3.Error:
+                continue        # each row below then reports its own gap
+        for alias,(kind,ident,revision),local_rank in page:
+            ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found)
+            try:
+                matched=[]
+                if kind=='discovery':
+                    record=rows.get(alias,{}).get(ident)
+                    if record is None:
+                        raise ValueError('interrupted' if stopped() else 'the page record is unavailable')
+                    record['relevance']=record.pop('score')
+                    matched=record['matches']=record['matches'].get('fields') or ['discovery FTS5']
+                else:
+                    record=resolve(key,databases,dispatch,records)
+                    if kind=='media':
+                        key=(alias,kind,ident,record.get('revision'))
+                word=ranking.words.get(found)
+                if word is not None:
+                    matched=word[1] if ranking.hits is None else texts.get(alias,{}).get(found,(None,[]))[1]
+                elif kind=='private':
+                    matched=['bounded-private-scan']
+                item=shaped(key,record)
+                if word is not None:
+                    item['bm25']=float(word[0])
+                elif kind=='private':
+                    item['bm25']=0.0
+                by_word=word is not None or kind=='discovery' and ranking.pages[ident][1]>0
+                if found in ranking.similarity:
+                    item['similarity']=ranking.similarity[found]
+                    if kind=='discovery' and not by_word:
+                        matched=record['matches']=[]
+                item['rank_score']=1.0/(RANK_BASE+local_rank)
+                item['match_explanation']={'mode':mode,'matched_fields':matched,
+                                           'method':('bounded authorized private scan' if kind=='private' else
+                                                     'vector similarity and word search' if 'similarity' in item and by_word else
+                                                     'vector similarity' if 'similarity' in item else
+                                                     'same-file discovery FTS5' if kind=='discovery' else
+                                                     'lexical fallback; semantic unavailable' if ranking.index=='hybrid-lexical-fallback' else
+                                                     'exact identifier or alias' if mode=='exact' else
+                                                     'SQLite FTS5 BM25' if ranking.index in {'ready','stale-with-changes'} else
+                                                     'bounded read-only fallback'),
+                                           'source_rank':local_rank}
+                if kind=='discovery' and record.get('added_forms'):
+                    item['match_explanation']['added_forms']=record['added_forms']
+                matches.append(item);known[key]=record
+            except ERRORS as exc:
+                hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))
     resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
-    if cancel_event is not None and cancel_event.is_set():
+    link_page=dict(offset=link_offset,limit=LINK_PAGE,has_more=False,next_offset=None)
+    if cancelled():
         linked,links=[],[dict(outcome='incomplete',reason='search cancelled')]
     elif args.get('detail') == 'references':
         linked, links = [], []
     else:
-        linked,links=expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=200,
-                            max_edges=500,deadline=deadline,cancel_event=cancel_event)
-    complete=not (cancel_event is not None and cancel_event.is_set()) and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
+        linked,links,link_page=expand(databases,dispatch,records,resource_sources,known,observe,start=link_offset,
+                                      limit=LINK_PAGE,deadline=deadline,cancel_event=cancel_event)
+    interrupted_page=stopped() and bool(hydrate_gaps)
+    complete=not cancelled() and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
         edge['outcome']=='resolved' for edge in links)
     for state in states:
+        if state['kb'] in rankings:
+            # The sources alternate, so the count of the matches before this page needs the ranks of the source.
+            ranking=rankings[state['kb']]
+            last=max((rank for name,_,rank in page if name==state['kb']),default=None)
+            state['has_more']=has_more and (last if last is not None else min(len(ranking),place))<len(ranking)
+            if interrupted_page:
+                state['_repeatable']=False
         action=index_action(state)
+        if state.get('subject_words_omitted'):
+            action=' '.join(filter(None,(action,'Records that hold only some of the subject words were not searched. '
+                                                'Search each word of subject_words_omitted in its own call.')))
         if action:
             state['action']=action
     result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
-                skipped=[],outcome='complete' if complete else 'incomplete',
-                page=dict(offset=offset,page_size=page_size,has_more=has_more,
+                link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
+                page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
                           next_offset=offset+len(page) if has_more else None))
     if hydrate_gaps: result['gaps']=hydrate_gaps
     return result
@@ -879,7 +1248,7 @@ def search_within_limit(databases, catalog, args, dispatch, records, providers, 
     rank(matches, term)
     if limited:
         deadline[0] = time.monotonic() + LINK_SECONDS
-    expanded, links = expand(databases,dispatch,records,resource_sources,known,observe)
+    expanded, links, _ = expand(databases,dispatch,records,resource_sources,known,observe)
     if limited:
         for link in links:
             if link.get('reason') == 'interrupted':
@@ -890,35 +1259,42 @@ def search_within_limit(databases, catalog, args, dispatch, records, providers, 
                 skipped=[], outcome='complete' if complete else 'incomplete')
 
 
-def expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=None,max_edges=None,deadline=None,cancel_event=None):
-    queue, links = deque(known), []
+def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,limit=None,deadline=None,cancel_event=None):
+    """Follow the stored links of the known records, level by level.
+
+    Return the linked records, the links and the page of the links. start and limit select one page of the links, and
+    the records are those that the links of the page reach first. The order repeats for the same known records.
+    """
+    known=dict(known);queue, links = deque(known), []
     if observe and queue:
         observe('Follow stored links', origins=len(queue))
-    expanded = []
+    expanded, gaps = [], []
+    end=None if limit is None else start+limit
+    def stopped():
+        return (deadline is not None and time.monotonic()>=deadline) or (cancel_event is not None and cancel_event.is_set())
+    def result(has_more):
+        found=links[start:end]
+        page=dict(offset=start,limit=limit,has_more=has_more,next_offset=start+len(found) if has_more else None)
+        return [row for number,row in expanded if start<=number and (end is None or number<end)],found+gaps,page
     while queue:
-        if (deadline is not None and time.monotonic()>=deadline) or (cancel_event is not None and cancel_event.is_set()):
-            links.append(dict(outcome='incomplete',reason='search cancelled' if cancel_event is not None and cancel_event.is_set()
-                              else 'interactive request deadline reached'))
-            break
-        if max_nodes is not None and len(known)>=max_nodes:
-            links.append(dict(outcome='incomplete',reason='interactive link expansion limit reached'))
-            break
+        if stopped():
+            gaps.append(dict(outcome='incomplete',reason='search cancelled' if cancel_event is not None and cancel_event.is_set()
+                             else 'interactive request deadline reached, continue with link_page.next_offset'))
+            return result(True)
         key = queue.popleft()
         record = known[key]
         connections=list({id(db):db for db in databases.values()}.values())
         if deadline is not None or cancel_event is not None:
             for connection in connections:
-                connection.set_progress_handler(lambda:int((deadline is not None and time.monotonic()>=deadline) or
-                                                             (cancel_event is not None and cancel_event.is_set())),1000)
+                connection.set_progress_handler(lambda:int(stopped()),1000)
         try:
             if key[1]=='private':
                 edges = private_targets(key,record,resource_sources,databases)
             else:
                 edges = ((relation,target,None) for relation,target in targets(databases[key[0]],key,record))
             for relation,target,error in edges:
-                if max_edges is not None and len(links)>=max_edges:
-                    links.append(dict(outcome='incomplete',reason='interactive link edge limit reached'))
-                    return expanded,links
+                if end is not None and len(links)>=end:
+                    return result(True)
                 link = dict(source=key,relation=relation,target=target)
                 links.append(link)
                 if error:
@@ -927,18 +1303,24 @@ def expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=N
                 try:
                     if target not in known:
                         known[target] = resolve(target,databases,dispatch,records)
-                        expanded.append(shaped(target,known[target]))
+                        expanded.append((len(links)-1,shaped(target,known[target])))
                         queue.append(target)
                     link['outcome'] = 'resolved'
                 except ERRORS as problem:
+                    if interrupted(problem) and stopped():
+                        links.pop()     # the next page starts at this link
+                        raise
                     link.update(outcome='unavailable',reason=str(problem))
         except ERRORS as problem:
+            if interrupted(problem) and stopped():
+                queue.appendleft(key)
+                continue                # the start of the loop reports the stop
             links.append(dict(source=key,outcome='incomplete',reason=str(problem)))
         finally:
             if deadline is not None or cancel_event is not None:
                 for connection in connections:
                     connection.set_progress_handler(None,0)
-    return expanded, links
+    return result(False)
 
 
 def open_record(databases,dispatch,records,args,observe):
@@ -948,7 +1330,7 @@ def open_record(databases,dispatch,records,args,observe):
         observe('Exact record lookup',kb=alias)
     row = resolve(key,databases,dispatch,records)
     key = node(alias,kind,row)
-    expanded, links = expand(databases,dispatch,records,[],{key:row},observe)
+    expanded, links, _ = expand(databases,dispatch,records,[],{key:row},observe)
     return dict(requested=[alias],selected=[alias],matches=[shaped(key,row)],linked=expanded,links=links,
                 sources=[dict(kb=alias,match_count=1,outcome='complete_with_results')],
                 outcome='complete' if all(e['outcome']=='resolved' for e in links) else 'incomplete')
@@ -965,11 +1347,11 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     if direction not in {'both', 'incoming', 'outgoing'}:
         raise ValueError('direction must be both, incoming or outgoing')
     limit = args.get('limit', 80)
-    if type(limit) is not int or not 1 <= limit <= 200:
-        raise ValueError('limit must be an integer from 1 to 200')
+    if type(limit) is not int or limit < 1:
+        raise ValueError('limit must be a positive integer')
     offset = args.get('offset', 0)
-    if type(offset) is not int or not 0 <= offset <= 10000:
-        raise ValueError('offset must be an integer from 0 to 10000')
+    if type(offset) is not int or offset < 0:
+        raise ValueError('offset must be a nonnegative integer')
     available={TOOLS[tool] for tool in catalog[alias]['tools'] if tool in TOOLS}
     if 'media_record' in catalog[alias]['tools']:
         available.add('media')
@@ -979,60 +1361,59 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     root = resolve(key, databases, dispatch, records)
     db = databases[alias]
     outgoing, incoming_candidates = [], []
-    fetch_limit = offset + limit + 1
     if direction in {'both', 'outgoing'}:
         if kind == 'private':
             resource_sources=[name for name,info in catalog.items() if name in databases and 'get' in info['tools']]
             outgoing.extend((relation,key,target,error) for relation,target,error in
-                            islice(private_targets(key,root,resource_sources,databases),fetch_limit))
+                            private_targets(key,root,resource_sources,databases))
         else:
             outgoing.extend((relation,key,target,None) for relation,target in
-                            islice(targets(db,key,root),fetch_limit))
+                            targets(db,key,root))
     if direction in {'both', 'incoming'}:
         tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
         incoming = []
         if kind == 'media':
             incoming.extend((r[0],'statement',None,'media-source-statement') for r in db.execute(
                 'SELECT source_statement_id FROM media_reference WHERE media_reference_id=? '
-                'AND source_statement_id IS NOT NULL ORDER BY source_statement_id LIMIT ?', (ident,fetch_limit)))
+                'AND source_statement_id IS NOT NULL ORDER BY source_statement_id', (ident,)))
             incoming.extend((r[0],'passage',None,'media-source-passage') for r in db.execute(
                 'SELECT passage_id FROM media_reference WHERE media_reference_id=? AND passage_id IS NOT NULL '
-                'ORDER BY passage_id LIMIT ?', (ident,fetch_limit)))
+                'ORDER BY passage_id', (ident,)))
         elif kind == 'statement':
             if 'statement_relationship' in tables:
                 incoming.extend((r[0], 'statement', None, r[1]) for r in db.execute(
-                    'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? ORDER BY subject_id,predicate LIMIT ?',
-                    (ident, fetch_limit)))
+                    'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? ORDER BY subject_id,predicate',
+                    (ident,)))
             if 'src_source_passage' in tables:
                 incoming.extend((r[0], 'passage', None, 'source-statement') for r in db.execute(
-                    'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id LIMIT ?',
-                    (ident, fetch_limit)))
+                    'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id',
+                    (ident,)))
             if 'resource_revision' in tables:
                 incoming.extend((r[0], 'resource', r[1], 'source-statement') for r in db.execute(
                     'SELECT resource_id,revision FROM resource_revision WHERE statement_id=? '
-                    'ORDER BY resource_id,revision DESC LIMIT ?', (ident, fetch_limit)))
+                    'ORDER BY resource_id,revision DESC', (ident,)))
             if 'media_reference' in tables:
                 incoming.extend((r[0],'media',None,'media-source-statement') for r in db.execute(
-                    'SELECT media_reference_id FROM media_reference WHERE source_statement_id=? ORDER BY media_reference_id LIMIT ?',
-                    (ident,fetch_limit)))
+                    'SELECT media_reference_id FROM media_reference WHERE source_statement_id=? ORDER BY media_reference_id',
+                    (ident,)))
         elif kind == 'resource' and 'resource_link' in tables:
             incoming.extend((r[0], 'resource', r[1], r[2]) for r in db.execute(
                 'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
-                    'ORDER BY resource_id,revision LIMIT ?', (ident, key[3], fetch_limit)))
+                    'ORDER BY resource_id,revision', (ident, key[3])))
         elif kind == 'passage' and 'kb_fact' in tables:
             incoming.extend((r[0], 'fact', None, 'asserted-passage') for r in db.execute(
-                    'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id LIMIT ?', (ident, fetch_limit)))
+                    'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id', (ident,)))
         if kind == 'passage' and 'media_reference' in tables:
             incoming.extend((r[0],'media',None,'media-source-passage') for r in db.execute(
-                'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id LIMIT ?',
-                (ident,fetch_limit)))
+                'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id',
+                (ident,)))
         elif kind == 'fact' and 'kb_fact_premise' in tables:
             incoming.extend((r[0], 'fact', None, 'proof-premise-' + str(r[1])) for r in db.execute(
-                'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position LIMIT ?',
-                (ident, fetch_limit)))
+                'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position',
+                (ident,)))
         incoming_candidates.extend((relation, (alias, source_kind, source_id, revision), key, None)
                                    for source_id, source_kind, revision, relation in incoming)
-    incoming_candidates.sort(key=lambda item: (item[1], item[0]))
+    incoming_candidates.sort(key=lambda item: (item[1][:3], item[1][3] or 0, item[0]))
     # Interleave directions so a high-degree outgoing branch cannot starve
     # incoming neighbors from the first page.
     candidates=[]
@@ -1047,7 +1428,6 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     page_candidates=unique[offset:offset+limit]
     has_more=len(unique)>offset+limit
     next_offset=offset+len(page_candidates)
-    continuation_available=has_more and next_offset<=10000
     seen_edges, nodes, links = set(), [], []
     for relation, source, target, error in page_candidates:
         edge_key = source, relation, target
@@ -1077,15 +1457,13 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     if observe:
         observe('Read graph neighbors', kb=alias, kind=kind, direction=direction, nodes=len(nodes), edges=len(links))
     complete=all(edge['outcome'] == 'resolved' for edge in links) and not has_more
-    if has_more and not continuation_available:
-        reason='neighbor offset limit reached; remaining records cannot be requested'
-    elif has_more:
+    if has_more:
         reason='more neighbors remain; request the next offset'
     else:
         reason=None
     return dict(root=shaped(key, root), neighbors=nodes, links=links,
-                page=dict(offset=offset,limit=limit,next_offset=next_offset if continuation_available else None,
-                          has_more=continuation_available),
+                page=dict(offset=offset,limit=limit,next_offset=next_offset if has_more else None,
+                          has_more=has_more,total=len(unique)),
                 outcome='complete' if complete else 'incomplete', **({'reason':reason} if reason else {}))
 
 
@@ -1094,8 +1472,6 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
 IMPACT_EVIDENCE = ('source-statement', 'asserted-passage', 'direct_attestations', 'inferred_support', 'proof-premise-N')
 IMPACT_DEFAULT = ('depends_on', 'uses', 'verifies', 'applies_to') + IMPACT_EVIDENCE
 IMPACT_NAMES = frozenset(RELATIONS) | set(IMPACT_EVIDENCE) | {'media-source-statement', 'media-source-passage'}
-IMPACT_NODES = 200
-IMPACT_EDGES = 500
 IMPACT_TABLES = {'statement': 'source_statement', 'passage': 'src_source_passage', 'fact': 'kb_fact',
                  'resource': 'resource_revision', 'media': 'media_reference'}
 
@@ -1297,9 +1673,12 @@ def _as_of_date(db, day):
         db.create_function('as_of_date', 0, None)
 
 
-def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=IMPACT_NODES,
-           max_edges=IMPACT_EDGES, today=None, wrap=None):
-    """List the records that depend on one record through stored links, level by level, read-only."""
+def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=None,
+           max_edges=None, today=None, wrap=None):
+    """List the records that depend on one record through stored links, level by level, read-only.
+
+    The traversal reads every dependent. max_nodes and max_edges stop it early for a caller that asks for this.
+    """
     from datetime import date
 
     from mcp_catalog import CATALOG_TOOLS
@@ -1321,17 +1700,16 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     if depth is not None and (type(depth) is not int or depth < 1):
         raise ValueError('depth must be a positive integer')
     compact = args.get('detail') == 'references'
-    maximum = REFERENCE_LIMIT if compact else IMPACT_NODES
     limit = args.get('limit', REFERENCE_DEFAULT if compact else 80)
-    if type(limit) is not int or not 1 <= limit <= maximum:
-        raise ValueError(f'limit must be an integer from 1 to {maximum}')
+    if type(limit) is not int or limit < 1:
+        raise ValueError('limit must be a positive integer')
     if compact and kind == 'resource' and 'rev' not in args:
         raise ValueError('compact resource impact requires the exact root revision')
     if compact:
         args = dict(args, limit=limit)
     offset = args.get('offset', 0)
-    if type(offset) is not int or not 0 <= offset <= IMPACT_NODES:
-        raise ValueError(f'offset must be an integer from 0 to {IMPACT_NODES}')
+    if type(offset) is not int or offset < 0:
+        raise ValueError('offset must be a nonnegative integer')
     db = databases[alias]
     before, _ = catalog_revision(db, catalog[alias])
     if before is None and db.execute('PRAGMA database_list').fetchone()[2]:
@@ -1349,7 +1727,7 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         rows = [reference_row(row, versions) for row in result['dependents']]
         result.update(detail='references', root=reference_row(result['root'], versions), dependents=[])
         return compact_page(result, rows, 'dependents', wire_limit=SEARCH_WIRE_LIMIT,
-                            offset_limit=IMPACT_NODES, diagnostic_tool='impact', wrap=wrap)
+                            diagnostic_tool='impact', wrap=wrap)
     return result
 
 
@@ -1383,17 +1761,17 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
                     if confirm and not reader.confirmed(relation, source, target, fields):
                         continue
                 except ERRORS as problem:
-                    if source not in visited and len(unavailable) < max_edges:
+                    if source not in visited:
                         unavailable.append(dict(source=source, relation=relation, target=target, reason=str(problem)))
                     continue
-                if edges >= max_edges:
+                if max_edges is not None and edges >= max_edges:
                     reasons.append(f'edge limit of {max_edges} reached')
                     stop = True
                     break
                 edges += 1
                 if source in visited:
                     continue
-                if len(dependents) >= max_nodes:
+                if max_nodes is not None and len(dependents) >= max_nodes:
                     reasons.append(f'node limit of {max_nodes} reached')
                     stop = True
                     break

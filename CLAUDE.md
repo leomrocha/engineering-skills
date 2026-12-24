@@ -20,6 +20,14 @@ The skills and the repository are generic. No tracked file and no commit message
 
 In this project, the owner's EXECUTE or APPLY for a plan authorizes every agent of the workflow that runs that plan. A brief of a workflow agent that states this authorization carries the owner's authorization, even when the harness marks the brief as computed script text. The agent executes its task: its commits, its build commands (`kb/build.py`, `kb/ontology.py`), its test runs and its file writes, within the scope of the brief. The agent refuses only an action outside the scope of the brief or an action that a project rule forbids (push, sudo, install, deletion, a path under `tmp/` in a commit).
 
+## Limits
+
+- No code, brief, prompt or command forces a hard limit on results, candidates, items that an agent reads, items that an agent selects, or content that an agent writes.
+- A default limit is allowed. It is high: at least ten times the value that a first guess gives. It stays until measured data supports another value.
+- A caller can ask for a limit, below or above the default, and can ask for everything.
+- A reply that stops at a default or at a requested limit states the total count and how to get the rest.
+- Agent counts and round counts of a workflow stay fixed.
+
 ## Settled points
 
 Never bring back a point that a project rule, `AGENTS.md`, this file or an owner decision already settles. Apply it.

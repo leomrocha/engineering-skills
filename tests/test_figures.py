@@ -180,6 +180,35 @@ class FigureTests(Fixture):
         self.assertEqual((rows[0]['license_name'], rows[0]['creator']), ('CC BY 4.0', None))
         self.assertIn('Example Institute', rows[0]['attribution'])
 
+    def test_render_upgrades_an_output_folder_without_source_digests(self):
+        self.run_command('find', '--workers', 1)
+        first = self.found()['figures'][0]
+        extra = {**first, 'name': 'p000001-a01', 'figure_id': 'fig:PUMP:p000001-a01', 'region_method': 'imported'}
+        added = self.out / 'imported/PUMP.json'
+        figures.write_json(added, [extra])                         # an earlier version wrote no source_sha256
+        self.run_command('render', '--workers', 1)
+        for figure in (first, extra):
+            value, path = self.description(figure)
+            figures.write_json(path, value)
+        self.assertEqual(self.run_command('check', '--fill')['valid'], 2)
+        records = self.out / 'rendered/PUMP.json'
+        old = json.loads(records.read_text())
+        for record in old.values():
+            del record['source_sha256']
+        figures.write_json(records, old)
+
+        self.assertEqual(self.run_command('check')['valid'], 0)
+        messages = {row['error'] for row in figures.read_lines(self.out / 'errors.jsonl') if row.get('field') == 'image_sha256'}
+        self.assertEqual(len(messages), 1)
+        self.assertIn('run render', messages.pop())
+        self.run_command('render', '--workers', 1)
+        self.assertEqual(self.run_command('check')['valid'], 2)
+
+        (self.root / 'a.pdf').write_bytes(pdf(PAGES[1:]))          # another source file under the same name
+        self.run_command('find', '--workers', 1)
+        self.run_command('render', '--workers', 1)
+        self.assertEqual(self.run_command('check')['valid'], 0)
+
     def test_a_later_description_keeps_the_row_that_the_database_holds(self):
         self.run_command('find', '--workers', 2)
         self.run_command('refs')
@@ -269,6 +298,55 @@ class CaptionTests(unittest.TestCase):
         row = figures.reference_of(figure, {**entry, 'download_url': 'https://example.org/t.pdf'})
         self.assertIsNone(row['license_name'])
         self.assertEqual(normalize(row)['canonical_uri'], 'https://example.org/t.pdf')
+
+
+class WholeBorder(unittest.TestCase):
+    """The border of a figure cuts no line of text. The box of the drawing is 100 to 200 in both directions."""
+
+    def border(self, *lines, outside=()):
+        return figures.whole_border((100, 100, 200, 200), [(line, 'text') for line in lines], set(outside), 600, 800)
+
+    def test_without_text_the_border_is_the_margin(self):
+        self.assertEqual(self.border(), (95, 95, 205, 205))
+
+    def test_a_label_below_the_axis_comes_in_whole(self):
+        self.assertEqual(self.border((120, 202, 140, 230)), (95, 95, 205, 235))
+
+    def test_a_label_that_crosses_the_side_comes_in_whole(self):
+        self.assertEqual(self.border((80, 140, 120, 150)), (75, 95, 205, 205))
+
+    def test_a_caption_and_body_text_stay_outside(self):
+        self.assertEqual(self.border((100, 203, 200, 215), (100, 85, 200, 97), outside=(0, 1)), (95, 97, 205, 203))
+
+    def test_a_headline_wider_than_the_figure_stays_outside(self):
+        self.assertEqual(self.border((20, 80, 400, 98)), (95, 98, 205, 205))
+
+    def test_a_paragraph_does_not_come_in_line_by_line(self):
+        self.assertEqual(self.border(*[(100, y, 200, y + 10) for y in range(202, 400, 12)]), (95, 95, 205, 214))
+
+    def test_a_scanned_list_is_no_page_with_columns(self):
+        def region(lines):
+            caption = {'box': (200, 700, 400, 712), 'lines': {len(lines)}, 'label': 'Figure 1', 'number': '1',
+                       'text': 'Figure 1. Contents'}
+            lines = lines + [((200, 700, 400, 712), 'Figure 1. Contents')]
+            return figures.caption_regions([caption], [], lines, set(), 250, True, 600, 800)[0][0]
+        text = 'a line of a list with more than 25 letters'
+        rows = range(100, 680, 20)
+        whole = region([((100, y, 480, y + 12), text) for y in rows])
+        self.assertLess(whole[0], 101)
+        self.assertGreater(whole[2], 479)
+        halves = [((x, y, x + 240, y + 12), text) for y in rows for x in (40, 320)]
+        caption = {'box': (60, 700, 250, 712), 'lines': {len(halves)}, 'label': 'Figure 1', 'number': '1',
+                   'text': 'Figure 1. Contents'}
+        half = figures.caption_regions([caption], [], halves + [((60, 700, 250, 712), 'Figure 1. Contents')], set(),
+                                       250, True, 600, 800)[0][0]
+        self.assertLess(half[2], 310)
+
+    def test_a_large_text_block_is_no_label(self):
+        self.assertEqual(self.border((100, 202, 200, 400)), (95, 95, 205, 202))
+
+    def test_the_border_stays_on_the_page(self):
+        self.assertEqual(figures.whole_border((0, 0, 600, 800), [((10, 795, 90, 810), 'text')], set(), 600, 800), (0, 0, 600, 800))
 
 
 if __name__ == '__main__':

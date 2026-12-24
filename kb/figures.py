@@ -1,7 +1,8 @@
 """Find, render, check and register the figures of PDF sources. Every path is an argument.
 
   find    one file per source in OUT/found: region, caption, figure number and mentioning pages of each figure
-  render  one PNG file per figure in OUT/png
+  render  one PNG file per figure in OUT/png; also the upgrade of an output folder of an earlier version, whose
+          picture records name no source digest
   import  descriptions of earlier page windows become description files in OUT/json
   queue   work lists in OUT/queue: figures with a caption and without a description
   check   tests each description file; errors go to OUT/errors.jsonl; writes OUT/index.jsonl and OUT/README.md
@@ -527,6 +528,10 @@ def caption_regions(captions, groups, lines, body, column, scan, width, height):
     sides = {side: [candidates(c, side) for c in captions] for side in ('above', 'below', 'beside')}
     served = {side: sum(bool(chosen) for _, chosen in found) for side, found in sides.items()}
     side = max(('above', 'below', 'beside'), key=lambda name: served[name])      # the first one of equal sides
+    # A page with columns has short lines, and few of them cross its middle. A page with a list has short lines too.
+    long = [box for box, text in lines if len(text) >= 25]
+    crossing = sum(box[0] < width / 2 - 15 and box[2] > width / 2 + 15 for box in long)
+    columns = column < 0.55 * width and crossing <= 0.25 * len(long)
     results = []
     for number, caption in enumerate(captions):
         window, chosen = sides[side][number]
@@ -548,7 +553,7 @@ def caption_regions(captions, groups, lines, body, column, scan, width, height):
             continue
         for name in ('above', 'below'):            # no graphic object: the text area between caption and running text
             window, _ = sides[name][number]
-            if column < 0.55 * width:              # a page with columns: stay in the half of the caption
+            if columns:                            # stay in the half of the caption
                 middle, place = width / 2, caption['box']
                 window = (max(window[0], middle - 5) if place[0] >= middle - 5 else window[0], window[1],
                           min(window[2], middle + 5) if place[2] <= middle + 5 else window[2], window[3])
@@ -570,6 +575,43 @@ def caption_regions(captions, groups, lines, body, column, scan, width, height):
         else:
             results.append(((0.0, 0.0, width, height), 'full_page'))
     return results
+
+
+def whole_border(box, lines, outside, width, height):
+    """The box with its margin, moved so that the border cuts no line of text.
+
+    A label that touches the box or its margin moves the border out when it lies in the width or in the height of the
+    box, or when a third of it is in the box. A headline that is wider than the figure does not. This happens one time,
+    so that a paragraph below the figure does not come in line by line. A block of text that reaches further out than half
+    of the box is no label. Each other line moves the border back: body text, a caption (outside), and
+    a line that only the new margin touches. A line that already crosses the drawing itself stays as it is."""
+    def margin(core):
+        return clamp((core[0] - PAD, core[1] - PAD, core[2] + PAD, core[3] + PAD), width, height)
+
+    def belongs(line):
+        wide, high = core[2] - core[0], core[3] - core[1]
+        return (common(line, touched) > 0
+                and max(core[0] - line[0], line[2] - core[2]) <= wide / 2
+                and max(core[1] - line[1], line[3] - core[3]) <= high / 2
+                and (line[0] >= touched[0] and line[2] <= touched[2] or line[1] >= touched[1] and line[3] <= touched[3]
+                     or common(line, core) >= area(line) / 3))
+
+    core = clamp(box, width, height)
+    touched = margin(core)
+    core = clamp(union([core] + [line for i, (line, _) in enumerate(lines) if i not in outside and belongs(line)]),
+                 width, height)
+    frame = list(margin(core))
+    for line, _ in lines:
+        if common(line, frame) > 0 and not inside(line, frame, 0) and common(line, core) <= 0:
+            if line[3] <= core[1]:
+                frame[1] = max(frame[1], line[3])
+            elif line[1] >= core[3]:
+                frame[3] = min(frame[3], line[1])
+            elif line[2] <= core[0]:
+                frame[0] = max(frame[0], line[2])
+            elif line[0] >= core[2]:
+                frame[2] = min(frame[2], line[0])
+    return tuple(frame)
 
 
 def page_figures(content, repeated, counts):
@@ -623,6 +665,11 @@ def page_figures(content, repeated, counts):
         figures.append({'box': union([box] + near), 'region_method': method, 'figure_label': '', 'number': None,
                         'caption': ''})
     figures.sort(key=lambda f: (round(f['box'][1] / 10), f['box'][0]))
+    outside = set(body) | content['caption_lines']
+    for figure in figures:                         # after the sort, so that a border never changes a figure ID
+        # the region of a caption without graphics already holds its labels: no line of the other column comes in
+        area_only = figure['region_method'].startswith('area_')
+        figure['box'] = whole_border(figure['box'], lines, range(len(lines)) if area_only else outside, width, height)
     return figures, scan
 
 
@@ -672,7 +719,7 @@ def find_source(entry):
             scans.append(number)
         for position, figure in enumerate(found, 1):
             name = f'p{number:06d}-f{position:02d}'
-            region = region_of(figure.pop('box'), content['width'], content['height'])
+            region = region_of(figure.pop('box'), content['width'], content['height'], pad=0)
             figure = {'figure_id': f'fig:{entry["id"]}:{name}', 'name': name, 'page_number': number,
                       'region': region, **figure, 'mentioned_on_pages': []}
             figures.append(figure)
@@ -749,8 +796,10 @@ def load_figures(args):
         rows = list(found['figures'])
         added = args.out / 'imported' / f'{identifier}.json'
         if added.exists():
+            # An earlier version stored no digest here. render draws such a region from the present file, and check
+            # compares the digest of a description with that picture, so the region of another file stays invalid.
             rows += [item for item in json.loads(added.read_text(encoding='utf-8'))
-                     if item.get('source_sha256') == entry['sha256']]
+                     if item.get('source_sha256', entry['sha256']) == entry['sha256']]
         rendered = args.out / 'rendered' / f'{identifier}.json'
         rendered = json.loads(rendered.read_text(encoding='utf-8')) if rendered.exists() else {}
         for row in sorted(rows, key=lambda r: (r['page_number'], r['name'])):
@@ -1005,7 +1054,9 @@ def check_description(value, figure, entities=None):
         if key in value:
             test(value[key] == figure[key], key, 'the value differs from the figure', True)
     if value.get('image_sha256'):
-        test(value['image_sha256'] == figure.get('image_sha256'), 'image_sha256', 'the digest differs from the PNG file', True)
+        test(value['image_sha256'] == figure.get('image_sha256'), 'image_sha256',
+             'the digest differs from the PNG file' if figure.get('image_sha256') else
+             'the figure has no PNG file that belongs to the present source file and region: run render', True)
     if 'kind' in value:
         test(isinstance(value['kind'], str) and value['kind'] in KINDS, 'kind', f'allowed: {", ".join(sorted(KINDS))}', True)
     if 'useful' in value:

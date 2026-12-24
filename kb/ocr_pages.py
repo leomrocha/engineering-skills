@@ -1,28 +1,31 @@
-"""Read the pages without a text layer with the local Tesseract program and update the page files.
+"""Read the pages without a text layer into the page files, through a DoclingDocument file for each source.
 
-Input: the scan page list of kb/pdf_pages.py ({source_id: [page, ...]}), the page files (pages/SOURCE_ID.jsonl) and
-the source lists. Each page is rendered with pypdfium2 and read by `tesseract`. A page with a mean word confidence
-of --min-confidence or more receives the text, page_kind `body`, read_by `ocr`, ocr_confidence and text_changed
-true. A page below the limit keeps its row and goes to the report as `low_confidence`. The script writes no
-database.
+Input: the scan page list of kb/pdf_pages.py ({source_id: [page, ...]}), the page files (pages/SOURCE_ID.jsonl) and the
+source lists. kb/docling_convert.py converts each source of the list one time (folder --converted, with Tesseract for the
+scan pages). A source with a finished conversion needs no new run. kb/document_items.py gives the text of each page.
+
+Each page keeps its OCR text, ocr_confidence (0 to 100), ocr_state, docling_sha256 and read_by `ocr`:
+  read              the confidence is --min-confidence or more. The page receives page_kind `body`.
+  low_confidence    the confidence is below the limit. The page keeps its page kind.
+  short             the text has fewer than 30 characters. The page keeps its page kind.
+  failed            the page keeps its text and receives ocr_error.
+A page with the OCR text also has text_state, word_share, missing_words and, when present, added_lines and unit_candidates
+(kb/document_items.py). The script writes no database.
 """
 import argparse
-import csv
 import hashlib
-import io
 import json
 import os
-import subprocess
-from concurrent.futures import ProcessPoolExecutor
+import re
 from pathlib import Path
 
 TESSERACT_LANGUAGES = {'en': 'eng', 'fr': 'fra', 'de': 'deu', 'es': 'spa', 'it': 'ita', 'pt': 'por', 'nl': 'nld',
                        'ja': 'jpn', 'ru': 'rus', 'zh': 'chi_sim'}
 
-
-def installed_languages():
-    out = subprocess.run(['tesseract', '--list-langs'], capture_output=True, text=True, check=True).stdout
-    return set(out.split('\n')[1:]) - {''}
+# Fields of a page line that describe its text. A row takes them with the text.
+TEXT_FIELDS = ('text_state', 'word_share', 'missing_words', 'added_lines', 'unit_candidates')
+MIN_CONFIDENCE = 70.0
+MIN_CHARACTERS = 30
 
 
 def tesseract_language(tag, installed):
@@ -31,80 +34,104 @@ def tesseract_language(tag, installed):
     return code if code in installed else 'eng'
 
 
-def text_of_tsv(tsv):
-    """Text with line and paragraph breaks, and the mean word confidence, of a Tesseract TSV output."""
-    lines, confidences = {}, []
-    for row in csv.DictReader(io.StringIO(tsv), delimiter='\t', quoting=csv.QUOTE_NONE):
-        word = (row.get('text') or '').strip()
-        if row.get('level') != '5' or not word:
-            continue
-        key = tuple(int(row[k]) for k in ('block_num', 'par_num', 'line_num'))
-        lines.setdefault(key, []).append(word)
-        confidences.append(float(row['conf']))
-    out, previous = [], None
-    for key in sorted(lines):
-        if previous is not None and key[:2] != previous[:2]:
-            out.append('')
-        out.append(' '.join(lines[key]))
-        previous = key
-    return '\n'.join(out), round(sum(confidences) / len(confidences), 1) if confidences else 0.0
+CJK = re.compile(r'[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]')
 
 
-def read_page(job):
-    """(source_id, page, text, confidence, error) of one page."""
-    source_id, path, page, language, dpi = job
-    try:
-        import pypdfium2
-        document = pypdfium2.PdfDocument(path)
-        image = document[page - 1].render(scale=dpi / 72).to_pil().convert('L')
-        buffer = io.BytesIO()
-        image.save(buffer, 'PNG')
-        run = subprocess.run(['tesseract', '-', '-', '-l', language, '--dpi', str(dpi), 'tsv'], input=buffer.getvalue(),
-                             capture_output=True, timeout=300, check=True, env={**os.environ, 'OMP_THREAD_LIMIT': '1'})
-        text, confidence = text_of_tsv(run.stdout.decode('utf-8', 'replace'))
-        return source_id, page, text, confidence, None
-    except Exception as error:  # one page stops no other page
-        return source_id, page, '', 0.0, f'{type(error).__name__}: {error}'
+def join_words(words):
+    """Join the words of one line. Two words that meet at Japanese or Chinese characters get no space."""
+    text = ''
+    for word in words:
+        text += word if not text or CJK.match(text[-1]) and CJK.match(word[:1]) else ' ' + word
+    return text
 
 
-def update_rows(rows, results, min_confidence, min_characters=30):
-    """Update the rows of one source in place. Return the page numbers per state."""
+def ocr_state(text, confidence, min_confidence=MIN_CONFIDENCE, min_characters=MIN_CHARACTERS):
+    """`short` for a text below the character limit, `low_confidence` below the confidence limit, else `read`."""
+    return ('short' if len(text.strip()) < min_characters else 'low_confidence' if confidence < min_confidence
+            else 'read')
+
+
+def update_rows(rows, results, min_confidence=MIN_CONFIDENCE, min_characters=MIN_CHARACTERS, docling_sha256=None):
+    """Update the rows of one source in place. Return the page numbers per state.
+
+    Each page keeps its OCR text, its confidence and its `ocr_state`. Only a page with the state `read` receives the page
+    kind `body`. A page with the state `low_confidence` or `short` keeps its page kind. When such a page holds a text, the
+    OCR text goes to `ocr_text`. A text that the OCR text replaces goes to `replaced_text`. A failed page keeps its text
+    and receives the error. A result can hold a fourth value: the TEXT_FIELDS of the OCR text. The row takes them when it
+    holds that text.
+    """
     states = {'read': [], 'low_confidence': [], 'no_text': [], 'failed': []}
     for row in rows:
         result = results.get(row.get('page_number'))
         if result is None:
             continue
-        text, confidence, error = result
-        state = ('failed' if error else 'no_text' if len(text.strip()) < min_characters
-                 else 'low_confidence' if confidence < min_confidence else 'read')
-        states[state].append(row['page_number'])
+        text, confidence, error, *fields = result
+        if error:
+            states['failed'].append(row['page_number'])
+            row.update(ocr_state='failed', ocr_error=error)
+            continue
+        state = ocr_state(text, confidence, min_confidence, min_characters)
+        states['no_text' if state == 'short' else state].append(row['page_number'])
+        row.pop('ocr_error', None)
+        row.update(ocr_state=state, ocr_confidence=confidence, read_by='ocr')
+        if docling_sha256:
+            row.update(docling_sha256=docling_sha256, method='docling')
         if state == 'read':
-            row.update(text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), page_kind='body', read_by='ocr',
-                       ocr_confidence=confidence, text_changed=True)
+            row['page_kind'] = 'body'
+        prior = row.get('text') or ''
+        if state != 'read' and prior.strip():
+            row['ocr_text'] = text
+        elif text.strip() and text != prior:
+            if prior.strip():
+                row['replaced_text'] = prior
+            row.update(text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), text_changed=True)
+        if fields and row.get('text', '') == text:
+            for name in TEXT_FIELDS:
+                row.pop(name, None)
+            row.update(fields[0])
     return states
 
 
+def page_results(converted, source_id, path, digest, pages):
+    """({page: (text, confidence, error, TEXT_FIELDS of the line)}, SHA-256 of the DoclingDocument) from the finished conversion of a source."""
+    import document_items
+    lines = document_items.page_lines(converted, source_id, path, digest)
+    if not lines:
+        raise ValueError('no finished conversion of this file')
+    results = {}
+    for page in pages:
+        line = lines.get(page)
+        if line is None:
+            results[page] = '', 0.0, 'the document has no such page'
+        else:
+            results[page] = (line['text'], line.get('ocr_confidence') or 0.0, line.get('error'),
+                             {name: line[name] for name in TEXT_FIELDS if name in line})
+    return results, next(iter(lines.values()))['docling_sha256']
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--scan-pages', type=Path, required=True)
     parser.add_argument('--pages', type=Path, required=True, help='folder of the page files')
     parser.add_argument('--source-list', type=Path, action='append', required=True)
     parser.add_argument('--languages', type=Path, help='output of kb/detect_languages.py')
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--dpi', type=int, default=300)
-    parser.add_argument('--min-confidence', type=float, default=70.0)
-    parser.add_argument('--workers', type=int, default=os.cpu_count())
+    parser.add_argument('--converted', type=Path, help='folder --out of kb/docling_convert.py (default: converted beside --pages)')
+    parser.add_argument('--min-confidence', type=float, default=MIN_CONFIDENCE)
+    parser.add_argument('--workers', type=int, choices=(1, 2, 3), default=1)
+    parser.add_argument('--device', choices=('auto', 'cpu', 'mps', 'cuda'), default='auto')
     args = parser.parse_args(argv)
+    import docling_convert
+    converted = args.converted or args.pages.parent / 'converted'
     sources, registered = {}, {}
     for source_list in args.source_list:
-        for line in source_list.read_text(encoding='utf-8').splitlines():
+        for line in source_list.read_text(encoding='utf-8').split('\n'):
             if line.strip():
                 entry = json.loads(line)
                 registered.setdefault(entry['id'], entry.get('sha256'))
                 sources.setdefault(entry['id'], (os.path.normpath(source_list.parent / entry['path']), entry.get('language')))
     detected = {row['source_id']: row.get('language') for row in
                 (json.loads(args.languages.read_text(encoding='utf-8')) if args.languages else [])}
-    installed = installed_languages()
     wanted, jobs, report, revisions = json.loads(args.scan_pages.read_text()), [], {}, {}
     for source_id, pages in wanted.items():
         if source_id not in sources:
@@ -121,30 +148,33 @@ def main(argv=None):
             continue
         tag = tag or detected.get(source_id)
         tag = tag[0] if isinstance(tag, list) and tag else tag
-        jobs += [(source_id, path, page, tesseract_language(tag, installed), args.dpi) for page in pages]
-    results = {}
-    with ProcessPoolExecutor(args.workers) as pool:
-        for source_id, page, text, confidence, error in pool.map(read_page, jobs):
-            results.setdefault(source_id, {})[page] = (text, confidence, error)
-    for source_id, pages in results.items():
-        target = args.pages / f'{source_id}.jsonl'
+        jobs.append(dict(path=path, source_id=source_id, out=str(converted), language=tag or None,
+                         registered=revisions[source_id], device=args.device, scan_pages=tuple(pages)))
+
+    def log(record):
+        if record['event'] == 'error':
+            report[record['source_id']] = {'error': record['error']}
+    docling_convert.run_jobs(jobs, args.workers, log)
+    for source_id in (job['source_id'] for job in jobs):
+        if source_id in report:
+            continue
+        target, path = args.pages / f'{source_id}.jsonl', sources[source_id][0]
         try:
-            rows = [json.loads(line) for line in target.read_text(encoding='utf-8').splitlines()]
-            with open(sources[source_id][0], 'rb') as pdf:
+            rows = [json.loads(line) for line in target.read_text(encoding='utf-8').split('\n') if line.strip()]
+            with open(path, 'rb') as pdf:
                 if hashlib.file_digest(pdf, 'sha256').hexdigest() != revisions[source_id]:
                     raise ValueError('the PDF changed during OCR')
             if any(row.get('source_sha256') != revisions[source_id] for row in rows):
                 raise ValueError('the cached pages lack a matching source digest')
+            pages, document = page_results(converted, source_id, path, revisions[source_id], wanted[source_id])
         except (OSError, ValueError, AttributeError) as exc:
             report[source_id] = {'error': str(exc)}
             continue
-        report[source_id] = update_rows(rows, pages, args.min_confidence)
+        report[source_id] = update_rows(rows, pages, args.min_confidence, docling_sha256=document)
         errors = {page: value[2] for page, value in pages.items() if value[2]}
         if errors:
             report[source_id]['errors'] = errors
-        temporary = target.with_suffix('.jsonl.tmp')
-        temporary.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows), encoding='utf-8')
-        os.replace(temporary, target)
+        docling_convert.write_atomic(target, ''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
     print(json.dumps({state: sum(len(r.get(state, [])) for r in report.values())
                       for state in ('read', 'low_confidence', 'no_text', 'failed')}))

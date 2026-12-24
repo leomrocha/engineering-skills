@@ -15,7 +15,7 @@ title: Save and recall project evidence
 
 ## Resume a launcher task
 
-1. **Select the task.** In a project with the runtime configured, use the request ID from the launcher receipt.
+1. **Select the task.** In a project with the runtime configured, use the request ID from the launcher receipt. Without the ID, name the object: `eng_sk recall "Bay 04"` lists the earlier tasks, the reason of each match and the open issues. Another letter case, a spelling error or another operation still finds the task. Run the command in `next` for more results. Add `--source all` to search the documents, scripts, procedures, preferences and knowledge collections too. [Find earlier work by its object](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#find-earlier-work-by-its-object)
 2. **Read the prior evidence.** Run `eng_sk status REQUEST_ID --detail task`. Task status follows links among that request’s records and reports candidates for reuse. An exact logbook entry lookup uses the segment and ordinal instead.
 3. **Inspect an affected result.** If the drawing limits change, inspect the diameter comparison again. The launcher can identify dependent stages when the records contain those links. It reports uncertainty when the evidence cannot establish reuse. [Task status and scoped recall](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#read-task-status-and-scoped-recall)
 

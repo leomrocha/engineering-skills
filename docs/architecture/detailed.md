@@ -128,11 +128,15 @@ A shared request uses one execution receipt only when its exact references and c
 
 ## 4. Project memory and recall
 
-Use the **request ID** to resume a launcher task, the **segment and entry number** to read an original logbook event, or the **resource ID and revision** to find the procedure behind a decision.
+Use the **request ID** or the **name of the object** to resume a launcher task, the **segment and entry number** to read an original logbook event, or the **resource ID and revision** to find the procedure behind a decision.
 
 ```mermaid
 flowchart TD
     id["Request ID"] --> recall["Task recall"]
+    object["Object named in the request"] --> match["Compare with recorded objects"]
+    match --> recall
+    sources["Project documents, scripts, procedures, preferences and knowledge collections"] -->|"--source"| recall
+    recall --> rules["Owner rules and receipt conflicts"]
     recall --> current["Working state"]
     recall --> prior["Verified earlier cases"]
     recall --> failed["Failed or blocked attempts"]
@@ -147,7 +151,7 @@ flowchart TD
     original --> context["Optional case, component, units, conditions and outcome"]
 ```
 
-For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
+For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
 ## 4. Knowledge-base schemas and source evidence
 

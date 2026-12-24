@@ -114,3 +114,16 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
 6. **Add a schema adapter.**
 
    The [catalog reader](mcp_catalog.py) checks the statement tables, the ontology tables and their query columns, or the reviewed resource tables and seal. A new schema needs a capability check, fixed read-only queries, source attribution and a stdio test with a local fixture. Private decision stores, controlled-language edition stores with lookup grants, project inference runs and version 0.3 evidence stores use separate interfaces. JSON and JSON Lines supply configuration, records and exchanges. RDF files supply import data. The catalog exposes SQLite snapshots with the supported schema layers.
+
+
+7. **Answer one goal and consult a case.**
+
+   Call `answer_goal` and `consult_case` when `list_kbs` names them for the KB. A KB without rule tables never offers them. Both tools run the rules again on the assertions of one date and read no stored conclusion. The default date is the current date. An assertion or a rule outside its validity dates is no evidence at this date. The tools write nothing, and the owner decides.
+
+   `answer_goal` says why one statement holds, is `contested` or does not hold: `{"kb":"software-engineering","triple":["my:outage","rdf:type","se:Incident"],"observations":[{"id":"o1","triple":["my:outage","rdf:type","se:Outage"],"origin":"log","evidence_id":"log-1"}]}`. `consult_case` takes `observations` without `triple` and returns every conclusion of the task. [The ontology guide](ONTOLOGY.md#answers-for-one-goal) defines each key.
+
+   A page holds `limit` rows (default 1000, no upper limit) of the long lists: `why`, `why_not`, `facts` and `sources`, or `conclusions`, `questions` and `withdrawn`. `totals` counts the rows of each list. Every page holds all other keys in full, for example `status`, `claims`, `contradictions`, `checks`, `ended`, `outside_dates` and `inactive_rules`. While `page.has_more` is true, repeat the call with `offset` from `page.next_offset` and `snapshot` from `page.snapshot`. A premise in `why` can name a fact of a later page, and a `passage_id` can name a row of `sources` of a later page. Each page runs the rules again, so a larger `limit` saves time. A `limit` of `page.total` gives every row in one page.
+
+   `find_rules` ranks all text rules of a KB for a task: `{"kb":"software-engineering","task":"Replace the pump of cooling loop 2 without a stop of the plant."}`. It takes `kb`, `task`, `answers`, `show`, `order`, `as_of`, `limit` (default 200, no upper limit), `offset` and `snapshot`. The position is a reading order and no evidence. [The ontology guide](ONTOLOGY.md) describes the ranking.
+
+   An error names the refused observation, date or triple. Correct it and repeat the call. After the error `restart at offset 0`, the question, the date or the database changed: repeat the first call without `offset` and `snapshot`.

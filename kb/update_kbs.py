@@ -7,7 +7,8 @@ Terms:
   installed_at: the UTC time of the install of the user database (key installed_at of the binding file
     .engineering-skills/binding.json).
   row times: the columns _created_at and _last_updated_at of each table (kb/row_write.py). A null _created_at of a
-    package row counts as a time before every install. A null _last_updated_at of a user row means that the user
+    package row counts as a time before every install. The discovery tables have no row times: a package row without
+    a user row enters the user database, and a user row with another content stays and is listed as a conflict. A null _last_updated_at of a user row means that the user
     database holds no row time for the row: the tools before the row time columns wrote no row time.
 
 For each table of the package database, update-kbs compares each package row with the user row with the same
@@ -123,7 +124,9 @@ def _merge_table(db, table, installed, next_time, result):
     select = ','.join(columns)
     times = ',' + ','.join(TIME_COLUMNS)
     user = {}
-    for row in db.execute(f'SELECT {select}{times} FROM main.{table}'):
+    # The discovery tables hold no row times. Their rows of the user count as rows without a time.
+    user_times = has_times(db, table)
+    for row in db.execute(f'SELECT {select}{times if user_times else ",NULL,NULL"} FROM main.{table}'):
         user[tuple(row[i] for i in index)] = (tuple(row[:count]), row[count], row[count + 1])
     counts = dict(added=0, updated=0, unchanged=0, kept=0, conflicts=0, deleted_by_user=0)
     where = ' AND '.join(f'{k} IS ?' for k in key)
@@ -135,9 +138,9 @@ def _merge_table(db, table, installed, next_time, result):
         key_values = tuple(content[i] for i in index)
         mine = user.get(key_values)
         if mine is None:
-            if created is not None and parse_time(created) > installed:
+            if not (user_times or package_times) or created is not None and parse_time(created) > installed:
                 try:
-                    write(db, table, content, columns=columns, times=(created, updated))
+                    write(db, table, content, columns=columns, times=(created, updated) if package_times else None)
                 except sqlite3.IntegrityError as error:
                     counts['conflicts'] += 1
                     result['conflicts'].append(dict(table=table, key=dict(zip(key, key_values)), reason=str(error)))

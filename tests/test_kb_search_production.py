@@ -71,7 +71,7 @@ class ProductionSearchBenchmarkTests(unittest.TestCase):
             writer.commit()
         with closing(benchmark.readonly(self.source)) as db:
             stale = benchmark.api_search(db, {'term': 'freshness marker', 'mode': 'auto', 'page_size': 10})
-            self.assertEqual(stale['sources'][0]['index'], 'bounded-readonly-fallback')
+            self.assertEqual(stale['sources'][0]['index'], 'stale-with-changes')
             self.assertIn('S-BENCH-UPDATE-01', [row['id'] for row in stale['matches']])
             refreshed = build_index(self.source)
             self.assertGreater(refreshed['changed_documents'], 0)

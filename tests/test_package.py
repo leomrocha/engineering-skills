@@ -253,7 +253,7 @@ def request(mode):
     return dispatch({'fixture': db}, 'search_kbs',
                     {'sources': ['fixture'], 'term': 'bearing', 'mode': mode, 'page_size': 5})
 inactive = request('semantic')
-assert inactive['sources'][0]['semantic']['index'] == 'semantic-unavailable', inactive
+assert inactive['sources'][0]['semantic']['index'] == 'semantic-off', inactive
 assert inactive['matches'] == [], inactive
 assert 'semantic_index' not in sys.modules
 assert not (package / 'kb/semantic_index.py').exists()
@@ -264,7 +264,8 @@ assert 'semantic_index' not in sys.modules
 assert db.execute('PRAGMA query_only').fetchone()[0] == 1
 db.close()
 '''
-        env = dict(os.environ, XDG_CACHE_HOME=str(self.work / 'cache'))
+        env = dict(os.environ, XDG_CACHE_HOME=str(self.work / 'cache'),
+                   XDG_CONFIG_HOME=str(self.work / 'config'))  # the vector setting of this user stays out
         result = subprocess.run([sys.executable, '-B', '-c', script,
                                  str(self.install), str(self.work)],
                                 cwd=self.work, env=env, capture_output=True, text=True)

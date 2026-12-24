@@ -130,7 +130,7 @@ Codex requires review and trust for a new or changed hook definition. Open `/hoo
 
 The local SessionStart hook reads the router and returns context without making a model request. The router text consumes model context tokens. When Codex does not deliver the verified router context, select Engineering Router manually or include it with the first task prompt.
 
-### Use the 15 local command families
+### Use the 17 local command families
 
 Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the project root to view examples, preview local changes and confirm an operation in the trusted terminal. This terminal route needs the project helper from full project setup. Use `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_help FAMILY'` to read one family. These command families are also available as portable ChatGPT command entries when the workspace has installed them.
 
@@ -139,6 +139,8 @@ Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the proje
 | `harness` | `/eng_sk_harness status` | Show or change harness state. |
 | `llm` | `/eng_sk_llm status` | Show or change model permission and request location. |
 | `vpn` | `/eng_sk_vpn status` | Show or change the VPN confirmation requirement. |
+| `classifier` | `/eng_sk_classifier status` | Turn the local request classifier (spaCy) on or off. |
+| `vectors` | `/eng_sk_vectors status` | Turn local search by meaning on or off, and select its model and sizes. |
 | `providers` | `/eng_sk_providers` | List or change model providers. |
 | `services` | `/eng_sk_services` | List or change model services. |
 | `models` | `/eng_sk_models` | List or change model deployments. |

@@ -26,6 +26,8 @@ import passages  # noqa: E402
 sys.path.insert(0, str(ROOT / 'tests'))
 from test_extract import make_pdf  # noqa: E402
 
+os.environ[extract.PDF_ROUTE_VARIABLE] = 'windows'  # the build commands of these tests leave each PDF to the agents
+
 FIXTURES = ROOT / 'tests' / 'fixtures'
 TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
           '@prefix ex: <http://c.example/> .\n<http://c.example/onto> a owl:Ontology .\n'

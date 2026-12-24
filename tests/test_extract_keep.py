@@ -151,7 +151,7 @@ class ExtractKeepTest(unittest.TestCase):
     def test_comparison_of_a_kept_run_with_a_fresh_run_fails_when_kept_entry_returns_a_wrong_entry(self):
         original = extract.kept_entry
 
-        def wrong(earlier, item, src, digest, kind, out_dir):
+        def wrong(earlier, item, src, digest, kind, out_dir, *rest):
             entry = original(earlier, item, src, digest, kind, out_dir)
             if entry is not None:
                 entry["source_sha256"] = "0" * 64
@@ -163,7 +163,7 @@ class ExtractKeepTest(unittest.TestCase):
         self.assertEqual(output_digests(kept_out), output_digests(fresh_out))
 
     def test_comparison_of_a_kept_run_with_a_fresh_run_fails_when_kept_entry_keeps_the_entry_of_a_changed_source_file(self):
-        def keep_all(earlier, item, src, digest, kind, out_dir):
+        def keep_all(earlier, item, src, digest, kind, out_dir, *rest):
             return copy.deepcopy(earlier) if earlier else None
 
         kept_root, fresh_root = self.tmp / "kept", self.tmp / "fresh"

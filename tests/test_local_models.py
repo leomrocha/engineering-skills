@@ -1,0 +1,343 @@
+"""Verify the options, the resident process, the vector index and the joined search with an invented small model."""
+
+import base64
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
+
+import catalog_search
+from harness import commands, local_models, operations
+
+try:
+    import numpy as np
+    from safetensors.numpy import save_file
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    import embedding
+    import vector_index
+except ImportError:
+    np = None
+
+WORDS = ['queue', 'broker', 'message', 'beam', 'steel', 'load', 'file', 'attente', 'poutre', '[UNK]']
+
+
+class Folders(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        change = patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root / 'config'), XDG_CACHE_HOME=str(self.root / 'cache'))
+        change.start()
+        self.addCleanup(change.stop)
+        self.addCleanup(local_models.stop)
+
+
+class Settings(Folders):
+    def test_both_options_are_off_without_a_file_and_with_an_unreadable_file(self):
+        self.assertEqual(local_models.settings(), local_models.DEFAULTS)
+        self.assertFalse(local_models.settings()['vectors'] or local_models.settings()['classifier'])
+        local_models.change(vectors=True, unknown=1)
+        self.assertTrue(local_models.settings()['vectors'])
+        self.assertNotIn('unknown', json.loads(local_models.settings_path().read_text()))
+        local_models.settings_path().write_text('{')
+        value = local_models.settings()
+        self.assertFalse(value['vectors'])
+        self.assertIn('error', value)
+
+    def test_the_process_encodes_texts_with_a_model_that_it_loads_one_time(self):
+        import numpy as np
+        sys.path[:0] = [str(ROOT / 'kb')]
+        import embedding
+        import model_worker
+        loads = []
+
+        class Encoder:
+            def texts(self, texts, task):
+                return np.array([[len(text), task == 'query'] for text in texts], dtype=np.float32)
+
+        with patch.object(embedding, 'load', lambda name, device: loads.append(name) or Encoder()):
+            worker, message = model_worker.Worker(), dict(operation='encode', model='small', key='small@1', texts=['a', 'bcd'])
+            until = time.monotonic() + 20
+            while (answer := worker.answer(message))['state'] == 'loading' and time.monotonic() < until:
+                time.sleep(.01)
+            self.assertEqual(answer, dict(state='ready', vectors=[[1, 1], [3, 1]]))
+            worker.answer(message)
+        self.assertEqual(loads, ['small'])
+
+    def test_an_option_that_is_off_starts_no_process(self):
+        with patch.object(local_models, 'start') as start:
+            self.assertIsNone(local_models.classify('why does the service stop'))
+            local_models.status()
+        start.assert_not_called()
+
+    def test_size_and_model_commands_accept_registered_values_only(self):
+        value = local_models.control('vectors', 'size', '128')['settings']
+        self.assertEqual((value['model'], value['size']), (local_models.registry()['default'], 128))
+        self.assertEqual(local_models.vector_choice(value, 'x')[2], 384)
+        value = local_models.control('vectors', 'full_size', '0')['settings']
+        self.assertIsNone(local_models.vector_choice(value, 'x')[2])
+        for action, argument in (('size', '100'), ('size', 'all'), ('model', 'absent')):
+            with self.subTest(argument=argument), self.assertRaises(ValueError):
+                local_models.control('vectors', action, argument)
+
+    def test_failed_installation_leaves_the_option_off(self):
+        failed = type('Done', (), dict(returncode=1, stderr='no network'))()
+        with patch('importlib.util.find_spec', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'no network'):
+                local_models.install('classifier', run=lambda *_, **__: failed)
+        with patch.object(local_models, 'install', side_effect=ValueError('no network')):
+            with self.assertRaises(ValueError):
+                local_models.control('classifier', 'on')
+        self.assertFalse(local_models.settings()['classifier'])
+
+    def test_both_families_parse_with_a_write_effect_for_each_change(self):
+        for line, expected in (('/eng_sk_classifier on', ('classifier', 'on', None, 'write')),
+                               ('/eng_sk_vectors status', ('vectors', 'status', None, 'read')),
+                               ('/eng_sk_vectors size 128', ('vectors', 'size', '128', 'write')),
+                               ('/eng_sk_vectors full size 384', ('vectors', 'full_size', '384', 'write'))):
+            command = commands.parse(line)
+            self.assertEqual((command.family, command.action, command.argument, command.effect), expected)
+
+
+class Suggestion(unittest.TestCase):
+    ANSWER = dict(question_type='design', question_probability=.8, discipline='software-engineer',
+                  discipline_probability=.7)
+
+    def route(self, prompt, answer):
+        class Store:
+            def snapshot(self):
+                return {}
+        with patch.object(local_models, 'classify', return_value=answer) as classify, \
+                patch.object(operations, 'resolve', return_value=dict(harness=True)), \
+                patch.object(operations.components, 'effective', return_value=True):
+            return json.dumps(operations.suggestion_route(Store(), prompt)), classify.call_count
+
+    def test_the_model_fills_an_empty_part_only(self):
+        text, _ = self.route('please look at my little thing', self.ANSWER)
+        self.assertIn('software-engineer', text)
+        self.assertIn('The local classifier gave: question type (probability 0.80), discipline', text)
+        self.assertEqual(self.route('please look at my little thing', None)[0], '{}')
+        prompt = 'why does the unit test of the REST API and the database migration fail'
+        with_model, calls = self.route(prompt, self.ANSWER)
+        self.assertEqual((with_model, calls), (self.route(prompt, None)[0], 0))
+
+
+@unittest.skipIf(np is None, 'numpy, safetensors or tokenizers is absent')
+class Vectors(Folders):
+    def setUp(self):
+        super().setUp()
+        folder = embedding.model_folder('small')
+        folder.mkdir(parents=True)
+        # Words of one subject share a direction. "attente" is near "queue", and "poutre" is near "beam".
+        table = np.eye(len(WORDS), 8, dtype=np.float32) * .2
+        for place, words in enumerate((('queue', 'broker', 'message', 'attente'), ('beam', 'steel', 'load', 'poutre'))):
+            for word in words:
+                table[WORDS.index(word), place] += 1
+        save_file({'embeddings': table}, folder / 'model.safetensors')
+        tokenizer = Tokenizer(models.WordLevel({word: n for n, word in enumerate(WORDS)}, unk_token='[UNK]'))
+        tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+        tokenizer.save(str(folder / 'tokenizer.json'))
+        files = [dict(path=name, bytes=(folder / name).stat().st_size, sha256=embedding.file_sha256(folder / name))
+                 for name in ('model.safetensors', 'tokenizer.json')]
+        self.spec = dict(type='static', weights='model.safetensors', tensor='embeddings', tokenizer='tokenizer.json',
+                         unknown='[UNK]', repository='example/small', commit='1' * 40, sizes=[4, 8], size=4,
+                         full_size=8, files=files, languages='invented', license='none')
+        self.registry = self.root / 'models.json'
+        self.registry.write_text(json.dumps(dict(version=1, default='small', models=dict(small=self.spec))))
+        change = patch.object(embedding, 'REGISTRY', self.registry)
+        change.start()
+        self.addCleanup(change.stop)
+        self.path = self.root / 'demo.sqlite3'
+        from discovery import SCHEMA
+        self.db = sqlite3.connect(self.path)
+        self.addCleanup(self.db.close)
+        self.db.executescript(SCHEMA.read_text())
+        for ident, text in (('p1', 'queue broker message'), ('p2', 'beam steel load'), ('p3', 'steel beam ' * 200)):
+            self.page(ident, text)
+        self.db.commit()
+
+    def page(self, ident, text):
+        columns = dict(discovery_id=ident, source_id='s', edition_id='e', source_sha256='a' * 64, source_kind='document',
+                       locator=ident, content=text, discovery_status='discovered', text_status='extracted',
+                       ocr_status='not_needed', created_at='2026-01-01')
+        self.db.execute(f"INSERT OR REPLACE INTO discovery_record({','.join(columns)}) "
+                        f"VALUES({','.join('?' * len(columns))})", tuple(columns.values()))
+
+    def search(self, text, **options):
+        from model_worker import Parts
+        parts, searcher = Parts(), vector_index.Searcher()
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            result = searcher.search(parts, str(vector_index.index_path(self.path)), 'small', 4, text, **options)
+            if result is not None:
+                return result
+            time.sleep(.01)
+        self.fail('no answer')
+
+    def test_build_adds_absent_vectors_only_and_removes_vectors_of_changed_text(self):
+        first = vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        self.assertEqual(first['status'], 'ready')
+        self.assertGreater(first['encoded'], 3)
+        again = vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        self.assertEqual((again['encoded'], again['parts']), (0, first['parts']))
+        self.page('p1', 'message broker')
+        self.db.commit()
+        changed = vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        self.assertEqual((changed['encoded'], changed['parts']), (1, first['parts']))
+        with closing(sqlite3.connect(vector_index.index_path(self.path))) as index:
+            sizes = dict(index.execute('SELECT size,count(*) FROM embedding GROUP BY size'))
+            self.assertEqual(set(sizes), {4, 8})
+            digests = index.execute('SELECT count(DISTINCT digest) FROM record_part').fetchone()[0]
+            self.assertEqual(set(sizes.values()), {digests})
+            self.assertEqual(index.execute('SELECT DISTINCT length(value)-2*size FROM embedding').fetchall(), [(0,)])
+
+    def test_numbers_name_the_same_records_as_the_full_answer(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        with closing(sqlite3.connect(vector_index.index_path(self.path))) as index:
+            names = catalog_search._vector_records(index)
+        for text, kinds in (('queue', None), ('steel beam', ['discovery']), ('queue', ['fact'])):
+            with self.subTest(text=text, kinds=kinds):
+                full = self.search(text, kinds=kinds, full_size=8)
+                short = self.search(text, kinds=kinds, full_size=8, numbers=True)
+                numbers = np.frombuffer(base64.b64decode(short['numbers']), np.int32)
+                values = np.frombuffer(base64.b64decode(short['similarities']), np.float32)
+                self.assertEqual([names[number][:2] for number in numbers],
+                                 [(row[0], row[1]) for row in full['records']])
+                np.testing.assert_allclose(values, [row[3] for row in full['records']], atol=1e-5)
+                self.assertEqual(short['known'], len(names))
+
+    def test_vector_search_returns_every_record_and_refuses_numbers_of_another_file(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        answer = self.search('queue', full_size=8, numbers=True)
+        choice = 'small', 4, 8, vector_index.index_path(self.path)
+        options = dict(settings=lambda: dict(vectors=True), vector_choice=lambda *_: choice)
+        for name, reply, index, count in (('all', answer, 'ready', 3), ('replaced', dict(answer, known=9), 'semantic-loading', 0),
+                                          ('no process', None, 'semantic-loading', 0)):
+            with self.subTest(name=name), patch.object(catalog_search, 'option_settings', lambda: SimpleNamespace(
+                    request=lambda *_, **__: reply, **options)):
+                rows, state = catalog_search.vector_search(self.db, 'queue', None)
+                self.assertEqual((state['index'], len(rows)), (index, count))
+                if rows:
+                    self.assertEqual(rows[0][:3], ('discovery', 'p1', None))
+
+    def test_stopped_build_keeps_its_vectors_and_is_not_ready(self):
+        part = vector_index.build(self.path, 'small', [4], kinds=('discovery',), seconds=0)
+        self.assertEqual((part['status'], part['encoded']), ('partial', 1))
+        with self.assertRaisesRegex(ValueError, 'no complete set'):
+            self.search('queue')
+        self.assertEqual(vector_index.build(self.path, 'small', [4], kinds=('discovery',))['status'], 'ready')
+
+    def test_search_finds_another_language_and_repeats_its_order(self):
+        vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
+        for full_size in (None, 8):
+            result = self.search('file attente', full_size=full_size)
+            self.assertEqual(result['records'][0][:2], ['discovery', 'p1'])
+            self.assertEqual(result, self.search('file attente', full_size=full_size))
+            self.assertEqual([row[1] for row in result['records']].count('p3'), 1)
+        self.assertEqual(self.search('poutre', kinds=['fact'])['records'], [])
+        self.assertEqual(len(self.search('poutre', limit=1)['records']), 1)
+
+    def test_picture_gets_a_vector_of_its_media_record_and_a_damaged_picture_a_report(self):
+        self.db.execute('CREATE TABLE media_reference(media_reference_id TEXT, metadata_json TEXT)')
+        folder = self.root / 'pictures'
+        folder.mkdir()
+        for name in ('beam', 'damaged'):
+            (folder / name).write_text(name)
+        (self.root / 'outside').write_text('outside')
+        self.db.executemany('INSERT INTO media_reference VALUES(?,?)', [
+            (name, json.dumps(dict(image_file=file))) for name, file in
+            (('m1', 'beam'), ('m2', 'damaged'), ('m3', '../outside'), ('m4', 'absent'))])
+        self.db.commit()
+
+        class Pictures(embedding.StaticEncoder):
+            def pictures(self, paths):
+                if paths[0].name == 'damaged':
+                    raise OSError('no image')
+                return self.texts([path.read_text() for path in paths])
+
+        self.spec['type'] = 'image_text'
+        self.registry.write_text(json.dumps(dict(version=1, default='small', models=dict(small=self.spec))))
+        encoder = Pictures(embedding.model_folder('small'), self.spec)
+        for encoded in (4, 0):
+            result = vector_index.build(self.path, 'small', [4, 8], kinds=('discovery', 'media'), images=folder,
+                                        encoder=encoder)
+            self.assertEqual((result['encoded'], result['failed']), (encoded + (encoded and result['parts'] - 4),
+                                                                    [dict(id='m2', reason='no image')]))
+        with patch.dict(embedding.ENCODERS, image_text=Pictures):
+            self.assertEqual(self.search('poutre', kinds=['media'])['records'][0][1], 'm1')
+
+    def test_records_come_in_parts_with_each_record_once(self):
+        self.db.execute('CREATE TABLE src_source_passage(passage_id TEXT, statement_id TEXT, locator TEXT, summary TEXT)')
+        self.db.executemany('INSERT INTO src_source_passage VALUES(?,NULL,?,?)', [
+            (f'n{number}', f'page {number}', 'beam steel') for number in range(5)])
+        self.db.commit()
+        expected = [row[1] for row in vector_index.search_index._documents(self.db)]
+        for count in (1, 2, 5, 50):
+            with patch.object(vector_index, 'READ', count):
+                rows = list(vector_index.record_texts(self.db, ('passage', 'fact')))
+            self.assertEqual([row[1] for row in rows], expected)
+            self.assertEqual(rows[0], ('passage', 'n0', 0, '', 'beam steel page 0'))
+        self.assertEqual(len(expected), 5)
+
+    def test_facts_with_a_language_can_give_their_text_alone(self):
+        self.db.execute('CREATE TABLE kb_fact(fact_id TEXT, subject TEXT, predicate TEXT, object TEXT, language TEXT)')
+        self.db.executemany('INSERT INTO kb_fact VALUES(?,?,?,?,?)', [
+            ('f1', 's:1', 'rdfs:label', 'beam', 'en'), ('f2', 's:1', 'rdf:type', 's:2', None),
+            ('f3', 's:2', 'rdfs:label', ' ', 'en'), ('f4', 's:2', 'rdfs:label', 'queue', 'en')])
+        self.db.commit()
+        plain = [(row[0], row[1], row[2] or 0, row[6], row[7]) for row in vector_index.search_index._documents(self.db)]
+        self.assertEqual(list(vector_index.record_texts(self.db, ('fact',))), plain)
+        self.assertEqual([row[1:] for row in vector_index.record_texts(self.db, ('fact',), 'text')],
+                         [('f1', 0, '', 'beam'), ('f4', 0, '', 'queue')])
+        for options, count in ((dict(facts='text'), 2), ({}, 2), (dict(facts='all'), 4), ({}, 4)):
+            with self.subTest(options):
+                self.assertEqual(vector_index.build(self.path, 'small', [4], kinds=('fact',), **options)['parts'], count)
+
+    def test_download_with_another_digest_is_refused(self):
+        import io
+        (embedding.model_folder('small') / 'tokenizer.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'another SHA-256'):
+            vector_index.get_model('small', opener=lambda *_, **__: io.BytesIO(b'other'))
+        self.assertEqual(embedding.missing_files('small'), ['tokenizer.json'])
+        self.assertEqual(list(embedding.model_folder('small').glob('*.part')), [])
+
+    def test_text_parts_cover_the_whole_text(self):
+        text = ' '.join(f'word{n}.' for n in range(900))
+        parts = embedding.split_text(text)
+        self.assertEqual(' '.join(parts), text)
+        self.assertLessEqual(max(map(len, parts)), embedding.PART_CHARACTERS)
+
+
+@unittest.skipIf(np is None, 'numpy is absent')
+class Process(Folders):
+    def test_one_process_answers_keeps_its_models_and_ends(self):
+        first = local_models.request('warm', 20, wait=True, parts=[])
+        self.assertEqual(first, dict(state='ready'))
+        process = local_models.status()['process']
+        self.assertTrue(process['same_code'])
+        for _ in range(3):
+            local_models.request('warm', 5, wait=True, parts=[])
+        self.assertEqual(local_models.status()['process']['process'], process['process'])
+        self.assertEqual(local_models.socket_path().parent.stat().st_mode & 0o077, 0)
+        with self.assertRaisesRegex(ValueError, 'unknown operation'):
+            local_models.request('other', 5, wait=True)
+        with patch.object(local_models, 'code_version', return_value='changed'):
+            self.assertIsNone(local_models.request('warm', 0.2, parts=[]))
+        end = time.monotonic() + 10
+        while time.monotonic() < end and local_models.status()['process']['state'] != 'stopped':
+            time.sleep(.05)
+        self.assertEqual(local_models.status()['process']['state'], 'stopped')
+
+
+if __name__ == '__main__':
+    unittest.main()

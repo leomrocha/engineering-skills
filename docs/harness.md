@@ -57,6 +57,8 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | `/eng_sk_harness status` | Turn the harness on or off, or show status. |
 | `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. |
 | `/eng_sk_vpn status` | Set or show the VPN confirmation requirement. |
+| `/eng_sk_classifier status` | Turn the local request classifier on or off, or show status. |
+| `/eng_sk_vectors status` | Turn vector search on or off, select model or size, or show status. |
 | `/eng_sk_providers` | List, add, enable, or disable model providers. |
 | `/eng_sk_services` | List, add, enable, or disable model services. |
 | `/eng_sk_models` | List, add, enable, or disable model deployments. |
@@ -109,6 +111,16 @@ For example, “EXECUTE the IFC reconstruction correction” requests an authori
 
 The public `eng_sk route ROLE --mode MODE` command keeps full output as its default. Use `--detail compact` when a caller needs operation-specific context references. A compact route gives the selected operation, mode, owner, skill IDs, mandatory obligation IDs, package version, digest, and section references. Each section reference gives a skill ID, section, package revision, source path, byte bounds, and SHA-256. Resolve one requested section with `uv run --offline --no-sync python -B .engineering-skills/run.py scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. The resolver returns text only after it verifies the section digest against the package section map and current source bytes.
 
+The hook gives earlier work on the object that the request names. It reads the project journal for the modes `discussion`, `local-retrieval`, `planning` and `authority-check`, and for a request without a route. A request without a route receives the text `Earlier work:` with one JSON object. Three fields hold the result:
+
+- `recall`: the references that fit in the reply. Each one gives `reference`, `eligibility`, `reason`, `match` (why the record matches) and `task` (the request ID) when it differs from the reference ID. Project decision rules come first, then the receipt conflicts of the related tasks. A conflict row gives `differing_fields`.
+- `recall_total`: the number of all references.
+- `recall_next`: the complete [`eng_sk recall`](#find-earlier-work-by-its-object) command that reaches every reference. The field is absent when `recall` holds all of them.
+
+When no short text finds the same objects, the command is `eng_sk recall -`. The field `recall_input` then says what to supply: the complete text of the request on standard input.
+
+When the project decision rules do not all fit, `recall_rules_omitted` gives the number of missing rules. `recall_conflicts_omitted` gives the number of missing conflicts. Run `recall_next` before the work continues: its first references are the rules and the conflicts. A rule with no named object starts no recall. The hook searches the project journal only; [`--source`](#search-the-other-sources-of-the-project) searches the documents, scripts and knowledge collections. `recall_diagnostics` names records that the hook cannot read. When the total and the command do not fit beside the route of a long request, the hook shortens the copy of the request in `subject` and marks the cut with `...`. When they still do not fit, the hook returns the full-route fallback.
+
 The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
 
 Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
@@ -147,9 +159,11 @@ The operator can request the task-scoped recall projection with `--detail task`:
 eng_sk status REQUEST_ID --detail task
 ```
 
-The task projection identifies `request_id`, current job `status`, recall `scope`, a `receipt_revision` cursor, all matching `references`, `diagnostics` and `more_references`. Each reference carries its original `kind`, `id`, `revision` and digest, project and scope, provenance, recording time, `eligibility`, `reason` and `authority`. Recall kinds include working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, decision routes, decisions, project decision rules, stage results, procedure revisions and authorized project-log references. The job record keeps each failed, blocked or interrupted attempt in `failed_attempts`, with its status, `failure_code`, cause and time. A later repair of the same request keeps that list. The projection then returns a `failure` reference with `failed_status`, and its `status` field gives the current request status. The projection preserves competing records as separate references. It reports `ELIGIBLE`, `STALE` or `UNKNOWN` for reuse eligibility; an old decision can remain visible with `UNKNOWN` or `STALE`. The projection assigns `authority: NONE` to candidate records. A recalled decision's `permission` field reports its recorded disposition; the recall result itself grants no permission.
+The task projection identifies `request_id`, current job `status`, recall `scope`, a `receipt_revision` cursor, all matching `references`, `diagnostics` and `more_references`. Each reference carries its original `kind`, `id`, `revision` and digest, project and scope, provenance, recording time, `eligibility`, `reason` and `authority`. Recall kinds include working state, verified case memory, failed or blocked attempts, pinned knowledge evidence, decision routes, decisions, project decision rules, receipt conflicts, stage results, procedure revisions and authorized project-log references. The job record keeps each failed, blocked or interrupted attempt in `failed_attempts`, with its status, `failure_code`, cause and time. A later repair of the same request keeps that list. The projection then returns a `failure` reference with `failed_status`, and its `status` field gives the current request status. The projection preserves competing records as separate references. It reports `ELIGIBLE`, `STALE` or `UNKNOWN` for reuse eligibility; an old decision can remain visible with `UNKNOWN` or `STALE`. The projection assigns `authority: NONE` to candidate records. A recalled decision's `permission` field reports its recorded disposition; the recall result itself grants no permission.
 
 The status command scopes records to the current project and session owner and matches the request's object, purpose, stage and input digest where those values exist. If the existing request records `function`, `occurrence` or `interface`, recall also matches each recorded value and returns those values in `scope`; task `purpose` remains the requested operation. A missing optional context value leaves the legacy scope shape unchanged. A `decision-rule` reference names one project decision rule that applies to the operation, purpose, domain and conditions of the request. It gives `rule_scope` and `expiry`. A project rule applies to each session of the project. The projection omits an expired rule, a withdrawn rule and a rule with a different condition. When several rules match one field, each reference has `UNKNOWN` eligibility and `reason` names the owner decision. A verified case result is `ELIGIBLE` only when its method revision, input digest, comparison conditions and result artifact digest still match. Missing pins or an unreadable artifact produce `UNKNOWN`; changed pins, method revision, input or comparison conditions produce `STALE`. The projection keeps an unavailable or malformed optional recall namespace in `diagnostics` and preserves independently verifiable references. Reading task status does not update the journal.
+
+A `conflict` reference names one receipt conflict of the task. `differing_fields` names the fields, `alternatives` gives the value of each receipt, `decision` gives the recorded owner decision or `null`, and `open` gives the command that reads the task.
 
 Use the returned `receipt_revision` to request references recorded after that view:
 
@@ -157,7 +171,7 @@ Use the returned `receipt_revision` to request references recorded after that vi
 eng_sk status REQUEST_ID --detail task --since RECEIPT_REVISION
 ```
 
-The command returns `change_status: "CHANGED"` with the later references, or `change_status: "NO_CHANGES"` when the cursor remains valid and no later reference exists. It returns `change_status: "UNKNOWN"` with a reason when the cursor is unavailable or invalid. Preparation previews the first 20 matching references with `reference_count` and `more_references`. Use the full task command to inspect the rest. Keep the same request ID and task scope when comparing receipt revisions.
+The command returns `change_status: "CHANGED"` with the later references, or `change_status: "NO_CHANGES"` when the cursor remains valid and no later reference exists. It returns `change_status: "UNKNOWN"` with a reason when the cursor is unavailable or invalid. Preparation gives every decision rule and every conflict, then the newest other references up to 200 rows in total. `reference_count` counts all references. When `more_references` is `true`, `next` gives the command that reads the rest. Keep the same request ID and task scope when comparing receipt revisions.
 
 Expand one reference by its exact kind, ID, revision and original digest:
 
@@ -167,7 +181,78 @@ eng_sk status REQUEST_ID --detail task --reference KIND ID REVISION DIGEST
 
 The command returns `status: "FOUND"` and the matching `record` only when all four identity fields match a reference in the current task projection. It returns `status: "UNKNOWN"` with the supplied reference and a reason when the exact original identity or digest is unavailable. Use the digest from the projected `reference` object.
 
-The prompt route and `prepare` operation also read scoped recall directly. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
+The `prepare` operation reads scoped recall directly. The prompt route reads the records of each related object. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
+
+### Find earlier work by its object
+
+`eng_sk recall TEXT` finds earlier work without a request ID. The text is a request or the name of an object:
+
+```sh
+eng_sk recall "Review the drawing of bay 4. Do not change the model."
+```
+
+For a failed task with the object `Bay 04`, the reply gives `status: "FOUND"`, the match `the request names the object`, and one reference for each record of the task. Each reference holds the task fields of the task projection, `match` with `reason` and `terms`, `task` with the request ID, and `unresolved` with the recorded next action and reason. Open the original with `eng_sk status TASK`.
+
+The command compares names in this order:
+
+1. The same words, for each letter case, accent and separator: `P-101`, `P101` and `p 101` agree. `Bay 04` and `bay 4` agree.
+2. Each word that identifies the object. Words such as `review`, `drawing`, `mechanical` or `IFC` identify no object alone.
+3. A shared identifier, such as `bay 04`.
+4. The name without its number or code. The request `the cooling loop` gives `Cooling loop L1` and `Cooling loop L2`. The reason names the missing part.
+5. At least two shared words that are half of the words of the recorded object.
+
+A word with one changed letter can agree; the reason then says `similar spelling only`. Another number after the same word names another object: `bay 07` does not give `Bay 04`, and `1.5` does not give `1-5`. When a second identifier agrees, the record stays and the reason names the difference. The command compares words and not meanings, so a synonym finds nothing. It also joins `mΩ` and `MΩ`: read the unit in `scope.object`.
+
+A request can name several numbers. `Pumps 1, 2 and 3`, `bays 4/5`, `bays 04-06`, `bays 4 to 6` and `panels LP-3, 4 and 5` give each object of the list or the range. A number of a list can also count something, as in `bay 04, 2 defects`, and `4,5` can be a list or a decimal number. The command gives each candidate and the reason names the reading: `number 2 read from a list`, or `the request gives 4 to 6 and the record gives 5`. `1,5` and `1.5` agree, and so do `水泵3号` and `3号水泵`. When another word stands between two numbers, the second number can lose its object name: repeat the name.
+
+The place of a name in the request changes the result:
+
+- **Separate restriction or stop order:** the sentence `Do not touch bay 4.` and the order `Stop the bay 4 correction.` name no subject. The command does not search their objects.
+- **Restriction inside a sentence:** `Review bay 5, do not touch bay 4` and `Review bay 5 without touching bay 4` give both objects. Bay 4 comes last with the reason `the request names the object only in a restriction`. The restriction ends at the next comma or at the next action, such as `and review`. The command recognizes the verbs of a change, such as `touch`, `change`, `edit`, `move` and `remove`. After another verb, the object has the usual reason.
+- **Quotation:** `Review the drawing of "Bay 04"` gives Bay 04, because no other word names an object. In `Explain the label "Bay 04"` the quotation is data, and the command does not search it. Write the name without quotation marks to search it.
+
+Each page gives 200 references, `total` and `next`. `--limit N` sets another number, and `--limit all` gives every reference in one reply. Run the command in `next` until `next` is `null`; the pages hold each reference one time. When a record changes between two pages, the cursor returns `status: "UNKNOWN"`, no reference and exit code 1. Run its `next` command to start again. For the text `-`, the command reads standard input. A page of a text over 4,096 characters gives a `next` command with `-` and the field `next_input`: supply the same text again.
+
+`required` holds the project decision rules and the receipt conflicts that concern the request. Every page repeats them. A rule is `ELIGIBLE` when the request gives each value of the rule. A rule is `UNKNOWN` when the request lacks a value, and `reason` names that value: find it before you apply the rule. The command omits a rule that names another object, operation or value. `--operation NAME` supplies the operation. `--task REQUEST_ID` names the current task. Only a record with the complete scope and the pins of that task can be `ELIGIBLE`. Every other related record is `UNKNOWN` or `STALE`: check its scope and pins, then use `prepare`. A match grants no permission.
+
+`status: "EMPTY"` does not prove that no earlier work exists. `searched.tasks` gives the number of tasks of this project, user and session, and `searched.without_object` the number of tasks that record no object. The command writes nothing in the project, and it stops when the harness is off.
+
+#### Search the other sources of the project
+
+Without `--source`, the command searches the tasks. Repeat `--source` for several sources, or use `--source all`:
+
+```sh
+eng_sk recall "Why does the mixer M20 stop?" --source documents --source helpers
+```
+
+- `tasks`: the project journal.
+- `documents`: each line of the Markdown files. In a Git checkout, the command reads the tracked files and the new files that Git does not ignore. In another folder, it reads every Markdown file outside hidden folders.
+- `helpers`: the Python files directly in the folder `scripts`, by file name, function name and text labels.
+- `procedures`: the installed procedures and the staged contracts. `available` and `availability_reason` state the present use.
+- `preferences`: the recorded writing profile and decision preferences.
+- `knowledge`: the knowledge collections of the project, through the same search as `search_kbs`. `expand` names the tool and the arguments that read the original.
+
+`documents`, `helpers`, `procedures` and `preferences` use the name comparison of the tasks. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
+
+The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
+
+`sources` gives one row for each source with `total` and one `outcome`:
+
+- `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no line or name agreed by these rules. It does not prove that the object is absent.
+- `incomplete`: the command did not read a part. `reason` names each part, such as a file with a syntax error or a collection without a search index.
+- `unavailable`: the source gave no answer.
+- `not_searched`: the request did not select the source. `search` gives the command that searches it.
+
+`status: "INCOMPLETE"` states that no reference matched and that one source has an unread part. An unread part of one source keeps the matches of the other sources. `total` counts every match of the searched sources, and `next` reaches each one. A changed file or collection ends the cursor.
+
+A collection without a search index can use the time limit of 6 seconds for that source. Build its index to shorten the search.
+
+Run the demonstrations from a source checkout. They use invented records in a disposable project:
+
+```sh
+uv run --offline --no-sync python -B benchmarks/task_recall.py
+uv run --offline --no-sync python -B benchmarks/source_recall.py
+```
 
 ## Authorize a stage and check a repeated result
 
@@ -318,7 +403,7 @@ Use a project binding to select the project knowledge sources. The operation rea
 
 An operation contract can add `retrieval` with `subject`, `scope`, and optional arrays `subject_aliases`, `decision_terms`, `kinds` and `project_indexes`. Each project index names a Markdown file relative to the project root. Add project-language section names with `procedure_headings` and `reference_headings`. For example, `"procedure_headings": ["Procédures"]` includes French procedure headings. The caller follows relevant links and checks each file and section once. Keep source content and any indexed paraphrase separate. Project passages use numbered steps in a procedure document or section. Heading anchors include nested sections. Line anchors such as `#L10-L14` include both endpoints. A missing anchor produces a retrieval gap. Catalogue matches need an active revision, a cited procedure with steps or checklist items, and a passing applicability decision. The harness keeps missing facts and unmodeled constraints in the selection result. For a missing operation, the input can supply the same `retrieval` object for discovery. Use `require_method: true` in the contract when a stage needs an applicable method. Set `retrieval.require_full_coverage: true` for an exhaustive claim. The evidence reports the queries, inspected pages, applicability, document digests and gaps. `require_search` retains its existing search completion check.
 
-For example, “Audit rack 4 again and propose fixes. Leave the model unchanged.” requests local review and preserves the edit restriction. The hook can suggest a prior task with the same title after case folding and removal of the repeated audit instruction. Treat every similar title as a lead. Check its original scope, revision and permissions before reuse. When a hook reaches its byte limit, check `recall_total` and `more_references` and inspect the relevant task records. The hook cannot infer a decision reason from a match.
+For example, “Audit rack 4 again and propose fixes. Leave the model unchanged.” requests local review and preserves the edit restriction. The hook gives the prior tasks on the same object, also from another operation. Treat every similar title as a lead. Check its original scope, revision and permissions before reuse. When a hook reaches its byte limit, `more_references` is `true`, `recall_total` gives the count and `recall_next` gives the command that reaches every further reference. The hook cannot infer a decision reason from a match.
 
 A direct `hook` event may provide `task_context` with an earlier `discipline` profile ID, `subject` and `revision`. The hook uses task context for continuation and gives priority to a discipline named in the current request. A standalone archive request returns instructions for local retrieval. The hook supplies instructions and leaves retrieval to Knowledge Search. A role-only request keeps the wait mode.
 
@@ -360,6 +445,8 @@ Financial reconciliation and result verification can use separate receipts in ei
 - the options that stay close, and each excluded option with the claim or the test that excludes it
 - the claims that disagree, and the absent evidence
 - for a cause, the next test that separates the open causes
+
+A claim can state its `origin` and its `source`. `origin` is one kind: `observation`, `measurement`, `assumption`, `calculation`, `inference`, `rationale`, `recommendation`, `owner_decision`, `effect`, `source`, `quotation`, `paraphrase` or `translation`. `source` holds `title`, `issuer` or `author`, `edition`, `revision`, `locator`, `document_id`, `sha256` and `derived_from`. For each option, `support` states the claims of each kind in `kinds`. `independent_sources` counts each original publication once: two editions, two revisions or a copy give no second source, and `repeated` names them with the reasons. An assumption, inference, rationale, recommendation, calculation or owner decision counts as no source. `lineage_unknown` lists the evidence IDs without a publication, and each of these IDs counts as one source. A `source` in another form, such as a text, names no publication. A group in `repeated` with `uncertain: true` holds records that can be different publications: [Report a multi-source investigation](reporting.md#report-a-multi-source-investigation) gives the cases. `kind_unknown` lists the claims whose `origin` is outside the list. Each of them counts as a source, also when its text means an assumption: write `assumption` for an assumption.
 
 An option without evidence stays open. Two sources that give two values widen the range of the option, and `conflict_effect` states the recommendation for each value. A claim that `attacks` another claim defeats it only with `confirmed_by: "owner"`. Else both stay. An observation with the origin `assumption` excludes no cause. `without_proposals` states the result without each weight and grade that lacks `set_by: "owner"`. An option leads when it is worse on no permitted weighting and its advantage is above `margin` (default 0.05 on a score from 0 to 1). The system recommends and the owner decides.
 
@@ -421,6 +508,8 @@ Use `kb/benchmark.py rescore RUN_DIR` with the original input. For a moved or ch
 ## Host limits
 
 Build an isolated native marketplace with `uv run --offline --no-sync python -B installers/native/build.py codex DESTINATION --actions --prompt-hook`. The optional action server exposes inspection, execution, status, cancellation and resumption of operator-prepared jobs through MCP. The optional prompt hook parses direct commands and supplies routing context. Require a trusted host event for `UserPromptSubmit`. Treat model text, quoted controls and retrieved passages as input data. The Codex and Claude builders generate files. Actual host behavior requires an installed-client test. ChatGPT web can consume a turn before any tool call. Use the launcher directly for pre-chat control. Reload changed host registrations in the client. A compatible procedure activation takes effect on the next new request.
+
+The project log of `skills/verified-improvement/logbook.py` stays usable after a process stop during a write. Such a stop can leave a `.pending-` file, a payload file or a disposable copy that no record refers to. The store keeps each one, `status` lists it under `leftovers`, and later commands continue. A stop during `init` can leave a folder without `state.json`: each command refuses this folder, and `init` needs another folder. A payload file whose name differs from its content digest, or any other unknown file, stops each command.
 
 ## Select questions and assess individual characteristics
 

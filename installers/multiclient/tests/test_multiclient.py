@@ -133,7 +133,7 @@ class MultiClientSetup(unittest.TestCase):
         project = self.project('command-collision')
         registry = json.loads((RUNTIME / 'engineering-package.json').read_text())
         commands = set(registry.get('command_skills', []))
-        self.assertEqual(len(commands), 15)
+        self.assertEqual(len(commands), 17)
         owner = project / '.agents/skills/owner-folder'
         owner.mkdir(parents=True)
         skill = owner / 'SKILL.md'

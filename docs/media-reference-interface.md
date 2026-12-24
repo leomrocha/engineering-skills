@@ -41,7 +41,7 @@ Catalog capability discovery advertises `media_record` only when both media tabl
 | `search_kbs` | Existing search fields, optional `media_types` array and `language` | Ordinary record matches plus media metadata and matching transcript/caption segments. |
 | `media_record` | `kb`, `id` | One complete media record and its ordered segments. |
 | `open_record` | `kb`, `kind: "media"`, `id` | One media graph node with source-statement and passage edges. |
-| `graph_neighbors` | `kb`, `kind`, `id`, optional `rev`, `direction`, `limit` (1–200) and `offset` (0–10,000) | One bounded neighbor page, directed links, and `page.has_more` / `page.next_offset`. Combined pages interleave incoming and outgoing links. An exhausted continuation bound returns `outcome: "incomplete"` with a reason and no next offset. |
+| `graph_neighbors` | `kb`, `kind`, `id`, optional `rev`, `direction`, `limit` (no upper limit) and `offset` | One page of neighbors, directed links, `page.total`, `page.has_more` and `page.next_offset`. Combined pages interleave incoming and outgoing links. The pages reach each neighbor. |
 
 Every MCP and HTTP read call leaves the SQLite connection query-only. The explicit `media_reference.py add` command owns writes.
 

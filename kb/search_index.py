@@ -5,18 +5,23 @@ import hashlib
 import argparse
 import difflib
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
 from fnmatch import fnmatchcase
 
+from file_cache import file_value
+
 INDEX_VERSION = "6"
-MAX_PAGE = 500
-MAX_TYPO_CANDIDATES = 500
+# A search on a stale index reads the changed records again. Above this count the search scans the source instead.
+CHANGED_RECORDS = 20_000
+# A changed row can carry a time that is a little older than the file time of the last build.
+CHANGE_MARGIN = 60
 KINDS = {"statement", "passage", "fact", "resource", "media"}
 FIELDS = ("identifier", "title", "body", "alias", "subject")
 ANNOTATION_STATUSES = {'source_reported','measured','calculated','assumed','verified','unresolved','unknown'}
@@ -78,6 +83,8 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE INDEX IF NOT EXISTS search_alias_target ON search_alias(kind,ident,revision,normalized);
       CREATE VIRTUAL TABLE IF NOT EXISTS search_vocab USING fts5vocab(search_fts,'row');
       CREATE TABLE IF NOT EXISTS search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS search_source_row(source_table TEXT NOT NULL,value TEXT NOT NULL,time TEXT NOT NULL,
+        count INTEGER NOT NULL,PRIMARY KEY(source_table,value,time)) WITHOUT ROWID;
     """)
     columns={row[1] for row in db.execute('PRAGMA table_info(search_meta)')}
     if 'media_type' not in columns:
@@ -86,7 +93,17 @@ def _schema(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE search_meta ADD COLUMN annotations TEXT NOT NULL DEFAULT ''")
 
 
-def _documents(source: sqlite3.Connection):
+def _documents(source: sqlite3.Connection, only: dict | None = None):
+    """Yield the search document of each record. only gives the record IDs of each kind that the caller needs."""
+    def chosen(kind, column):
+        return '' if only is None else f' WHERE {column} IN (SELECT value FROM json_each(?)) '
+
+    def values(kind):
+        return () if only is None else (json.dumps(sorted(only.get(kind, ()))),)
+
+    def needed(kind):
+        return only is None or bool(only.get(kind))
+
     tables = {r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     empty="SELECT NULL AS statement_id,'' AS labels,'' AS languages WHERE 0"
     alias_rows=("SELECT statement_id,group_concat(label,char(31)) AS labels,"
@@ -102,28 +119,29 @@ def _documents(source: sqlite3.Connection):
         subject_rows=empty
     def unpack_labels(value, language=''):
         return [(label,language) for label in (value or '').split(chr(31)) if label]
-    if "source_statement" in tables:
+    if "source_statement" in tables and needed("statement"):
         query=("SELECT t.statement_id,t.statement_text,t.statement_kind,t.scope,t.limits,"
                "a.labels,a.languages,s.labels FROM source_statement t "
-               "LEFT JOIN ("+alias_rows+") a USING(statement_id) LEFT JOIN ("+subject_rows+") s USING(statement_id) "
-               "ORDER BY t.statement_id")
-        for ident, text, statement_kind, scope, limits, alias_labels, languages, subject_labels in source.execute(query):
+               "LEFT JOIN ("+alias_rows+") a USING(statement_id) LEFT JOIN ("+subject_rows+") s USING(statement_id) "+
+               chosen("statement","t.statement_id")+"ORDER BY t.statement_id")
+        for ident, text, statement_kind, scope, limits, alias_labels, languages, subject_labels in source.execute(query,values("statement")):
             labels=unpack_labels(alias_labels)
             subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
             yield ("statement", ident, None, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})), subject_text,
                    ident, statement_kind or "", " ".join(str(v) for v in (text, scope, limits) if v),
                    " ".join(label for label, _ in labels), subject_text, labels, "")
-    if "src_source_passage" in tables:
+    if "src_source_passage" in tables and needed("passage"):
         query=("SELECT p.passage_id,p.statement_id,p.locator,p.summary,a.labels,a.languages,s.labels "
                "FROM src_source_passage p LEFT JOIN ("+alias_rows+") a ON a.statement_id=p.statement_id "
-               "LEFT JOIN ("+subject_rows+") s ON s.statement_id=p.statement_id ORDER BY p.passage_id")
-        for ident, statement_id, locator, summary, alias_labels, languages, subject_labels in source.execute(query):
+               "LEFT JOIN ("+subject_rows+") s ON s.statement_id=p.statement_id "+
+               chosen("passage","p.passage_id")+"ORDER BY p.passage_id")
+        for ident, statement_id, locator, summary, alias_labels, languages, subject_labels in source.execute(query,values("passage")):
             labels=unpack_labels(alias_labels)
             subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
             yield ("passage", ident, None, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})), subject_text,
                    ident, "", " ".join(str(v) for v in (summary,locator,statement_id) if v),
                    " ".join(label for label,_ in labels), subject_text, labels, "")
-    if "kb_fact" in tables:
+    if "kb_fact" in tables and needed("fact"):
         fact_columns={row[1] for row in source.execute('PRAGMA table_info(kb_fact)')}
         annotation_column='f.annotations' if 'annotations' in fact_columns else "''"
         forms=("SELECT m.entity_id,group_concat(lf.written_form,char(31)) AS labels,"
@@ -132,9 +150,10 @@ def _documents(source: sqlite3.Connection):
                "GROUP BY m.entity_id" if {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables else empty.replace('statement_id','entity_id'))
         query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages,"
                "o.labels,o.languages,"+annotation_column+" FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject "
-               "LEFT JOIN ("+forms+") o ON o.entity_id=f.object ORDER BY f.fact_id")
+               "LEFT JOIN ("+forms+") o ON o.entity_id=f.object "+
+               chosen("fact","f.fact_id")+"ORDER BY f.fact_id")
         from annotation_schema import public_annotations
-        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages, raw_annotations in source.execute(query):
+        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages, raw_annotations in source.execute(query,values("fact")):
             labels=unpack_labels(form_labels,lang or '')+unpack_labels(object_labels,lang or '')
             langs=",".join(sorted({x for values in (form_languages,object_languages)
                                    for x in (values or '').split(',') if x} | ({lang} if lang else set())))
@@ -143,7 +162,7 @@ def _documents(source: sqlite3.Connection):
             annotation_text=' '.join(str(annotations[key]) for key in sorted(annotations)) if annotations else ''
             yield ("fact", ident, None, langs, subject or "", ident, "", " ".join(
                 str(v) for v in (subject,predicate,obj,annotation_text) if v), " ".join(x for x,_ in labels), subject or "", labels, "", encoded)
-    if "resource_revision" in tables:
+    if "resource_revision" in tables and needed("resource"):
         details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM resource_detail "
                  "GROUP BY resource_id,revision" if 'resource_detail' in tables else
                  "SELECT NULL AS resource_id,NULL AS revision,'' AS detail WHERE 0")
@@ -151,21 +170,22 @@ def _documents(source: sqlite3.Connection):
                "a.labels,a.languages,subjects.labels,d.detail FROM resource_revision r "
                "JOIN source_statement s USING(statement_id) LEFT JOIN ("+alias_rows+") a USING(statement_id) "
                "LEFT JOIN ("+subject_rows+") subjects USING(statement_id) LEFT JOIN ("+details+") d "
-               "USING(resource_id,revision) ORDER BY r.resource_id,r.revision")
-        for ident, revision, title, goal, scope, kind, statement_id, statement, alias_labels, languages, subject_labels, detail in source.execute(query):
+               "USING(resource_id,revision) "+chosen("resource","r.resource_id")+"ORDER BY r.resource_id,r.revision")
+        for ident, revision, title, goal, scope, kind, statement_id, statement, alias_labels, languages, subject_labels, detail in source.execute(query,values("resource")):
             labels=unpack_labels(alias_labels)
             subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
             yield ("resource", ident, revision, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})),
                    subject_text, ident, title or "", " ".join(str(v) for v in (goal,scope,kind,statement,detail) if v),
                    " ".join(label for label,_ in labels), subject_text, labels, "")
-    if {'media_reference','media_segment'} <= tables:
+    if {'media_reference','media_segment'} <= tables and needed('media'):
         segment_rows=("SELECT media_reference_id,group_concat(text,' ') AS segments,"
                       "group_concat(language,',') AS languages FROM media_segment GROUP BY media_reference_id")
         query=("SELECT m.media_reference_id,m.revision,m.language,m.media_type,m.title,m.provider,m.record_id,"
                "m.canonical_uri,m.media_uri,m.source_page_uri,m.creator,m.license_name,m.license_uri,m.attribution,"
                "m.locator_json,m.metadata_json,s.segments,s.languages FROM media_reference m "
-               "LEFT JOIN ("+segment_rows+") s USING(media_reference_id) ORDER BY m.media_reference_id")
-        for ident,revision,language,media_type,title,provider,record_id,canonical,media_uri,page_uri,creator,license_name,license_uri,attribution,locator,metadata,segments,segment_languages in source.execute(query):
+               "LEFT JOIN ("+segment_rows+") s USING(media_reference_id) "+
+               chosen("media","m.media_reference_id")+"ORDER BY m.media_reference_id")
+        for ident,revision,language,media_type,title,provider,record_id,canonical,media_uri,page_uri,creator,license_name,license_uri,attribution,locator,metadata,segments,segment_languages in source.execute(query,values("media")):
             langs=','.join(sorted({part for value in (language,segment_languages or '') for part in (value or '').split(',') if part}))
             body=' '.join(str(v) for v in (provider,record_id,canonical,media_uri,page_uri,creator,license_name,license_uri,attribution,locator,metadata,segments) if v)
             yield ("media",ident,revision,langs,"",ident,title or "",body,"","",[],media_type or "")
@@ -213,7 +233,7 @@ def _store_annotation_index(index: sqlite3.Connection, rowid: int, kind: str, an
                               (rowid,key,value.casefold()))
 
 
-def _index_rows(index: sqlite3.Connection, rows) -> int:
+def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True) -> int:
     index.execute('DELETE FROM search_refresh_seen')
     changed = 0
     for row in rows:
@@ -246,7 +266,7 @@ def _index_rows(index: sqlite3.Connection, rows) -> int:
                             (kind,ident,revision,language_norm,subject_norm,media_type or '',annotations)).lastrowid
         _store_annotation_index(index,rowid,kind,annotations)
         index.execute("INSERT INTO search_fts(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
-        index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
+        if trigrams: index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
         for label, lang in labels:
             index.execute("INSERT INTO search_alias VALUES(?,?,?,?,?,?)",
                           (label,lang,kind,ident,revision,_normalize(label)))
@@ -299,6 +319,12 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
             if any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
             return dict(source=str(source_path),index=str(target),changed_documents=0,status='current')
+        # The row times come before the documents, so a row that changes during the build differs from its stored time.
+        index.execute('DELETE FROM search_source_row')
+        for table,column in SOURCE_ROWS:
+            index.executemany('INSERT INTO search_source_row VALUES(?,?,?,?)',
+                              ((table,*row) for row in _row_times(source,table,column)))
+        index.execute("INSERT OR REPLACE INTO search_state VALUES('source_rows','1')")
         changed=_index_rows(index,_documents(source))
         index.execute('DELETE FROM search_term')
         index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
@@ -327,7 +353,8 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
         source.close()
 
 
-def _open_index(source: sqlite3.Connection):
+def _open_index(source: sqlite3.Connection, stale: bool=False):
+    """Open the search index of a source. stale=True also returns an index that is older than its source."""
     filename=source.execute("PRAGMA database_list").fetchone()[2]
     if not filename or filename==":memory:": return None,'missing'
     index=None
@@ -340,7 +367,9 @@ def _open_index(source: sqlite3.Connection):
         if journal_mode!='delete' or any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
             index.close();return None,'unavailable'
         state=dict(index.execute('SELECT key,value FROM search_state'))
-        if state.get('version')!=INDEX_VERSION or state.get('source')!=_source_token(source):
+        if state.get('version')!=INDEX_VERSION: index.close();return None,'stale'
+        if state.get('source')!=_source_token(source):
+            if stale: return index,'stale'
             index.close();return None,'stale'
         return index,'ready'
     except (OSError,sqlite3.Error):
@@ -349,6 +378,11 @@ def _open_index(source: sqlite3.Connection):
 
 
 def _fts_query(term: str, mode: str):
+    term=term.replace('\0',' ')        # SQLite reads a query text up to its first NUL character
+    if mode=='question':
+        # Any subject word of a question. BM25 puts the records with more of the words first.
+        from discovery import question_match
+        return 'fts',question_match(None,term,set())[0]
     # The index stores normalized text. A query word needs the same form, for example without a voiced sound mark.
     raw=_normalize(term)
     if mode=='exact': return 'exact',_normalize(raw)
@@ -363,11 +397,12 @@ def _fts_query(term: str, mode: str):
         if patterns and all(re.fullmatch(r'[^*?%_]+\*',part) for part in patterns):
             words=[part[:-1] for part in patterns]
             return 'fts',' AND '.join('"'+word.replace('"','""')+'"*' for word in words)
-    if mode=='substring': return 'trigram','"'+_normalize(raw).replace('"','""')+'"'
+    # The trigram index holds runs of three characters. A shorter text needs a scan of the indexed texts.
+    if mode=='substring': return ('trigram','"'+raw.replace('"','""')+'"') if len(raw)>=3 else ('scan' if raw else 'none',raw)
     if mode=='wildcard':
         runs=[run.strip() for run in re.findall(r"[^*?%_]+",raw) if run.strip()]
         longest=max(runs,key=len,default='')
-        return ('trigram','"'+_normalize(longest).replace('"','""')+'"') if len(longest)>=3 else ('none','')
+        return ('trigram','"'+_normalize(longest).replace('"','""')+'"') if len(longest)>=3 else ('scan' if longest else 'none',longest)
     words=re.findall(r"[^\W_]+",raw,re.UNICODE)
     return 'fts',' AND '.join('"'+w.replace('"','""')+'"' for w in words)
 
@@ -391,40 +426,40 @@ def _edit_distance_one_transposition(left: str, right: str) -> int:
     return previous[-1]
 
 
-def _typo_query(index: sqlite3.Connection, term: str, cancel_event=None) -> str:
-    """Map misspelled query words to bounded near-spellings in the indexed vocabulary."""
+def _letters(word: str) -> int:
+    mask = 0
+    for letter in set(word):
+        mask |= 1 << (ord(letter) % 61)
+    return mask
+
+
+def _vocabulary(index: sqlite3.Connection) -> list:
+    return [(term, len(term), _letters(term)) for term, in index.execute('SELECT term FROM search_term ORDER BY term')]
+
+
+def _typo_query(vocabularies, term: str, cancel_event=None) -> str:
+    """Map each query word to its nearest spellings in the whole vocabularies of the indexes."""
     alternatives = []
     for word in dict.fromkeys(re.findall(r"[^\W_]+", _normalize(term), re.UNICODE)):
         if len(word) < 4:
             alternatives.append([word])
             continue
-        prefixes={word[:3]}
-        if word[0].isascii() and word[0].isalpha():
-            prefixes.update(letter+word[1:3] for letter in 'abcdefghijklmnopqrstuvwxyz')
-        if len(word)>=2 and word[0].isascii() and word[1].isascii():
-            prefixes.add(word[1]+word[0]+word[2:3])
-        candidates=[]
-        # Bound each indexed prefix range while allowing a substitution at the first character.
-        for prefix in sorted(prefixes):
+        maximum = 1 if len(word) <= 5 else 2
+        letters, near = _letters(word), {}
+        for vocabulary in vocabularies:
             if cancel_event is not None and cancel_event.is_set():
                 return ''
-            limit=4096 if prefix==word[:3] else 256
-            candidates.extend(index.execute(
-                'SELECT term FROM search_term WHERE term>=? AND term<? ORDER BY term LIMIT ?',
-                (prefix,prefix+'\uffff',limit)).fetchall())
-        maximum = 1 if len(word) <= 5 else 2
-        near = [(candidate[0], _edit_distance_one_transposition(word, candidate[0]))
-                for candidate in candidates]
-        near = [candidate for candidate in near if candidate[1] <= maximum]
-        if near:
-            minimum=min(distance for _,distance in near)
-            alternatives.append([candidate for candidate,distance in near if distance==minimum][:8])
-        else:
-            alternatives.append([])
-    if not alternatives or any(not words for words in alternatives):
-        return ''
-    return ' AND '.join('(' + ' OR '.join('"' + word.replace('"', '""') + '"'
-                                          for word in words) + ')'
+            for candidate, length, mask in vocabulary:
+                # One edit changes the length by one at most, and the set of letters by two at most.
+                if abs(length - len(word)) <= maximum and (mask ^ letters).bit_count() <= 2 * maximum:
+                    distance = _edit_distance_one_transposition(word, candidate)
+                    if distance <= maximum:
+                        near[candidate] = distance
+        if not near:
+            return ''
+        minimum = min(near.values())
+        alternatives.append(sorted(candidate for candidate, distance in near.items() if distance == minimum))
+    return ' AND '.join('(' + ' OR '.join('"' + word.replace('"', '""') + '"' for word in words) + ')'
                         for words in alternatives)
 
 
@@ -451,212 +486,451 @@ def validate_annotation_filters(value):
     return value
 
 
-def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None):
-    """Return bounded, indexed candidates and an isolated source outcome."""
+def _columns(db, table):
+    return {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+
+
+# The tables that a search document reads, each with the column that names the changed records.
+SOURCE_ROWS = (('source_statement', 'statement_id'), ('src_source_passage', 'passage_id'), ('kb_fact', 'fact_id'),
+               ('resource_revision', 'resource_id'), ('resource_detail', 'resource_id'),
+               ('media_reference', 'media_reference_id'), ('media_segment', 'media_reference_id'),
+               ('term_alias', 'statement_id'), ('statement_subject', 'statement_id'), ('subject', 'subject_id'),
+               ('subject_alias', 'subject_id'), ('kb_meaning', 'entity_id'), ('kb_meaning_form', 'meaning_id'),
+               ('kb_lexical_form', 'form_id'))
+
+
+def _row_times(source, table, column):
+    """Return (value of the column, time, count of rows) for a table with row times. A row without a time has ''."""
+    if '_last_updated_at' not in _columns(source, table):
+        return set()
+    return {tuple(row) for row in source.execute(
+        f"SELECT {column},coalesce(_last_updated_at,''),count(*) FROM {table} WHERE {column} IS NOT NULL GROUP BY 1,2")}
+
+
+def _changed_values(source, tables, table, column, cutoff, built=None):
+    """Return the values of a column in the rows of a table that changed after cutoff, or that carry no time.
+
+    built holds the result of _row_times at the build. Each value with another time or another count of rows then counts
+    as changed, for example after the removal of a row or after the write of a row with an earlier time.
+    """
+    if table not in tables:
+        return set()
+    if '_last_updated_at' not in _columns(source, table):
+        return {row[0] for row in source.execute(f'SELECT {column} FROM {table}')} - {None}
+    current = _row_times(source, table, column)
+    changed = {value for value, changed_at, _ in current if not changed_at or changed_at >= cutoff}
+    return changed if built is None else changed | {row[0] for row in current ^ built}
+
+
+def _related(source, sql, values):
+    return {row[0] for row in source.execute(sql, (json.dumps(sorted(values)),))} if values else set()
+
+
+# The tables with one search document for each row, with the columns of its key.
+RECORD_KEYS = {'statement': ('source_statement', 'statement_id,NULL'), 'passage': ('src_source_passage', 'passage_id,NULL'),
+               'fact': ('kb_fact', 'fact_id,NULL'), 'resource': ('resource_revision', 'resource_id,revision'),
+               'media': ('media_reference', 'media_reference_id,revision')}
+
+
+class Changes:
+    """The records that changed after the build of an index.
+
+    memory is their index, gone holds the keys that the older index must not answer for, and count is their number.
+    exact is False for an index without the row times of its build: it cannot show a removed alias, subject or written
+    form, and a row that was written with an earlier time.
+    """
+
+    def __init__(self, memory, gone, count, exact):
+        self.memory, self.gone, self.count, self.exact, self.lock = memory, gone, count, exact, threading.Lock()
+
+    @contextmanager
+    def reader(self, stopped=None):
+        """The index in memory for one thread, or None when stopped() ends the wait.
+
+        All requests share this connection. A progress handler needs the interpreter lock while another thread can hold it
+        and wait for the connection, so two threads never use the connection at the same time."""
+        while not self.lock.acquire(timeout=.05):
+            if stopped is not None and stopped():
+                yield None
+                return
+        try:
+            if stopped is not None:
+                self.memory.set_progress_handler(lambda: int(stopped()), 1000)
+            yield self.memory
+        finally:
+            self.memory.set_progress_handler(None, 0)
+            self.lock.release()
+
+
+def _read_changes(source, index, token):
+    """Index the records that changed after the build of an index, in memory.
+
+    Return a Changes object, or None when the file is another file or when too many records changed.
+    """
+    parts = token.removeprefix('stale:').split(':')
+    if parts[:2] != _source_token(source).split(':')[:2]:
+        return None
+    built = max(int(part) for part in (parts[3], parts[5] if len(parts) > 6 else '0'))
+    cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(built / 1e9 - CHANGE_MARGIN))
+    tables = {row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+
+    rows = index.execute("SELECT 1 FROM search_state WHERE key='source_rows'").fetchone() is not None
+
+    def changed(table, column):
+        built = {tuple(row) for row in index.execute(
+            'SELECT value,time,count FROM search_source_row WHERE source_table=?', (table,))} if rows else None
+        return _changed_values(source, tables, table, column, cutoff, built)
+
+    named = changed('term_alias', 'statement_id') | changed('statement_subject', 'statement_id')
+    if 'statement_subject' in tables:
+        named |= _related(source, 'SELECT statement_id FROM statement_subject WHERE subject_id IN '
+                          '(SELECT value FROM json_each(?))', changed('subject', 'subject_id') | changed('subject_alias', 'subject_id'))
+    only = {'statement': changed('source_statement', 'statement_id') | named,
+            'passage': changed('src_source_passage', 'passage_id'), 'fact': changed('kb_fact', 'fact_id'),
+            'resource': changed('resource_revision', 'resource_id') | changed('resource_detail', 'resource_id'),
+            'media': changed('media_reference', 'media_reference_id') | changed('media_segment', 'media_reference_id')}
+    if 'src_source_passage' in tables:
+        only['passage'] |= _related(source, 'SELECT passage_id FROM src_source_passage WHERE statement_id IN '
+                                    '(SELECT value FROM json_each(?))', named)
+    if 'resource_revision' in tables:
+        only['resource'] |= _related(source, 'SELECT resource_id FROM resource_revision WHERE statement_id IN '
+                                     '(SELECT value FROM json_each(?))', only['statement'])
+    if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form', 'kb_fact'} <= tables:
+        meanings = changed('kb_meaning_form', 'meaning_id') | _related(
+            source, 'SELECT meaning_id FROM kb_meaning_form WHERE form_id IN (SELECT value FROM json_each(?))',
+            changed('kb_lexical_form', 'form_id'))
+        entities = changed('kb_meaning', 'entity_id') | _related(
+            source, 'SELECT entity_id FROM kb_meaning WHERE meaning_id IN (SELECT value FROM json_each(?))', meanings)
+        for column in ('subject', 'object'):
+            only['fact'] |= _related(source, f'SELECT fact_id FROM kb_fact WHERE {column} IN '
+                                     '(SELECT value FROM json_each(?))', entities)
+    indexed = {tuple(row) for row in index.execute('SELECT kind,ident,revision FROM search_meta')}
+    current = {(kind, *row) for kind, (table, columns) in RECORD_KEYS.items() if table in tables
+               and (kind != 'media' or 'media_segment' in tables)
+               and (kind != 'resource' or 'source_statement' in tables)
+               for row in map(tuple, source.execute(f'SELECT {columns} FROM {table}'))}
+    for kind, ident, _ in current - indexed:
+        only[kind].add(ident)
+    count = len({(kind, ident) for kind, idents in only.items() for ident in idents} | {key[:2] for key in indexed - current})
+    if count > CHANGED_RECORDS:
+        return None
+    memory = sqlite3.connect(':memory:', check_same_thread=False)
+    _schema(memory)
+    # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
+    _index_rows(memory, _documents(source, only), trigrams=False)
+    memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+    memory.commit()
+    gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
+    return Changes(memory, frozenset(gone), count, rows)
+
+
+def _open_layers(source):
+    """Return the index of a source, its state and, for an older index, the changed records."""
+    index, state = _open_index(source, stale=True)
+    if state != 'stale' or index is None:
+        return index, state, None
+    try:
+        row = index.execute("SELECT value FROM search_state WHERE key='source'").fetchone()
+        token = row[0] if row else ''
+        changes = file_value(source, 'changes ' + token, lambda db: _read_changes(db, index, token)) if token else None
+    except (sqlite3.Error, ValueError, IndexError):
+        changes = None
+    if changes is None:
+        index.close()
+        return None, 'stale', None
+    return index, state, changes
+
+
+def read_changes(source):
+    """Read the changed records of a source with an older index, so that the next query finds them in memory."""
+    index = _open_layers(source)[0]
+    if index is not None:
+        index.close()
+
+
+class Hits:
+    """All matches of one query in one source, in their order. A row is (layer, row number, kind, ID, revision, score)."""
+
+    def __init__(self, rows=(), mode='auto', term='', tokens=()):
+        self.rows, self.mode, self.term, self.tokens = rows, mode, term, tokens
+
+    def fields(self, source, rows):
+        """Return the text fields and the names of the matched fields of some rows, by kind, ID and revision."""
+        index, _, changes = _open_layers(source)
+        if index is None:
+            return {}
+        literal = _normalize(self.term.replace('*', '').replace('?', ''))
+        result = {}
+        try:
+            for layer, rowid, kind, ident, revision, _ in rows:
+                if layer and changes is None:
+                    continue
+                with changes.reader() if layer else nullcontext(index) as texts:
+                    values = texts.execute(
+                        'SELECT identifier,title,body,alias,subject FROM search_fts WHERE rowid=?', (rowid,)).fetchone()
+                if values is None:
+                    continue
+                matched = []
+                for field, value in zip(FIELDS, values):
+                    text = _normalize(value or '')
+                    if text and (self.mode in {'substring', 'wildcard'} and literal in text
+                                 or any(token in text for token in self.tokens)):
+                        matched.append(field)
+                result[kind, ident, revision] = dict(zip(FIELDS[1:], values[1:])), matched
+        finally:
+            index.close()
+        return result
+
+
+def _conditions(args, kinds, language, subject):
+    """Return the SQL conditions on search_meta for the filters of a request, with their values."""
+    filters=[]
+    params=[]
+    if kinds:
+        filters.append('m.kind IN ('+','.join('?' for _ in kinds)+')');params.extend(kinds)
+    if language: filters.append("(','||lower(m.language)||',') LIKE ?");params.append('%,'+language+',%')
+    if subject: filters.append('m.subject LIKE ? COLLATE NOCASE');params.append('%'+subject+'%')
+    media_types=args.get('media_types') or []
+    if media_types:
+        if any(value not in {'image','audio','video','document','drawing','transcript','other'} for value in media_types):
+            raise ValueError('unsupported media type filter')
+        filters.append("(m.kind!='media' OR m.media_type IN ("+','.join('?' for _ in media_types)+'))');params.extend(media_types)
+    annotation_filters=args.get('annotation_filters') or {}
+    if annotation_filters:
+        filters.append("m.kind='fact'")
+        for key in ('verification_status','figure_role','axis','source_scope','evidence_role'):
+            if key in annotation_filters:
+                filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key=? AND value=?)")
+                params.extend((key,annotation_filters[key].casefold()))
+        if 'figure_type' in annotation_filters:
+            filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='figure_type' AND value=?)")
+            params.append(annotation_filters['figure_type'].casefold())
+        if 'unresolved' in annotation_filters:
+            filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='unresolved' AND value=?)")
+            params.append('true' if annotation_filters['unresolved'] else 'false')
+        quantity_keys={'quantity_name','unit','minimum','maximum','status'}
+        if annotation_filters.keys() & quantity_keys:
+            qclauses=[];qvalues=[]
+            for key,column in (('quantity_name','name'),('unit','unit'),('status','status')):
+                if key in annotation_filters:
+                    qclauses.append('q.'+column+'=?')
+                    qvalues.append(annotation_filters[key].casefold() if key in {'quantity_name','status'} else annotation_filters[key])
+            numeric=[];numeric_values=[]
+            if 'minimum' in annotation_filters:
+                numeric.append('(q.value_numeric>=? OR q.range_upper>=?)')
+                numeric_values.extend((annotation_filters['minimum'],annotation_filters['minimum']))
+            if 'maximum' in annotation_filters:
+                numeric.append('(q.value_numeric<=? OR q.range_lower<=?)')
+                numeric_values.extend((annotation_filters['maximum'],annotation_filters['maximum']))
+            qclauses.extend(numeric);qvalues.extend(numeric_values)
+            filters.append('m.rowid IN (SELECT q.rowid FROM search_quantity q WHERE '+' AND '.join(qclauses)+')')
+            params.extend(qvalues)
+    return filters,params
+
+
+def _omitted_words(rows,layers,reader,changed,term,filters,params):
+    """Return the subject words of a search for all words when a record holds only some of them. None: an index is absent."""
+    from discovery import question_match
+    match,subject,_=question_match(None,term.replace('\0',' '),set())
+    if not match: return []
+    known={(row[0],row[1]) for row in rows}
+    sql=('SELECT m.rowid,m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
+         'WHERE search_fts MATCH ?'+''.join(' AND '+item for item in filters))
+    for number in layers:
+        with reader(number) as layer:
+            if layer is None: return None
+            for row in layer.execute(sql,(match,*params)):
+                if (number,row[0]) not in known and not (
+                        number==0 and changed is not None and tuple(row[1:]) in changed.gone): return subject
+    return []
+
+
+def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None, *, changes: bool = False):
+    """Return every match of a query as Hits, and the state of the source. No count limits the matches.
+
+    changes=True also answers from an index that is older than its source, together with the changed records.
+    """
     started=time.monotonic()
     validate_annotation_filters(args.get('annotation_filters',{}))
-    index,state=_open_index(source)
+    index,state,changed=_open_layers(source) if changes else (*_open_index(source),None)
     if index is None:
-        return [],dict(kb=alias,index=state,count=0,reason='search index is '+state)
+        return Hits(),dict(kb=alias,index=state,count=0,reason='search index is '+state)
     cancel_event=args.get('_cancel_event')
     stopped=lambda: bool((deadline is not None and time.monotonic()>deadline) or
                          (cancel_event is not None and cancel_event.is_set()))
-    index.set_progress_handler(lambda: int(stopped()),1000)
-    try:
-        if stopped():
-            cancelled=cancel_event is not None and cancel_event.is_set()
-            return [],dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded',
+    def failed(reason=None):
+        cancelled=cancel_event is not None and cancel_event.is_set()
+        return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'unavailable' if reason else 'deadline-exceeded',
                            outcome='incomplete',count=0,has_more=False,
-                           reason='search cancelled' if cancelled else 'search deadline reached',
+                           reason='search cancelled' if cancelled else reason or 'search deadline reached',
                            elapsed_ms=(time.monotonic()-started)*1000)
+    index.set_progress_handler(lambda: int(stopped()),1000)
+    def reader(number):
+        return changed.reader(stopped) if number else nullcontext(index)
+    layers=[0] if changed is None else [0,1]
+    try:
+        if stopped(): return failed()
         mode=args.get('mode','auto');term=args.get('term','')
-        if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo'}:
+        if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','question'}:
             raise ValueError('unsupported search mode')
+        if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
         if mode=='auto' and term.strip().startswith('"') and term.strip().endswith('"'):
             mode='phrase'
-        if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
         kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
         if kinds and any(k not in KINDS for k in kinds): raise ValueError('unsupported search kind')
         language=(args.get('language') or '').casefold();subject=args.get('subject') or ''
         if language and not re.fullmatch(r'[a-z]{2,3}(?:-[a-z0-9]{2,8})*',language):
             raise ValueError('language must be a BCP 47 language tag')
         if len(subject)>256: raise ValueError('subject must be at most 256 characters')
-        limit=args.get('page_size',20);offset=args.get('offset',0)
-        if type(limit) is not int or not 1<=limit<=MAX_PAGE: raise ValueError(f'page_size must be 1..{MAX_PAGE}')
-        if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
         channel,query=_fts_query(term,mode)
         if mode=='typo':
-            channel='fts';query=_typo_query(index,term,cancel_event)
-        if stopped():
-            cancelled=cancel_event is not None and cancel_event.is_set()
-            return [],dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded',
-                           outcome='incomplete',count=0,has_more=False,
-                           reason='search cancelled' if cancelled else 'search deadline reached',
-                           elapsed_ms=(time.monotonic()-started)*1000)
-        table='search_tri' if channel=='trigram' else 'search_fts'
-        filters=[]
-        params=[]
-        if kinds:
-            filters.append('m.kind IN ('+','.join('?' for _ in kinds)+')');params.extend(kinds)
-        if language: filters.append("(','||lower(m.language)||',') LIKE ?");params.append('%,'+language+',%')
-        if subject: filters.append('m.subject LIKE ? COLLATE NOCASE');params.append('%'+subject+'%')
-        media_types=args.get('media_types') or []
-        if media_types:
-            if any(value not in {'image','audio','video','document','drawing','transcript','other'} for value in media_types):
-                raise ValueError('unsupported media type filter')
-            filters.append("(m.kind!='media' OR m.media_type IN ("+','.join('?' for _ in media_types)+'))');params.extend(media_types)
+            vocabularies=[]
+            for number in layers:
+                with reader(number) as layer:
+                    if layer is None: return failed()
+                    vocabularies.append(file_value(layer,'search_vocabulary',_vocabulary))
+            channel='fts';query=_typo_query(vocabularies,term,cancel_event)
+        if stopped(): return failed()
+        filters,params=_conditions(args,kinds,language,subject)
         annotation_filters=args.get('annotation_filters') or {}
-        if not isinstance(annotation_filters,dict): raise ValueError('annotation_filters must be an object')
-        allowed={'quantity_name','unit','minimum','maximum','status','verification_status','figure_role','figure_type','axis','source_scope','unresolved','evidence_role'}
-        if annotation_filters.keys()-allowed: raise ValueError('unsupported annotation filter')
-        if annotation_filters:
-            if any(not isinstance(annotation_filters.get(key),str) or not annotation_filters[key].strip()
-                   for key in ('quantity_name','unit','status','verification_status','figure_role','figure_type','axis','source_scope','evidence_role')
-                   if key in annotation_filters): raise ValueError('annotation text filters must be nonempty strings')
-            for key in ('minimum','maximum'):
-                value=annotation_filters.get(key)
-                if key in annotation_filters and (type(value) not in (int,float) or not __import__('math').isfinite(value)):
-                    raise ValueError('annotation bounds must be finite numbers')
-            if 'minimum' in annotation_filters and 'maximum' in annotation_filters and annotation_filters['minimum']>annotation_filters['maximum']:
-                raise ValueError('annotation minimum exceeds maximum')
-            if annotation_filters.keys() & {'minimum','maximum'} and not annotation_filters.get('unit'):
-                raise ValueError('numeric annotation bounds require an explicit unit')
-            filters.append("m.kind='fact'")
-            for key in ('verification_status','figure_role','axis','source_scope','evidence_role'):
-                if key in annotation_filters:
-                    filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key=? AND value=?)")
-                    params.extend((key,annotation_filters[key].casefold()))
-            if 'figure_type' in annotation_filters:
-                filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='figure_type' AND value=?)")
-                params.append(annotation_filters['figure_type'].casefold())
-            if 'unresolved' in annotation_filters:
-                if type(annotation_filters['unresolved']) is not bool: raise ValueError('unresolved must be boolean')
-                filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='unresolved' AND value=?)")
-                params.append('true' if annotation_filters['unresolved'] else 'false')
-            quantity_keys={'quantity_name','unit','minimum','maximum','status'}
-            if annotation_filters.keys() & quantity_keys:
-                qclauses=[];qvalues=[]
-                for key,column in (('quantity_name','name'),('unit','unit'),('status','status')):
-                    if key in annotation_filters:
-                        qclauses.append('q.'+column+'=?')
-                        qvalues.append(annotation_filters[key].casefold() if key in {'quantity_name','status'} else annotation_filters[key])
-                numeric=[];numeric_values=[]
-                if 'minimum' in annotation_filters:
-                    numeric.append('(q.value_numeric>=? OR q.range_upper>=?)')
-                    numeric_values.extend((annotation_filters['minimum'],annotation_filters['minimum']))
-                if 'maximum' in annotation_filters:
-                    numeric.append('(q.value_numeric<=? OR q.range_lower<=?)')
-                    numeric_values.extend((annotation_filters['maximum'],annotation_filters['maximum']))
-                qclauses.extend(numeric);qvalues.extend(numeric_values)
-                filters.append('m.rowid IN (SELECT q.rowid FROM search_quantity q WHERE '+' AND '.join(qclauses)+')')
-                params.extend(qvalues)
-        if mode=='exact' and (term.strip() or not annotation_filters):
-            id_query=('SELECT m.kind,m.ident,m.revision,1.0 AS score,m.ident AS identifier,\'\' AS title, '
-                      '\'\' AS body,\'\' AS alias,m.subject FROM search_meta m WHERE m.ident=?')
-            alias_query=('SELECT m.kind,m.ident,m.revision,1.0,m.ident,\'\',\'\',min(a.alias),m.subject '
-                         'FROM search_alias AS a INDEXED BY search_alias_exact '
-                         'JOIN search_meta m ON m.kind=a.kind AND m.ident=a.ident '
-                         'AND m.revision IS a.revision WHERE a.normalized=? AND m.ident<>?')
-            if filters:
-                clause=' AND '+' AND '.join(filters)
-                id_query+=clause;alias_query+=clause
-            sql='SELECT * FROM ('+id_query+' UNION ALL '+alias_query+' GROUP BY m.kind,m.ident,m.revision) AS m'
-            values=[term.strip(),*params,query,term.strip(),*params]
-            sql+=' ORDER BY m.kind,m.ident,m.revision LIMIT ? OFFSET ?';values.extend((limit+1,offset))
+        annotation_only=not term.strip() and bool(annotation_filters)
+        table='search_tri' if channel=='trigram' else 'search_fts'
+        ranked=False;scan=None
+        if mode=='exact' and not annotation_only:
+            clause=''.join(' AND '+item for item in filters)
+            sql=('SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM search_meta m WHERE m.ident=?'+clause+
+                 ' UNION SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM search_alias AS a INDEXED BY search_alias_exact '
+                 'JOIN search_meta m ON m.kind=a.kind AND m.ident=a.ident AND m.revision IS a.revision '
+                 'WHERE a.normalized=?'+clause)
+            values=[term.strip(),*params,query,*params]
+        elif annotation_only:
+            sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m'
+            if filters: sql+=' WHERE '+' AND '.join(filters)
+            values=params
+        elif channel=='none' or not query:
+            return Hits(mode=mode,term=term),dict(kb=alias,index=state,count=0,has_more=False,
+                                                  elapsed_ms=(time.monotonic()-started)*1000)
         else:
-            if not term.strip() and annotation_filters:
-                sql=('SELECT m.kind,m.ident,m.revision,0.0,f.identifier,f.title,f.body,f.alias,f.subject '
-                     'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid')
-                if filters:sql+=' WHERE '+' AND '.join(filters)
-                sql+=' ORDER BY m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
-                values=[*params,limit+1,offset]
-            elif channel=='none' or not query:
-                return [],dict(kb=alias,index='ready',count=0,has_more=False,elapsed_ms=(time.monotonic()-started)*1000)
+            clauses=list(filters);values=list(params);patterns=[]
+            if mode=='wildcard':
+                terms=[t for t in re.split(r'\s+',_normalize(term)) if t]
+                if not all(re.fullmatch(r'[^*?%_]+\*',part) for part in terms):
+                    patterns=['%'+_literal(token).replace('*','%').replace('?','_')+'%' for token in terms]
+            elif channel=='scan':
+                patterns=['%'+_literal(query)+'%']
+            for pattern in patterns:
+                clauses.append('('+' OR '.join(f"f.{field} LIKE ? ESCAPE '\\'" for field in FIELDS)+')')
+                values.extend([pattern]*len(FIELDS))
+            texts=' JOIN search_fts f ON f.rowid=m.rowid' if patterns else ''
+            if channel=='trigram' and changed is not None:
+                part=clauses,values
+                if not patterns:
+                    part=([*clauses,'('+' OR '.join(f"f.{field} LIKE ? ESCAPE '\\'" for field in FIELDS)+')'],
+                          [*values,*['%'+_literal(query[1:-1].replace('""','"'))+'%']*len(FIELDS)])
+                scan=('SELECT m.rowid,m.kind,m.ident,m.revision,-1.0/(1+length(f.title)+length(f.body)) FROM search_meta m '
+                      'JOIN search_fts f ON f.rowid=m.rowid WHERE '+' AND '.join(part[0]),part[1])
+            if channel=='scan':
+                sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m'+texts
             else:
-                values=[query,*params]
-                weights=f'bm25({table},8.0,5.0,1.0,6.0,4.0)'
-                sql=(f'WITH hits AS (SELECT rowid,{weights} AS score FROM {table} WHERE {table} MATCH ?) '
-                     'SELECT m.kind,m.ident,m.revision,hits.score,f.identifier,f.title,f.body,f.alias,f.subject '
-                     'FROM hits JOIN search_meta m ON m.rowid=hits.rowid JOIN search_fts f ON f.rowid=m.rowid')
-                clauses=list(filters)
-                if mode=='wildcard':
-                    terms=[t for t in re.split(r'\s+',term.strip()) if t]
-                    if not (terms and all(re.fullmatch(r'[^*?%_]+\*',part) for part in terms)):
-                        for token in terms:
-                            pattern=token.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
-                            if '*' in token or '?' in token:
-                                pattern='%'+pattern.replace('*','%').replace('?','_')+'%'
-                            else:
-                                pattern='%'+pattern+'%'
-                            clauses.append('('+' OR '.join(f'f.{field} LIKE ? ESCAPE \'\\\'' for field in FIELDS)+')')
-                            values.extend([pattern]*len(FIELDS))
-                if clauses: sql+=' WHERE '+' AND '.join(clauses)
-                sql+=' ORDER BY hits.score,m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
-                values.extend((min(limit+1,MAX_TYPO_CANDIDATES+1) if mode=='typo' else limit+1,offset))
-        rows=index.execute(sql,values).fetchall()
-        has_more=len(rows)>limit;rows=rows[:limit]
-        output=[]
-        tokens=([t.casefold() for t in re.findall(r'"([^\"]+)"',query)] if mode=='typo' else
-                [t.casefold() for t in re.findall(r"[^\W_]+",term,re.UNICODE)])
-        for row in rows:
-            kind,ident,revision,score,identifier,title,body,alias_text,subject_text=row
-            matched=[]
-            for field,value in zip(FIELDS,(identifier,title,body,alias_text,subject_text)):
-                normalized_value=_normalize(value or '')
-                if value and (mode in {'substring','wildcard'} and _normalize(term.replace('*','').replace('?','')) in normalized_value
-                              or tokens and any(_normalize(token) in normalized_value for token in tokens)
-                              ):
-                    matched.append(field)
-            output.append(dict(kind=kind,id=ident,revision=revision,score=float(score),matches=matched,
-                               fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
-        return output,dict(kb=alias,index='ready',count=len(output),has_more=has_more,
-                           elapsed_ms=(time.monotonic()-started)*1000)
+                ranked=True;values=[query,*values]
+                sql=(f'WITH hits AS (SELECT rowid,bm25({table},8.0,5.0,1.0,6.0,4.0) AS score FROM {table} '
+                     f'WHERE {table} MATCH ?) SELECT m.rowid,m.kind,m.ident,m.revision,hits.score '
+                     'FROM hits JOIN search_meta m ON m.rowid=hits.rowid'+texts)
+            if clauses: sql+=' WHERE '+' AND '.join(clauses)
+        found=[]
+        for number in layers:
+            with reader(number) as layer:
+                if layer is None: return failed()
+                rows=[(number,*row) for row in layer.execute(*(scan if number and scan else (sql,values)))]
+            if number==0 and changed is not None:
+                rows=[row for row in rows if tuple(row[2:5]) not in changed.gone]
+            rows.sort(key=lambda row:(row[5],row[2],row[3],type(row[4]) is str,row[4] or 0))
+            found.append(rows)
+        if len(found)==1: rows=found[0]
+        elif ranked:
+            # BM25 of the changed records comes from another collection. The ranks join, not the values.
+            rows=[row for _,_,row in sorted(((rank,number,row) for number,part in enumerate(found)
+                                           for rank,row in enumerate(part)),key=lambda item:item[:2])]
+        else:
+            rows=sorted(found[0]+found[1],key=lambda row:(row[2],row[3],type(row[4]) is str,row[4] or 0))
+        omitted=[]
+        if rows and mode=='auto' and channel=='fts':
+            omitted=_omitted_words(rows,layers,reader,changed,term,filters,params)
+            if omitted is None: return failed()
+        tokens=(re.findall(r'"([^\"]+)"',query) if mode=='typo' else re.findall(r"[^\W_]+",term,re.UNICODE))
+        result=dict(kb=alias,index='ready' if changed is None else 'stale-with-changes',count=len(rows),has_more=False,
+                    elapsed_ms=(time.monotonic()-started)*1000)
+        if omitted: result['subject_words_omitted']=omitted
+        if changed is not None:
+            result.update(outcome='complete',index_cause='stale',changed_records=changed.count,
+                          changes_exact=changed.exact)
+        return Hits(rows,mode,term,[value for token in tokens if (value:=_normalize(token))]),result
     except sqlite3.Error as exc:
-        cancelled=cancel_event is not None and cancel_event.is_set()
         timed_out=deadline is not None and time.monotonic()>deadline
-        return [],dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded' if timed_out else 'unavailable',
-                       outcome='incomplete' if cancelled or timed_out else 'complete',count=0,has_more=False,
-                       reason='search cancelled' if cancelled else 'search deadline reached' if timed_out else str(exc),
-                       elapsed_ms=(time.monotonic()-started)*1000)
+        return failed(None if timed_out else str(exc))
     finally:
         index.set_progress_handler(None,0)
         index.close()
 
 
-def autocomplete(source: sqlite3.Connection, alias: str, term: str, limit: int=10, deadline: float | None=None):
-    if type(limit) is not int or not 1<=limit<=20: raise ValueError('limit must be 1..20')
+def _literal(value: str) -> str:
+    return value.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
+
+
+def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None):
+    """Return one page of the matches with their text fields, and the state of the source."""
+    limit=args.get('page_size',20);offset=args.get('offset',0)
+    if type(limit) is not int or limit<1: raise ValueError('page_size must be a positive integer')
+    if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
+    hits,state=match_keys(source,alias,args,deadline)
+    page=hits.rows[offset:offset+limit]
+    texts=hits.fields(source,page) if page else {}
+    output=[]
+    for _,_,kind,ident,revision,score in page:
+        fields,matched=texts.get((kind,ident,revision),(dict.fromkeys(FIELDS[1:],''),[]))
+        output.append(dict(kind=kind,id=ident,revision=revision,score=float(score),matches=matched,fields=fields))
+    if state['index']=='ready':
+        state.update(count=len(output),total=len(hits.rows),has_more=len(hits.rows)>offset+len(output))
+    return output,state
+
+
+def autocomplete(source: sqlite3.Connection, alias: str, term: str, limit: int | None=10, deadline: float | None=None,
+                 offset: int=0):
+    """Return the terms that start with the last word of term. limit=None gives all of them."""
+    if limit is not None and (type(limit) is not int or limit<1): raise ValueError('limit must be a positive integer')
+    if type(offset) is not int or offset<0: raise ValueError('offset must be nonnegative')
     if not isinstance(term,str) or len(term)>256: raise ValueError('term must be a string of at most 256 characters')
     index,state=_open_index(source)
+    prefix=_normalize(term).split()[-1] if _normalize(term) else ''
+    stopped=lambda:int(deadline is not None and time.monotonic()>deadline)
+    rows=[]
     if index is None:
-        suggestions=[]
         tables={r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        prefix=_normalize(term).split()[-1] if _normalize(term) else ''
         if prefix and 'term_alias' in tables:
-            source.set_progress_handler(lambda:int(deadline is not None and time.monotonic()>deadline),1000)
+            source.set_progress_handler(stopped,1000)
             try:
-                rows=source.execute('SELECT label,count(*) FROM term_alias WHERE lower(label) LIKE ? '
-                                    'GROUP BY label ORDER BY count(*) DESC,label LIMIT ?',
-                                    (prefix+'%',limit)).fetchall()
-                suggestions=[dict(term=r[0],documents=r[1]) for r in rows]
-            except sqlite3.Error:
-                pass
+                rows=source.execute("SELECT label,count(*) FROM term_alias WHERE lower(label) LIKE ? ESCAPE '\\' "
+                                    'GROUP BY label ORDER BY count(*) DESC,label',(_literal(prefix)+'%',)).fetchall()
+            except sqlite3.Error as exc:
+                return dict(kb=alias,index=state,suggestions=[],total=0,reason=str(exc))
             finally:source.set_progress_handler(None,0)
-        return dict(kb=alias,index='bounded-readonly-fallback' if suggestions else state,suggestions=suggestions)
-    try:
-        index.set_progress_handler(lambda: int(deadline is not None and time.monotonic()>deadline),1000)
-        prefix=_normalize(term).split()[-1] if _normalize(term) else ''
-        if len(prefix)<2:return dict(kb=alias,index='ready',suggestions=[])
-        rows=index.execute("SELECT term,documents FROM search_term WHERE term>=? AND term<? ORDER BY documents DESC,term LIMIT ?",
-                           (prefix,prefix+'\uffff',limit)).fetchall()
-        return dict(kb=alias,index='ready',suggestions=[dict(term=r[0],documents=r[1]) for r in rows])
-    finally:
-        index.set_progress_handler(None,0)
-        index.close()
+        if rows: state='bounded-readonly-fallback'
+    else:
+        try:
+            index.set_progress_handler(stopped,1000)
+            if len(prefix)>=2:
+                rows=index.execute('SELECT term,documents FROM search_term WHERE term>=? AND term<? '
+                                   'ORDER BY documents DESC,term',(prefix,prefix+'\U0010ffff')).fetchall()
+        finally:
+            index.set_progress_handler(None,0)
+            index.close()
+    page=rows[offset:] if limit is None else rows[offset:offset+limit]
+    return dict(kb=alias,index=state,suggestions=[dict(term=r[0],documents=r[1]) for r in page],total=len(rows))
 
 
 def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadline: float,
-                     cap: int=MAX_TYPO_CANDIDATES):
-    """Scan a capped result set under a SQLite deadline when the sidecar is missing or stale."""
+                     cap: int | None=None):
+    """Scan the source under a SQLite deadline when it has no usable index. cap=None gives every match."""
     tables={r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     term=args.get('term','');mode=args.get('mode','auto')
     if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
@@ -741,8 +1015,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                                (ident,title,provider,record_id,creator,license_name,attribution,metadata) if v))
             if direct:
                 direct.sort(key=lambda row:(row['kind'],row['id'],row['revision'] or 0))
-                return direct[:cap],dict(kb=alias,index='bounded-readonly-fallback',outcome='complete',
-                    count=min(len(direct),cap),has_more=len(direct)>cap,elapsed_ms=(time.monotonic()-started)*1000,
+                return direct if cap is None else direct[:cap],dict(kb=alias,index='bounded-readonly-fallback',outcome='complete',
+                    count=len(direct) if cap is None else min(len(direct),cap),has_more=cap is not None and len(direct)>cap,elapsed_ms=(time.monotonic()-started)*1000,
                     reason='index unavailable; exact identifier used primary-key lookup')
         except sqlite3.OperationalError:
             pass
@@ -759,12 +1033,18 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                 'SELECT ss.statement_id,group_concat(a.label,\' \') FROM statement_subject ss '
                 'JOIN subject_alias a USING(subject_id) GROUP BY ss.statement_id'):
             statement_subjects[statement_id]=(statement_subjects.get(statement_id,'')+' '+(labels or '')).strip()
+    question=[]
+    if mode=='question':
+        from discovery import question_match
+        question=[_normalize(word) for word in question_match(None,term,set())[1]]
     def matches(values,ident,aliases=()):
         text=[_normalize(v) for v in values if v]
         if mode=='exact':return _normalize(ident)==needle or any(_normalize(a)==needle for a in aliases)
         if mode=='phrase':return any(needle in v for v in text)
-        if mode=='prefix':return all(any(word.startswith(q) for word in re.findall(r"[^\W_]+",v))
-                                      for q in needle.split())
+        if mode=='prefix':
+            starts=re.findall(r"[^\W_]+",needle)
+            words=[word for v in text for word in re.findall(r"[^\W_]+",v)] if starts else []
+            return bool(starts) and all(any(word.startswith(start) for word in words) for start in starts)
         if mode=='substring':return any(needle in v for v in text)
         if mode=='wildcard':
             parts=term.split()
@@ -774,9 +1054,16 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
             words=[word for value in text for word in re.findall(r"[^\W_]+",value)]
             return any(difflib.SequenceMatcher(None,q,w).ratio()>=0.70
                        for q in needle.split() for w in words)
+        if mode=='question':
+            joined=' '.join(text)
+            return any(word in joined for word in question)
         return all(q in ' '.join(text) for q in needle.split())
+    docs=[]
+    def found():
+        return [dict(kind=kind,id=ident,revision=revision,score=0.0,matches=['bounded-scan'],
+                     fields=dict(title=title,body=body,alias=alias_text,subject=subject_text))
+                for kind,ident,revision,title,body,alias_text,subject_text in docs]
     try:
-        docs=[]
         if 'source_statement' in tables and (not kinds or 'statement' in kinds):
             if subject and {'statement_subject','subject'} <= tables:
                 if 'subject_alias' in tables:
@@ -803,8 +1090,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     values=(ident,title,text,scope,limits,alias_text,subject_text)
                     if term and not matches(values,ident,(alias_terms or '').split(chr(31))):continue
                     docs.append(('statement',ident,None,title, ' '.join(str(v) for v in values if v),alias_text or '', subject_text or ''))
-                    if len(docs)>=cap:break
-        if 'src_source_passage' in tables and len(docs)<cap and (not kinds or 'passage' in kinds):
+                    if cap is not None and len(docs)>=cap:break
+        if 'src_source_passage' in tables and (cap is None or len(docs)<cap) and (not kinds or 'passage' in kinds):
             with closing(source.execute(
                     'SELECT passage_id,statement_id,locator,summary FROM src_source_passage ORDER BY passage_id')) as cursor:
                 for ident,statement,locator,summary in cursor:
@@ -814,8 +1101,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     values=(ident,statement,locator,summary,subject_text)
                     if term and not matches(values,ident):continue
                     docs.append(('passage',ident,None,'',' '.join(str(v) for v in values if v),'',subject_text))
-                    if len(docs)>=cap:break
-        if 'kb_fact' in tables and len(docs)<cap and (not kinds or 'fact' in kinds):
+                    if cap is not None and len(docs)>=cap:break
+        if 'kb_fact' in tables and (cap is None or len(docs)<cap) and (not kinds or 'fact' in kinds):
             # The index holds the written forms of the subject and the object of a fact. The scan reads the same forms.
             forms={}
             if (term or language) and {'kb_meaning','kb_meaning_form','kb_lexical_form'} <= tables:
@@ -835,8 +1122,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     labels=[label for row in named for label in row[0].split(chr(31)) if label]
                     if term and not matches((*values,*labels),ident,labels):continue
                     docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),' '.join(labels),subj or ''))
-                    if len(docs)>=cap:break
-        if 'resource_revision' in tables and len(docs)<cap and (not kinds or 'resource' in kinds):
+                    if cap is not None and len(docs)>=cap:break
+        if 'resource_revision' in tables and (cap is None or len(docs)<cap) and (not kinds or 'resource' in kinds):
             with closing(source.execute(
                     'SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text '
                     'FROM resource_revision r JOIN source_statement s USING(statement_id) '
@@ -848,8 +1135,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     values=(ident,title,goal,scope,kind,statement)
                     if term and not matches(values,ident):continue
                     docs.append(('resource',ident,rev,title,' '.join(str(v) for v in values if v),'',subject_text))
-                    if len(docs)>=cap:break
-        if {'media_reference','media_segment'} <= tables and len(docs)<cap and (not kinds or 'media' in kinds):
+                    if cap is not None and len(docs)>=cap:break
+        if {'media_reference','media_segment'} <= tables and (cap is None or len(docs)<cap) and (not kinds or 'media' in kinds):
             requested_media=args.get('media_types') or []
             sql=('SELECT m.media_reference_id,m.revision,m.title,m.media_type,m.language,m.provider,m.record_id,'
                  'm.canonical_uri,m.media_uri,m.source_page_uri,m.creator,m.license_name,m.attribution,'
@@ -866,15 +1153,14 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                             creator,license_name,attribution,metadata,segments)
                     if term and not matches(values,ident):continue
                     docs.append(('media',ident,rev,title or '', ' '.join(str(v) for v in values if v),'',''))
-                    if len(docs)>=cap:break
-        for kind,ident,revision,title,body,alias_text,subject_text in docs:
-            output.append(dict(kind=kind,id=ident,revision=revision,score=0.0,matches=['bounded-scan'],
-                               fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
+                    if cap is not None and len(docs)>=cap:break
+        output=found()
         state='complete' if time.monotonic()<deadline else 'timed_out'
-        return output,dict(kb=alias,index='bounded-readonly-fallback',outcome=state,count=len(output),has_more=len(output)>=cap,
+        return output,dict(kb=alias,index='bounded-readonly-fallback',outcome=state,count=len(output),has_more=cap is not None and len(output)>=cap,
                            elapsed_ms=(time.monotonic()-started)*1000,
                            reason='index unavailable; bounded scan used')
     except sqlite3.OperationalError as exc:
+        output=found()
         return output,dict(kb=alias,index='bounded-readonly-fallback',outcome='incomplete',count=len(output),
                            elapsed_ms=(time.monotonic()-started)*1000,reason=str(exc))
     finally:

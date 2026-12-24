@@ -139,8 +139,8 @@ class GeneratedCommandSkills(unittest.TestCase):
     def test_all_canonical_entries_match_command_examples_and_policy(self):
         manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
         artifacts = command_skills.verify(ROOT, manifest)
-        self.assertEqual(len(artifacts), 30)
-        self.assertEqual(len(manifest["command_skills"]), 15)
+        self.assertEqual(len(artifacts), 2 * len(commands.FAMILIES))
+        self.assertEqual(len(manifest["command_skills"]), len(commands.FAMILIES))
         self.assertTrue(set(manifest["command_skills"]).isdisjoint(
             item["id"] for item in manifest["components"]
         ))

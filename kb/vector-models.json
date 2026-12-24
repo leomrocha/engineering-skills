@@ -1,0 +1,228 @@
+{
+ "version": 1,
+ "default": "multilingual-small",
+ "models": {
+  "multilingual-small": {
+   "repository": "ibm-granite/granite-embedding-97m-multilingual-r2",
+   "commit": "d0638e6c9b1f30388df3fd3187951b547c422883",
+   "license": "Apache-2.0",
+   "languages": "multilingual",
+   "sizes": [
+    128,
+    256,
+    384
+   ],
+   "size": 256,
+   "full_size": 384,
+   "type": "transformer",
+   "pooling": "cls",
+   "max_tokens": 512,
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 1216,
+     "sha256": "de948b0bdc6f356afad7a84b276d8dd7e7fe10fb9add1bb5e610621c28e41ebc"
+    },
+    {
+     "path": "tokenizer.json",
+     "bytes": 25301672,
+     "sha256": "4f2842d568e2724370aec203652a42ac783c7937f8347a1a2cc7506d71f1582f"
+    },
+    {
+     "path": "tokenizer_config.json",
+     "bytes": 12860,
+     "sha256": "6ed69389e30a8ecabfce2f9ebcdf0c908b34056f24d994340f2f216521c057d5"
+    },
+    {
+     "path": "special_tokens_map.json",
+     "bytes": 871,
+     "sha256": "013787ee251ff611722479197c00853b62113ad303cb0a36524231783c676c69"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 194889568,
+     "sha256": "f3ea88b230492811046145513710e76b4cc8c2ad49e8708da0e7247e548903be"
+    }
+   ]
+  },
+  "multilingual-large": {
+   "repository": "ibm-granite/granite-embedding-311m-multilingual-r2",
+   "commit": "44399559930365213510b1ee2eb15ded83374f0e",
+   "license": "Apache-2.0; tokenizer: Gemma terms of use",
+   "languages": "multilingual",
+   "sizes": [
+    128,
+    256,
+    384,
+    512,
+    768
+   ],
+   "size": 256,
+   "full_size": 768,
+   "type": "transformer",
+   "pooling": "cls",
+   "max_tokens": 512,
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 1191,
+     "sha256": "e1e3fc842a8e0537e25d6e4c93879698b92ae96722e8c162bef334b57978a3b0"
+    },
+    {
+     "path": "tokenizer.json",
+     "bytes": 33384821,
+     "sha256": "0087c868b33bad550a78a08d19798cfd7f713cde4f020803b8f51f405503e15f"
+    },
+    {
+     "path": "tokenizer_config.json",
+     "bytes": 1155500,
+     "sha256": "7947bdf0378520e69ca412b8c4dacd1cffa8aef099f851fdd5c65aa27c6b36a0"
+    },
+    {
+     "path": "special_tokens_map.json",
+     "bytes": 694,
+     "sha256": "cb9e60dcf4d8d314315cb3e761fe4c2e664fda8dbf66d7815372b2639e381182"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 623341952,
+     "sha256": "dcb6431bfa6e817fe100a2b0521360cec3383963b03fa966b685de18ca310d31"
+    }
+   ]
+  },
+  "english-small": {
+   "repository": "MongoDB/mdbr-english-small",
+   "commit": "4262131b32c3182bd06e67e92ae69d7bd66e0c5c",
+   "license": "Apache-2.0",
+   "languages": "English",
+   "sizes": [
+    128,
+    256,
+    512,
+    768
+   ],
+   "size": 256,
+   "full_size": 768,
+   "type": "transformer",
+   "pooling": "mean",
+   "dense": "2_Dense/model.safetensors",
+   "max_tokens": 512,
+   "query_prefix": "Represent this sentence for searching relevant passages: ",
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 829,
+     "sha256": "258407cfa27c7e1e502a9c312abebb4f5241bf226972ffc366287f370a3567f1"
+    },
+    {
+     "path": "tokenizer.json",
+     "bytes": 711661,
+     "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+    },
+    {
+     "path": "tokenizer_config.json",
+     "bytes": 1529,
+     "sha256": "46ac231e9b955a8af80fc7f23a0ecc65b524f1df84a02c2c82cbca354fb207b4"
+    },
+    {
+     "path": "special_tokens_map.json",
+     "bytes": 732,
+     "sha256": "5aa43c2f985a25296d5a5ce621c2f77376ca8091a47993c492fd5460b895b140"
+    },
+    {
+     "path": "vocab.txt",
+     "bytes": 231508,
+     "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 90272656,
+     "sha256": "82691b5531ec8323546aa2246f8a5de073aff3bd0d7d98bec0619d2e51ee1297"
+    },
+    {
+     "path": "2_Dense/model.safetensors",
+     "bytes": 1182880,
+     "sha256": "b3e7c0e1ef65e39a5ef1ca3bc5e4aef5feafb6e204bd161503145ed062f12c69"
+    }
+   ]
+  },
+  "multilingual-static": {
+   "repository": "minishlab/multilingual-static-128M",
+   "commit": "73908c3438cf03b6a01bcb9611d62b23d0726f08",
+   "license": "MIT",
+   "languages": "multilingual",
+   "sizes": [
+    128,
+    256
+   ],
+   "size": 256,
+   "full_size": null,
+   "type": "static",
+   "weights": "model.safetensors",
+   "tensor": "embeddings",
+   "tokenizer": "tokenizer.json",
+   "unknown": "<unk>",
+   "files": [
+    {
+     "path": "tokenizer.json",
+     "bytes": 18616131,
+     "sha256": "19f1909063da3cfe3bd83a782381f040dccea475f4816de11116444a73e1b6a1"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 512361560,
+     "sha256": "14b5eb39cb4ce5666da8ad1f3dc6be4346e9b2d601c073302fa0a31bf7943397"
+    }
+   ]
+  },
+  "text-image": {
+   "repository": "Hcompany/NeoMME-260M-Retriever",
+   "commit": "481083153ac22931afbd614e672212bffbcb666e",
+   "license": "Apache-2.0",
+   "languages": "multilingual",
+   "sizes": [
+    128,
+    256,
+    512,
+    1024
+   ],
+   "size": 256,
+   "full_size": 1024,
+   "type": "image_text",
+   "max_tokens": 512,
+   "image_side": 896,
+   "files": [
+    {
+     "path": "config.json",
+     "bytes": 1980,
+     "sha256": "ce45d3b557b58dc26f9ed0d6872357cff230b369d358d831082c75bdb67bc11f"
+    },
+    {
+     "path": "chat_template.jinja",
+     "bytes": 3488,
+     "sha256": "a71f62bad401eb073ef8845f345d9184bea94b97038ad9593ea722b142c80796"
+    },
+    {
+     "path": "processor_config.json",
+     "bytes": 446,
+     "sha256": "8fa05e736692dce1cc88167a2cd2ab72966dfca81ea350c18e7766b31de2cc86"
+    },
+    {
+     "path": "tokenizer.json",
+     "bytes": 10178610,
+     "sha256": "d9f456ff493b39e9bae05ec7fec6faf9db5807d4d906ddbf4e74f060ac974892"
+    },
+    {
+     "path": "tokenizer_config.json",
+     "bytes": 515,
+     "sha256": "5496edf183a648b74aaa7c50ab37b98329e92bcb20c16d6cdb00fc78a7f40164"
+    },
+    {
+     "path": "model.safetensors",
+     "bytes": 526156876,
+     "sha256": "29bc505e54b7bd1a214f9041081a73b62b0a6b16cee1efc438f777e5bf1a4943"
+    }
+   ]
+  }
+ }
+}

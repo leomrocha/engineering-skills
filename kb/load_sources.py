@@ -178,10 +178,26 @@ def _page_ranges(pages):
     return ranges
 
 
+def _converted_entry(out, source_id):
+    """The manifest entry of a PDF whose document comes from the local conversion (extract.converted_pdf), or None."""
+    import extract
+    return next((entry for entry in extract.read_manifest(out)['files']
+                 if entry['id'] == source_id and extract.converted_pdf(entry)), None)
+
+
 def _pdf_pages(out, source_id):
     """Page sets of one PDF from its plan, progress and accepted outputs. blank: pages that an output lists in
-    empty_pages and that hold no item. errors: page -> reported defects of a failed or not found page."""
+    empty_pages and that hold no item. errors: page -> reported defects of a failed or not found page.
+    The conversion of a converted PDF read each page: blank then holds the pages without an item in the document."""
     import extract
+    entry = _converted_entry(out, source_id)
+    if entry:
+        total = set(range(1, entry['pdf']['pages'] + 1))
+        document = extract.read_json(Path(out) / entry['docling'])
+        filled = {prov['page_no'] for kind in extract.ITEM_LISTS for item in document.get(kind, [])
+                  for prov in item.get('prov') or []}
+        return {'total': total, 'selected': total, 'inspected': total, 'unreadable': set(), 'deferred': set(),
+                'pending': set(), 'blank': total - filled, 'errors': {}}
     folder = extract.pdf_folder(out, source_id)
     plan = extract.read_json(folder / "plan.json")
     progress = extract.read_progress(folder, plan)
@@ -377,6 +393,32 @@ def _record_unsupported(root, manifest, entry):
     manifest['extraction_status'] = 'unsupported'
 
 
+def _record_pdf_review(root, manifest, gaps):
+    """Write the gaps and the page coverage of the PDF document into review.json. mark_batch_ready needs both."""
+    path, source_id = root / manifest['review'], manifest['source_id']
+    review = json.loads(path.read_text(encoding='utf-8'))
+    record = {'source_id': source_id, 'pdf_gaps': gaps}
+    if gaps and record not in review.setdefault('evidence_gaps', []):
+        review['evidence_gaps'].append(record)
+    review['pdf_coverage'] = pdf_coverage(root / manifest['out'], source_id)
+    _batch_write(path, review)
+
+
+def _no_text_errors(out, entry):
+    """The cause of a converted PDF whose document holds no text and no table, in the form of the extraction errors.
+    The span map of such a document has one span without a word."""
+    import extract
+    if not entry.get('pdf') or not extract.converted_pdf(entry):
+        return []
+    document = extract.read_json(Path(out) / entry['docling'])
+    if document.get('tables') or any((item.get('text') or '').strip() for item in document.get('texts', [])):
+        return []
+    pages, ocr = entry['pdf']['pages'], entry['conversion'].get('ocr_pages') or []
+    return [{'step': 'extract', 'source': entry['id'], 'record': None, 'reason':
+             f'the conversion of {pages} pages gave no text ({len(ocr)} pages read with OCR). For an agent reading of the '
+             f'page images, prepare another batch with --pdf-pages 1-{pages}'}]
+
+
 def _selected_extraction(extraction, batch, reason=None):
     rows = [item for item in extraction.get('files', []) if item.get('id') == batch['source_id']]
     if len(rows) != 1 or rows[0].get('source_sha256') != batch['source_sha256']:
@@ -522,10 +564,13 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
                            'docling': f'docling/{source_id}.json',
                            'docling_sha256': acquire.sha256_file(target)}
             if source_path.suffix.lower() == '.pdf':
-                file_record['pdf'] = {'path': rel_source}
+                file_record['pdf'] = extract.pdf_record(source_path)
+                file_record['pdf_gaps'] = {}
+                file_record['conversion'] = {'status': 'complete', 'failed_pages': [], 'ocr_pages': [],
+                                             'notes': ['document of the key extraction of the source list']}
             _batch_write(extraction_manifest, {'files': [file_record]})
-    extract.main(one_source_list, out_dir)
-    # PDFs use the existing per-window agent handoff before a span map can be built.
+    # A page selection needs the windows. The windows also take a PDF without a complete conversion.
+    extract.main(one_source_list, out_dir, pdf_route='windows' if pdf_pages else extract.default_pdf_route())
     extraction = extract.read_manifest(out_dir)
     reason = next((row.get('reason') for row in reversed(extract.check_log(out_dir))
                    if row.get('id') == source_id and row.get('run') == extraction.get('run')
@@ -533,7 +578,7 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     extracted = _selected_extraction(extraction, manifest, reason)
     if pdf_pages and (not extracted or not extracted.get('pdf')):
         raise ValueError('--pdf-pages requires a PDF source')
-    if extracted and extracted.get('pdf') and not extracted.get('docling'):
+    if extracted and extracted.get('pdf') and (pdf_pages or not extracted.get('docling')):
         selected_pages = [parse_pdf_pages(pdf_pages)] if pdf_pages else None
         if selected_pages:
             if selected_pages[0][1] > extracted['pdf']['pages']:
@@ -541,6 +586,9 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
             extraction_manifest = extract.read_manifest(out_dir)
             selected_entry = next(item for item in extraction_manifest['files'] if item['id'] == source_id)
             selected_entry['pdf_page_selection'] = True
+            selected_entry['docling'] = None
+            for key in ('docling_sha256', 'pdf_gaps', 'pdf_content', 'conversion'):
+                selected_entry.pop(key, None)
             extract.write_json(out_dir / 'manifest.json', extraction_manifest, 2)
         extract.plan(out_dir, page_ranges=selected_pages)
         windows = extract.open_windows(out_dir)
@@ -549,13 +597,17 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
         manifest['prepared_source_sha256'] = source_digest
         _batch_write(manifest_path, manifest)
         return inspect_batch(root) | {'pdf_windows': windows}
-    # Structured sources produce rows and have no Docling spans. Text sources produce span files here.
+    # Structured sources produce rows and have no Docling spans. Text sources and converted PDFs produce span files here.
+    if extracted and extracted.get('pdf'):
+        extract.plan(out_dir)
     try:
         index = write_spans(out_dir)
     except (OSError, KeyError) as error:
         raise ValueError(f'source extraction has no complete span map: {error}') from error
     _record_unsupported(root, manifest, extracted)
     _original_locations(root, manifest, extracted, source_path)
+    if extracted and extracted.get('pdf'):
+        _record_pdf_review(root, manifest, extracted.get('pdf_gaps'))
     manifest['status'] = 'prepared'
     manifest['phase'] = 'prepared'
     manifest['prepared_source_sha256'] = source_digest
@@ -692,6 +744,10 @@ def inspect_batch(batch, *, corrected=False):
     if extracted.get('class') == 'unsupported':
         result['extraction_status'] = 'unsupported'
         result['extraction_errors'] = result['extraction_errors'] + _unsupported_errors(extracted)
+    no_text = _no_text_errors(out, extracted)
+    if no_text:
+        result['extraction_status'] = 'unavailable'
+        result['extraction_errors'] = result['extraction_errors'] + no_text
     if pdf_entry:
         result['semantic_classification'] = 'unverified'
     if 'source_locations' in manifest:
@@ -714,7 +770,7 @@ def inspect_batch(batch, *, corrected=False):
     result['next_action'] = {'awaiting-pdf': 'advance-batch-pdf', 'ready': 'import-batch',
                              'importing': 'import-batch'}.get(manifest['status'])
     if manifest['status'] == 'prepared':
-        result['next_action'] = result.get('pdf_recovery_retry') or 'mark-batch-ready'
+        result['next_action'] = 'prepare-batch' if no_text else result.get('pdf_recovery_retry') or 'mark-batch-ready'
     refused = _refused_records(manifest)
     if refused:
         result['records_error'] = refused['error']
@@ -768,18 +824,13 @@ def advance_batch_pdf(batch):
     span_count = sum(item.get('span_count', 0) for item in index.values())
     if span_count <= 0:
         raise ValueError('PDF assembly produced no passage spans; batch remains resumable and cannot become ready')
-    review_path = root / manifest['review']
-    review = json.loads(review_path.read_text(encoding='utf-8'))
     if recovery and recovered and not recovery_defects and prior_gaps:
+        review_path = root / manifest['review']
+        review = json.loads(review_path.read_text(encoding='utf-8'))
         prior_record = {'source_id': source_id, 'pdf_gaps': prior_gaps}
         review['evidence_gaps'] = [item for item in review.get('evidence_gaps', []) if item != prior_record]
-    if gaps:
-        evidence_gaps = review.setdefault('evidence_gaps', [])
-        record = {'source_id': source_id, 'pdf_gaps': gaps}
-        if record not in evidence_gaps:
-            evidence_gaps.append(record)
-    review['pdf_coverage'] = pdf_coverage(out, source_id)
-    _batch_write(review_path, review)
+        _batch_write(review_path, review)
+    _record_pdf_review(root, manifest, gaps)
     manifest['status'] = 'prepared'
     manifest['phase'] = 'prepared'
     manifest.pop('pdf_recovery_retry', None)
@@ -1227,6 +1278,9 @@ def _mark_batch_ready(root, media_root):
         index = json.loads((out / MAP_INDEX).read_text(encoding='utf-8'))
         if sum(item.get('span_count', 0) for item in index.values()) <= 0:
             raise ValueError('PDF batch needs at least one source passage span before readiness')
+        no_text = _no_text_errors(out, selected[0])
+        if no_text:
+            raise ValueError(no_text[0]['reason'])
         coverage = pdf_coverage(out, manifest['source_id'])
         if review.get('pdf_coverage') != coverage or coverage['pending']:
             raise ValueError('PDF page coverage needs inspection and review before readiness')
@@ -1619,11 +1673,12 @@ def read_manifest(out):
     return json.loads((Path(out) / 'manifest.json').read_text())
 
 
-def source_texts(out):
+def source_texts(out, manifest=None):
     """The DoclingDocument files of the manifest: dicts with source (the entry id), file (the file name of the
-    source), text (the file name of the DoclingDocument file), path, text_sha256, key. key is ''."""
+    source), text (the file name of the DoclingDocument file), path, text_sha256, key. key is ''. manifest: the content
+    of manifest.json that the caller read."""
     texts = []
-    for entry in read_manifest(out)['files']:
+    for entry in (manifest or read_manifest(out))['files']:
         if entry.get('docling'):
             texts.append(dict(source=entry['id'], file=entry['file'], text=Path(entry['docling']).name,
                               path=Path(out) / entry['docling'], text_sha256=entry['docling_sha256'], key=''))
@@ -1662,13 +1717,14 @@ def write_spans(out, preserve_pdf_spans=False):
     out = Path(out)
     spans_dir, maps_dir = out / 'spans', out / 'spans' / 'maps'
     maps_dir.mkdir(parents=True, exist_ok=True)
-    index = {}
-    for entry in source_texts(out):
+    index, manifest, sources = {}, read_manifest(out), {}
+    for candidate in manifest['files']:
+        sources.setdefault(candidate['id'], candidate)
+    for entry in source_texts(out, manifest):
         digest, fmt, heading, cut, normalized = cut_text(entry['path'])
         if digest != entry['text_sha256']:
             raise ValueError(f"{entry['path']}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
-        source = next((candidate for candidate in read_manifest(out)['files']
-                       if candidate['id'] == entry['source']), {})
+        source = sources.get(entry['source'], {})
         pdf_source = bool(source.get('pdf'))
         if not normalized.strip() and Path(source.get('file', '')).suffix.lower() in {'.tex', '.bbl'}:
             cut = []

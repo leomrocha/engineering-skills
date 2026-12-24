@@ -5,11 +5,12 @@
 pdftotext -layout writes a line of the left column and a line of the right column as one line. A sentence of such a page
 then holds words of two sentences. The command reads each PDF source of DIR/ID.jsonl again with pdftotext, which follows
 the columns, and compares both texts of each page:
-  1. Both texts must hold the same words (SAME_WORDS). A page whose text comes from an image reading stays.
+  1. Both texts must hold the same words (SAME_WORDS). A page whose text comes from an image reading and a page of
+     the DoclingDocument (method `docling`) stay.
   2. The order of the words must differ (SAME_ORDER).
   3. The share of word pairs that occur on KNOWN_PAGES or more pages with one order must be higher in the new text by
      BETTER. A table reads better in the layout text and stays.
-A page that passes all three takes the new text, its sha256 and "read_by": "reading_order". kb/ingest_loop.py then
+A page that passes all three takes the new text, its sha256, "method": "pdftotext" and "read_by": "reading_order". kb/ingest_loop.py then
 replaces the stored page text. The PDF file gives the layout text again at any time. --dry writes no pages file. --log appends one
 JSON line for each source that the command cannot read. IDs select sources; the default is every pages file.
 """
@@ -75,6 +76,9 @@ def compare_source(job):
         page, text = line.get('page_number'), line.get('text') or ''
         if line.get('read_by') or line.get('text_changed') or type(page) is not int or not 0 < page <= len(ordered):
             continue
+        if line.get('method') == 'docling':     # the text follows the reading order already
+            counts.update(set(pairs(text)))
+            continue
         if is_mixed(text, ordered[page - 1]):
             mixed[number] = ordered[page - 1].strip('\n')
         else:
@@ -95,7 +99,8 @@ def choose(job):
     for number, text in mixed.items():
         line = lines[number]
         if reads_better(line['text'], text, known):
-            line.update(text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), read_by=READING_ORDER)
+            line.update(text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), method='pdftotext',
+                        read_by=READING_ORDER)
             changed += 1
     if changed and not dry:
         part = Path(str(pages) + '.part')

@@ -1,9 +1,12 @@
 """Discover helpers without importing them. Compile approved typed records in the registry."""
 
 import ast
+import base64
 from collections import deque
+import json
 import re
 from pathlib import Path
+import shlex
 from urllib.parse import unquote, urlsplit
 
 from . import operations, registry
@@ -297,8 +300,6 @@ class CADReaderGap(ValueError):
 
 
 def cad_package(manifest_path):
-    import json
-
     path = Path(manifest_path).absolute()
     if not path.is_file():
         raise CADReaderGap(
@@ -485,8 +486,6 @@ def cad_availability(store, operation, *, catalogue=None, manifest=None):
         except (ValueError, OSError):
             pass
         else:
-            import json
-
             data = json.loads(resource.read_bytes())
             require(type(data["operations"]) is list, "invalid CAD operation catalogue")
             resources = {
@@ -626,6 +625,239 @@ def inspect(store, request_id):
     )
 
 
+RECORD_FIELDS = ("goal", "inputs", "outputs", "steps", "references")
+
+
+def compiled_record(snapshot):
+    """Return the knowledge record that the compiler put in a snapshot, or None for another procedure."""
+    pin = snapshot["contract"].get("resource_sha256")
+    blob = snapshot["files"].get("record.json")
+    if pin is None or blob is None:
+        return None
+    raw = base64.b64decode(blob)
+    return json.loads(raw) if digest(raw) == pin else None
+
+
+def describe_record(source):
+    """Return the definition fields that a compiled knowledge record states."""
+    calculation = source.get("calculation")
+    calculated = calculation and calculation["output"]
+    inputs = {"scope": dict(name="scope", type="text", required=True)}
+
+    def add(field, kind, unit):
+        if field != calculated:
+            row = dict(name="facts." + field, type=kind, required=True)
+            inputs.setdefault(row["name"], dict(row, unit=unit) if unit is not None else row)
+
+    for row in calculation["inputs"] if calculation else ():
+        add(row["field"], "number", row.get("unit"))
+    for check in source.get("checks", []):
+        names = [check["field"]]
+        if check["op"] in ("eq_field", "abs_diff_le"):
+            names.append(check["value"])
+        if check["op"] == "abs_diff_le":
+            names.append(check["limit_field"])
+        for name in names:
+            add(name, check["type"], check.get("unit"))
+    outputs = [dict(name="outcome", type="text")]
+    if calculation:
+        outputs.append(dict(name="calculation.value", type="number", unit=calculation["unit"]))
+    citation = source["citation"]
+    result = dict(
+        goal=source["goal"], inputs=list(inputs.values()), outputs=outputs,
+        references=[dict(id=citation["statement_id"], revision=citation["edition_id"], locator=citation["locator"])],
+    )
+    if source.get("prerequisites"):
+        result["prerequisites"] = [source["prerequisites"]]
+    if source.get("steps"):
+        result["steps"] = [{key: value for key, value in step.items() if value is not None}
+                           for step in source["steps"]]
+    return result
+
+
+def missing_fields(fields):
+    """Name each path that nothing states. An empty list or object is a statement."""
+    absent = [name for name, value in fields.items() if value is None]
+    for group in ("inputs", "outputs"):
+        for row in fields[group] or ():
+            if "type" not in row:
+                absent.append(f"{group}.{row['name']}.type")
+            elif row["type"] == "number" and "unit" not in row:
+                absent.append(f"{group}.{row['name']}.unit")
+    for index, row in enumerate(fields["references"] or ()):
+        absent.extend(f"references[{index}].{key}" for key in ("revision", "locator") if key not in row)
+    if fields["interface"] is not None and "supports" not in fields["interface"]:
+        absent.append("interface.supports")
+    return absent
+
+
+def statement(snapshot):
+    """Return the stated fields of a stored procedure, the origin of each field, the absent paths and each defect."""
+    contract = snapshot["contract"]
+    defects, valid = [], {}
+    stated = contract.get("definition", {})
+    try:
+        registry.definition(contract)
+        valid = stated
+    except ValueError as error:
+        defects.append(str(error))
+        for name, value in stated.items() if type(stated) is dict else ():
+            try:
+                registry.definition(dict(definition={name: value}))
+            except ValueError:
+                continue
+            valid[name] = value
+    source = compiled_record(snapshot)
+    known = describe_record(source) if source else {}
+    calculation = contract.get("calculation")
+    own = dict(
+        owner=contract.get("owner"), role=contract.get("role"), conditions=contract.get("conditions"),
+        checks=contract.get("checks"), limits=contract.get("limits"),
+        references=[dict(id=contract["source"])] if contract.get("source") else None,
+        method=calculation.get("formula") if type(calculation) is dict else None,
+    )
+    fields, origin = {}, {}
+    for name in ("owner", "role", "conditions", "checks", "limits", *registry.DEFINITION):
+        fields[name] = None
+        for where, values in (("definition", valid), ("record", known), ("contract", own)):
+            if values.get(name) is not None:
+                fields[name], origin[name] = values[name], where
+                break
+    return dict(fields=fields, stated_in=origin, absent=missing_fields(fields), defects=defects)
+
+
+def describe(store, state, revision, snapshot):
+    """Describe one stored revision. A defect of this revision stays in its own record."""
+    from .capabilities import EXPECTED_ERRORS, require_procedure_skills
+
+    actual = digest(snapshot)
+    snapshot = snapshot if type(snapshot) is dict else {}
+    contract = snapshot.get("contract")
+    contract = contract if type(contract) is dict else {}
+    operation = contract.get("operation")
+    active = state["active"].get(operation) == revision if isinstance(operation, str) else False
+    problems = []
+    if actual != revision:
+        problems.append("changed procedure manifest")
+    if revision in state["quarantine"]:
+        problems.append("quarantined revision")
+    try:
+        found = statement(snapshot)
+    except (*EXPECTED_ERRORS, AttributeError) as error:
+        found = dict(fields=dict.fromkeys(("owner", "role", "conditions", "checks", "limits", *registry.DEFINITION)),
+                     stated_in={}, defects=[f"unreadable contract: {error}"])
+        found["absent"] = missing_fields(found["fields"])
+    problems.extend(found["defects"])
+    if snapshot.get("host") != registry.host():
+        problems.append("host changed. Stage and check this procedure again")
+    try:
+        require(resolve(store, state)["harness"], "harness off")
+        require_procedure_skills(store, state, contract)
+    except EXPECTED_ERRORS as error:
+        problems.append(str(error))
+    executable = not problems
+    if not active:
+        problems.append("inactive. Activate this revision before a run")
+    try:
+        files = {name: digest(base64.b64decode(blob)) for name, blob in snapshot["files"].items()}
+    except (*EXPECTED_ERRORS, AttributeError):
+        files = None
+    result = dict(
+        kind="procedure", id=operation, operation=operation, revision=revision, digest=actual,
+        **found["fields"], stated_in=found["stated_in"], absent=found["absent"],
+        binding=dict(entry=contract.get("entry"), files=files, host=snapshot.get("host")),
+        availability=dict(stored=True, active=active, executable=executable, applicable="not assessed",
+                          reason=". ".join(problems) or "active and executable"),
+    )
+    if contract.get("require_input"):
+        result["require_input"] = contract["require_input"]
+    return result
+
+
+def describe_capability(entry, access):
+    """Describe one registered capability from its own declaration."""
+    fields = dict.fromkeys(("owner", "role", "conditions", "checks", "limits", *registry.DEFINITION))
+    fields.update(
+        owner=entry["owner_profile"], role=entry["owner_profile"], conditions=entry["constraints"],
+        checks=entry["checks"], goal=entry["trigger"],
+        inputs=[dict(name=name) for name in entry["inputs"]], outputs=[dict(name=name) for name in entry["outputs"]],
+        prerequisites=[*(f"capability {name}" for name in entry["prerequisites"]),
+                       *(f"component {name}" for name in entry["components"]),
+                       *(f"evidence {name}" for name in entry["evidence"])],
+    )
+    return dict(
+        kind="capability", id=entry["id"], operation=entry["operation"], revision=entry["revision"],
+        digest=digest(entry), **fields,
+        stated_in={name: "capability" for name, value in fields.items() if value is not None},
+        absent=missing_fields(fields),
+        binding=dict(entry_point=entry["entry_point"], access=entry["constraints"]["access"]),
+        availability=dict(stored=True, active=True, executable=access["available"], applicable="not assessed",
+                          reason=access["reason"]),
+    )
+
+
+def described(store, *, operation=None, ident=None):
+    """Describe each stored revision and each capability of one operation, of one ID, or of the project."""
+    from . import capabilities
+
+    state = store.snapshot()
+
+    def named(snapshot):
+        contract = snapshot.get("contract") if type(snapshot) is dict else None
+        return contract.get("operation") if type(contract) is dict else None
+
+    wanted = operation if operation is not None else ident
+    result = [describe(store, state, revision, snapshot) for revision, snapshot in state["stages"].items()
+              if wanted is None or named(snapshot) == wanted]
+    entries = capabilities.load()
+    access = capabilities.availability(store, state, entries)
+    result.extend(describe_capability(entry, access[key]) for key, entry in entries.items()
+                  if (operation is None or entry["operation"] == operation) and (ident is None or key == ident))
+    return sorted(result, key=lambda row: (row["kind"] != "procedure", str(row["id"]), str(row["revision"])))
+
+
+ROW_FIELDS = ("kind", "id", "operation", "revision", "digest", "owner", "goal", "interface", "availability", "absent")
+
+
+def catalogue(store, operation=None, *, limit=None, after=None, session=None):
+    """List the stored procedures and the registered capabilities. Without a limit the reply holds every row."""
+    require(limit is None or limit > 0, "--limit: expected a positive integer")
+    rows = [{name: row[name] for name in ROW_FIELDS} for row in described(store, operation=operation)]
+    revision = digest(rows)
+    command = ["eng_sk_procedure", *(["--session", session] if session else []), "catalogue",
+               *([operation] if operation is not None else [])]
+    start = 0
+    if after is not None:
+        cursor = re.fullmatch(r"([0-9a-f]{64}):([0-9]+)", after)
+        require(cursor, "--after: expected the cursor of an earlier reply")
+        require(cursor[1] == revision, f"the catalogue changed from revision {cursor[1]} to revision {revision}. "
+                                       f"Start again with: {shlex.join(command)}")
+        start = int(cursor[2])
+        require(start <= len(rows), "--after: the cursor is outside the catalogue")
+    end = len(rows) if limit is None else min(start + limit, len(rows))
+    following = None
+    if end < len(rows):
+        following = shlex.join([*command, "--limit", str(limit), "--after", f"{revision}:{end}"])
+    return dict(status="PARTIAL" if following else "COMPLETE", total=len(rows), revision=revision,
+                procedures=rows[start:end], next=following)
+
+
+def show(store, ident, *, revision=None, kind=None):
+    """Return the complete record of one procedure revision or one capability."""
+    rows = [row for row in described(store, ident=ident) if kind in (None, row["kind"])]
+    require(rows, f"unknown {kind or 'procedure or capability'} {ident}. List the IDs with: eng_sk_procedure catalogue")
+    kinds = sorted({row["kind"] for row in rows})
+    require(len(kinds) == 1, f"{ident} names a capability and a procedure. Add --kind capability or --kind procedure")
+    known = ", ".join(str(row["revision"]) for row in rows)
+    if revision is not None:
+        rows = [row for row in rows if str(row["revision"]) == revision]
+        require(rows, f"unknown revision {revision} of {ident}. Stored revisions: {known}")
+    elif len(rows) > 1:
+        rows = [row for row in rows if row["availability"]["active"]]
+        require(rows, f"{ident} has no active revision. Add --revision with one of: {known}")
+    return rows[0]
+
+
 def stage(store, request_id, spec):
     """Turn a blocked input and an operator's explicit fixture into an inactive revision."""
     job = operations.job_action(store, "status", request_id)
@@ -651,6 +883,7 @@ def stage(store, request_id, spec):
             "helper",
             "decision",
             "conditions",
+            "definition",
         },
         "unexpected development input",
     )
@@ -677,6 +910,11 @@ def stage(store, request_id, spec):
             *spec.get("additional_cases", []),
         ],
     )
+    if "definition" in spec:
+        contract["definition"] = spec["definition"]
+        stated = registry.definition(contract)
+        for name in RECORD_FIELDS if "resource" in spec else ():
+            require(name not in stated, f"definition.{name}: the compiled record states this field")
     if "resource" in spec:
         pin = spec["resource"]
         require(
@@ -702,7 +940,7 @@ def stage(store, request_id, spec):
         citation = source["citation"]
         contract.update(
             entry="run.py",
-            dependencies=["record.json", "resource_model.py"],
+            dependencies=["record.json", "resource_model.py", "units.py"],
             source=" / ".join(
                 text(citation[k]) for k in ("statement_id", "edition_id", "locator")
             ),
@@ -716,9 +954,10 @@ def stage(store, request_id, spec):
         bundle = {
             "run.py": RUNNER,
             "record.json": encode(source),
-            "resource_model.py": (
-                operations.ROOT / "kb/resource_model.py"
-            ).read_bytes(),
+            **{
+                name: (operations.ROOT / "kb" / name).read_bytes()
+                for name in ("resource_model.py", "units.py")
+            },
         }
     else:
         helper = spec["helper"]

@@ -12,6 +12,62 @@ CREATE TABLE IF NOT EXISTS src_source_passage(
   _created_at TEXT,
   _last_updated_at TEXT,
   UNIQUE(section_id,ordinal,locator));
+-- An item of a document: a caption, a heading, an equation or an entry of the reference list, with its place.
+-- origin: page_text (kb/links.py) or docling. text_sha256: the digest of the text of the passage that gave the item.
+CREATE TABLE IF NOT EXISTS src_document_item(
+  item_id TEXT PRIMARY KEY,
+  edition_id TEXT NOT NULL REFERENCES document_edition,
+  kind TEXT NOT NULL CHECK(kind IN ('section','figure','table','equation','reference')),
+  number TEXT,
+  title TEXT,
+  level INTEGER,
+  parent_item_id TEXT REFERENCES src_document_item,
+  passage_id TEXT REFERENCES src_source_passage,
+  page_number INTEGER,
+  bbox_json TEXT CHECK(bbox_json IS NULL OR json_valid(bbox_json)),
+  self_ref TEXT,
+  docling_sha256 TEXT CHECK(docling_sha256 IS NULL OR length(docling_sha256)=64),
+  origin TEXT NOT NULL CHECK(origin IN ('page_text','docling')),
+  method TEXT NOT NULL,
+  method_version TEXT NOT NULL,
+  text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
+  _created_at TEXT,
+  _last_updated_at TEXT);
+CREATE INDEX IF NOT EXISTS src_document_item_number ON src_document_item(edition_id,kind,number);
+CREATE INDEX IF NOT EXISTS src_document_item_parent ON src_document_item(parent_item_id) WHERE parent_item_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS src_document_item_passage ON src_document_item(passage_id);
+-- A mention in the text of a passage and its target. Offsets count characters of the text with the digest text_sha256.
+-- A mention without one target has status ambiguous (candidates_json) or open, with a reason (kb/links.py).
+CREATE TABLE IF NOT EXISTS src_passage_link(
+  link_id TEXT PRIMARY KEY,
+  passage_id TEXT NOT NULL REFERENCES src_source_passage,
+  link_kind TEXT NOT NULL CHECK(link_kind IN ('figure','table','section','equation','reference','standard','abbreviation','definition','entity')),
+  start_offset INTEGER NOT NULL CHECK(start_offset>=0),
+  end_offset INTEGER NOT NULL CHECK(end_offset>start_offset),
+  exact TEXT NOT NULL,
+  prefix TEXT NOT NULL,
+  suffix TEXT NOT NULL,
+  text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
+  mention_count INTEGER NOT NULL DEFAULT 1 CHECK(mention_count>0),
+  target_key TEXT NOT NULL,
+  target_item_id TEXT REFERENCES src_document_item,
+  target_document_id TEXT REFERENCES source_document,
+  target_entity_id TEXT REFERENCES kb_entity,
+  target_passage_id TEXT REFERENCES src_source_passage,
+  status TEXT NOT NULL CHECK(status IN ('resolved','ambiguous','open')),
+  candidates_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(candidates_json)),
+  reason TEXT,
+  method TEXT NOT NULL,
+  method_version TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT,
+  UNIQUE(passage_id,link_kind,start_offset,target_key),
+  CHECK((status='resolved')=((target_item_id IS NOT NULL)+(target_document_id IS NOT NULL)+(target_entity_id IS NOT NULL)
+        +(target_passage_id IS NOT NULL)=1)),
+  CHECK(status<>'open' OR reason IS NOT NULL));
+CREATE INDEX IF NOT EXISTS src_passage_link_open ON src_passage_link(link_kind,target_key) WHERE status<>'resolved';
+CREATE INDEX IF NOT EXISTS src_passage_link_item ON src_passage_link(target_item_id) WHERE target_item_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS src_passage_link_entity ON src_passage_link(target_entity_id) WHERE target_entity_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS kb_domain(
   domain_id TEXT PRIMARY KEY,
   label TEXT NOT NULL,

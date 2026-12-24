@@ -2,6 +2,8 @@
 from datetime import date
 import math
 
+import units
+
 
 KINDS = set('concept definition requirement recommendation assumption equation reported_result worked_example reasoning_check protocol process checklist tool material component tolerance reference'.split())
 OUTCOMES = ('PASS','FAIL','UNKNOWN','CONFLICT','NOT_APPLICABLE')
@@ -28,6 +30,11 @@ def observed(field, kind, unit_needed, observations):
         if isinstance(observation,dict):
             value = observation.get('value')
             unit = observation.get('unit')
+        if unit != unit_needed and isinstance(unit,str) and isinstance(unit_needed,str) and kind=='number' and valid(value,kind):
+            # Another unit of the same dimension: the exact value in the unit of the procedure.
+            converted = units.convert(value,unit,unit_needed)
+            if converted is not None and (value := units.plain(converted)) is not None:
+                unit = unit_needed
         if unit != unit_needed:
             issues.append('unit missing or different')
         elif not valid(value,kind):

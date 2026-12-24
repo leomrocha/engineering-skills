@@ -119,12 +119,52 @@ class PageSearch(unittest.TestCase):
         self.source('A', {1: 'When it rains, it stops.', 2: 'The IT department.', 3: 'Information technology.'})
         self.assertEqual(self.found('information technology'), [('A', 3), ('A', 2)])
 
-    def test_frequent_uppercase_form_is_skipped_and_named(self):
+    def test_frequent_uppercase_form_finds_each_page(self):
         self.entity('x:Technology', [('information technology', 'en', 'canonical'), ('IT', 'en', 'abbreviation')])
         self.source('A', {page: 'The IT department.' for page in range(1, 5)})
-        with patch.object(discovery, 'UPPERCASE_FORM_ROWS', 3):
-            rows, state = self.search('information technology')
-        self.assertEqual((rows, state['skipped_forms']), ([], ['IT']))
+        self.assertEqual(self.found('information technology'), [('A', page) for page in range(1, 5)])
+
+    def test_every_added_form_and_every_word_of_a_question_counts(self):
+        self.entity('x:Many', [('many names', 'en', 'canonical')] + [(f'name{n:03}x', 'en', 'synonym') for n in range(95)])
+        self.source('A', {n + 1: f'Page about name{n:03}x.' for n in range(95)})
+        self.assertEqual(self.search('many names')[1]['count'], 95)
+        self.source('B', {1: 'The word w39x stands here.'})
+        question = ' '.join(f'w{n}x' for n in range(40))
+        self.assertEqual(self.found(question), [('B', 1)])
+
+    def test_question_marks_and_quotation_marks_are_no_pattern(self):
+        self.source('A', {1: 'A valve (type B) opens.', 2: 'Unrelated.'})
+        for query in ('valve (type B)', 'valve "type" B', 'opens?', 'Does the valve (type B) open?'):
+            with self.subTest(query=query):
+                self.assertEqual(self.found(query), [('A', 1)])
+        for query in ('*', '"', '?'):
+            with self.subTest(query=query):
+                self.assertEqual(search_discoveries(self.db, {'query': query})[1]['outcome'], 'incomplete')
+
+    def test_a_cut_evidence_list_names_the_count_of_the_other_entries(self):
+        for count, last in ((999, 998), (1000, 999), (1001, '[1 more entries]'), (2500, '[1500 more entries]')):
+            with self.subTest(count=count):
+                self.assertEqual(discovery._bounded_json(list(range(count)))[-1], last)
+
+    def test_discovery_record_pages_reach_each_record_and_the_whole_text(self):
+        text = ''.join(f'{n:04}' for n in range(700))
+        self.source('A', {n: text if n == 230 else f'Text {n}.' for n in range(1, 251)})
+        seen, offset = [], 0
+        while offset is not None:
+            part = discovery.get_discovery(self.db, 'A', offset=offset)
+            self.assertEqual(part['total'], 250)
+            seen += [row['page_number'] for row in part['records']]
+            offset = part['next_offset']
+        self.assertEqual(seen, list(range(1, 251)))
+        read, offset = '', 0
+        while offset is not None:
+            row, = discovery.get_discovery(self.db, 'A', record_id='A:230', limit=1000, text_offset=offset)['records']
+            read += row['content']
+            offset = row.get('next_text_offset')
+        self.assertEqual(read, text)
+        for name in ('offset', 'text_offset'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                discovery.get_discovery(self.db, 'A', **{name: -1})
 
     def test_translation_and_unspaced_script(self):
         self.entity('x:Test', [('regression testing', 'en', 'canonical'), ('回帰試験', 'ja', 'canonical'),

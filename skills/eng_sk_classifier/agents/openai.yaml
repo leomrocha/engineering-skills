@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_classifier"
+  short_description: "Terminal: 0 model requests. Turn the local request classifier on or off, or show status."
+policy:
+  allow_implicit_invocation: false

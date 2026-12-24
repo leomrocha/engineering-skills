@@ -14,6 +14,12 @@ Commands (JSON output):
   value-conflicts            claims that disagree on a property with one value, with their sources
   compare-choices FACT_ID    what follows from each claim of one value conflict; the person decides
   missing-premises S P O     the facts that each rule needs to conclude the triple
+  answer S P O [--observations FILE] [--text]
+                             why the triple holds, with every derivation, or why it does not hold (kb/explain.py)
+  what-if [--add FILE] [--withdraw FACT_ID ...] [--observations FILE]
+                             the conclusions and the conflicts that a change adds and removes; nothing is written
+  what-changes S P O [--observations FILE] [--after N] [--seconds S]
+                             the changes that give the triple another status, each one checked with the rules
   query SQL                  run one read-only SELECT
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
@@ -51,6 +57,7 @@ Commands (JSON output):
                              range, canonical forms shared in one domain, origin properties with a domain, property
                              axioms on non-properties, types from domain or range only, classes outside the upper
                              level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations,
+                             derived facts whose stored proof does not end in asserted facts (ungrounded_proof),
                              declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
                              review lists (plural canonical forms, phrase forms).
                              Declaration predicates: rdf:type, rdfs:isDefinedBy and the key declaration of
@@ -158,6 +165,10 @@ class OntologyConnection(sqlite3.Connection):
     archive_copy = None
 
 
+# A writer waits this time in seconds for the lock of another writer or of a long reader.
+LOCK_WAIT = 120
+
+
 def file_digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -222,7 +233,7 @@ def open_db(path, mode='load', archive=None):
         db.archive_copy = copy
         return db
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
-    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
+    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=LOCK_WAIT)
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else mode
     return db
@@ -320,6 +331,20 @@ def _table_sql(script, table, name=None):
     sql = script[script.index(head):]
     sql = sql[:sql.index(';')]
     return sql.replace(head, f'CREATE TABLE {name}(', 1) if name else sql
+
+
+LINK_TABLES = ('src_document_item', 'src_passage_link')
+
+
+def add_link_tables(db):
+    """Create the tables of LINK_TABLES and their indexes in a layer of an earlier version."""
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='src_passage_link'").fetchone():
+        script = (ROOT / 'ontology.sql').read_text()
+        with db:
+            for table in LINK_TABLES:
+                db.execute(_table_sql(script, table))
+                for index in re.findall(rf'CREATE INDEX IF NOT EXISTS \w+ ON {table}\([^;]*', script):
+                    db.execute(index)
 
 
 def decision_key_is_old(db):
@@ -1332,7 +1357,7 @@ def load_rules(db, rules):
         r = reasoning.rule_record(rule)
         if r.get('body_sql') is not None:
             reasoning.validate(db, r['body_sql'])
-            reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])])
+            reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])], r['kind'])
         insert_or_fill(db, 'kb_inference_rule', (r['rule_id'], r['version'], r['kind'], r.get('stratum', 0),
                                               r.get('priority', 0), r['condition'], r['action'], r.get('head_predicate'),
                                               r.get('body_pattern'), r.get('body_sql'), r['passage_id'],
@@ -2890,6 +2915,8 @@ def structure(db, declarations=(), upper=()):
     out['rule_filter_warning'] = dict(count=len(warnings), items=warnings)
     stale = owl2rl_stale(db)
     out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale])
+    circular = reasoning.ungrounded(db)
+    out['ungrounded_proof'] = dict(count=len(circular), items=[[fid] for fid in circular])
     checks_only = {k: v for k, v in out.items() if k != 'status' and k not in OPEN_WORK}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
     out['review'] = review_lists(db)
@@ -3189,7 +3216,7 @@ def check_owl(path):
 # so a layer of an earlier version without these rows keeps its digest.
 LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review',
                 'kb_vocabulary_gap')
-LATER_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
+LATER_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap', 'src_document_item', 'src_passage_link')
 
 
 def rows_digest(db):
@@ -3229,7 +3256,7 @@ SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
                     'property_axiom_on_non_property', 'entity_with_two_names', 'class_outside_upper',
                     'declaration_without_isdefinedby')
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
-                     'owl2rl_stale')
+                     'owl2rl_stale', 'ungrounded_proof')
 GATE_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, re.error)
 CQ_LEVEL = re.compile(r'^\|\s*(CQ-[\w-]+)\s*\|\s*(L\d)\s*\|', re.M)
 
@@ -3605,6 +3632,18 @@ def command_parser():
     sub.add_parser('value-conflicts')
     sub.add_parser('compare-choices').add_argument('fact_id', help='violation_fact_id of value-conflicts')
     sub.add_parser('missing-premises').add_argument('triple', nargs=3, metavar=('SUBJECT', 'PREDICATE', 'OBJECT'))
+    for name in ('answer', 'what-if', 'what-changes'):
+        command = sub.add_parser(name)
+        command.add_argument('--observations', type=Path, help='JSON file with the observations of one task (kb/consult.py)')
+        if name == 'what-if':
+            command.add_argument('--add', type=Path, help='JSON file with the observations to add')
+            command.add_argument('--withdraw', nargs='*', default=[], metavar='FACT_ID',
+                                 help='fact IDs of assertions or observations to leave out')
+        else:
+            command.add_argument('triple', nargs=3, metavar=('SUBJECT', 'PREDICATE', 'OBJECT'))
+    sub.choices['answer'].add_argument('--text', action='store_true', help='the key text holds the answer in lines')
+    sub.choices['what-changes'].add_argument('--after', type=int, default=0, help='value of next of an earlier result')
+    sub.choices['what-changes'].add_argument('--seconds', type=float, help='end the search after this time; default: no end')
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
     sub.add_parser('definition-coverage').add_argument('file', type=Path)
@@ -3785,6 +3824,24 @@ def main():
         sys.exit(1)
 
 
+def case_command(a, db, as_of):
+    """The commands of kb/explain.py on the active assertions and the observations of one task."""
+    import consult
+    import explain
+
+    def rows(path):
+        data = json.loads(path.read_text(encoding='utf-8')) if path else []
+        return data['observations'] if isinstance(data, dict) else data
+
+    with consult.Case(db, as_of, rows(a.observations), proofs=True) as case:
+        if a.action == 'what-if':
+            return explain.what_if(case, rows(a.add), a.withdraw)
+        if a.action == 'what-changes':
+            return explain.what_changes(case, a.triple, a.after, a.seconds)
+        result = explain.answer(case, a.triple)
+        return dict(result, text=explain.as_text(result)) if a.text else result
+
+
 def _run(a, db, data, as_of, writes, values):
     """Run the command a.action of main on the connection db and return the result. data: the parsed input file of
     load and withdraw."""
@@ -3818,6 +3875,8 @@ def _run(a, db, data, as_of, writes, values):
             result = reasoning.compare_choices(db, a.fact_id)
         elif a.action == 'missing-premises':
             result = reasoning.missing_premises(db, a.triple, as_of)
+        elif a.action in ('answer', 'what-if', 'what-changes'):
+            result = case_command(a, db, as_of)
         elif a.action == 'query':
             result = query_command(a, db)
         elif a.action == 'cq':

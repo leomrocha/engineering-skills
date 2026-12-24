@@ -13,20 +13,29 @@ Commands (the first argument; the default is extract):
         example "../../sources/ontology-engineering" in kb/ontology-engineering/kb.json. Without the option and
         without the key, the folder is $PWD/_local/sources/NAME: $PWD is the current working directory and NAME is
         the name of the folder of the source list. An explicit option wins over the key.
-      .html, .htm, .md: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
+      .html, .htm, .md, .docx, .pptx: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
       .txt: a text document. The code writes one DoclingDocument JSON file OUT/docling/<id>.json (text_document):
         one text item per paragraph, in file order. A paragraph is a run of lines with text; a line with only white
         space ends it. The item meta key source__locator holds the locator "line N": N is the line number of the
         first line of the paragraph, from 1. Only LF, CR and CR LF end a line (text_lines). The code reads UTF-8, or
         UTF-16 or UTF-32 after the byte order mark of that encoding.
-      .pdf: no conversion. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
+      .png, .jpg, .jpeg, .tif, .tiff, .bmp, .webp: kb/docling_convert.py reads the image with the OCR engine and the
+        layout models. An image without a result gives the invalid source mark.
+      .pdf: with --pdf-route docling (the default of the command), kb/docling_convert.py converts the PDF with local
+        models. The files of that script lie in OUT/converted/. The manifest entry holds the key "conversion": status
+        (complete, partial or failed), run, failed_pages, ocr_pages and notes. A PDF with the status complete gets
+        its DoclingDocument file, pdf_gaps and pdf_content in this command and needs no window file. The key
+        page_review of pdf_gaps names each page with an incomplete text, an OCR state other than read or a unit with a
+        second reading. A PDF with the
+        status partial or failed keeps docling null and goes to the window files. With --pdf-route windows, and in a
+        call of the function main without pdf_route, each PDF goes to the window files. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
         absolute path of the PDF file), bytes, pages, page_sizes ([width, height] in points per page, page 1
         first, from PdfDocument.get_page_size() of pypdfium2), outline ([{title, level, page}] from
         PdfDocument.get_toc() of pypdfium2; level 1 is the top level; page is None when the bookmark has no page)
         and info (PdfDocument.get_metadata_dict() of pypdfium2: the keys Title, Author, Subject, Keywords, Creator,
         Producer, CreationDate and ModDate; an empty string for an absent value; the dates in the PDF form
         D:YYYYMMDDHHmmSS). The step extracts no text. Agents read window files with the pages of the PDF, never the
-        PDF file (kb/EXTRACT.md); the function assemble writes the DoclingDocument file of the PDF.
+        PDF file (kb/EXTRACT.md); the function assemble writes the DoclingDocument file of a PDF of the windows.
       Docling reads text documents, image documents and PDF files only. A structured source (RDF, a database, a
         table, a spreadsheet) gets no DoclingDocument file.
       .ttl, .nt, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
@@ -206,7 +215,12 @@ PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
 # Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
-DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", ".pdf", ".tex", ".bbl")
+OFFICE_SUFFIXES = (".docx", ".pptx")
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp")
+DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", ".pdf", ".tex", ".bbl", *OFFICE_SUFFIXES, *IMAGE_SUFFIXES)
+PDF_ROUTES = ("docling", "windows")  # local conversion by kb/docling_convert.py, or window files for an agent
+PDF_ROUTE_VARIABLE = "ENG_SK_PDF_ROUTE"  # environment variable with the default of --pdf-route
+CONVERTED_DIR = "converted"  # folder OUT/converted/ of kb/docling_convert.py: documents, run files and OCR lines
 TEXT_SUFFIX = ".txt"  # suffix of a text document: text_document writes its DoclingDocument file
 TEXT_MIMETYPE = "text/plain"  # mimetype of the origin of the DoclingDocument of a text document
 LOCATOR_META = "source__locator"  # item meta key of the locator of an item (kb/passages.py LOCATOR_META)
@@ -325,16 +339,17 @@ _converter = []
 
 
 def converter():
-    """The Docling converter of HTML and Markdown files, one per process."""
+    """The Docling converter of HTML, Markdown, DOCX and PPTX files, one per process. It loads no model."""
     if not _converter:
         from docling.datamodel.base_models import InputFormat
         from docling.document_converter import DocumentConverter
-        _converter.append(DocumentConverter(allowed_formats=[InputFormat.HTML, InputFormat.MD]))
+        _converter.append(DocumentConverter(allowed_formats=[
+            InputFormat.HTML, InputFormat.MD, InputFormat.DOCX, InputFormat.PPTX]))
     return _converter[0]
 
 
 def convert_other(path):
-    """DoclingDocument of an HTML or Markdown file."""
+    """DoclingDocument of an HTML, Markdown, DOCX or PPTX file."""
     return converter().convert(str(path)).document
 
 
@@ -1742,7 +1757,8 @@ def entry_errors(entry):
     syntax parses the file, and no later step reads it (kb/error_document.py failed_files). The key metadata_error of
     another source gives the record "metadata". A truncated table and a table without a row key of a database source
     (key database_gaps) give the record "table NAME". A table without a row key gives one line only, also when the
-    list truncated_tables holds it."""
+    list truncated_tables holds it. A failure of kb/docling_convert.py gives the record "conversion", and each failed
+    page gives the record "page N"."""
     errors = []
     if entry.get("class") == "unsupported":
         suffix = Path(entry["file"]).suffix or "(none)"
@@ -1753,6 +1769,11 @@ def entry_errors(entry):
             errors.append((None, "RDF parse failed: " + entry["metadata_error"]))
         else:
             errors.append(("metadata", "metadata read failed: " + entry["metadata_error"]))
+    conversion = entry.get("conversion") or {}
+    if conversion.get("error"):
+        errors.append(("conversion", "local PDF conversion failed: " + conversion["error"]))
+    errors += [(f"page {page['page']}", "local PDF conversion failed: " + page["error"])
+               for page in conversion.get("failed_pages") or []]
     gaps = entry.get("database_gaps") or {}
     without_key = set(gaps.get("tables_without_row_key") or [])
     for table in gaps.get("truncated_tables") or []:
@@ -1809,7 +1830,7 @@ def earlier_entries(out_dir):
     return {entry["id"]: entry for entry in read_json(path).get("files", [])}
 
 
-def kept_entry(earlier, item, src, digest, kind, out_dir):
+def kept_entry(earlier, item, src, digest, kind, out_dir, pdf_route="windows"):
     """The manifest entry of the earlier run for the source list entry item, or None when main must extract the
     source again (module text, command extract, keep rule). earlier is the entry of the earlier manifest with the id
     of item, or None. The function keeps the entry when it has the same source_sha256 as digest, the same file name
@@ -1849,7 +1870,7 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
                 line.startswith(METADATA_HEADER) for t in tables for line in t.get("header") or []):
             return None
     holds = docling_file_holds(out_dir, earlier)
-    if kind == "docling" and not pdf and not holds:
+    if kind == "docling" and not holds and (not pdf or pdf_route == "docling"):
         return None
     entry = copy.deepcopy(earlier)
     if not isinstance(entry.get("source_metadata"), dict):
@@ -1939,13 +1960,82 @@ def _publish_conversion(out, run, temporary, target):
     return digest
 
 
-def convert_source(src, source_id, digest, out_dir, entry, version, run):
+def default_pdf_route():
+    """The PDF route of the commands: the environment variable ENG_SK_PDF_ROUTE, else docling."""
+    return os.environ.get(PDF_ROUTE_VARIABLE) or PDF_ROUTES[0]
+
+
+def converted_pdf(entry):
+    """True when kb/docling_convert.py wrote the DoclingDocument of this PDF entry. The PDF then needs no window."""
+    return bool(entry and entry.get("docling") and (entry.get("conversion") or {}).get("status") == "complete")
+
+
+def _page_review(folder, source_id, src, digest):
+    """The pages of a conversion that need a review: a list of {page, text_state, word_share, missing_words, ocr_state,
+    ocr_confidence, unit_candidates}, each key only with a value. A page needs a review when its text is incomplete, when
+    its OCR state is not `read` or when a unit of its OCR text has a second reading (kb/document_items.py page_lines)."""
+    import document_items
+    return [dict(page=page, **{name: line[name] for name in ("text_state", "word_share", "missing_words", "ocr_state",
+                                                            "ocr_confidence", "unit_candidates")
+                               if line.get(name) not in (None, [])})
+            for page, line in document_items.page_lines(folder, source_id, src, digest).items()
+            if line["text_state"] == "incomplete" or line.get("ocr_state", "read") != "read" or line.get("unit_candidates")]
+
+
+def _convert_with_models(src, source_id, out_dir, entry, language, run):
+    """Convert a PDF or an image with kb/docling_convert.py and publish the DoclingDocument. Return its path, or None
+    for a PDF with a failure: the entry then holds the cause, and the PDF goes through the window files."""
+    import docling_convert
+    folder, pdf = Path(out_dir) / CONVERTED_DIR, src.suffix.lower() == ".pdf"
+    try:
+        record = docling_convert.convert_file(src, source_id, folder, language=language, registered=entry["source_sha256"])
+    except Exception as error:  # docling, torch and pypdfium2 raise errors of unrelated classes
+        if not pdf:
+            raise
+        entry["conversion"] = {"status": "failed", "error": f"{type(error).__name__}: {error_text(error)}"}
+        return None
+    entry["conversion"] = {"status": record["status"], "run": f"{CONVERTED_DIR}/docling/{source_id}.run.json",
+                           "failed_pages": [{"page": page["page"], "error": page["error"]}
+                                            for page in record["pages"] if page["error"]],
+                           "ocr_pages": [page["page"] for page in record["pages"] if page["route"].startswith("ocr")],
+                           "notes": list(record["notes"])}
+    if record["status"] != "complete":
+        if not pdf:
+            raise ValueError(entry["conversion"]["failed_pages"][0]["error"])
+        return None
+    entry["tools"] = record["tools"]
+    target = Path(out_dir) / DOCLING_DIR / f"{source_id}.json"
+    try:
+        with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+            copied = Path(temporary) / target.name
+            shutil.copyfile(folder / DOCLING_DIR / target.name, copied)
+            entry["docling_sha256"] = _publish_conversion(Path(out_dir), run, copied, target)
+        if pdf:
+            entry["pdf_gaps"] = dict({"failed_pages": [], "not_found": [], "unresolved_overlaps": []},
+                                     **_review_document(out_dir, source_id, entry, read_json(target)))
+    except Exception as error:
+        raise OutputFailure(f"document output failed for {source_id} at {target}: {error}") from error
+    if pdf:
+        try:
+            pages = _page_review(folder, source_id, src, entry["source_sha256"])
+        except Exception as error:  # a review that fails keeps the document
+            entry["conversion"]["notes"].append(f"page review failed: {type(error).__name__}: {error_text(error)}")
+        else:
+            if pages:
+                entry["pdf_gaps"]["page_review"] = pages
+    entry["docling"] = str(target.relative_to(out_dir))
+    return target
+
+
+def convert_source(src, source_id, digest, out_dir, entry, version, run, pdf_route="windows", language=None):
     """Read one document before publishing its serialized bytes."""
     suffix = src.suffix.lower()
     if suffix == ".pdf":
         entry["tools"] = {"pypdfium2": version("pypdfium2")}
         entry["pdf"] = pdf_record(src)
-        return None
+        return _convert_with_models(src, source_id, out_dir, entry, language, run) if pdf_route == "docling" else None
+    if suffix in IMAGE_SUFFIXES:
+        return _convert_with_models(src, source_id, out_dir, entry, language, run)
     target = Path(out_dir) / DOCLING_DIR / f"{source_id}.json"
     if suffix in {".tex", ".bbl"}:
         import tex_source
@@ -2098,17 +2188,17 @@ def inventory(source_list, sources=None):
             "unnamed_files": {"count": len(unnamed) if scan["complete"] else None, "paths": unnamed}}
 
 
-def main(source_list, out_dir, extractions=None):
+def main(source_list, out_dir, extractions=None, pdf_route="windows"):
     """Restore pending replacements on restart or any exception before manifest publication."""
     out_dir = Path(out_dir)
     _recover_replacements(out_dir)
     try:
-        return _extract_run(source_list, out_dir, extractions)
+        return _extract_run(source_list, out_dir, extractions, pdf_route)
     finally:
         _recover_replacements(out_dir)
 
 
-def _extract_run(source_list, out_dir, extractions=None):
+def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
     (record_extractions). Returns the manifest. An entry with the invalid source mark of kb/acquire.py, a missing
@@ -2141,7 +2231,10 @@ def _extract_run(source_list, out_dir, extractions=None):
     whose source list entry holds no extraction value or names a missing or stale copy. A changed file under an
     existing id is another edition: register it with a new id. Error document: the function first removes the lines
     of step extract from OUT/errors.jsonl, appends one line for each invalid source mark and, after the manifest, the
-    errors of each manifest entry (log_entry_errors)."""
+    errors of each manifest entry (log_entry_errors). pdf_route: "docling" converts each PDF with
+    kb/docling_convert.py; "windows" leaves each PDF to the window files."""
+    if pdf_route not in PDF_ROUTES:
+        raise ValueError(f"the PDF route {pdf_route!r} is none of {PDF_ROUTES}")
     from importlib.metadata import version
     out_dir = Path(out_dir)
     run = datetime.now(timezone.utc).isoformat(timespec="microseconds")
@@ -2197,7 +2290,7 @@ def _extract_run(source_list, out_dir, extractions=None):
                 if class_reason is not None:
                     kind = "unsupported"
         if entry is None:
-            entry = kept_entry(earlier.get(item["id"]), item, src, digest, kind, out_dir)
+            entry = kept_entry(earlier.get(item["id"]), item, src, digest, kind, out_dir, pdf_route)
         if entry is not None:
             files.append(entry)
             kept.append(item["id"])
@@ -2256,7 +2349,8 @@ def _extract_run(source_list, out_dir, extractions=None):
             entry["tools"] = {}
         else:
             try:
-                converted = convert_source(src, item["id"], digest, out_dir, entry, version, run)
+                converted = convert_source(src, item["id"], digest, out_dir, entry, version, run, pdf_route,
+                                           item.get("language"))
             except OutputFailure:
                 raise
             except Exception as error:  # Docling, docling-core and pypdfium2 raise errors of unrelated classes
@@ -2338,7 +2432,8 @@ def sequences(record, short_pdf_pages, page_ranges=None):
 
 
 def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES, page_ranges=None):
-    """Write OUT/pdf/<id>/plan.json for each PDF of the manifest. Returns {id: count of sequences}."""
+    """Write OUT/pdf/<id>/plan.json for each PDF of the manifest. Returns {id: count of sequences}. A PDF that
+    kb/docling_convert.py converted (converted_pdf) has no sequence."""
     if short_pdf_pages < 1:
         raise ValueError("--short-pdf-pages must be 1 or more")
     report = {}
@@ -2347,7 +2442,7 @@ def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES, page_ranges=None):
             continue
         record = entry["pdf"]
         selected = page_ranges.get(entry["id"]) if isinstance(page_ranges, dict) else page_ranges
-        parts = sequences(record, short_pdf_pages, selected)
+        parts = [] if converted_pdf(entry) else sequences(record, short_pdf_pages, selected)
         write_json(pdf_folder(out_dir, entry["id"]) / "plan.json",
                    {"source_id": entry["id"], "pdf": record["path"], "pages": record["pages"],
                     "short_pdf_pages": short_pdf_pages, "page_ranges": selected,
@@ -2900,9 +2995,15 @@ def stitch(out_dir, source_id):
     output. The overlap stays unresolved when no item of the later output matches while both outputs hold items on
     the overlap pages, or when an unmatched text item comes before a matched text item.
     Writes OUT/pdf/<id>/stitch.json: source_id, pdf, outputs, dropped ({output: {kind: [index]}}), overlaps
-    ({before, after, pages, dropped, resolved}) and failed_pages. Returns the file content."""
+    ({before, after, pages, dropped, resolved}) and failed_pages. Returns the file content. A PDF without a sequence
+    (plan) has no output, no overlap and no failed page."""
     folder = pdf_folder(out_dir, source_id)
     plan_data = read_json(folder / "plan.json")
+    if not plan_data["sequences"]:
+        result = {"source_id": source_id, "pdf": plan_data["pdf"], "outputs": [], "dropped": {}, "overlaps": [],
+                  "failed_pages": []}
+        write_json(folder / "stitch.json", result)
+        return result
     progress = read_progress(folder, plan_data)
     if not all(state["ended"] for state in progress["sequences"].values()):
         raise ValueError(f"{source_id}: a sequence has not ended")
@@ -3271,6 +3372,22 @@ def hyphen_review(texts):
     return findings
 
 
+def _review_document(out_dir, source_id, entry, body):
+    """Write OUT/pdf/<id>/item-locations.json of a PDF document and the entry key pdf_content. Return the gaps of the
+    review: source_limits, evidence_gaps and hyphen_review, each one only when it holds a value."""
+    review = pdf_content_review(body, entry.get("source_checks", []), source_id=source_id)
+    detail = pdf_folder(out_dir, source_id) / "item-locations.json"
+    write_json(detail, dict(source_sha256=entry["source_sha256"], **review))
+    entry.pop("content_review_gap", None)
+    entry["pdf_content"] = dict(path=str(detail.relative_to(out_dir)), sha256=sha256_file(detail),
+                                outcome=review["outcome"], item_count=len(review["items"]))
+    gaps = {name: review[name] for name in ("source_limits", "evidence_gaps") if review[name]}
+    joins = hyphen_review(body["texts"])
+    if joins:
+        gaps["hyphen_review"] = joins
+    return gaps
+
+
 def assemble(out_dir, source_id, source_list=None, extractions=None):
     """Join the accepted outputs of one PDF, in page order, without the items that stitch dropped, into one
     DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each page that
@@ -3281,7 +3398,7 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
     OUT/docling/<id>.json and writes into the manifest entry docling, docling_sha256 and pdf_gaps (failed pages
     without a recovery item, not_found points, unresolved overlaps without a recovery item). With source_list and
     extractions, copies the file to the folder extractions and writes its location into the source list
-    (record_extractions). Returns pdf_gaps."""
+    (record_extractions). Returns pdf_gaps. A PDF that kb/docling_convert.py converted keeps its document."""
     from docling_core.types.doc import DoclingDocument, Size
     from docling_core.types.doc.document import DocumentOrigin
     out_dir = Path(out_dir)
@@ -3289,6 +3406,8 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
     data = read_json(folder / "stitch.json")
     manifest = read_manifest(out_dir)
     entry = next(e for e in manifest["files"] if e["id"] == source_id)
+    if converted_pdf(entry):
+        return entry["pdf_gaps"]
     record = entry["pdf"]
     heights = {number: size[1] for number, size in enumerate(record["page_sizes"], 1)}
     checked = recovery_state(out_dir, source_id)
@@ -3341,18 +3460,7 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
             "not_found": not_found,
             "unresolved_overlaps": [{key: o[key] for key in ("before", "after", "pages")} for o in data["overlaps"]
                                     if not o["resolved"] and not set(o["pages"]) <= recovered]}
-    review = pdf_content_review(body, entry.get("source_checks", []), source_id=source_id)
-    detail = folder / "item-locations.json"
-    write_json(detail, dict(source_sha256=entry["source_sha256"], **review))
-    entry.pop("content_review_gap", None)
-    entry["pdf_content"] = dict(path=str(detail.relative_to(out_dir)), sha256=sha256_file(detail),
-                                outcome=review["outcome"], item_count=len(review["items"]))
-    for name in ("source_limits", "evidence_gaps"):
-        if review[name]:
-            gaps[name] = review[name]
-    joins = hyphen_review(body["texts"])
-    if joins:
-        gaps["hyphen_review"] = joins
+    gaps.update(_review_document(out_dir, source_id, entry, body))
     entry.update(docling=str(target.relative_to(out_dir)), docling_sha256=sha256_file(target), pdf_gaps=gaps)
     write_json(out_dir / "manifest.json", manifest, 2)
     if source_list is not None and extractions is not None:
@@ -3377,6 +3485,10 @@ if __name__ == "__main__":
                              "each DoclingDocument file there and writes its location into the source list; "
                              "default: the key extractions of kb.json in the folder of --source-list, else "
                              "$PWD/_local/sources/NAME with NAME the name of that folder")
+    parser.add_argument("--pdf-route", choices=PDF_ROUTES, default=default_pdf_route(),
+                        help="extract: docling converts each PDF with the local models (kb/docling_convert.py); "
+                             "windows cuts window files for an extraction agent. Default: the environment variable "
+                             f"{PDF_ROUTE_VARIABLE}, else docling. A PDF with a failed page goes to the windows")
     parser.add_argument("--short-pdf-pages", type=int, default=SHORT_PDF_PAGES, metavar="N",
                         help="plan: page count of a short PDF and maximum page count of a window")
     args = parser.parse_args()
@@ -3407,7 +3519,7 @@ if __name__ == "__main__":
             extractions = args.extractions
             if extractions is None:
                 extractions = kb_extractions(Path(args.source_list).absolute().parent)
-            result = main(args.source_list, args.out, extractions)
+            result = main(args.source_list, args.out, extractions, args.pdf_route)
             print(f'{len(result["files"])} entries listed, {len(result["kept"])} kept')
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))

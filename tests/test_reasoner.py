@@ -261,11 +261,11 @@ class CurrentDerivationTests(unittest.TestCase):
 
     def test_gap_search_reaches_all_candidates(self):
         with closing(sqlite3.connect(':memory:')) as db:
-            db.execute('CREATE TABLE active_fact(fact_id,subject,predicate,object)')
+            db.execute("CREATE TABLE active_fact(fact_id,subject,predicate,object,object_kind DEFAULT 'entity',datatype)")
             for size in (1, 199, 200, 201, 230):
                 db.execute('DELETE FROM active_fact')
-                db.executemany("INSERT INTO active_fact VALUES(?,?,'p',?)", [(i,i,i) for i in range(size)])
-                db.execute("INSERT INTO active_fact VALUES(999,?,'q','yes')", (size-1,))
+                db.executemany("INSERT INTO active_fact(fact_id,subject,predicate,object) VALUES(?,?,'p',?)", [(i,i,i) for i in range(size)])
+                db.execute("INSERT INTO active_fact(fact_id,subject,predicate,object) VALUES(999,?,'q','yes')", (size-1,))
                 result = reasoning.smallest_gap(db, [['?s','p','?o'], ['?o','q','?a']], {})
                 self.assertFalse(result[0])
 
@@ -406,6 +406,14 @@ class CurrentDerivationTests(unittest.TestCase):
         load(self.path, {'meanings': [dict(empty, valid_until='2026-01-01'),
                                       dict(empty, meaning_id='mng:sc2-pump-2', definition='A machine that moves a fluid.')]})
         self.assertNotIn('incomplete', self.record(*spec['marked'])['derivation'])
+
+    def test_a_record_names_each_of_many_conflicts(self):
+        self.reason(facts=[self.fact('cf:A', 'owl:disjointWith', 'cf:B', 'p:ab'),
+                           *(self.fact(f'cf:x{number}', 'rdf:type', name, 'p:against')
+                             for number in range(25) for name in ('cf:A', 'cf:B'))])
+        record = self.record('cf:A', 'owl:disjointWith', 'cf:B')
+        self.assertGreaterEqual(record['conflict_count'], 25)
+        self.assertEqual(len(record['conflicts']), record['conflict_count'])
 
     def test_a_conflict_names_both_sides_and_leaves_an_unrelated_answer_unchanged(self):
         self.reason(facts=[self.fact('cf:A', 'owl:disjointWith', 'cf:B', 'p:ab'), self.fact('cf:A', SUBCLASS, 'cf:C', 'p:bc'),

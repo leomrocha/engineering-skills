@@ -8,8 +8,17 @@ import re
 import secrets
 import subprocess
 import sys
-from . import action_mcp, commands as catalogue, components, dispatch, operations, policy, providers, registry
+from . import (action_mcp, commands as catalogue, components, dispatch, local_models, operations, policy, providers,
+               registry)
 from .state import Store, require, text
+
+
+def reference_count(value):
+    """Read the option --limit of recall. `recall_page` checks the range of the number."""
+    try:
+        return value if value == "all" else int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"limit must be a positive number or all, not {value!r}") from None
 
 
 def system_status(store, state):
@@ -97,6 +106,9 @@ def apply_command(store, state, command, record):
             state["availability"] = current
             return dict(changed=[k for k in current if previous.get(k) != current[k]], routes=routes)
         return routes
+    if command.handler == "local_model":
+        # A preview: control() makes the change, because an activation can install a library or download a model.
+        return dict(option=group, requested=action, argument=key, settings=local_models.settings())
     raise ValueError("missing command handler")
 
 
@@ -124,6 +136,8 @@ def control(store, command, record=None, *, preview_revision=None):
         return result
     if command.handler == "plan":
         return plan_request(store, command.argument)
+    if command.handler == "local_model":
+        return local_models.control(command.family, command.action, command.argument)
     if command.effect == "read" or (command.accepts_record and record is None):
         return apply_command(store, store.snapshot(), command, record)
     with store.transaction() as state:
@@ -137,6 +151,8 @@ def control(store, command, record=None, *, preview_revision=None):
 def menu_state(name, status):
     if name in status["effective"]:
         return str(status["effective"][name]).lower()
+    if name in local_models.OPTIONS:
+        return "on" if local_models.settings()[name] else "off"
     if name == "hook":
         return status["handlers"]["prompt_hook"]
     if name in ("skills", "mcp"):
@@ -177,6 +193,9 @@ def handoff_receipt(command, scope, value, *, outcome=None):
                 reason = "mandatory policy"
             else:
                 reason = "effective project policy"
+    elif command.handler == "local_model":
+        requested = command.argument or action == "on"
+        effective = value["settings"].get(action if command.argument else family)
     elif command.handler == "registry":
         requested = action == "enable"
         effective = requested
@@ -638,6 +657,10 @@ def invoke(store, args):
                 if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
                     return operations.prepare(store, data["operation"], data["request"])
         return job
+    if action == "recall":
+        return operations.recall_page(store, store.snapshot(), sys.stdin.read() if args.text == "-" else args.text,
+                                      operation=args.operation, task=args.task, after=args.after,
+                                      sources=args.source, limit=args.limit)
     if action == "resume":
         return operations.continue_goal(store, args.request_id, resume=True)
     if action == "status":
@@ -715,6 +738,15 @@ def main(argv=None):
     view = status.add_mutually_exclusive_group()
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
+    recall = commands.add_parser("recall", help="find earlier work on the object that a request names")
+    recall.add_argument("text", help="request text, or - for standard input")
+    recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
+                        help="source to search; repeat the option for several. The default is tasks")
+    recall.add_argument("--operation", help="operation of the request, for the owner rules")
+    recall.add_argument("--task", help="request ID of the current task")
+    recall.add_argument("--limit", type=reference_count, default=operations.RECALL_PAGE,
+                        help="number of references of one page, or all. The default is %(default)s")
+    recall.add_argument("--after", help="cursor of the previous page")
     for action in ("resume", "recover", "cancel"):
         commands.add_parser(action).add_argument("request_id")
     args = parser.parse_args(argv)

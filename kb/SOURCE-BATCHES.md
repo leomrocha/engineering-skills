@@ -14,11 +14,13 @@
 
    For a large PDF, add `--pdf-pages 94-96` to select an inclusive range of physical PDF pages. The plan cuts only the selected pages, retains original physical page numbers in passage citations, and reports `selected`, `inspected`, `unreadable`, `deferred`, and `pending` page ranges. Selected-range PDFs use page-scoped passage IDs and `PDF physical page N` locators, so widening the range keeps prior page passages stable. A selection starting at physical page 1 keeps the established IDs for page-less spans. A later selection uses `pdf-selection-FIRST-LAST` in each page-less passage ID and an ordinal in a separate SQLite integer namespace scoped to the first selected page. A separate disjoint selection therefore keeps its own IDs and section ordinals while an exact retry reproduces the same values. Pages outside the selected range remain `deferred`.
 
-   Preparation extracts only the selected source into `out/`. For a PDF, it also runs the normal page plan and cuts the initial page windows under that batch's `out/pdf/SOURCE_ID/windows/`. It returns each window's input path, output path, page range, and existing PDF agent prompt. The source PDF stays at its registered path. The code creates only the temporary page-window PDFs needed by the existing extraction workflow.
+   Preparation extracts only the selected source into `out/`. For a whole PDF, `kb/docling_convert.py` reads every page with the local models. The batch then has the status `prepared`, its passage spans and no window. `review.json` holds `pdf_coverage` and the `pdf_gaps`, with `page_review` for the pages that need a check against the PDF. When the conversion gives no text, the result has `extraction_status: unavailable` and the cause in `extraction_errors`; prepare another batch with `--pdf-pages 1-N` for an agent reading of the page images.
+
+   A PDF goes to the page windows in three cases: `--pdf-pages` selects a range, the conversion is partial or failed, or `ENG_SK_PDF_ROUTE=windows` is set. Preparation then runs the page plan and cuts the initial page windows under that batch's `out/pdf/SOURCE_ID/windows/`. It returns each window's input path, output path, page range, and existing PDF agent prompt. The source PDF stays at its registered path. The code creates only the temporary page-window PDFs needed by the existing extraction workflow.
 
    Preparation creates `records.json`, `media.jsonl`, and `review.json` without replacing existing curation files when an exact batch resumes. `records.json` accepts the record object documented by `ontology.load`. A structured JSON source may also use `records.source_projection` for reviewed nested values. Set `source_sha256` to the batch's original source digest, and set `rows` to an ordered array of exact `{"pointer": "/...", "value": ...}` objects using RFC 6901 JSON Pointers. Encode `/` as `~1` and `~` as `~0` inside a path token. Set `projection_sha256` to the SHA-256 of UTF-8 bytes from compact JSON for `rows`, with Unicode preserved, object keys sorted, and array order preserved. The importer resolves every pointer against the original JSON bytes, checks both digests, rejects duplicate or missing pointers and mismatched values, and derives one stable source passage for each pointer. Equal values at different pointers receive different passage IDs and locators. Facts may cite those generated passage IDs. The source projection and generated passages remain in `records.json`; the ontology loader receives the ordinary record fields only. `media.jsonl` accepts one JSON media-reference object per line. `review.json` accepts `language_tags`, `evidence_gaps`, and `conflicts`; unresolved evidence remains recorded for review.
 
-2. **Complete PDF windows.** Give each returned `pdf_windows` item to the existing agent at the path in `prompt`. The agent reads `window_file` and writes the checked JSON output to `output`. Then run:
+2. **Complete PDF windows.** Do this step only when the result has the status `awaiting-pdf`. Give each returned `pdf_windows` item to the existing agent at the path in `prompt`. The agent reads `window_file` and writes the checked JSON output to `output`. Then run:
 
    ```sh
    uv run --offline --no-sync python kb/build.py advance-batch-pdf --batch path/to/batches/SOURCE_ID
@@ -56,7 +58,7 @@
 
    The result also gives these fields. No file stores them: the command derives them from the batch files on each call.
 
-   - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `mark-batch-ready` after the loader refuses the records, `null` for `complete`. The value does not replace the review.
+   - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `prepare-batch` for a converted PDF without text (use another batch directory and `--pdf-pages`), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `mark-batch-ready` after the loader refuses the records, `null` for `complete`. The value does not replace the review.
    - `records_error`: the error of the loader for the pinned `records.json`. The field is present only after such a refusal.
    - `record_counts`: `literal_facts`, `relation_facts`, `facts_without_passage` and `rules` of `records.json`.
    - `unresolved_subjects`: each occurrence with `candidate_meaning_ids` and no `meaning_id`, with its passage and candidates.
@@ -67,7 +69,7 @@
      | `deferred` | outside the selected range | `extend-batch-pdf` |
      | `pending` | selected, no accepted output | `advance-batch-pdf` |
      | `awaiting_assembly` | accepted output, no passage yet | `advance-batch-pdf` |
-     | `blank` | listed in `empty_pages`, no item | none |
+     | `blank` | listed in `empty_pages` or without an item in a converted document | none |
      | `unreadable` | failed or not found, no passage | `advance-batch-pdf`, `retry-batch-pdf-recovery`, or a reviewed passage in `records.json` |
      | `without_passage` | accepted output, no text passage | a reviewed passage in `records.json` |
      | `passage_not_cited` | passage, no record or media reference cites it | none: a page needs no fact |

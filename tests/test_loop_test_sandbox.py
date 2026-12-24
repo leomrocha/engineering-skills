@@ -159,6 +159,31 @@ class TestSandbox(unittest.TestCase):
             self.assertTrue({'--clearenv','--unshare-pid','--unshare-user','--unshare-net',
                              '--disable-userns','--new-session','--cap-drop'} <= set(sandbox.namespace_args()))
 
+    def test_environment_folder_of_the_checkout_can_be_a_link(self):
+        checkout, environment = self.root / 'checkout', self.root / 'environment'
+        checkout.mkdir()
+        (environment / 'lib/site-packages').mkdir(parents=True)
+        (self.root / 'other/lib/site-packages').mkdir(parents=True)
+
+        def build(packages):
+            with mock.patch.object(sandbox, 'ROOT', checkout), mock.patch.object(sys, 'base_prefix', '/usr/fixture'), \
+                    mock.patch.object(sys, '_base_executable', '/usr/fixture/bin/python3'), \
+                    mock.patch.object(sandbox.sysconfig, 'get_path', return_value=str(packages)):
+                return sandbox.command(['/usr/bin/bwrap'], self.tree, [self.test_id], False)
+
+        inside = checkout / '.venv/lib/site-packages'
+        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'unrelated workspace'):
+            build(inside.parent.parent.parent.parent / 'other/lib/site-packages')
+        (checkout / '.venv').symlink_to(environment)
+        argv = build(inside)
+        self.assertEqual(argv[argv.index(str(environment / 'lib/site-packages')) - 1:][:2],
+                         ['--ro-bind', str(environment / 'lib/site-packages')])
+        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'unrelated workspace'):
+            build(self.root / 'other/lib/site-packages')
+        (checkout / '.venv').unlink()
+        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'unrelated workspace'):
+            build(environment / 'lib/site-packages')
+
     def test_unsupported_host_runs_no_test(self):
         with mock.patch.object(sys, 'platform', 'freebsd14'), mock.patch.object(sandbox, 'invoke') as invoke:
             with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'no supported test sandbox on freebsd14'):
@@ -228,6 +253,38 @@ class TestSandbox(unittest.TestCase):
                 written = (self.tree / 'written').read_text()
                 time.sleep(0.5)
                 self.assertEqual((self.tree / 'written').read_text(), written)
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_a_detached_child_stops_after_the_loss_of_the_scratch_folder(self):
+        child = ("import time\nfor i in range(100):\n    time.sleep(.1)\n"
+                 "    open('written', 'a').write('.')\n")
+        (self.tree / 'tests/test_sample.py').write_text(
+            'import os, shutil, subprocess, sys, time, unittest\nclass Marker(unittest.TestCase):\n'
+            '    def test_example(self):\n'
+            f'        subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)\n'
+            '        time.sleep(.5)\n        shutil.rmtree(os.environ["TMPDIR"])\n')
+        self.assertEqual(sandbox.run(self.tree, [self.test_id]).returncode, 0)
+        written = (self.tree / 'written').read_text()
+        time.sleep(0.5)
+        self.assertEqual((self.tree / 'written').read_text(), written)
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_each_run_finds_its_own_processes_only(self):
+        started = []
+        for name in ('first', 'second', 'third'):
+            scratch = self.root / name
+            scratch.mkdir()
+            profile = sandbox.seatbelt_args([], [scratch], mark=sandbox.run_mark(scratch))
+            process = subprocess.Popen([*profile, '--', '/bin/sleep', '30'])
+            self.addCleanup(process.wait)
+            self.addCleanup(process.kill)
+            started.append((scratch, process.pid))
+        time.sleep(0.5)
+        for scratch, pid in started:
+            self.assertEqual(sandbox.sandboxed_processes(scratch), {pid})
+        started[0][0].rmdir()
+        self.assertEqual(sandbox.sandboxed_processes(started[0][0]), {started[0][1]})
+        self.assertEqual(sandbox.sandboxed_processes(self.root / 'none'), set())
 
     def test_linux_arguments_stay_the_same(self):
         for name in ('.env', 'tmp/state.json'):

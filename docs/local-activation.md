@@ -42,3 +42,24 @@ uv run --offline --no-sync python -B -c 'import spacy; print(spacy.__version__, 
 ```
 
 The expected output is `3.8.21 en fr`. Include `--extra nlp` in later exact syncs to retain these packages.
+
+### Turn the options on and off
+
+Two options are OFF until the operator turns them on. Each command works for the user of the computer, in every project.
+
+```sh
+eng_sk /eng_sk_classifier on
+eng_sk /eng_sk_classifier off
+eng_sk /eng_sk_vectors on
+eng_sk /eng_sk_vectors off
+```
+
+`eng_sk /eng_sk_classifier on` installs spaCy when it is absent. The first activation trains a small text classifier from `kb/request-examples.jsonl` with a fixed seed, in about 30 seconds, and keeps it in `~/.cache/engineering-skills/models/`. The prompt hook then asks the classifier for the question type or the discipline when the word rules find none. The word rules decide first. An answer needs a probability of 0.5 or more.
+
+`eng_sk /eng_sk_vectors on` turns the search by meaning on. `docs/kb-vector-search.md` describes it.
+
+### One process keeps the models
+
+`kb/model_worker.py` holds the models of both options in one process of the user. Its Unix socket lies in `~/.cache/engineering-skills/worker/`, in a folder that only the user can read. The knowledge server starts the process when an option is ON. A model loads once. The process ends after 8 hours without a request, after `off`, and when the code changes. A prompt hook waits at most 0.25 seconds and a search waits at most 1 second for each source; without an answer in time, the word rules and the word search give the result.
+
+`eng_sk /eng_sk_vectors status` shows the settings, the loaded parts with their load times, and failed loads.

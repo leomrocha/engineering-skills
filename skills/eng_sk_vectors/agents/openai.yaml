@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_vectors"
+  short_description: "Terminal: 0 model requests. Turn vector search on or off, select model or size, or show status."
+policy:
+  allow_implicit_invocation: false

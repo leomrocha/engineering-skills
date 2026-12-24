@@ -453,7 +453,6 @@ function searchPagination(data,trail=[]){
   const next=button('Next results',()=>searchPage(page.next_offset??page.offset+page.page_size));
   next.disabled=!page.has_more;
   controls.append(back,sub('Results '+(page.offset+1)+'–'+(page.offset+data.matches.length)),next);
-  if(page.has_more&&page.offset+page.page_size>=400)controls.append(warn('The API page limit is 400 results. Narrow the source or filters to reach later matches.'));
   if(trail.length){
     const history=el('div','search-back-history',label('Search navigation'));
     history.append(...trail.map((entry,index)=>button(entry.term+' · '+(entry.offset||0),()=>restoreSearch(index),'history-chip')));

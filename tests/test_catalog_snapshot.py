@@ -61,7 +61,7 @@ class CatalogSnapshot(unittest.TestCase):
                         '--project',self.root,'--runtime',ROOT], check=True, capture_output=True, timeout=60)
         (control/'data.json').write_text(json.dumps({'catalog':'catalog.json'}))
         (self.root/'catalog.json').write_text(json.dumps({'fixture':self.path.name}))
-        with client('mcp',launcher=control/'run.py') as send:
+        with client('mcp',launcher=control/'run.py',cwd=self.root) as send:
             def call(tool, **kwargs):
                 reply = send('tools/call', dict(name=tool, arguments=kwargs))
                 self.assertFalse(reply['isError'], reply)

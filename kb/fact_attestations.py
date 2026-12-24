@@ -385,7 +385,7 @@ def add_attestations(db, records, alias, pins=None):
     """
     if not records:
         return records
-    from reasoning import LIMIT_ROWS, ProofReader
+    from reasoning import ProofReader
 
     proof = ProofReader(db)
     schema = dict(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN "
@@ -403,7 +403,7 @@ def add_attestations(db, records, alias, pins=None):
             fact['derivation'] = derivation
         conflicts = proof.conflicts(fact['fact_id'])
         if conflicts:
-            fact.update(conflicts=conflicts[:LIMIT_ROWS], conflict_count=len(conflicts))
+            fact.update(conflicts=conflicts, conflict_count=len(conflicts))
         if (derivation or fact['origin'] == 'derived') and proof.available and schema.get('fact_source_passage') == 'view':
             inferred.extend(dict(row) for row in db.execute(CITATION + """
                 WHERE p.passage_id IN (SELECT value FROM json_each(?))

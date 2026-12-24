@@ -10,7 +10,9 @@ import math
 import re
 import runpy
 
-from . import operations
+from . import operations  # puts kb/ on the import path
+import lineage
+import units
 from .state import digest, require, text
 
 
@@ -227,13 +229,20 @@ def answer(data):
     return f"{question} — {text(replies[0])} ({source})"
 
 
-def _source_identity(source):
-    """Count a passage and its original provision once within a pinned catalogue."""
-    linked = source.get("provision_pin")
-    pin = linked if isinstance(linked, dict) else source
-    revision = pin.get("source_revision") or pin.get("revision") or pin.get("digest")
-    return digest([pin.get("kb", source.get("kb")), pin.get("kind"), pin.get("id"), revision,
-                   pin.get("edition_id"), pin.get("locator")])
+def _original_sources(sources):
+    """The count of the original publications behind the pins, and each group of distinct pins with one original.
+
+    A passage and its original provision, two revisions and two editions have one original. The count can separate two
+    editions only by a stated publication: _without_publication gives the pins that name none."""
+    exact = [digest(source) for source in sources]
+    links = [(exact.index(key), index, "same record") for index, key in enumerate(exact) if exact.index(key) != index]
+    groups = lineage.originals(sources, links)
+    return len(groups), [group for group in groups if len({exact[index] for index in group["members"]}) > 1]
+
+
+def _without_publication(sources):
+    """The positions of the pins that name no publication. Two of them can be editions of one publication."""
+    return [index for index, source in enumerate(sources) if not lineage.states_publication(source)]
 
 
 def answers_from_evidence(questions, evidence, *, procedure_revision=None):
@@ -336,7 +345,7 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
             results.append(dict(base, status="UNKNOWN", reason="verified provision lacks one named claim field"))
             continue
         claim, provisions = next(iter(claims.items()))
-        pins, origins, locators = [], set(), []
+        pins, sources, locators = [], [], []
         for provision in provisions:
             pin = provision.get("pin", {})
             linked = provision.get("provision_pin", pin.get("provision_pin", pin))
@@ -347,14 +356,25 @@ def answers_from_evidence(questions, evidence, *, procedure_revision=None):
                     not isinstance(v, str) or not v.strip() or not v.isprintable()) for v in values)):
                 break
             pins.append(pin)
-            origins.add(_source_identity(dict(pin, provision_pin=linked)))
+            publication = provision.get("publication")
+            sources.append(dict(pin, provision_pin=linked, **({"publication": publication} if publication else {})))
             locators.append(", ".join(v for v in values if v))
         if len(pins) != len(provisions):
             results.append(dict(base, status="UNKNOWN", reason="verified claim lacks an edition or locator"))
             continue
         locator = " · ".join(dict.fromkeys(locators))
+        support = {}
+        if len(pins) > 1:
+            count, repeated = _original_sources(sources)
+            support = dict(supporting_pins=pins, corroboration=count)
+            if repeated:
+                support["repeated_sources"] = [dict(pins=group["members"], reasons=group["reasons"],
+                                                    uncertain=group["uncertain"]) for group in repeated]
+            unknown = _without_publication(sources)
+            if unknown and count > 1:
+                support["lineage_unknown"] = unknown
         results.append(dict(base, status="ANSWERED", answer=claim, source=locator, pin=pins[0],
-                            **(dict(supporting_pins=pins, corroboration=len(origins)) if len(pins) > 1 else {})))
+                            **support))
         sections.append(dict(kind="answer", data=dict(question=wording, locator=locator, answers=[claim])))
     return results, sections
 
@@ -443,22 +463,8 @@ def comparison(data):
     )
 
 
-# Unit: (dimension, factor to the base unit, offset in the base unit).
-UNITS = {
-    **{name: ("length", factor, 0) for name, factor in dict(
-        m=1, km=1e3, dm=0.1, cm=1e-2, mm=1e-3, um=1e-6, nm=1e-9, inch=0.0254, ft=0.3048).items()},
-    "µm": ("length", 1e-6, 0), "μm": ("length", 1e-6, 0),
-    **{name: ("mass", factor, 0) for name, factor in dict(kg=1, g=1e-3, mg=1e-6, t=1e3).items()},
-    **{name: ("time", factor, 0) for name, factor in dict(s=1, ms=1e-3, us=1e-6, ns=1e-9, min=60, h=3600).items()},
-    **{name: ("frequency", factor, 0) for name, factor in dict(Hz=1, kHz=1e3, MHz=1e6, GHz=1e9).items()},
-    **{name: ("force", factor, 0) for name, factor in dict(N=1, kN=1e3, MN=1e6).items()},
-    **{name: ("pressure", factor, 0) for name, factor in dict(Pa=1, kPa=1e3, MPa=1e6, GPa=1e9, bar=1e5).items()},
-    **{name: ("voltage", factor, 0) for name, factor in dict(V=1, mV=1e-3, kV=1e3).items()},
-    **{name: ("current", factor, 0) for name, factor in dict(A=1, mA=1e-3, uA=1e-6).items()},
-    **{name: ("power", factor, 0) for name, factor in dict(W=1, mW=1e-3, kW=1e3, MW=1e6).items()},
-    "K": ("temperature", 1, 0), "degC": ("temperature", 1, 273.15), "°C": ("temperature", 1, 273.15),
-    "degF": ("temperature", 5 / 9, 273.15 - 32 * 5 / 9), "°F": ("temperature", 5 / 9, 273.15 - 32 * 5 / 9),
-}
+# Unit: (dimension, factor to the base unit, offset in the base unit). kb/units.py holds the exact values and their sources.
+UNITS = {name: (dimension, float(factor), float(offset)) for name, (dimension, factor, offset) in units.UNITS.items()}
 
 
 def in_base_unit(value, unit, uncertainty=0):
@@ -467,8 +473,10 @@ def in_base_unit(value, unit, uncertainty=0):
     return dimension, value * factor + offset, uncertainty * factor
 
 
-BASE_UNITS = {dimension: name for name, (dimension, factor, offset) in UNITS.items()
-              if factor == 1 and offset == 0}
+BASE_UNITS = {}
+for _name, (_dimension, _factor, _offset) in units.UNITS.items():
+    if _factor == 1 and _offset == 0:
+        BASE_UNITS.setdefault(_dimension, _name)
 
 
 def comparison_value(row):
@@ -477,7 +485,7 @@ def comparison_value(row):
     dimension, factor, offset = UNITS.get(unit, (unit, 1, 0))
     value = Decimal(str(row["value"]))
     spread = Decimal(str(row.get("uncertainty", 0)))
-    if unit in ("degF", "°F"):
+    if units.UNITS.get(unit) == units.UNITS["degF"]:
         return "K", (value - 32) * 5 / 9 + Decimal("273.15"), spread * 5 / 9
     scale = Decimal(str(factor))
     return (BASE_UNITS[dimension] if unit in UNITS else unit,
@@ -561,10 +569,15 @@ def compare_investigation_claims(claims):
                     differences.append(dict(claim_ids=[first["id"], other["id"]], values=[first["value"], other["value"]],
                                             units=[first["unit"], other["unit"]],
                                             uncertainties=[row.get("uncertainty", 0) for row in (first, other)]))
-    independent = {_source_identity(row["source"]) for row in normalized}
+    independent, repeated = _original_sources([row["source"] for row in normalized])
+    unknown = _without_publication([row["source"] for row in normalized]) if independent > 1 else []
     disposition = dict(status="CONFLICT" if conflicts else "UNKNOWN" if gaps else "PASS",
                        conflicts=conflicts, gaps=gaps,
-                       independent_source_count=len(independent),
+                       independent_source_count=independent,
+                       **({"repeated_sources": [dict(claim_ids=[normalized[index]["id"] for index in group["members"]],
+                                                     reasons=group["reasons"], uncertain=group["uncertain"])
+                                                for group in repeated]} if repeated else {}),
+                       **({"lineage_unknown": [normalized[index]["id"] for index in unknown]} if unknown else {}),
                        **({"differences": differences} if differences else {}),
                        action=[dict(claim_id=row["id"], impact=row["impact"]) for row in normalized])
     return dict(typed_values=normalized,
@@ -1104,7 +1117,7 @@ COMMON_FIELDS = {
     "material_uncertainty": "text", "quotation": "text", "competing_evidence": "pointers",
     "claim_type": {"observation", "measurement", "calculation", "physical-assessment", "inspection",
                    "source-claim", "owner-decision", "executed-action", "model-interpretation",
-                   "proposal", "diagnostic"},
+                   "proposal", "diagnostic", "assumption", "inference", "rationale", "recommendation", "effect"},
 }
 VIEW_FIELDS = {
     "result": {
@@ -1741,7 +1754,7 @@ def _sentences(*values):
         if not isinstance(value, str) or not value.strip():
             continue
         value = value.strip()
-        if not value.endswith((".", "!", "?", "。")):
+        if not value.endswith((".", "!", "?", "。", ".”", "!”", "?”")):
             value += "."
         if value not in parts:
             parts.append(value)
@@ -1832,7 +1845,31 @@ def _citation(item, works, markdown_only=False):
     index = work["index"]
     locator = work["locations"][item["locator"]]
     target = "sources" if markdown_only else f"source-{index}-{locator}"
-    return f"[{item.get('title') or item['source']} · {index}.{locator}](#{target})"
+    title = item.get("title") or item["source"]
+    if item.get("use") == "method_only":
+        title = f"Method precedent from {title}"
+    return f"[{title} · {index}.{locator}](#{target})"
+
+
+def _repeated_works(items):
+    """{number of an entry: (number of an earlier entry with the same original, uncertain)}."""
+    records, titles = [], {}
+    for item in items:
+        titles.setdefault(str(item.get("source")), set()).add(lineage.title_key(item.get("title")) or None)
+    for item in items:
+        source, record = item.get("source"), {key: value for key, value in item.items() if key not in ("id", "kb", "kind")}
+        if isinstance(source, str) and source.count(":") >= 2:
+            record.update(zip(("kb", "kind", "id"), source.split(":", 2)))
+        elif len(titles[str(source)] - {None}) < 2:  # one name for works with different titles identifies no work
+            record["id"] = source
+        records.append(record)
+    result = {}
+    for group in lineage.originals(records):
+        first, *others = group["members"]
+        for other in others:
+            pair = lineage.originals([records[first], records[other]])
+            result[other + 1] = first + 1, group["uncertain"] and (len(pair) > 1 or pair[0]["uncertain"])
+    return result
 
 
 def _bibliography(rows, supplements, markdown_only=False):
@@ -1848,6 +1885,7 @@ def _bibliography(rows, supplements, markdown_only=False):
             use = item.get("use") or "The reference lacks its use."
             work["uses"].setdefault(item.get("locator") or "Locator missing", {})[use] = None
     lines = ["## Sources"]
+    repeated = _repeated_works([work["item"] for work in works.values()])
     for index, work in enumerate(works.values(), 1):
         item = work["item"]
         title = item.get("title") or item.get("source") or "Untitled work"
@@ -1871,6 +1909,9 @@ def _bibliography(rows, supplements, markdown_only=False):
             missing.append("date")
         if missing:
             description += ". The record lacks " + ", ".join(missing)
+        if index in repeated:
+            first, uncertain = repeated[index]
+            description += f". {'Possibly the same' if uncertain else 'Same'} original as source {first}"
         anchor = "" if markdown_only else f'<a id="source-{index}"></a>\n\n'
         lines.append(f"{anchor}**{index}.** {_sentences(description)}")
         locations = []
@@ -1884,23 +1925,39 @@ def _bibliography(rows, supplements, markdown_only=False):
     return "\n\n".join(lines)
 
 
-def _claim(item):
+def _statement_details(item, row):
+    """The original wording of a statement, and the scope and conditions that differ from the finding."""
+    details, quotation = [], item.get("quotation")
+    if isinstance(quotation, str) and quotation.strip() and quotation.strip() != item["claim"].strip():
+        details.append(f"Original wording: “{quotation.strip()}”")
+    applicability = item.get("applicability")
+    for key, label in (("scope", "Scope"), ("conditions", "Conditions")):
+        value = applicability.get(key) if isinstance(applicability, dict) else None
+        if isinstance(value, dict):
+            value = "; ".join(f"{name}: {part}" for name, part in value.items())
+        if (isinstance(value, str) and value.strip()
+                and " ".join(value.casefold().split()) != " ".join(str(row.get(key, "")).casefold().split())):
+            details.append(f"{label} of this statement: {value.strip()}")
+    return details
+
+
+def _claim(item, row):
     # A source passage, a calculation and an inference have different authors.
-    labels = {"observation": "Observation", "measurement": "Measurement", "method_only": "Method only",
-              "owner_decision": "Owner decision", "inference": "Inference", "calculation": "Calculation",
-              "assumption": "Assumption", "quotation": "Quotation", "translation": "Translation",
-              "paraphrase": "Paraphrase", "source": "Source claim"}
-    use = item.get("origin") or item.get("use")
-    label = labels.get(use, "Source claim")
+    origin, use = item.get("origin"), item.get("use")
+    kind = lineage.kind(origin or use)
     source = item.get("title") or item["source"]
-    if use == "method_only":
-        label = f"Method precedent from {source}"
-    elif label == "Source claim":
-        label = f"Claim from {source}" if use == "source" else f"Evidence from {source}"
-    if item.get("use") == "method_only" and use != "method_only":
+    if kind == "source" and not origin:
+        label = f"Claim from {source}"
+    elif kind:
+        label = lineage.KINDS[kind]
+    elif (origin or use) == "method_only":
+        label = "Method only"
+    else:
+        label = f"Unclassified ({origin})" if origin else "Source claim"
+    if use == "method_only" and (origin or use) != "method_only":
         label += " for method only"
-    claim = f"“{item['claim']}”" if use == "quotation" else item["claim"]
-    return _sentences(f"**{label}.** {claim}", item.get("warning"), item.get("reference_issue"),
+    claim = f"“{item['claim']}”" if kind == "quotation" else item["claim"]
+    return _sentences(f"**{label}.** {claim}", *_statement_details(item, row), item.get("warning"), item.get("reference_issue"),
                       item.get("reason"), item.get("derivation"), item.get("assumptions"),
                       item.get("limits"), item.get("applicability_note"))
 
@@ -2066,10 +2123,10 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
             citation = _citation(item, works, plain)
             qualifiers = ("use", "origin", "reference_issue", "warning", "reason", "limits",
                           "applicability_note", "derivation", "assumptions")
-            if duplicate and not any(item.get(k) for k in qualifiers):
+            if duplicate and not any(item.get(k) for k in qualifiers) and not _statement_details(item, row):
                 blocks.append(citation)
             else:
-                blocks.append(f"{_claim(item)} {citation}")
+                blocks.append(f"{_claim(item, row)} {citation}")
         for filename, caption in _illustrations(row):
             name = _figure(filename, images)
             if not name or not isinstance(caption, str) or not caption.strip():
@@ -2099,7 +2156,9 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
         if action in {"resolve", "deferred", "excluded"}:
             action = None
         if allowed:
-            blocks.append(_sentences(row.get("technique"), row.get("rationale")))
+            blocks.append(_sentences(row.get("technique")))
+            rationale = _sentences(row.get("rationale"))
+            blocks.append(rationale and f"**Rationale.** {rationale}")
         if key in proposals:
             blocks.append("**Proposed correction.** " + _sentences(action, row["method"]))
             for number, step in enumerate(row.get("correction_steps", []), 1):

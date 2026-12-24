@@ -7,6 +7,7 @@ namespaces. macOS translates it to a Seatbelt profile of sandbox-exec. Each othe
 """
 from contextlib import contextmanager, suppress
 import ctypes
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -58,7 +59,13 @@ def worker_policy():
     return worker
 
 
-def seatbelt_args(directories=(), writable=(), masks=(), tree=None):
+def run_mark(scratch):
+    """A service name that only the profile of the run of scratch allows. No service has this name, so the rule grants
+    nothing. It identifies the processes of the run also when the scratch folder is absent."""
+    return 'loop-test-run.' + hashlib.sha256(os.fsencode(scratch)).hexdigest()
+
+
+def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
     """Translate the policy for sandbox-exec. Each path is a profile parameter, so a path needs no quoting.
 
     Seatbelt matches resolved paths, and a later rule replaces an earlier one. A process has no network, Mach service or
@@ -89,6 +96,8 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None):
                '(allow process-info* (target same-sandbox))',
                # A clone of a folder would copy a private file to a path that no rule names.
                '(deny file-clone)']
+    if mark:
+        profile.append(f'(allow mach-lookup (global-name "{mark}"))')
     if masks:
         profile.append(f"(deny file-read* file-write* {rules('subpath', masks)})")
         # A rename of a parent folder would give a private file a path that no rule names.
@@ -108,21 +117,23 @@ def invoke(argv):
 
 
 def sandboxed_processes(scratch):
-    """The processes that run under the profile of this run: each one is sandboxed, can write scratch, the folder that
-    only this run names, and cannot write the parent folder. A child keeps the profile when it starts its own session."""
+    """The processes that run under the profile of this run: each one is sandboxed, can look up the service name of the
+    run of scratch and cannot look up a second name. A child keeps the profile when it starts its own session. The check
+    reads no file, so it also holds after the loss of the scratch folder."""
     system, processes = ctypes.CDLL('/usr/lib/libSystem.B.dylib'), ctypes.CDLL('/usr/lib/libproc.dylib')
     check = system.sandbox_check
     check.argtypes, check.restype = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int], ctypes.c_int
-    # Filter type 1 is a path. The flag stops the violation report.
-    path_filter = 1 | ctypes.c_int.in_dll(system, 'SANDBOX_CHECK_NO_REPORT').value
-    inside, outside = (ctypes.c_char_p(os.fsencode(p)) for p in (scratch, scratch.parent))
+    # Filter type 2 is a global service name. The flag stops the violation report.
+    name_filter = 2 | ctypes.c_int.in_dll(system, 'SANDBOX_CHECK_NO_REPORT').value
+    mark = run_mark(scratch)
+    allowed, denied = (ctypes.c_char_p(name.encode()) for name in (mark, mark + '.outside'))
     pids = (ctypes.c_int * 100000)()
     count = processes.proc_listallpids(pids, ctypes.sizeof(pids))
     if count <= 0:
         raise OSError('cannot list the processes of the test sandbox')
     return {pid for pid in pids[:count] if pid > 0 and pid != os.getpid() and check(pid, None, 0) == 1
-            and check(pid, b'file-write-data', path_filter, inside) == 0
-            and check(pid, b'file-write-data', path_filter, outside) == 1}
+            and check(pid, b'mach-lookup', name_filter, allowed) == 0
+            and check(pid, b'mach-lookup', name_filter, denied) == 1}
 
 
 def stop_sandboxed(scratch):
@@ -198,7 +209,8 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=()):
     if not exe.is_relative_to(base):
         raise SandboxUnavailable('Python executable lies outside its base runtime')
     packages = Path(sysconfig.get_path('purelib')).resolve()
-    if not packages.is_relative_to(base) and not packages.is_relative_to(ROOT / '.venv'):
+    # The environment folder of a checkout can be a link, for example in a second git worktree.
+    if not packages.is_relative_to(base) and not packages.is_relative_to((ROOT / '.venv').resolve()):
         raise SandboxUnavailable('project dependencies would require mounting an unrelated workspace')
     if seatbelt:
         if scratch is None:
@@ -230,7 +242,7 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=()):
         # As on Linux, HOME lies below TMPDIR: kb/paths.py writes a path below HOME with "~".
         home = scratch / 'home'
         home.mkdir(exist_ok=True)
-        profile = seatbelt_args([base/'bin', base/'lib', packages], [tree, scratch], masks, tree)
+        profile = seatbelt_args([base/'bin', base/'lib', packages], [tree, scratch], masks, tree, run_mark(scratch))
         path = '/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin'
         return [*profile, '--', '/usr/bin/env', '-i', f'PATH={path}', 'LANG=C.UTF-8',
                 f'HOME={home}', f'TMPDIR={scratch}', f'PYTHONPATH={site}', *python]  # -I ignores it; a child reads it.

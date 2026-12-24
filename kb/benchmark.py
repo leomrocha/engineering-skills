@@ -534,7 +534,9 @@ def _gold_graph(files):
 
 
 def _namespace(iri):
-    return iri.rsplit('#', 1)[0] + '#' if '#' in iri else iri.rsplit('/', 1)[0] + '/'
+    """The part of an identifier before its local name, with the last '#', '/' or, in an identifier without both, ':'."""
+    mark = next((m for m in '#/:' if m in iri), None)
+    return iri[:iri.rindex(mark) + 1] if mark else iri
 
 
 def _facets(graph, scope=None):
