@@ -14,6 +14,12 @@ Commands (JSON output):
   value-conflicts            claims that disagree on a property with one value, with their sources
   compare-choices FACT_ID    what follows from each claim of one value conflict; the person decides
   missing-premises S P O     the facts that each rule needs to conclude the triple
+  answer S P O [--observations FILE] [--text]
+                             why the triple holds, with every derivation, or why it does not hold (kb/explain.py)
+  what-if [--add FILE] [--withdraw FACT_ID ...] [--observations FILE]
+                             the conclusions and the conflicts that a change adds and removes; nothing is written
+  what-changes S P O [--observations FILE] [--after N] [--seconds S]
+                             the changes that give the triple another status, each one checked with the rules
   query SQL                  run one read-only SELECT
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
@@ -51,6 +57,7 @@ Commands (JSON output):
                              range, canonical forms shared in one domain, origin properties with a domain, property
                              axioms on non-properties, types from domain or range only, classes outside the upper
                              level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations,
+                             derived facts whose stored proof does not end in asserted facts (ungrounded_proof),
                              declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
                              review lists (plural canonical forms, phrase forms).
                              Declaration predicates: rdf:type, rdfs:isDefinedBy and the key declaration of
@@ -320,6 +327,14 @@ def _table_sql(script, table, name=None):
     sql = script[script.index(head):]
     sql = sql[:sql.index(';')]
     return sql.replace(head, f'CREATE TABLE {name}(', 1) if name else sql
+
+
+
+
+        script = (ROOT / 'ontology.sql').read_text()
+        with db:
+                db.execute(_table_sql(script, table))
+                    db.execute(index)
 
 
 def decision_key_is_old(db):
@@ -1332,7 +1347,7 @@ def load_rules(db, rules):
         r = reasoning.rule_record(rule)
         if r.get('body_sql') is not None:
             reasoning.validate(db, r['body_sql'])
-            reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])])
+            reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])], r['kind'])
         insert_or_fill(db, 'kb_inference_rule', (r['rule_id'], r['version'], r['kind'], r.get('stratum', 0),
                                               r.get('priority', 0), r['condition'], r['action'], r.get('head_predicate'),
                                               r.get('body_pattern'), r.get('body_sql'), r['passage_id'],
@@ -2896,6 +2911,8 @@ def structure(db, declarations=(), upper=()):
     if views:
         out['schema_views'] = views
     return out
+    circular = reasoning.ungrounded(db)
+    out['ungrounded_proof'] = dict(count=len(circular), items=[[fid] for fid in circular])
 
 
 def compare_editions(db, old, new):
@@ -3229,7 +3246,7 @@ SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
                     'property_axiom_on_non_property', 'entity_with_two_names', 'class_outside_upper',
                     'declaration_without_isdefinedby')
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
-                     'owl2rl_stale')
+                     'owl2rl_stale', 'ungrounded_proof')
 GATE_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, re.error)
 CQ_LEVEL = re.compile(r'^\|\s*(CQ-[\w-]+)\s*\|\s*(L\d)\s*\|', re.M)
 
@@ -3611,6 +3628,18 @@ def command_parser():
     rt = sub.add_parser('retag-definitions')
     rt.add_argument('--source-list', type=Path, help='JSON Lines source list with the key language (kb/acquire.py); '
                                                       'default: sources.jsonl in the folder of --db')
+    for name in ('answer', 'what-if', 'what-changes'):
+        command = sub.add_parser(name)
+        command.add_argument('--observations', type=Path, help='JSON file with the observations of one task (kb/consult.py)')
+        if name == 'what-if':
+            command.add_argument('--add', type=Path, help='JSON file with the observations to add')
+            command.add_argument('--withdraw', nargs='*', default=[], metavar='FACT_ID',
+                                 help='fact IDs of assertions or observations to leave out')
+        else:
+            command.add_argument('triple', nargs=3, metavar=('SUBJECT', 'PREDICATE', 'OBJECT'))
+    sub.choices['answer'].add_argument('--text', action='store_true', help='the key text holds the answer in lines')
+    sub.choices['what-changes'].add_argument('--after', type=int, default=0, help='value of next of an earlier result')
+    sub.choices['what-changes'].add_argument('--seconds', type=float, help='end the search after this time; default: no end')
     sub.add_parser('list-undetermined-definitions')
     sl = sub.add_parser('set-definition-languages')
     sl.add_argument('--input', type=Path, required=True,
@@ -3791,6 +3820,24 @@ def _run(a, db, data, as_of, writes, values):
     with db:
         if as_of is not None:
             use_as_of(db, as_of)
+def case_command(a, db, as_of):
+    """The commands of kb/explain.py on the active assertions and the observations of one task."""
+    import consult
+    import explain
+
+    def rows(path):
+        data = json.loads(path.read_text(encoding='utf-8')) if path else []
+        return data['observations'] if isinstance(data, dict) else data
+
+    with consult.Case(db, as_of, rows(a.observations), proofs=True) as case:
+        if a.action == 'what-if':
+            return explain.what_if(case, rows(a.add), a.withdraw)
+        if a.action == 'what-changes':
+            return explain.what_changes(case, a.triple, a.after, a.seconds)
+        result = explain.answer(case, a.triple)
+        return dict(result, text=explain.as_text(result)) if a.text else result
+
+
         public_only(db)
         if not writes and not has_layer(db):
             raise ValueError('no ontology layer; run init first')
@@ -3824,6 +3871,8 @@ def _run(a, db, data, as_of, writes, values):
             result = competency(db, a.file)
         elif a.action == 'closure':
             rules = triage.read_rule_set(a.db, a.rules)
+        elif a.action in ('answer', 'what-if', 'what-changes'):
+            result = case_command(a, db, as_of)
             result = dict(closure(db, rules.pop('rules')), triage_rules=rules)
         elif a.action == 'coverage':
             result = coverage(db)

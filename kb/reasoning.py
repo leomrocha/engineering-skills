@@ -25,13 +25,13 @@ from fact_attestations import OCCURRENCE_PREFIX
 from relational import identity as _identity
 from row_write import write
 from rule_evaluation import (  # noqa: F401  (the names of the compiler stay available here)
-    NUMERIC, SAME, Evaluation, _is_var, _literal, compile_pattern, drop_facts, fact_id, number, number_test, open_facts,
-    patterns_of, read_only, register, rule_only, run_rule, stored_fact_id)
+    EVALUATION, NUMERIC, SAME, SHARED_VALUE_RULES, VIOLATION, Evaluation, _is_var, _literal, compile_pattern, drop_facts,
+    fact_id, number, number_test, open_facts, patterns_of, read_only, register, rule_only, run_rule, stored_fact_id)
 
-LIMIT_ROWS = 20
-VIOLATION = 'kb:violates'
+LIMIT_ROWS = 20  # rows of one list in a fact record of kb/fact_attestations.py; explain lists every row
 POSSIBLE_IDENTITY = 'kb:possibleSameAs'
 NEGATION = re.compile(r'\bNOT\s+EXISTS\b|\bNOT\s+IN\b|\bEXCEPT\b', re.IGNORECASE)
+AGGREGATE = re.compile(r'\b(count|sum|avg|total|group_concat|string_agg|json_group_array|json_group_object|min|max)\s*\(', re.IGNORECASE)
 
 
 def run_select(db, sql, params=()):
@@ -203,8 +203,30 @@ def exceptions(db, rule_id, version):
                                      'ORDER BY position', (rule_id, version))]
 
 
-def check_negation(body_sql, declared):
-    """Refuse a rule body with a negation and no declared exception, or a declared predicate absent from the SQL."""
+def aggregates(body_sql):
+    """The aggregate functions of a rule body. min and max with two arguments compare two values of one row."""
+    text, found = re.sub(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"", "''", body_sql), []
+    for match in AGGREGATE.finditer(text):
+        name, depth, end = match[1].lower(), 1, match.end()
+        arguments = 1
+        while depth and end < len(text):
+            depth += {'(': 1, ')': -1}.get(text[end], 0)
+            arguments += text[end] == ',' and depth == 1
+            end += 1
+        if name not in ('min', 'max') or arguments == 1:
+            found.append(name)
+    return found
+
+
+def check_negation(body_sql, declared, kind='kb'):
+    """Refuse a rule body with a negation and no declared exception, or a declared predicate absent from the SQL.
+
+    An aggregate of a rule of kind kb needs a declared predicate too: a later fact can change its value, so a conclusion
+    can lose its support. run_order then puts the rule above each producer of that predicate. A rule of kind owl2rl
+    uses aggregates to select one proof."""
+    if kind == 'kb' and not declared and aggregates(body_sql):
+        raise ValueError(f'a rule body with {aggregates(body_sql)[0]}() must declare each predicate that it aggregates '
+                         'in kb_rule_exception')
     if NEGATION.search(body_sql) and not declared:
         raise ValueError('a rule body with NOT EXISTS, NOT IN or EXCEPT must declare each negated predicate '
                          'in kb_rule_exception')
@@ -223,9 +245,9 @@ def check_stratification(db, rules):
 def stratification_problems(db, rules):
     """The pairs (rule ID, problem) of the rules whose negation is undeclared or not stratified."""
     problems, terms = [], conclusions_and_negations(db, rules)
-    for rule_id, version, _, stratum, _, _, body in rules:
+    for rule_id, version, kind, stratum, _, _, body in rules:
         try:
-            check_negation(body, exceptions(db, rule_id, version))
+            check_negation(body, exceptions(db, rule_id, version), kind)
         except ValueError as error:
             problems.append((rule_id, f'{rule_id}: {error}'))
         for negated in terms[rule_id][1]:
@@ -276,10 +298,46 @@ def runnable_rules(db, rules, excluded=None):
 
 
 def rule_digest(db, rules):
-    state = hashlib.sha256()
+    """The digest of a run: the version of the evaluation and the rules. A run of another evaluation has another digest."""
+    state = hashlib.sha256(json.dumps(['evaluation', EVALUATION]).encode() + b'\n')
     for rule in rules:
         state.update(json.dumps([rule[0], rule[1], rule[3], rule[4], rule[6]]).encode() + b'\n')
     return state.hexdigest()
+
+
+def grounded(leaves, premises):
+    """The facts with a proof that ends in leaves. premises holds the pairs (fact ID, premises of one proof).
+
+    A proof counts when each premise is a leaf or already has a proof. The time is linear in the premises."""
+    result, users, left, todo = set(leaves), {}, [], []
+    for index, (fid, used) in enumerate(premises):
+        used = set(used)
+        left.append([fid, len(used)])
+        for premise in used:
+            users.setdefault(premise, []).append(index)
+        if not used and fid not in result:
+            todo.append(fid)
+    result.update(todo)
+    todo = list(result)
+    while todo:
+        for index in users.get(todo.pop(), ()):
+            row = left[index]
+            row[1] -= 1
+            if not row[1] and row[0] not in result:
+                result.add(row[0])
+                todo.append(row[0])
+    return result
+
+
+def ungrounded(db):
+    """The facts whose stored proof does not end in asserted facts, for example a fact that is its own premise.
+
+    Result: fact IDs in text order. An asserted fact with a trace needs its proof, because its own dates are not active."""
+    proofs = {fid: [] for fid, in db.execute('SELECT fact_id FROM kb_fact_trace')}
+    for fid, premise in db.execute('SELECT fact_id,premise_fact_id FROM kb_fact_premise ORDER BY fact_id,position'):
+        proofs.setdefault(fid, []).append(premise)
+    leaves = {fid for fid, in db.execute("SELECT fact_id FROM kb_fact WHERE origin='asserted'")} - set(proofs)
+    return sorted(set(proofs) - grounded(leaves, proofs.items()))
 
 
 def clear_derived(db):
@@ -444,22 +502,10 @@ def stored_value_conflicts(db):
     return result
 
 
-def _trial(db, as_of, rules, without):
-    """The facts that the rules derive at the date when the facts of without are absent, as {fact ID: triple}.
-
-    The rows go to a temporary table. The knowledge base does not change, so a read-only connection is sufficient."""
-    try:
-        open_facts(db, as_of)
-        db.executemany('DELETE FROM temp.active_fact WHERE fact_id=?', [(fid,) for fid in without])
-        return {fid: list(row[:3]) for fid, row in Evaluation(db, rules, blocked=set(without)).run().new.items()}
-    finally:
-        drop_facts(db)
-
-
 def compare_choices(db, violation_fact_id):
     """What follows from each value of one stored value conflict, for the person who decides.
 
-    One trial run for each value leaves out the other claims. holds_in_every_choice counts the conclusions that the
+    One trial for each value leaves out the other claims (explain.Case.change). holds_in_every_choice counts the conclusions that the
     decision does not change. only_here lists the conclusions that need this choice. The function selects no value.
     """
     register(db)
@@ -467,9 +513,13 @@ def compare_choices(db, violation_fact_id):
     if conflict is None:
         raise ValueError('unknown value conflict ' + violation_fact_id)
     as_of = db.execute('SELECT as_of FROM kb_reasoning_run').fetchone()[0]
-    rules, _ = runnable_rules(db, active_rules(db, as_of))
+    from consult import Case
     claims = [value['fact_id'] for value in conflict['values']]
-    outcomes = {fid: _trial(db, as_of, rules, [c for c in claims if c != fid]) for fid in claims}
+    with Case(db, as_of, proofs=True) as case:
+        outcomes = {}
+        for fid in claims:
+            with case.change(block=[c for c in claims if c != fid]) as trial:
+                outcomes[fid] = {key: list(row[:3]) for key, row in trial.derived().items()}
     common = set.intersection(*(set(rows) for rows in outcomes.values()))
     choices = []
     for value in conflict['values']:
@@ -494,54 +544,176 @@ def unify(pattern, values, bound):
     return result
 
 
-def _filters_hold(filters, bound, types):
-    """False when a filter whose two sides are known does not hold. types: {variable: (object kind, datatype)}."""
-    for left, operator, right in filters:
-        sides = [bound.get(side, side) for side in (left, right)]
-        if any(_is_var(side) for side in sides):
-            continue
-        if operator in ('=', '<>'):
-            if (str(sides[0]) == str(sides[1])) != (operator == '='):
+class GapSearch:
+    """The smallest set of patterns of a rule body that no fact of active_fact meets.
+
+    todo is the set of the open patterns and bound holds the known values: {variable: (text, object kind, datatype)}.
+    The search is a recursion with four steps, and each step keeps the minimum:
+    1. A pattern without a fact for the known values is missing in each solution, because a further value never adds a fact.
+    2. Patterns without a shared open variable and without a shared condition are independent, so their minima add up.
+    3. One pattern of a connected part is met by one of its facts, or it is missing. The search tries each fact until a
+       solution misses nothing, and then the case that the pattern is missing.
+    4. The result of a part depends on its patterns and on the known values that they use. The search keeps it by this key,
+       so many facts that lead to one value cost one search.
+    The search has no limit. It reads every fact that can lower the count.
+    """
+
+    def __init__(self, db, body, filters=()):
+        self.db, self.body, self.filters = db, [list(triple) for triple in body], [list(row) for row in filters]
+        self.names = [{term for term in triple[:3] if _is_var(term)} for triple in self.body]
+        # A term in a subject or a predicate position is an entity, as in _compile.
+        self.entities = {term for triple in self.body for term in triple[:2] if _is_var(term)}
+        self.near = {}
+        for left, _, right in self.filters:
+            if _is_var(left) and _is_var(right):
+                self.near.setdefault(left, set()).add(right)
+                self.near.setdefault(right, set()).add(left)
+        self.found, self.counts = {}, {}
+        if self.filters:
+            register(db)
+
+    def smallest(self, bound, premises=(), without=None, limit=None):
+        """(missing patterns, premises, variable values), or None unless the count is below limit (a list of patterns).
+
+        bound maps a variable to its text. without is the position of a pattern that a fact of premises already meets."""
+        values = {term: value if isinstance(value, tuple) else (value, None, None) for term, value in bound.items()}
+        if limit is not None and not limit or not self._holds(values):
+            return None
+        todo = tuple(i for i in range(len(self.body)) if i != without)
+        if limit is not None and sum(not self._first(i, values) for i in todo) >= len(limit):
+            return None
+        missing, used, more = self._gap(todo, values)
+        if limit is not None and len(missing) >= len(limit):
+            return None
+        return ([self.body[i] for i in sorted(missing)], list(premises) + [fid for _, fid in sorted(used)],
+                {term: value[0] for term, value in {**values, **more}.items()})
+
+    def _holds(self, bound):
+        """False when a condition whose two sides are known does not hold."""
+        for left, operator, right in self.filters:
+            sides = [bound.get(side) if _is_var(side) else (side, 'literal', NUMERIC[0]) for side in (left, right)]
+            if None in sides:
+                continue
+            (a, *_), (b, *_) = sides
+            if operator in ('=', '<>'):
+                if (str(a) == str(b)) != (operator == '='):
+                    return False
+            elif not number_test(a, operator, b) or any(
+                    kind is not None and (kind != 'literal' or datatype not in NUMERIC) for _, kind, datatype in sides):
                 return False
-        elif not number_test(sides[0], operator, sides[1]) or any(
-                side in types and (types[side][0] != 'literal' or types[side][1] not in NUMERIC) for side in (left, right)):
-            return False
-    return True
+        return True
+
+    def _where(self, i, bound):
+        """The condition of the facts that can meet pattern i, with its values."""
+        triple, known = self.body[i], []
+        for column, term in zip(('subject', 'predicate', 'object'), triple):
+            if not _is_var(term):
+                known.append((column, term))
+            elif term in bound:
+                known.append((column, bound[term][0]))
+        term = triple[2]
+        kinds = {triple[3]} if len(triple) > 3 else set() if _is_var(term) else {'entity'}
+        if term in self.entities:
+            kinds.add('entity')
+        elif term in bound and bound[term][1]:
+            kinds.add(bound[term][1])
+        known += [('object_kind', kind) for kind in sorted(kinds)]
+        known += [('datatype', triple[4])] if len(triple) > 4 else []
+        return ' AND '.join(f'{column}=?' for column, _ in known) or '1', [value for _, value in known]
+
+    def _facts(self, i, bound):
+        """Each fact that meets pattern i, in the order of the fact IDs: (fact ID, known values)."""
+        where, values = self._where(i, bound)
+        triple = self.body[i]
+        for fid, *row, kind, datatype in self.db.execute(
+                f'SELECT fact_id,subject,predicate,object,object_kind,datatype FROM active_fact WHERE {where} '
+                'ORDER BY fact_id', values):
+            more, same = dict(bound), True
+            for position, (term, value) in enumerate(zip(triple, row)):
+                if _is_var(term):
+                    earlier = more.get(term)
+                    if earlier is not None and earlier[0] != value:
+                        same = False
+                        break
+                    if earlier is None or position == 2 and earlier[1] is None:
+                        more[term] = (value, kind, datatype) if position == 2 else (value, None, None)
+            if same and self._holds(more):
+                yield fid, more
+
+    def _key(self, todo, bound):
+        """The patterns, and the known values that they or their conditions use."""
+        names = set().union(*(self.names[i] for i in todo))
+        for name in [name for name in names if name not in bound]:
+            names |= self.near.get(name, set())
+        return todo, tuple(sorted((name, *bound[name]) for name in names if name in bound))
+
+    def _first(self, i, bound):
+        key = 'first', self._key((i,), bound)
+        if key not in self.found:
+            self.found[key] = next(self._facts(i, bound), None) is not None
+        return self.found[key]
+
+    def _size(self, i, bound):
+        where, values = self._where(i, bound)
+        key = where, *values
+        if key not in self.counts:
+            self.counts[key] = self.db.execute(f'SELECT count(*) FROM active_fact WHERE {where}', values).fetchone()[0]
+        return self.counts[key]
+
+    def _parts(self, todo, bound):
+        """The connected parts of the patterns todo."""
+        groups = []
+        for i in todo:
+            names = {name for name in self.names[i] if name not in bound}
+            links = names.union(*(self.near.get(name, ()) for name in names))
+            members = [i]
+            for group in [group for group in groups if links & group[1] or names & group[2]]:
+                groups.remove(group)
+                members, names, links = group[0] + members, names | group[1], links | group[2]
+            groups.append((members, names, links))
+        return [tuple(sorted(members)) for members, _, _ in groups]
+
+    def _gap(self, todo, bound):
+        """The minimum for the patterns todo: (missing positions, ((position, fact ID), ...), new values)."""
+        if not todo:
+            return (), (), {}
+        key = self._key(todo, bound)
+        if key in self.found:
+            return self.found[key]
+        absent = tuple(i for i in todo if not self._first(i, bound))
+        missing, used, values = absent, (), {}
+        for part in self._parts([i for i in todo if i not in absent], bound):
+            more = self._part(part, bound)
+            missing, used, values = missing + more[0], used + more[1], {**values, **more[2]}
+        self.found[key] = missing, used, values
+        return self.found[key]
+
+    def _part(self, part, bound):
+        """The minimum for one connected part. Each of its patterns has a fact for the known values."""
+        def free(i):
+            return sum(_is_var(term) and term not in bound for term in self.body[i][:3]), not self.names[i] & bound.keys()
+
+        fewest = min(free(i) for i in part)
+        start = [i for i in part if free(i) == fewest]
+        i = start[0] if len(start) == 1 else min(start, key=lambda i: (self._size(i, bound), i))
+        rest, best = tuple(j for j in part if j != i), None
+        for fid, more in self._facts(i, bound):
+            missing, used, values = self._gap(rest, more)
+            if best is None or len(missing) < len(best[0]):
+                own = {name: more[name] for name in self.names[i] if name not in bound}
+                best = missing, ((i, fid), *used), {**own, **values}
+                if not missing:
+                    return best
+        missing, used, values = self._gap(rest, bound)
+        return ((i, *missing), used, values) if len(missing) + 1 < len(best[0]) else best
 
 
 def smallest_gap(db, body, bound, premises=(), limit=None, filters=()):
     """The smallest set of patterns of body that no active fact meets: (missing, premises, variable values).
 
     bound holds the values that are known. A fact whose value breaks a filter does not meet its pattern. With limit (a
-    list of patterns), the result is None unless it is smaller. The search reads every fact that can matter."""
-
-    def search(todo, bound, types, missing, premises, best):
-        if best and len(missing) >= len(best[0]):
-            return best
-        if not todo:
-            return missing, premises, bound
-        # The pattern with the most bound terms comes first.
-        todo = sorted(todo, key=lambda triple: sum(_is_var(term) for term in ground(triple, bound)[:3]))
-        triple, rest = ground(todo[0], bound), todo[1:]
-        known = [(column, term) for column, term in zip(('subject', 'predicate', 'object'), triple) if not _is_var(term)]
-        kind = triple[3] if len(triple) > 3 else None if _is_var(todo[0][2]) else 'entity'
-        known += [('object_kind', kind)] if kind else []
-        known += [('datatype', triple[4])] if len(triple) > 4 else []
-        where = ' AND '.join(f'{column}=?' for column, _ in known) or '1'
-        for row in db.execute(f'SELECT fact_id,subject,predicate,object,object_kind,datatype FROM active_fact '
-                              f'WHERE {where} ORDER BY fact_id', [term for _, term in known]):
-            extended = unify(triple, row[1:4], bound)
-            if extended is not None:
-                found = dict(types, **({triple[2]: row[4:6]} if _is_var(triple[2]) else {}))
-                if _filters_hold(filters, extended, found):
-                    best = search(rest, extended, found, missing, premises + [row[0]], best)
-                    if best and len(missing) >= len(best[0]):
-                        return best
-        return search(rest, bound, types, missing + [todo[0]], premises, best)
-
-    start = None if limit is None else (limit, None, None)
-    found = search(list(body), dict(bound), {}, [], list(premises), start) if _filters_hold(filters, bound, {}) else start
-    return None if found is start else found
+    list of patterns), the result is None unless it is smaller. GapSearch describes the search, which has no limit."""
+    return GapSearch(db, body, filters).smallest(bound, premises, limit=limit)
 
 
 def conditions_of(pattern, missing, bound):
@@ -636,24 +808,17 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
     rules, excluded = runnable_rules(db, every) if leave_out_unstratified else (every, {})
     check_stratification(db, rules)
     run_id = _identity('run', as_of, digest)
+
+    def begin(rules):
+        open_facts(db, as_of)
+        return Evaluation(db, rules, identity)
+
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
         clear_derived(db)
         write(db, 'kb_reasoning_run', (run_id, as_of, digest), columns=('run_id', 'as_of', 'rule_digest'))
-        while True:
-            open_facts(db, as_of)
-            run = Evaluation(db, rules, identity).run()
-            states, possible = _add_conflicts(db, run, rules) if identity == 'hold' else ({}, 0)
-            lost = run.unstable({rule[0] for rule in rules if exceptions(db, rule[0], rule[1])})
-            if not lost:
-                break
-            if not leave_out_unstratified:
-                raise ValueError('negation is not stratified: ' + '; '.join(
-                    f'{rule_id} derived {count} facts whose negated predicate a later round produced'
-                    for rule_id, count in sorted(lost.items())))
-            rules, excluded = runnable_rules(db, every, excluded | {
-                rule_id: {f'{rule_id}: the run produced a fact that it negates after its conclusion'} for rule_id in lost})
+        run, states, possible, rules, excluded = settle(db, every, rules, excluded, begin, leave_out_unstratified)
         _write_run(db, run, run_id, states)
         missing = db.execute("""SELECT count(*) FROM kb_fact_premise p WHERE NOT EXISTS
             (SELECT 1 FROM kb_fact f WHERE f.fact_id=p.premise_fact_id)""").fetchone()[0]
@@ -669,6 +834,26 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
                 inconsistencies=violations, derived_by_rule=by_rule, value_conflicts=stored_value_conflicts(db),
                 possible_identities=possible,
                 excluded_rules=[dict(rule_id=key, problems=sorted(value)) for key, value in sorted(excluded.items())])
+
+
+def settle(db, every, rules, excluded, begin, leave_out=True):
+    """Run the rules with the value conflicts until each conclusion of a rule with an exception still follows.
+
+    begin(rules) gives a new Evaluation. A rule whose negated predicate appears after its conclusion is left out, and the
+    run starts again. Result: the evaluation, {fact ID: annotations of the conflict}, the count of the possible
+    identities, the rules that ran, and the problems of the excluded rules."""
+    while True:
+        run = begin(rules).run()
+        states, possible = _add_conflicts(db, run, rules) if run.identity == 'hold' else ({}, 0)
+        lost = run.unstable({rule[0] for rule in rules if exceptions(db, rule[0], rule[1])})
+        if not lost:
+            return run, states, possible, rules, excluded
+        if not leave_out:
+            raise ValueError('negation is not stratified: ' + '; '.join(
+                f'{rule_id} derived {count} facts whose negated predicate a later round produced'
+                for rule_id, count in sorted(lost.items())))
+        rules, excluded = runnable_rules(db, every, excluded | {
+            rule_id: {f'{rule_id}: the run produced a fact that it negates after its conclusion'} for rule_id in lost})
 
 
 def _add_conflicts(db, run, rules):
@@ -708,7 +893,11 @@ def _add_conflicts(db, run, rules):
 
 
 def _write_run(db, run, run_id, states):
-    """Write the derived facts of a run with their traces and premises."""
+    """Write the derived facts of a run with their traces and premises. Each proof must end in facts of the start."""
+    circular = set(run.new) - grounded(run.known - set(run.new), ((fid, row[6]) for fid, row in run.new.items()))
+    if circular:
+        first = min(circular)
+        raise ValueError(f'rule {run.new[first][7]} gives the fact {first} a proof that does not end in asserted facts')
     facts, traces, premises = [], [], []
     stored = {row[0] for row in db.execute('SELECT fact_id FROM kb_fact')}
     for fid, (*terms, used, rule_id, version, round_) in run.new.items():
@@ -807,7 +996,7 @@ class ProofReader:
             marks = [dict(missing='definition', premise_fact_id=r[0], entity_id=r[1], meaning_id=r[2], mark=r[3], case_id=r[4])
                      for r in self.db.execute(DERIVED_MARKS, (fact_id, as_of or ''))] if as_of else []
         if marks:
-            result.update(incomplete=marks[:LIMIT_ROWS], incomplete_count=len(marks))
+            result.update(incomplete=marks, incomplete_count=len(marks))
         return result
 
     def staleness(self, fact_id, as_of):
@@ -820,7 +1009,7 @@ class ProofReader:
                          valid_until=r[2]) for r in self.db.execute(INACTIVE_PREMISES, (fact_id, as_of))]
         if not changes:
             return {}
-        return dict(freshness='stale', mismatches=changes[:LIMIT_ROWS], mismatch_count=len(changes))
+        return dict(freshness='stale', mismatches=changes, mismatch_count=len(changes))
 
     def conflicts(self, fact_id):
         """The stored violations whose premises include the fact or a fact of its proof, with every premise of each."""
@@ -893,4 +1082,4 @@ def explain(db, root):
     conflicts = reader.conflicts(root)
     return dict(fact_id=root, steps=steps, source_passages=sorted(passages - {None}),
                 historical_passages=sorted(historical - {None}), derivation=reader.derivation(root),
-                conflicts=conflicts[:LIMIT_ROWS], conflict_count=len(conflicts))
+                conflicts=conflicts, conflict_count=len(conflicts))

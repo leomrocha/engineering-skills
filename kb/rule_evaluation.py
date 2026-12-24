@@ -21,8 +21,13 @@ from fact_attestations import OCCURRENCE_PREFIX
 from relational import identity as _identity
 
 MAX_ROUNDS = 10000
+MANY = 20  # a join starts at the new facts unless another pattern has this many times fewer facts
+# Version of the evaluation. It enters the digest of a run (reasoning.rule_digest). A change that can give another
+# conclusion or another proof raises it, so that a run of the earlier evaluation counts as stale.
+EVALUATION = 1
 READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, 'SQLITE_RECURSIVE', 33)}
 SAME = 'owl:sameAs'
+VIOLATION = 'kb:violates'
 # Rules that conclude an identity because a property allows one value, or because two subjects share a value.
 ONE_VALUE_RULES = ('owl2rl:prp-fp', 'owl2rl:cls-maxc2', 'owl2rl:cls-maxqc3', 'owl2rl:cls-maxqc4')
 SHARED_VALUE_RULES = ('owl2rl:prp-ifp', 'owl2rl:prp-key')
@@ -239,8 +244,8 @@ def open_facts(db, as_of, derived='1=0', later='1=0'):
         AND ((origin='asserted' AND {valid}) OR (origin='derived' AND ({derived})))
         ORDER BY ({later}),fact_id""")
     db.execute('CREATE UNIQUE INDEX temp.active_fact_id ON active_fact(fact_id)')
-    db.execute('CREATE INDEX temp.active_fact_terms ON active_fact(subject,predicate)')
-    db.execute('CREATE INDEX temp.active_fact_object ON active_fact(predicate,object)')
+    db.execute('CREATE INDEX temp.active_fact_terms ON active_fact(subject,predicate,object,object_kind)')
+    db.execute('CREATE INDEX temp.active_fact_object ON active_fact(predicate,object,subject,object_kind)')
     db.execute('CREATE INDEX temp.active_fact_value ON active_fact(object)')
     return db.execute(f'SELECT count(*) FROM active_fact WHERE NOT ({later})').fetchone()[0]
 
@@ -272,6 +277,7 @@ class _Rule:
         self.seen, self.body = seen, None
         if pattern:
             self.columns, self.where = _compile(**pattern)
+            self.conclusion = re.sub(r'json_array\([^()]*\) AS premises', "'[]' AS premises", self.columns)
             # A term is None for a variable.
             self.body = [tuple(None if _is_var(term) else term for term in triple[:3]) for triple in pattern['body']]
             self.names = [{term for term in triple[:3] if _is_var(term)} for triple in pattern['body']]
@@ -295,23 +301,38 @@ class Evaluation:
     version, round). shared holds the held identities of SHARED_VALUE_RULES as {(x, y): (rule ID, version, premises)}.
     blocked holds the fact IDs that no rule may add. seen is the row number up to which the facts hold no new
     conclusion for a rule; read_all names the rules that read all facts. other_proof(fact ID, premises, rule ID, version)
-    receives each further proof that the evaluation meets, with the premises as JSON text.
+    receives each further proof that the evaluation meets, with the premises as JSON text. While brief is true, a pattern
+    rule gives each conclusion one time and without its premises, for a caller that needs no proof of these facts.
     """
 
     def __init__(self, db, rules, identity='hold', blocked=(), seen=0, read_all=(), other_proof=None):
         self.db, self.identity, self.blocked, self.other_proof = db, identity, blocked, other_proof
         patterns = patterns_of(db, rules)
         self.rules = [_Rule(rule, patterns.get((rule[0], rule[1])), 0 if rule[0] in read_all else seen) for rule in rules]
-        self.new, self.shared, self.rounds, self.last = {}, {}, 0, 0
+        self.new, self.shared, self.rounds, self.last, self.brief = {}, {}, 0, 0, False
         self.known = set()
+        # ids maps the typed triple of each fact to its ID, twice holds the triples of two stored rows, and notes holds
+        # the annotations of the stored rows that are not active.
+        self.ids, self.twice, self.notes = {}, set(), {}
         # Fact counts and the last row number, by predicate and by predicate with object.
         self.count, self.latest = {}, {}
-        for row, *terms in db.execute('SELECT rowid,fact_id,predicate,object FROM active_fact ORDER BY rowid'):
-            self._note(row, *terms)
+        for row, fid, *terms in db.execute(
+                'SELECT rowid,fact_id,subject,predicate,object,object_kind,datatype,language FROM active_fact ORDER BY rowid'):
+            self._note(row, fid, tuple(terms))
+        # The stored conclusions give their IDs in one read. Each other conclusion takes one read (_resolve).
+        for fid, note, *terms in db.execute("SELECT fact_id,annotations,subject,predicate,object,object_kind,datatype,language "
+                                            "FROM main.kb_fact WHERE origin='derived'"):
+            if self.ids.setdefault(tuple(terms), fid) != fid:
+                self.twice.add(tuple(terms))
+            if note:
+                self.notes[fid] = note
 
-    def _note(self, row, fid, predicate, obj):
+    def _note(self, row, fid, terms):
         self.known.add(fid)
         self.last = row
+        if self.ids.setdefault(terms, fid) != fid:
+            self.twice.add(terms)
+        _, predicate, obj, *_ = terms
         for key in (predicate, (predicate, obj)):
             self.count[key] = self.count.get(key, 0) + 1
             self.latest[key] = row
@@ -321,7 +342,24 @@ class Evaluation:
         if fid in self.known:
             return
         add_facts(self.db, [(fid, *terms, origin, annotations)])
-        self._note(self.last + 1, fid, terms[1], terms[2])
+        self._note(self.last + 1, fid, tuple(terms))
+
+    def _resolve(self, terms):
+        """The ID of a typed triple: the ID of its stored row, else the computed ID."""
+        fid = fact_id(*terms)
+        if terms in self.twice and fid in self.known:
+            return fid
+        rows = self.db.execute('''SELECT fact_id,annotations FROM kb_fact WHERE subject=? AND predicate=? AND object=?
+            AND object_kind=? AND datatype IS ? AND language IS ? LIMIT 2''', terms).fetchall()
+        if len(rows) > 1:
+            raise ValueError('cannot resolve a rule conclusion to one stored typed fact')
+        if rows:
+            # An asserted fact outside its dates keeps its annotations when a rule derives it.
+            fid, self.notes[fid] = rows[0][0], rows[0][1]
+        elif self.db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
+            raise ValueError('generated rule conclusion ID belongs to a different stored fact')
+        self.ids[terms] = fid
+        return fid
 
     def _key(self, triple):
         _, predicate, obj = triple
@@ -332,8 +370,11 @@ class Evaluation:
         size = len(self.known) if key is None else self.count.get(key, 0)
         return min(size, 1 + size // 100) if triple[0] is not None else size
 
-    def _select(self, rule, start, new_only):
-        """The SELECT that joins from pattern start to the other patterns, the patterns with bound terms first."""
+    def _select(self, rule, start, new=None, earlier=()):
+        """The SELECT that joins from pattern start to the other patterns, the patterns with bound terms first.
+
+        Pattern new reads the new facts only, and each pattern of earlier reads the other facts, so that no combination
+        of facts occurs in the SELECT of two new patterns."""
         order, rest, bound = [start], [i for i in range(len(rule.body)) if i != start], set(rule.names[start])
         while rest:
             best = min(rest, key=lambda i: (not rule.names[i] & bound, -sum(term is not None for term in rule.body[i])
@@ -342,8 +383,8 @@ class Evaluation:
             order.append(best)
             bound |= rule.names[best]
         tables = ' CROSS JOIN '.join(f'active_fact t{i}' for i in order)
-        where = ([f't{start}.rowid>?'] if new_only else []) + rule.where
-        return f'SELECT {rule.columns} FROM {tables} WHERE {" AND ".join(where) or "1"}'
+        where = ([] if new is None else [f't{new}.rowid>?1', *(f't{i}.rowid<=?1' for i in earlier)]) + rule.where
+        return f'SELECT {"DISTINCT " + rule.conclusion if self.brief else rule.columns} FROM {tables} WHERE {" AND ".join(where) or "1"}'
 
     def _found(self, rule):
         """The rows of one rule that use a fact above rule.seen."""
@@ -357,31 +398,31 @@ class Evaluation:
         if not all(sizes):
             return []
         if not rule.seen:
-            return self.db.execute(self._select(rule, sizes.index(min(sizes)), False)).fetchall()
-        rows = []
+            return self.db.execute(self._select(rule, sizes.index(min(sizes)))).fetchall()
+        rows, earlier = [], []
         for i, triple in enumerate(rule.body):
             key = self._key(triple)
             if key is None or self.latest[key] > rule.seen:
-                rows += self.db.execute(self._select(rule, i, True), (rule.seen,)).fetchall()
+                # A pattern with few facts, for example the declaration of a property, comes before many new facts.
+                small = sizes.index(min(sizes))
+                start = small if sizes[small] * MANY < min(sizes[i], self.last - rule.seen) else i
+                rows += self.db.execute(self._select(rule, start, i, earlier), (rule.seen,)).fetchall()
+                earlier.append(i)
         return rows
 
     def rows(self, rule):
         """The conclusions of one rule as {fact ID: (terms, premises as JSON text)}, the first proof in text order."""
-        found = {}
+        found, ids, head = {}, self.ids, rule.head_predicate
         for row in self._found(rule):
-            s, p, o, kind, premises = row[:5]
-            datatype, language = row[5:7] if len(row) == 7 else (None, None)
-            if s is None or p is None or o is None:
+            premises = row[4]
+            terms = row[:4] + (row[5:7] if len(row) == 7 else (None, None))
+            if None in terms[:3]:
                 continue
-            if rule.head_predicate is not None and p != rule.head_predicate:
-                raise ValueError(f'rule {rule.rule_id} declares head predicate {rule.head_predicate} and derived {p}')
-            terms = (s, p, o, kind, datatype, language)
-            fid = fact_id(*terms)
-            if fid not in self.known and fid not in found:
-                stored = stored_fact_id(self.db, terms)
-                if stored is None and self.db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
-                    raise ValueError('generated rule conclusion ID belongs to a different stored fact')
-                fid = stored or fid
+            if head is not None and terms[1] != head:
+                raise ValueError(f'rule {rule.rule_id} declares head predicate {head} and derived {terms[1]}')
+            fid = ids.get(terms)
+            if fid is None or terms in self.twice:
+                fid = self._resolve(terms)
             best = found.get(fid)
             if self.other_proof and best and best[1] != premises:
                 self.other_proof(fid, max(best[1], premises), rule.rule_id, rule.version)
@@ -394,9 +435,10 @@ class Evaluation:
         before = self.last
         if rule.seen >= before:
             return 0
-        found, added = self.rows(rule), 0
-        rule.seen = before
         held = self.identity == 'hold' and rule.rule_id in ONE_VALUE_RULES + SHARED_VALUE_RULES
+        # The engine holds each identity of these rules, and find_value_conflicts reads their values.
+        found, added = {} if held and rule.rule_id in ONE_VALUE_RULES else self.rows(rule), 0
+        rule.seen = before
         batch = []
         for fid, (terms, premises) in sorted(found.items(), key=lambda item: item[1][0][:4] + (item[0],)):
             if fid in self.known:
@@ -410,23 +452,26 @@ class Evaluation:
                     self.shared.setdefault((terms[0], terms[2]), (rule.rule_id, rule.version, json.loads(premises)))
                 continue
             self.new[fid] = (*terms, json.loads(premises), rule.rule_id, rule.version, round_)
-            # An asserted fact outside its dates keeps its annotations when a rule derives it.
-            stored = self.db.execute('SELECT annotations FROM kb_fact WHERE fact_id=?', (fid,)).fetchone()
-            batch.append((fid, *terms, 'derived', stored and stored[0]))
-            self._note(self.last + 1, fid, terms[1], terms[2])
+            batch.append((fid, *terms, 'derived', self.notes.get(fid)))
+            self._note(self.last + 1, fid, terms)
             added += 1
         add_facts(self.db, batch)
         return added
 
-    def run(self):
-        """Run every stratum to its fixed point. A later call continues with the facts that add() gave."""
+    def run(self, without=()):
+        """Run every stratum to its fixed point. A later call continues with the facts that add() gave.
+
+        without holds the IDs of rules that do not run in this call."""
         for stratum in sorted({rule.stratum for rule in self.rules}):
-            layer = [rule for rule in self.rules if rule.stratum <= stratum]
+            layer = [rule for rule in self.rules if rule.stratum <= stratum and rule.rule_id not in without]
             while True:
                 self.rounds += 1
                 if self.rounds > MAX_ROUNDS:
                     raise ValueError('no fixed point within the round limit')
-                if not sum(self._step(rule, self.rounds) for rule in layer):
+                # A violation is a premise of few rules, so these rules run when the others add no fact.
+                last = [rule for rule in layer if rule.head_predicate == VIOLATION]
+                if not sum(self._step(rule, self.rounds) for rule in layer if rule.head_predicate != VIOLATION) \
+                        and not sum(self._step(rule, self.rounds) for rule in last):
                     break
         return self
 

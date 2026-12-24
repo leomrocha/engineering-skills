@@ -1,0 +1,513 @@
+"""Why a goal holds, why it does not hold, and what changes it. No function writes to the knowledge base.
+
+Commands: ontology.py answer, what-if and what-changes. Each function reads a consult.Case with proofs=True: the active
+assertions of one date, the observations of one task, and every proof that the rules give.
+
+answer        status holds, contested or does_not_hold.
+              why       every derivation of the goal that needs no circle: rule, premises, assumptions and height.
+              facts     each fact below the goal, with its passage or its observations, and with its own derivations.
+              claims    the values that disagree and that a derivation uses. The status is contested when no derivation
+                        stays without these values.
+              unknown_terms  the terms of the goal that no entity record and no active fact holds.
+              why_not   for each rule that can conclude the goal, the reasons that it gives no conclusion:
+                        missing_fact, condition (a stored value breaks a condition), exception_met (a fact blocks the
+                        rule) and rule_left_out (the rule did not run).
+what_if       the conclusions and the conflicts that a change adds and removes.
+what_changes  changes that give the goal another status, each one checked with the rules.
+
+Height: a fact without a rule has the height 0. A conclusion has 1 plus the highest premise of its lowest derivation.
+A derivation is shown when its premises hold without the conclusion, so no shown derivation proves a fact by itself.
+A hand-written SELECT (OWL 2 RL rules on lists) gives the proof that it selects, and a pattern rule gives every proof.
+"""
+from collections import deque
+from itertools import product
+import json
+import re
+import time
+
+import consult
+import reasoning
+from reasoning import SAME, VIOLATION, _is_var, unify
+
+ANY = 'case:any-'  # an invented entity that stands for a free variable in a trial
+
+
+def _goal(goal):
+    goal = list(goal)
+    if len(goal) != 3 or not all(isinstance(term, str) and term.strip() for term in goal) or any(map(_is_var, goal)):
+        raise ValueError('a goal is a subject, a predicate and an object without a variable')
+    return goal
+
+
+def goal_facts(case, goal):
+    """The IDs of the active facts with the triple goal. Literals with several datatypes or languages give several facts."""
+    return [row[0] for row in case.db.execute(
+        'SELECT fact_id FROM active_fact WHERE subject=? AND predicate=? AND object=? ORDER BY fact_id', goal)]
+
+
+def derivations(case, roots):
+    """Every proof of the facts roots and of the facts below them: {fact ID: [(premises, rule ID, version)]}."""
+    found, todo = {}, list(roots)
+    while todo:
+        fid = todo.pop()
+        if fid not in found:
+            found[fid] = case.proofs_of(fid)
+            todo += [premise for premises, *_ in found[fid] for premise in premises]
+    return found
+
+
+def _leaf(case, fid):
+    """True for a fact that holds without a rule: an active assertion or an observation."""
+    return fid not in case.run.new or fid in case.own
+
+
+def heights(case, proofs, gone=frozenset()):
+    """({fact ID: height}, {fact ID: the premises of its lowest derivation}) for the facts of proofs without gone."""
+    height, chosen, users, left = {}, {}, {}, []
+    for fid, rows in proofs.items():
+        for premises, *_ in rows:
+            for premise in set(premises):
+                users.setdefault(premise, []).append(len(left))
+            left.append([fid, len(set(premises)), premises])
+    todo = deque(sorted(fid for fid in proofs if _leaf(case, fid) and fid not in gone))
+    height.update((fid, 0) for fid in todo)
+    for fid, count, premises in left:
+        if not count and fid not in height:
+            height[fid], chosen[fid] = 1, premises
+            todo.append(fid)
+    # The queue holds the facts in ascending height, so the first complete derivation of a fact is a lowest one.
+    while todo:
+        fid = todo.popleft()
+        for index in users.get(fid, ()):
+            row = left[index]
+            row[1] -= 1
+            if not row[1] and row[0] not in height:
+                height[row[0]], chosen[row[0]] = height[fid] + 1, row[2]
+                todo.append(row[0])
+    return height, chosen
+
+
+def _sound(proofs, height, case, fid):
+    """The proofs of one fact whose premises hold without the fact."""
+    rows = [row for row in proofs[fid] if all(premise in height for premise in row[0])]
+    if all(max((height[p] for p in row[0]), default=0) < height[fid] for row in rows):
+        return rows
+    others, _ = heights(case, {key: value for key, value in proofs.items() if key != fid}, {fid})
+    return [row for row in rows if all(premise in others for premise in row[0])]
+
+
+class _Texts:
+    def __init__(self, case):
+        self.case = case
+        self.rules = {(row[0], row[1]): row[2:] for row in case.db.execute(
+            "SELECT rule_id,version,condition,action,passage_id,body_pattern FROM kb_inference_rule WHERE kind IN ('kb','owl2rl')")}
+
+    def rule(self, rule_id, version):
+        condition, action, passage, _ = self.rules[rule_id, version]
+        return dict(rule_id=rule_id, version=version, rule_condition=condition, rule_action=action, passage_id=passage)
+
+    def pattern(self, rule_id, version):
+        text = self.rules[rule_id, version][3]
+        return json.loads(text) if text else None
+
+    def values(self, pattern, premises):
+        """The variable values of one proof of a pattern rule."""
+        bound = {}
+        for triple, premise in zip(pattern['body'], premises):
+            bound = unify(triple, self.case.terms(premise)[:3], bound)
+        return bound
+
+    def fact(self, fid):
+        subject, predicate, obj, kind, datatype, language = self.case.terms(fid)
+        row = dict(triple=[subject, predicate, obj], kind=kind)
+        row.update({key: value for key, value in (('datatype', datatype), ('language', language)) if value})
+        if fid not in self.case.run.new and fid not in self.case.own or fid in self.case.active and fid not in self.case.run.new:
+            row['passage_id'] = self.case.db.execute('SELECT passage_id FROM active_fact WHERE fact_id=?', (fid,)).fetchone()[0]
+        if fid in self.case.own:
+            row['observations'] = sorted(item['id'] for item in self.case.own[fid])
+        return row
+
+
+def _documents(db, passages):
+    """The source documents of the passages, in text order."""
+    return sorted({row[0] for passage in passages if passage for row in db.execute(
+        """SELECT e.document_id FROM src_source_passage p JOIN document_section s USING(section_id)
+           JOIN document_edition e USING(edition_id) WHERE p.passage_id=?""", (passage,))})
+
+
+def _claims(case, texts, facts):
+    """The conflicts with a claim among facts: subject, property, status and every value with its source."""
+    return [dict(subject=row['subject'], property=row['property'], status=row['status'], values=[
+        dict(texts.fact(value['fact_id']), fact_id=value['fact_id']) for value in row['values']])
+        for _, row in sorted(case.conflicts().items()) if any(value['fact_id'] in facts for value in row['values'])]
+
+
+def why(case, goal):
+    """The part of answer for a goal that holds."""
+    texts, roots = _Texts(case), goal_facts(case, _goal(goal))
+    proofs = derivations(case, roots)
+    height, _ = heights(case, proofs)
+    support, _ = consult._supports({fid: rows for fid, rows in case.own.items() if fid in proofs}, case.active, case.assumed,
+                                   {fid: rows for fid, rows in proofs.items() if rows and fid in case.run.new})
+    shown, todo = {}, list(roots)
+    while todo:
+        fid = todo.pop()
+        if fid in shown:
+            continue
+        rows = []
+        for premises, rule_id, version in _sound(proofs, height, case, fid):
+            row = dict(texts.rule(rule_id, version), premises=premises, height=1 + max((height[p] for p in premises), default=0),
+                       assumptions=sorted(set().union(*(support.get(p, set()) for p in premises)) & case.assumed))
+            pattern = texts.pattern(rule_id, version)
+            if pattern and pattern.get('negated'):
+                bound = texts.values(pattern, premises)
+                row['unless'] = [[reasoning.ground(triple, bound)[:3] for triple in group] for group in pattern['negated']]
+            rows.append(row)
+            todo += premises
+        rows.sort(key=lambda row: (len(row['assumptions']), row['height'], row['rule_id'], row['premises']))
+        shown[fid] = dict(texts.fact(fid), height=height[fid], derivations=rows)
+    claims = _claims(case, texts, shown)
+    disputed = {value['fact_id'] for row in claims for value in row['values']}
+    contested = disputed and not any(root in heights(case, proofs, disputed)[0] and root not in disputed for root in roots)
+    passages = {row.get('passage_id') for fact in shown.values() for row in (fact, *fact['derivations'])}
+    documents = _documents(case.db, passages)
+    return dict(status='contested' if contested else 'holds', fact_ids=roots,
+                why=[dict(row, fact_id=fid) for fid in roots for row in shown[fid]['derivations']],
+                facts=dict(sorted(shown.items())), source_documents=len(documents), documents=documents, claims=claims)
+
+
+def _met(case, group):
+    """The facts that meet every pattern of an exception group, or None."""
+    found = reasoning.smallest_gap(case.db, group, {})
+    return found[1] if found and not found[0] else None
+
+
+def _exceptions(case, pattern, groups):
+    """A reason exception_met for each exception group that the facts meet. A group with an unknown value of the body
+    gives no reason, because another value decides it."""
+    names = {term for triple in pattern['body'] for term in triple[:3] if _is_var(term)}
+    result = []
+    for group in groups:
+        if any(term in names for triple in group for term in triple[:3]):
+            continue
+        facts = _met(case, group)
+        if facts:
+            result.append(dict(kind='exception_met', triples=[list(case.terms(fid)[:3]) for fid in facts], fact_ids=facts))
+    return result
+
+
+def _matches(case, pattern, bound):
+    """The premises of each match of the body with the known values, without the exceptions."""
+    head = [bound.get(term, term) for term in pattern['head'][:3]]
+    sql = reasoning.compile_pattern(pattern['body'], pattern['head'], (), pattern.get('filters', ()))
+    return sorted(json.loads(row[0]) for row in case.db.execute(
+        f'SELECT premises FROM ({sql}) WHERE subject=? AND predicate=? AND object=?', head))
+
+
+def _missing(case, row, triple):
+    """The reason for one missing pattern: a stored value that breaks a condition, or no fact."""
+    limits = [limit for limit in row.get('conditions', ()) if triple[2] in (limit[0], limit[2])]
+    if limits and not any(map(_is_var, triple[:2])):
+        found = [dict(fact_id=fid, value=value) for fid, value in case.db.execute(
+            'SELECT fact_id,object FROM active_fact WHERE subject=? AND predicate=? ORDER BY fact_id', triple[:2])]
+        if found:
+            return dict(kind='condition', triple=triple[:3], found=found, limit=limits)
+    return dict(kind='missing_fact', triple=triple[:3], **(dict(limit=limits) if limits else {}))
+
+
+def _one_fact_away(case, goal):
+    """The OWL 2 RL rules that need one more fact: (rule ID, version, premises, missing triple).
+
+    Each match of the other patterns gives one row. Rules that read an identity stay out: they would ask, for each
+    entity with an equal value, if it is the same individual."""
+    patterns = reasoning.patterns_of(case.db, case.rules)
+    for rule_id, version, kind, *_ in case.rules:
+        pattern = patterns.get((rule_id, version))
+        if kind != 'owl2rl' or not pattern or len(pattern['body']) < 2 or any(t[1] == SAME for t in pattern['body']):
+            continue
+        bound = unify(pattern['head'], goal, {})
+        if bound is None or len(pattern['head']) > 3 and pattern['head'][3] == 'literal':
+            continue
+        body = [reasoning.ground(triple, bound) for triple in pattern['body']]
+        for index, triple in enumerate(body):
+            rest = body[:index] + body[index + 1:]
+            names = {term for t in rest for term in t[:3] if _is_var(term)}
+            filters = [f for f in pattern.get('filters', ()) if all(not _is_var(x) or x in names for x in (f[0], f[2]))]
+            sql = reasoning.compile_pattern(rest, ['x', 'x', 'x'], (), filters)
+            for premises, in case.db.execute(f'SELECT premises FROM ({sql}) ORDER BY premises').fetchall():
+                premises, values = json.loads(premises), {}
+                for t, premise in zip(rest, premises):
+                    values = unify(t, case.terms(premise)[:3], values)
+                absent = reasoning.ground(triple, values)
+                if absent[1] != SAME and absent[:3] != goal:
+                    yield rule_id, version, premises, absent
+
+
+def why_not(case, goal):
+    """The part of answer for a goal that does not hold. ask holds the facts to establish along the shortest way."""
+    goal, texts, result = _goal(goal), _Texts(case), []
+    patterns = reasoning.patterns_of(case.db, case.rules)
+    rules = [(rule[0], rule[1], patterns[rule[0], rule[1]]) for rule in case.rules
+             if rule[2] == 'kb' and (rule[0], rule[1]) in patterns]
+    for row in reasoning._ways(case.db, rules, goal, (), {})[0]:
+        pattern = patterns[row['rule_id'], row['version']]
+        known = unify(pattern['head'], goal, {})
+        if row['missing']:
+            reasons = [_missing(case, row, triple) for triple in row['missing']] + _exceptions(case, pattern, row['unless'])
+        else:
+            # Each match of the body is blocked by an exception.
+            reasons = []
+            for premises in _matches(case, pattern, known):
+                values = texts.values(pattern, premises)
+                groups = [[reasoning.ground(triple, values) for triple in group] for group in pattern['negated']]
+                reasons += [reason for reason in _exceptions(case, pattern, groups) if reason not in reasons]
+        result.append(dict(texts.rule(row['rule_id'], row['version']), reasons=reasons, premises=sorted(set(row['premises'])),
+                           missing=row['missing'], ask=row['ask'], **{key: row[key] for key in ('through', 'conditions') if key in row}))
+    for rule_id, version, premises, absent in _one_fact_away(case, goal):
+        result.append(dict(texts.rule(rule_id, version), reasons=[dict(kind='missing_fact', triple=absent[:3])],
+                           premises=sorted(set(premises)), missing=[absent], ask=[absent]))
+    versions = {rule[0]: rule for rule in case.every}
+    every = reasoning.patterns_of(case.db, case.every)
+    for rule_id, problems in sorted(case.left_out.items()):
+        rule = versions[rule_id]
+        pattern = every.get((rule_id, rule[1]))
+        if unify(pattern['head'], goal, {}) is not None if pattern else rule[5] in (None, goal[1]):
+            result.append(dict(texts.rule(rule_id, rule[1]), reasons=[dict(kind='rule_left_out', problems=sorted(problems))],
+                               premises=[], missing=[], ask=[]))
+    result.sort(key=lambda row: (row['rule_id'].startswith('owl2rl:'), len(row['reasons']), row['rule_id'], str(row['ask'])))
+    unknown = [term for term in dict.fromkeys(goal) if not any(case.db.execute(sql, (term,)).fetchone() for sql in (
+        'SELECT 1 FROM main.kb_entity WHERE entity_id=?', 'SELECT 1 FROM active_fact WHERE subject=?',
+        'SELECT 1 FROM active_fact WHERE predicate=?', 'SELECT 1 FROM active_fact WHERE object=?'))]
+    return dict(status='does_not_hold', why_not=result, unknown_terms=unknown)
+
+
+def answer(case, goal):
+    """One answer for one goal (module text)."""
+    goal = _goal(goal)
+    part = why(case, goal) if goal_facts(case, goal) else why_not(case, goal)
+    return dict(dict(goal=goal, as_of=case.as_of, why=[], why_not=[], facts={}, claims=[], source_documents=0,
+                     search_incomplete=False, final_decision='owner'), **part)
+
+
+def as_text(result):
+    """The answer in lines. One line replaces consecutive OWL 2 RL steps, and the JSON form keeps each step."""
+    lines, seen = [f"{' '.join(result['goal'])}: {result['status']}"], set()
+
+    def show(fid, depth, skipped):
+        fact = result['facts'][fid]
+        rows = fact['derivations']
+        first = rows[0] if rows and fact['height'] else None
+        if first and first['rule_id'].startswith('owl2rl:'):
+            for premise in first['premises']:
+                show(premise, depth, skipped + 1)
+            return
+        steps = f' ({skipped} owl2rl steps)' if skipped else ''
+        source = first['rule_id'] if first else fact.get('passage_id') or ', '.join(fact.get('observations', []))
+        again = ' (shown above)' if fid in seen and first else ''
+        lines.append('  ' * depth + ' '.join(fact['triple']) + f'  [{source}]' + steps + again)
+        if first and fid not in seen:
+            seen.add(fid)
+            for premise in first['premises']:
+                show(premise, depth + 1, 0)
+
+    for fid in result.get('fact_ids', ()):
+        show(fid, 1, 0)
+        lines += [f"  other derivation: {row['rule_id']}" for row in result['facts'][fid]['derivations'][1:]]
+    for row in result['why_not']:
+        lines.append(f"  {row['rule_id']}: " + '; '.join(
+            reason['kind'] + ' ' + (' '.join(reason['triple']) if 'triple' in reason else json.dumps(
+                reason.get('triples', reason.get('problems')), ensure_ascii=False)) for reason in row['reasons']))
+    for row in result['claims']:
+        lines.append(f"  {row['status']}: {row['subject']} {row['property']} = " + ' | '.join(v['triple'][2] for v in row['values']))
+    return '\n'.join(lines)
+
+
+def _difference(case, trial, add, withdraw):
+    texts, base = _Texts(case), case.disputes
+
+    def rows(facts, run, terms):
+        result = []
+        for fid in facts:
+            row = run.new.get(fid)
+            rule = dict(rule_id=row[7], version=row[8], passage_id=texts.rules[row[7], row[8]][2]) if row else {}
+            subject, predicate, obj, _, datatype, language = terms(fid)
+            typed = {key: value for key, value in (('datatype', datatype), ('language', language)) if value}
+            result.append(dict(fact_id=fid, triple=[subject, predicate, obj], **typed, **rule))
+        return sorted(result, key=lambda row: (row.get('rule_id', ''), row['triple'], row['fact_id']))
+
+    def conflicts(one, other):
+        def state(row):
+            return row and (row['status'], sorted(value['fact_id'] for value in row['values']))
+        return [dict(subject=key[0], property=key[1], status=row['status'], values=sorted(
+            (dict(fact_id=value['fact_id'], value=value['object'], passage_id=value['passage_id']) for value in row['values']),
+            key=lambda value: value['fact_id'])) for key, row in sorted(one.items()) if state(row) != state(other.get(key))]
+
+    def own(states):
+        return {fid for fid, note in states.items() if note}
+
+    before, after = case.run.known - own(case.states), trial.run.known - own(trial.states)
+    new = after - before
+    names = {fid: terms for terms, fid in trial.run.ids.items() if fid in new}
+    return dict(gained=rows(new - add, trial.run, names.get),
+                lost=rows(before - after - withdraw, case.run, case.terms),
+                conflicts_gained=conflicts(trial.conflicts, base), conflicts_lost=conflicts(base, trial.conflicts))
+
+
+def what_if(case, add=(), withdraw=(), full=False):
+    """What a change of the facts adds and removes. add holds observations (consult.py), and withdraw holds the fact IDs of
+    active assertions or observations. A conflict with another status or another claim is in both conflict lists."""
+    add, withdraw = list(add), sorted(set(withdraw))
+    case.disputes = case.conflicts()
+    given = {tuple(row['triple']) for row in add}
+    base = {fid: case.terms(fid) for fid in withdraw}
+    with case.change(add, withdraw, full=full) as trial:
+        ids = {fid for terms, fid in trial.run.ids.items() if terms[:3] in given and fid not in trial.run.new}
+        result = _difference(case, trial, ids, set(withdraw))
+    return dict(add=[row['triple'] for row in add], withdraw=[dict(fact_id=fid, triple=list(terms[:3])) for fid, terms in base.items()],
+                **result, start_from_conclusions=not full, final_decision='owner')
+
+
+def _breaks(case, roots):
+    """The smallest sets of assertions and observations whose absence leaves no derivation of the facts roots.
+
+    One derivation that is left must lose one of its leaves, so each set of the search grows by each leaf of one derivation.
+    The sets come in ascending size, and the search ends after the first size that has a result."""
+    proofs = derivations(case, roots)
+    order = {fid: (fid not in case.own, fid) for fid in proofs}
+    level, seen = [frozenset()], {frozenset()}
+    while level:
+        found, following = [], []
+        for gone in level:
+            height, chosen = heights(case, proofs, gone)
+            root = next((root for root in roots if root in height), None)
+            if root is None:
+                found.append(gone)
+                continue
+            leaves, todo, done = set(), [root], set()
+            while todo:
+                fid = todo.pop()
+                if fid not in done:
+                    done.add(fid)
+                    if height[fid]:
+                        todo += chosen[fid]
+                    else:
+                        leaves.add(fid)
+            for leaf in sorted(leaves, key=order.get):
+                larger = gone | {leaf}
+                if larger not in seen:
+                    seen.add(larger)
+                    following.append(larger)
+        yield from ((dict(withdraw=sorted(gone, key=order.get)) for gone in found))
+        level = [] if found else following
+
+
+def _value(name, conditions):
+    """A number that meets each numeric condition of one variable, or None."""
+    limits = [(operator, other) if left == name else ({'<': '>', '<=': '>=', '>': '<', '>=': '<='}.get(operator, operator), left)
+              for left, operator, other in conditions if name in (left, other)]
+    numbers = [reasoning.number(str(limit)) for _, limit in limits]
+    if not limits or None in numbers:
+        return None
+    trials = sorted({n + step for n in numbers for step in (-1, 0, 1)} | {(a + b) / 2 for a in numbers for b in numbers})
+    for value in trials:
+        text = format(value, 'f')
+        if all((reasoning.number(text) == n) == (operator == '=') if operator in ('=', '<>')
+               else reasoning.number_test(text, operator, n) for (operator, _), n in zip(limits, numbers)):
+            return text
+    return None
+
+
+def _observations(triples, conditions=()):
+    """The patterns as observations of a trial. A free variable becomes an invented entity or a number that meets its conditions."""
+    rows = []
+    for index, triple in enumerate(triples):
+        kind = triple[3] if len(triple) > 3 else 'entity'
+        terms, datatype = [], triple[4] if len(triple) > 4 else None
+        for term in triple[:3]:
+            if _is_var(term):
+                value = _value(term, conditions)
+                if value is not None:
+                    kind, datatype = 'literal', datatype or 'xsd:decimal'
+                term = value if value is not None else ANY + re.sub(r'\W', '', term)
+            terms.append(term)
+        rows.append(dict(id=f'change-{index + 1}', triple=terms, kind=kind, origin='assumption',
+                         **(dict(datatype=datatype) if datatype else {})))
+    return rows
+
+
+def _ways_out(row):
+    """Each set of facts that completes a row of why_not: (triples, conditions)."""
+    choices = []
+    for position, triple in enumerate(row['missing']):
+        ways = row.get('through', {}).get(position)
+        choices.append([way for one in ways for way in _ways_out(one)] if ways else [([triple], [])])
+    for picked in product(*choices):
+        triples = [triple for part, _ in picked for triple in part]
+        yield ([triple for i, triple in enumerate(triples) if triple not in triples[:i]],
+               [*row.get('conditions', []), *(limit for _, part in picked for limit in part)])
+
+
+def _candidates(case, goal, roots):
+    """The changes to try, in a fixed order: {withdraw: fact IDs, add: patterns, conditions}."""
+    texts = _Texts(case)
+    if roots:
+        yield from _breaks(case, roots)
+        done = []
+        for fid, rows in sorted(derivations(case, roots).items()):
+            for premises, rule_id, version in rows:
+                pattern = texts.pattern(rule_id, version)
+                for group in (pattern or {}).get('negated', ()):
+                    triples = [reasoning.ground(triple, texts.values(pattern, premises)) for triple in group]
+                    if triples not in done:
+                        done.append(triples)
+                        yield dict(add=triples)
+        return
+    found = why_not(case, goal)['why_not']
+    for row in found:
+        blocked = [reason['fact_ids'] for reason in row['reasons'] if reason['kind'] == 'exception_met']
+        if any(reason['kind'] == 'rule_left_out' for reason in row['reasons']):
+            continue
+        # Each met exception must lose one of its facts.
+        ways = [[one for fid in facts for one in _breaks(case, [fid])] for facts in blocked]
+        asks = list(_ways_out(row))
+        for picked in product(*ways):
+            gone = sorted({fid for one in picked for fid in one['withdraw']})
+            for triples, conditions in asks:
+                if triples or gone:
+                    yield dict(add=triples, withdraw=gone, conditions=conditions)
+
+
+def what_changes(case, goal, after=0, seconds=None):
+    """The changes that give the goal another status. Each change in the result ran through the rules (what_if).
+
+    A goal that holds: the smallest sets of assertions and observations to withdraw, and the facts that meet an exception.
+    A goal that does not hold: the facts to add for each rule and each way through the rules, and the facts of a met
+    exception to withdraw. unconfirmed holds the tried changes that leave the status as it is, for example because
+    another rule gives the goal.
+    seconds ends the search early. search_incomplete is then true, and a call with after=next continues the search.
+    """
+    goal = _goal(goal)
+    roots, start = goal_facts(case, goal), time.monotonic()
+    changes, unconfirmed, following, seen = [], [], None, []
+    for index, change in enumerate(_candidates(case, goal, roots)):
+        if index < after:
+            continue
+        if seconds is not None and index > after and time.monotonic() - start > seconds:
+            following = index
+            break
+        add, withdraw = change.get('add', []), change.get('withdraw', [])
+        if (add, withdraw) in seen:
+            continue
+        seen.append((add, withdraw))
+        tried = _observations(add, change.get('conditions', ()))
+        row = dict(add=[triple[:3] for triple in add], withdraw=[
+            dict(fact_id=fid, triple=list(case.terms(fid)[:3]), **(dict(observations=[o['id'] for o in case.own[fid]])
+                                                                if fid in case.own else {})) for fid in withdraw])
+        if any(map(_is_var, (term for triple in add for term in triple[:3]))):
+            row.update(tried=[item['triple'] for item in tried], conditions=change.get('conditions', []))
+        with case.change(tried, withdraw) as trial:
+            holds = trial.holds(goal)
+        (changes if holds != bool(roots) else unconfirmed).append(
+            dict(row, result='holds' if holds else 'does_not_hold', checked=True))
+    return dict(goal=goal, as_of=case.as_of, status='holds' if roots else 'does_not_hold', changes=changes,
+                unconfirmed=unconfirmed, search_incomplete=following is not None, next=following, final_decision='owner')
