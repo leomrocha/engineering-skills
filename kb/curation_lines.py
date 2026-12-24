@@ -36,7 +36,8 @@ KINDS = ('class', 'concept', 'individual')
 FIELDS = {'M': 7, 'F': 5, 'R': 4}
 LONGEST_QUOTE = 700
 LONGEST_REST = 250       # characters that complete the last sentence of a quote
-MOST_SENSES = 40
+MOST_SENSES = 25
+LONGEST_LINE = 1500
 
 
 def fold(text):
@@ -115,6 +116,19 @@ def read_selection(selection, pages, source_id):
     return source_id, 'en', read_jsonl(Path(pages) / f'{source_id}.jsonl')
 
 
+def join_lines(text):
+    """The text with the line ends inside a sentence removed. A line has at most LONGEST_LINE characters."""
+    result = []
+    for line in (re.sub(r'\s+', ' ', line).strip() for line in text.split('\n')):
+        if not line:
+            continue
+        if result and line[0].islower() and result[-1][-1] not in '.:;' and len(result[-1]) + len(line) < LONGEST_LINE:
+            result[-1] = result[-1][:-1] + line if result[-1].endswith('-') else result[-1] + ' ' + line
+        else:
+            result.append(line)
+    return '\n'.join(part[k:k + LONGEST_LINE] for part in result for k in range(0, len(part), LONGEST_LINE))
+
+
 def packet(source_id, title, language, passages, entities):
     """The reading file of a source."""
     text = ' ' + fold(' '.join(row['text'] for row in passages)) + ' '
@@ -125,8 +139,7 @@ def packet(source_id, title, language, passages, entities):
         lines.append('TERMS WITH SEVERAL STORED SENSES (write the ID that fits, or a more exact term):')
         lines += [f'  {label}: {", ".join(ids)}' for label, ids in senses[:MOST_SENSES]]
     for row in passages:
-        body = re.sub(r'[ \t]+', ' ', row['text'])
-        lines.append(f'\n=== {number(row)} ===\n' + re.sub(r'\n\s*\n+', '\n', body).strip())
+        lines.append(f'=== {number(row)} ===\n' + join_lines(row['text']))
     return '\n'.join(lines) + '\n'
 
 

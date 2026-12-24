@@ -89,7 +89,7 @@ class Build(unittest.TestCase):
     def test_packet_names_terms_with_several_senses(self):
         text = cl.packet(S, 'Gears', 'en', PAGES, known())
         self.assertIn('controller: se:Controller, se:DataController', text)
-        self.assertIn('=== 3 ===', text)
+        self.assertIn('=== 3 ===\nA gear train is a set of gears that transmits torque from one shaft to another.', text)
 
 
 if __name__ == '__main__':
