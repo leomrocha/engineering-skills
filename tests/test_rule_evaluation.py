@@ -107,6 +107,33 @@ class NumberTests(unittest.TestCase):
         self.assertEqual(reasoning.number_test('9007199254740993', '>', '9007199254740992'), 1)
         self.assertEqual(reasoning.number_test('0.1', '>=', '0.10'), 1)
 
+    def test_a_condition_converts_the_units(self):
+        hot = rule('hot', [['?x', 'ex:temperature', '?t', 'literal']], ['?x', 'ex:state', 'ex:Hot'], filters=[['?t', '>', '80 degC']])
+        rows = [(f'ex:{name}', 'ex:temperature', text, 'cdt:ucum') for name, text in (
+            ('kelvin', '360 K'), ('equal', '353.15 K'), ('fahrenheit', '180 degF'), ('cold', '70 degC'), ('bare', '500'), ('mass', '90 kg'))]
+        self.assertEqual({s for s, p, _ in derived(kb(rows, [hot])) if p == 'ex:state'}, {'ex:kelvin', 'ex:fahrenheit'})
+
+    def test_two_quantities_of_two_facts_compare(self):
+        over = rule('over', [['?x', 'ex:load', '?a', 'literal'], ['?x', 'ex:limit', '?b', 'literal']], ['?x', 'ex:state', 'ex:Over'],
+                    filters=[['?a', '>', '?b']])
+        rows = [(f'ex:{name}', f'ex:{prop}', text, 'cdt:ucum') for name, load, limit in (
+            ('high', '1.2 kN', '900 N'), ('low', '0.8 kN', '900 N')) for prop, text in (('load', load), ('limit', limit))]
+        self.assertEqual({s for s, p, _ in derived(kb(rows, [over])) if p == 'ex:state'}, {'ex:high'})
+
+    def test_a_condition_with_an_unknown_unit_is_refused(self):
+        for constant in ('80 furlong', '80', 'warm'):
+            with self.subTest(constant=constant), self.assertRaisesRegex(ValueError, 'number with a unit'):
+                reasoning.compile_pattern([['?x', 'ex:t', '?t', 'literal']], ['?x', 'ex:s', 'ex:H'], filters=[['?t', '>', constant]])
+
+    def test_equal_quantities_agree(self):
+        def relation(left, right, datatype='cdt:ucum'):
+            a, b = (dict(object=text, object_kind='literal', datatype=datatype, language=None, annotations=None) for text in (left, right))
+            return reasoning.relation_of_values(None, a, b)
+        self.assertEqual(relation('1 km', '1000 m'), 'agree')
+        self.assertEqual(relation('1 km', '1000.001 m'), 'different')
+        self.assertEqual(relation('5 kg', '5 m'), 'different')
+        self.assertEqual(relation('4', '4.0', 'xsd:decimal'), 'agree')
+
     def test_a_malformed_number_in_the_base_gives_no_conclusion(self):
         cold = rule('cold', [['?x', 'ex:temperature', '?t', 'literal']], ['?x', 'ex:state', 'ex:Cold'], filters=[['?t', '<', 5]])
         db = kb([('ex:a', 'ex:temperature', 'abc', DECIMAL), ('ex:b', 'ex:temperature', '4', DECIMAL)], [cold])
@@ -196,6 +223,18 @@ class ConsultationTests(unittest.TestCase):
     def test_a_field_that_no_rule_reads_is_named(self):
         result = consult.consult(kb([], self.RULES), [seen('o1', 'my:p', 'ex:shows', 'ex:Leak', unit='degF')], AS_OF)
         self.assertEqual(result['unused_fields'], [dict(id='o1', fields=dict(unit='degF'))])
+
+    def test_a_condition_between_two_dimensions_is_named(self):
+        hot = rule('hot', [['?x', 'ex:temperature', '?t', 'literal']], ['?x', 'ex:state', 'ex:Hot'], filters=[['?t', '>', '80 degC']])
+        both = rule('both', [['?x', 'ex:temperature', '?t', 'literal'], ['?x', 'ex:use', 'ex:Oven']], ['?x', 'ex:state', 'ex:Safe'],
+                    filters=[['?t', '<', '300 degC']])
+        for text, expected in (('200', ['kb:both', 'kb:hot']), ('200 degC', [])):
+            result = consult.consult(kb([], [hot, both]), [
+                seen('o1', 'ex:a', 'ex:temperature', text, kind='literal', datatype='cdt:ucum')], AS_OF)
+            with self.subTest(text=text):
+                self.assertEqual(sorted(row['rule_id'] for row in result['not_comparable']), expected)
+                self.assertEqual(any(row['triple'][2] == 'ex:Hot' for row in result['conclusions']), not expected)
+        self.assertEqual(len(result['questions']), 1)
 
 
 class DecisionTests(unittest.TestCase):

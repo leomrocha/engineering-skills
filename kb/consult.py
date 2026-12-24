@@ -26,7 +26,10 @@ Result (JSON):
                  shown proof of a conclusion, a check or a possible identity, a value of a contradiction, or a met fact of
                  a question. used_by holds the triples of the conclusions and the checks. The row holds at the date as_of,
                  and an entry of ended gives no evidence today. An observation of the task supports its own fact.
-  unused_fields  fields of an observation that no rule reads, for example unit: a rule compares the number as it is
+  not_comparable conditions of a rule whose two values have no order, for example '80' and '80 degC', with the reason. The
+                 rule gives no conclusion from them.
+  unused_fields  fields of an observation that no rule reads, for example unit: a quantity is one text with the datatype
+                 cdt:ucum, such as "80 degC"
 A conclusion of a rule is a claim of the source of that rule. It proves nothing about the task beyond that source. The
 engineer weighs it with the other claims (harness/decisions.py weigh), and the owner decides.
 """
@@ -287,15 +290,18 @@ def _supports(own, active, assumed, proofs):
 
 
 def _questions(db, rules, patterns, touched, known, things):
-    """The absent facts of each rule whose body holds a fact of the case. Rows: rule_id, version, missing, met, would_conclude.
+    """(rows, not comparable). The absent facts of each rule whose body holds a fact of the case.
+
+    Fields of a row: rule_id, version, missing, met, would_conclude. The second list names each condition of such a rule
+    whose two values have no order: rule_id, version, condition, reason.
 
     things holds the terms of the task itself. A question asks about them, never about the stored vocabulary."""
     facts = [row for fid in sorted(touched) for row in db.execute(
         'SELECT fact_id,subject,predicate,object,object_kind,datatype FROM active_fact WHERE fact_id=?', (fid,))]
-    rows = []
+    rows, not_comparable = [], []
     for rule_id, version, *_ in rules:
         pattern = patterns.get((rule_id, version))
-        if not pattern or len(pattern['body']) < 2:
+        if not pattern or len(pattern['body']) < 2 and not pattern.get('filters'):
             continue
         best, search = None, None
         for index, triple in enumerate(pattern['body']):
@@ -308,6 +314,8 @@ def _questions(db, rules, patterns, touched, known, things):
                         bound[triple[2]] = values[2], kind, datatype
                     search = search or reasoning.GapSearch(db, pattern['body'], pattern.get('filters', ()))
                     best = search.smallest(bound, [fid], index, best and best[0]) or best
+        not_comparable += [dict(rule_id=rule_id, version=version, condition=list(condition), reason=reason)
+                           for condition, reason in (search.not_comparable if search else {}).items()]
         if best is None or not best[0]:
             continue
         missing, met, bound = best
@@ -318,7 +326,7 @@ def _questions(db, rules, patterns, touched, known, things):
             continue
         rows.append(dict(rule_id=rule_id, version=version, missing=missing,
                          met=sorted(set(met)), would_conclude=head, **(dict(conditions=conditions) if conditions else {})))
-    return sorted(rows, key=lambda row: (len(row['missing']), -len(row['met']), row['rule_id']))
+    return sorted(rows, key=lambda row: (len(row['missing']), -len(row['met']), row['rule_id'])), not_comparable
 
 
 def _ended_between(db, as_of, today):
@@ -435,7 +443,7 @@ def consult(db, observations, as_of=None, today=None):
         known = {tuple(terms_of[fid][:3]) for fid in support}
         named = [term for terms, _ in observations.values() for term in (terms[0], *(terms[2:3] if terms[3] == 'entity' else ()))]
         things = {term for term in named if not db.execute('SELECT 1 FROM main.kb_entity WHERE entity_id=?', (term,)).fetchone()}
-        questions = _questions(db, rules, patterns, touched, known, things) if touched else []
+        questions, not_comparable = _questions(db, rules, patterns, touched, known, things) if touched else ([], [])
         others += [value['fact_id'] for row in contradictions for value in row['values']]
         others += [fid for row in questions for fid in row['met']]
         ended = _ended_of(case, chosen, shown, others, {(row['rule_id'], row['version']) for row in questions}, today) if since else []
@@ -449,7 +457,7 @@ def consult(db, observations, as_of=None, today=None):
     conclusions.sort(key=lambda row: (row['rule_id'].startswith('owl2rl:'), len(row['chain']), row['rule_id'], row['triple']))
     return dict(as_of=as_of, stored_as_of=stored, stored_conclusions_used=False, conclusions=conclusions,
                 conclusions_total=len(conclusions), checks=checks, questions=questions,
-                questions_total=len(questions), contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
+                questions_total=len(questions), not_comparable=not_comparable, contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
                 left_out=sorted(left_out), ended=ended, final_decision='owner', unused_fields=[
                     dict(id=row['id'], fields={key: value for key, value in row.items() if key not in FIELDS})
                     for _, rows in observations.values() for row in rows if set(row) - FIELDS])

@@ -19,12 +19,13 @@ import sqlite3
 
 from fact_attestations import OCCURRENCE_PREFIX
 from relational import identity as _identity
+import units
 
 MAX_ROUNDS = 10000
 MANY = 20  # a join starts at the new facts unless another pattern has this many times fewer facts
 # Version of the evaluation. It enters the digest of a run (reasoning.rule_digest). A change that can give another
 # conclusion or another proof raises it, so that a run of the earlier evaluation counts as stale.
-EVALUATION = 1
+EVALUATION = 2
 READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, 'SQLITE_RECURSIVE', 33)}
 SAME = 'owl:sameAs'
 VIOLATION = 'kb:violates'
@@ -33,9 +34,8 @@ ONE_VALUE_RULES = ('owl2rl:prp-fp', 'owl2rl:cls-maxc2', 'owl2rl:cls-maxqc3', 'ow
 SHARED_VALUE_RULES = ('owl2rl:prp-ifp', 'owl2rl:prp-key')
 NUMERIC = tuple('xsd:' + name for name in (
     'decimal', 'integer', 'double', 'float', 'int', 'long', 'short', 'byte', 'nonNegativeInteger', 'positiveInteger',
-    'nonPositiveInteger', 'negativeInteger', 'unsignedInt', 'unsignedLong', 'unsignedShort', 'unsignedByte'))
+    'nonPositiveInteger', 'negativeInteger', 'unsignedInt', 'unsignedLong', 'unsignedShort', 'unsignedByte')) + ('cdt:ucum',)
 NUMBER = re.compile(r'\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*\Z')
-COMPARE = {'<': lambda a, b: a < b, '<=': lambda a, b: a <= b, '>': lambda a, b: a > b, '>=': lambda a, b: a >= b}
 # Tables that a rule body must read through active_fact only (validity dates apply there).
 FACT_TABLES = {'kb_fact', 'kb_fact_trace', 'kb_fact_premise'}
 FACT_COLUMNS = 'fact_id,subject,predicate,object,object_kind,datatype,language,origin,annotations'
@@ -57,9 +57,10 @@ def number(text):
 
 
 def number_test(left, operator, right):
-    """1 when both texts are numbers and the comparison holds, else 0. The comparison is exact."""
-    a, b = number(str(left)), number(str(right))
-    return int(a is not None and b is not None and COMPARE[operator](a, b))
+    """1 when both texts are numbers or quantities of one dimension and the comparison holds, else 0. It is exact.
+
+    '1.2 km' is greater than '900 m'. '80 degC' has no order to '80' or to '80 kg'."""
+    return int(units.compare(str(left), operator, str(right)) is True)
 
 
 def fact_id(subject, predicate, obj, kind='entity', datatype=None, language=None):
@@ -110,7 +111,8 @@ def _compile(body, head, negated=(), filters=()):
     body: list of [s, p, o], [s, p, o, kind] or [s, p, o, literal, datatype]; head: [s, p, o] or [s, p, o, kind];
     negated: list of pattern groups; each group becomes one NOT EXISTS (an exception);
     filters: list of [left, operator, right]. '=' and '<>' compare the stored text. '<', '<=', '>' and '>=' compare
-    numbers: a variable needs an object with a numeric datatype, and a constant is a number.
+    numbers: a variable needs an object with a numeric datatype (NUMERIC), and a constant is a number or a text with a
+    number and a unit of kb/units.py, for example "80 degC". Two dimensions do not compare: such a filter does not hold.
     A variable used as a subject or predicate, or as the head subject, binds only to entity objects.
     """
     if not body:
@@ -171,8 +173,10 @@ def _compile(body, head, negated=(), filters=()):
                     sides.append(ref)
                 elif type(x) in (int, float):
                     sides.append(_literal(repr(x)))
+                elif units.known(x):
+                    sides.append(_literal(x))
                 else:
-                    raise ValueError('a numeric condition needs a number')
+                    raise ValueError(f'a numeric condition needs a number, or a number with a unit of kb/units.py: {x!r}')
             where.append(f"number_test({sides[0]},'{op}',{sides[1]})")
             continue
         if op not in ('=', '<>'):

@@ -117,6 +117,12 @@ def quantity(text):
     return base(found.group(), unit)
 
 
+def known(text):
+    """True for a text with a number and a unit of the table."""
+    found = NUMBER.match(text.strip()) if isinstance(text, str) else None
+    return found is not None and text.strip()[found.end():].strip() in UNITS
+
+
 def compare(left, sign, right):
     """True or False, or None when one side is no quantity or the dimensions differ. The comparison is exact."""
     a, b = quantity(left), quantity(right)

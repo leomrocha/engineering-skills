@@ -27,6 +27,7 @@ from row_write import write
 from rule_evaluation import (  # noqa: F401  (the names of the compiler stay available here)
     EVALUATION, NUMERIC, SAME, SHARED_VALUE_RULES, VIOLATION, Evaluation, _is_var, _literal, compile_pattern, drop_facts,
     fact_id, number, number_test, open_facts, patterns_of, read_only, register, rule_only, run_rule, stored_fact_id)
+import units
 
 POSSIBLE_IDENTITY = 'kb:possibleSameAs'
 NEGATION = re.compile(r'\bNOT\s+EXISTS\b|\bNOT\s+IN\b|\bEXCEPT\b', re.IGNORECASE)
@@ -385,7 +386,7 @@ def applicability(annotations):
 def _number(kind, value, datatype):
     if kind != 'literal' or datatype not in NUMERIC:
         return None
-    return number(value)
+    return units.quantity(value)
 
 
 def _reaches(db, start, goal):
@@ -399,7 +400,7 @@ def _reaches(db, start, goal):
 def relation_of_values(db, a, b):
     """How two values of a property that allows one value relate. a and b are rows of active_fact as a dict.
 
-    'agree'       equal numbers, one text in two languages, a stated identity, or one value narrower than the other.
+    'agree'       equal numbers, equal quantities (1 km and 1000 m), one text in two languages, a stated identity, or one value narrower than the other.
     'conditions'  both facts declare an applicability, and one shared condition has two values.
     'different'   two literals, or two entities that a fact states to be different or disjoint.
     'unresolved'  two entities with no statement on their identity: two values, or two names of one thing.
@@ -568,6 +569,8 @@ class GapSearch:
                 self.near.setdefault(left, set()).add(right)
                 self.near.setdefault(right, set()).add(left)
         self.found, self.counts = {}, {}
+        # The conditions that two known values cannot answer: {(left, operator, right): reason}.
+        self.not_comparable = {}
         if self.filters:
             register(db)
 
@@ -597,8 +600,12 @@ class GapSearch:
             if operator in ('=', '<>'):
                 if (str(a) == str(b)) != (operator == '='):
                     return False
-            elif not number_test(a, operator, b) or any(
-                    kind is not None and (kind != 'literal' or datatype not in NUMERIC) for _, kind, datatype in sides):
+            elif any(kind is not None and (kind != 'literal' or datatype not in NUMERIC) for _, kind, datatype in sides):
+                return False
+            elif not number_test(a, operator, b):
+                reason = units.problem(a, b)
+                if reason:
+                    self.not_comparable[str(a), operator, str(b)] = reason
                 return False
         return True
 
