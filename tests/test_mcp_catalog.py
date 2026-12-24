@@ -57,7 +57,7 @@ class Catalog(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.config = self.root/'catalog.json'
 
     def call(self, send, name, **args):
