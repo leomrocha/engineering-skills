@@ -95,6 +95,25 @@ A source without a usable index gives the same records with the same rules. The 
 
 The filter `language` compares without case and takes the regions of a language: `en` also finds `en-US`. A record without a recorded language does not match, `language_unknown` of the source state counts these records, and the language `und` selects them. The filter `subject` ignores case and accents, and reads `%` and `_` as text. The filter `annotation_filters.unresolved` selects among the facts that record `unresolved` or `verification_status`.
 
+## General rules beside the found records
+
+A word search gives the records that hold the words of the question. The rule that applies to such a record can lack these words. The replies of `search_kbs`, `statements`, `passages` and `facts` therefore hold `related_rules` beside the matches. The matches keep their set and their order. The list tools add the key for a call with `term` and a result.
+
+The candidates are the active rows of `kb_inference_rule` of the kinds `case` and `kb` with their exceptions, the statements of the kinds `requirement`, `recommendation` and `definition`, and the statements of a document whose title names rules, for example `Rules for ...`, `... policy` or `... Richtlinie`. A rule among the matches of the page stands there only.
+
+`relation` gives the relation of a rule with a found record, and `reason` states it with the record. The rules come in this order:
+
+1. `stored link`: a row of `statement_relationship` connects both, in one of the two directions.
+2. `term of the pattern`: the pattern of the rule reads the subject, the predicate or the object of a found fact. Predicates of `rdf`, `rdfs`, `owl`, `kb`, `dcterms`, `skos` and `prov` give no relation.
+3. `one passage`: both come from one passage.
+4. `shared words`: both texts hold two neighbouring words that name a subject. A pair with a word of the question comes first, and then the pairs that few rules hold.
+5. `word of the title`: the title of the rule document holds a subject word of the record.
+6. `one word`: the text of the rule holds a subject word of the record. This relation counts only when no rule has another relation.
+
+A shared word shows that both texts name one subject. It does not show that the rule applies, and `text` of the reply says this. Each row has the text of the rule, its source, edition, locator, passage or statement ID, its known dates, `record` (the found record) and `related_records` (the count of found records with the relation). `further_rules_of_document` counts the rules of the same document that have no relation, and `text` names these documents.
+
+`related_limit` sets the count of the rows, and 0 gives each one. The default is 50. `related_rules.page` gives `total`, the counts by relation and `next_offset` for the argument `related_offset`. A compact reply shows as many rows as its size limit leaves place for, after all its references. When the time limit or an error ends the comparison, `information` is `INCOMPLETE` and `gaps` gives the reason.
+
 ## Quantities, sound marks and long terms
 
 A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The word index ignores case, signs and decimal marks. The server then reads the source text of the matches that can hold the number and the unit. It accepts each spelling of a unit, for example `MΩ`, `Mohm` and `MOhm`, `µF` and `uF`, `N·m` and `Nm`, `mm²` and `mm^2`, `°C` and `degC`:
@@ -121,6 +140,8 @@ The tools `statements`, `passages`, `facts`, `meanings` and `private_records` gi
 `record_sha256` stands in each search match, in each compact reference and in each exact read that names `source_revision`. It is the digest of the stored content of the record with its section and edition. A copy of the file, another file time and a change of another record leave it equal. `source_revision` is a token of the file state and changes with each of them.
 
 `passage_source` reads the table `source_passage` for an ID that `src_source_passage` does not hold, and names it in `stored_in`. The rules of an earlier builder cite this table. In the forms of an entity object, `evidence` is null for a form without a source of its own. `meaning_evidence` then gives the passage of the meaning, which can hold another written form.
+
+A statement, a passage or a fact of an edition with a row in `edition_successor` has `replaced_by_editions`: the ID, the name and the known publication date of each later edition. A successor is no end date. `valid_until` stays empty when the source gives none.
 
 ## Deadlines and record expansion
 

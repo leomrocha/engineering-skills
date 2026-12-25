@@ -34,13 +34,16 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 from contextlib import closing
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
+import sqlite3
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
@@ -346,6 +349,326 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
     result['conditions' if conditions else 'entries'] = page
     result['next_from'] = rows[len(page)]['position'] if len(page) < len(rows) else None
     return result
+
+
+# ---------------------------------------------------------------- general rules beside the records of a search
+
+# The default count of related rules in one reply. related_limit asks for another count, and 0 gives each of them.
+RELATED = 50
+# Statement kinds that state a rule. A statement of another kind counts when the title of its document names rules.
+RULE_KINDS = ('requirement', 'recommendation', 'definition')
+RULE_TITLE = re.compile(
+    r'\b(?:rules?|requirements?|polic(?:y|ies)|regulations?|standards?|guidelines?|directives?|procedures?|specifications?|'
+    r'code of practice|r[eè]gles?|r[eè]glements?|exigences?|politiques?|normes?|proc[ée]dures?|\w*regeln?|\w*anforderung(?:en)?|'
+    r'\w*richtlinien?|\w*vorschrift(?:en)?|\w*norm(?:en)?|reglas?|requisitos?|normas?|pol[ií]ticas?|procedimientos?|'
+    r'regol[ae]|requisiti|norm[ae]|politiche|regras?)\b', re.I)
+# Words that name a part of a document or a rule, and no subject.
+STRUCTURE_WORDS = frozenset('section chapter page table figure annex appendix part paragraph clause edition document version line '
+                            'chapitre tableau annexe partie paragraphe alinéa édition abschnitt kapitel seite tabelle anhang '
+                            'ausgabe capítulo página tabla anexo edición capitolo pagina tabella allegato edizione'.split())
+# The vocabularies whose terms say nothing about the subject of a fact, and those whose predicates say nothing about it.
+COMMON_VOCABULARY = ('rdf:', 'rdfs:', 'owl:', 'kb:')
+COMMON_PREDICATES = ('dcterms:', 'skos:', 'prov:')
+# The fields of a found record that name its subject, by record kind.
+RECORD_TEXTS = {'statement': ('statement_text', 'scope', 'title', 'locator'), 'passage': ('summary', 'section_locator', 'title'),
+                'fact': ('subject', 'predicate', 'object'), 'resource': ('title', 'goal', 'scope'), 'media': ('title',),
+                'discovery': ('title', 'excerpt')}
+
+
+# A word, or a sign that ends a sequence of words.
+SUBJECT_PART = re.compile(r'[^\W_]+|[.:!?](?=\s|$)|[;|()\[\]\n。；：！？]')
+
+
+@functools.lru_cache(maxsize=1 << 17)
+def _subject_word(word):
+    """The comparison forms of one normalized word. None for a word that ends a sequence, and () for a word without a subject."""
+    from discovery import QUESTION_WORDS
+    from search_index import _unspaced
+    if not word.isascii() and _unspaced(word):
+        word = unicodedata.normalize('NFC', word)
+        return tuple(word[at:at + 2] for at in range(max(1, len(word) - 1)))
+    if not word[0].isalnum() or any(char.isdigit() for char in word):
+        return None
+    if len(word) < 2 or word in QUESTION_WORDS or word in STRUCTURE_WORDS or RULE_TITLE.fullmatch(word):
+        return ()
+    return (word[:-1] if len(word) > 4 and word[-1] == 's' and word[-2] != 's' else word,)
+
+
+def _subject_words(text):
+    """The sequences of the words of a text that name a subject, as (comparison form, word). A word with a digit, a mark of a
+    sentence and a table line end a sequence. A script without spaces gives each two neighbouring characters."""
+    # A name such as bm:ratedCurrent or rated_current holds words.
+    text = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', re.sub(r'(?<![\w.-])[\w.-]+:(?=\w)', ' ', text))
+    if text.isascii():
+        text = text.lower()
+    else:
+        text = ''.join(char for char in unicodedata.normalize('NFKD', text).casefold() if not unicodedata.combining(char))
+    result, sequence = [], []
+    for word in SUBJECT_PART.findall(text):
+        forms = _subject_word(word)
+        if forms is None:
+            if sequence:
+                result.append(sequence)
+            sequence = []
+        else:
+            sequence += [(form, word if len(forms) == 1 else form) for form in forms]
+    return [*result, sequence] if sequence else result
+
+
+def _pairs(sequences):
+    """The pairs of neighbouring subject words, in any order: sorted comparison forms -> the written words."""
+    from search_index import UNSPACED_SCRIPT
+    result = {}
+    for sequence in sequences:
+        for (one, first), (other, second) in zip(sequence, sequence[1:]):
+            if one != other:
+                pair = (one, other) if one < other else (other, one)
+                if pair not in result:
+                    joined = UNSPACED_SCRIPT.search(first) and first[1:] == second[:-1]
+                    result[pair] = first + second[-1] if joined else f'{first} {second}'
+    return result
+
+
+def replaced_editions(db):
+    """The recorded later editions of each replaced edition: edition ID -> [edition ID, edition, publication date when stored].
+
+    A successor is no end date: a fact of the replaced edition keeps the dates that its source states."""
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    if not {'edition_successor', 'document_edition'} <= tables:
+        return {}
+    date, timing = (('t.publication_date', 'LEFT JOIN edition_timing t ON t.edition_id=x.next_edition_id') if 'edition_timing' in tables
+                    else ('NULL', ''))
+    result = collections.defaultdict(list)
+    for edition, *later in db.execute(f"""SELECT x.previous_edition_id,x.next_edition_id,e.revision,{date} FROM edition_successor x
+            LEFT JOIN document_edition e ON e.edition_id=x.next_edition_id {timing} ORDER BY 1,2"""):
+        result[edition].append({name: value for name, value in zip(('edition_id', 'edition', 'publication_date'), later) if value})
+    return dict(result)
+
+
+def name_replaced(db, rows):
+    """Give each record of a replaced edition the key replaced_by_editions. A fact has the edition of its passage."""
+    later = replaced_editions(db)
+    for row in rows if later else ():
+        edition = row.get('edition_id')
+        if 'edition_id' not in row and row.get('passage_id'):
+            found = db.execute('SELECT s.edition_id FROM src_source_passage p JOIN document_section s USING(section_id) '
+                               'WHERE p.passage_id=?', (row['passage_id'],)).fetchone()
+            edition = found and found[0]
+        if edition in later:
+            row['replaced_by_editions'] = later[edition]
+    return rows
+
+
+def general_rules(db):
+    """The stored rules and the statements that state a rule, with the places of their words, terms and passages.
+
+    A date selects no row: each row shows its dates. missing names a part that the schema of the file does not hold."""
+    rows, missing, exceptions = [], [], collections.defaultdict(list)
+
+    def read(part, sql):
+        try:
+            return db.execute(sql).fetchall()
+        except sqlite3.OperationalError as error:
+            if 'no such' not in str(error):
+                raise
+            if 'no such table' not in str(error):       # a file without the table stores no such record
+                missing.append(part)
+            return []
+    source = """LEFT JOIN document_section s ON s.section_id={0}.section_id LEFT JOIN document_edition e ON e.edition_id=s.edition_id
+        LEFT JOIN source_document d ON d.document_id=e.document_id"""
+    for rule, version, text in read('exceptions of the rules', 'SELECT rule_id,version,description FROM kb_rule_exception '
+                                    'ORDER BY rule_id,version,position'):
+        exceptions[rule, version].append(text)
+    names = ('id', 'version', 'condition', 'action', 'passage_id', 'locator', 'edition_id', 'edition', 'document_id', 'source',
+             'valid_from', 'valid_until', 'pattern')
+    for row in read('text rules', f"""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,e.edition_id,e.revision,d.document_id,
+            d.title,r.valid_from,r.valid_until,r.body_pattern FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
+            {source.format('p')} WHERE r.kind IN ('case','kb') AND r.status='active' ORDER BY r.rule_id,r.version"""):
+        rows.append(dict(zip(names, row), kind='rule', exceptions=exceptions.get((row[0], row[1]))))
+    names = ('id', 'statement_kind', 'text', 'scope', 'status', 'locator', 'edition_id', 'edition', 'document_id', 'source')
+    for row in read('source statements', f"""SELECT t.statement_id,t.statement_kind,t.statement_text,t.scope,t.status,s.locator,e.edition_id,
+            e.revision,d.document_id,d.title FROM source_statement t {source.format('t')} ORDER BY t.statement_id"""):
+        if row[1] in RULE_KINDS or RULE_TITLE.search(row[9] or ''):
+            rows.append(dict(zip(names, row), kind='statement'))
+    links = read('links of the statements', 'SELECT subject_id,predicate,object_id FROM statement_relationship ORDER BY 1,2,3')
+    pairs, documents, singles, terms, passages, near = (collections.defaultdict(list) for _ in range(6))
+    statements = {row['id']: number for number, row in enumerate(rows) if row['kind'] == 'statement'}
+    for number, row in enumerate(rows):
+        texts = [row.get(name) or '' for name in ('condition', 'action', 'text', 'locator')] + (row.get('exceptions') or [])
+        sequences = [sequence for text in texts for sequence in _subject_words(text)]
+        for pair in _pairs(sequences):
+            pairs[pair].append(number)
+        for word in {word for sequence in sequences for word, _ in sequence}:
+            singles[word].append(number)
+        documents[row['document_id'], row['source']].append(number)
+        if row.get('passage_id'):
+            passages[row['passage_id']].append(number)
+        pattern = row.pop('pattern', None)
+        if pattern:
+            pattern = json.loads(pattern)
+            triples = [triple for group in (pattern.get('body') or [], *(pattern.get('negated') or [])) for triple in group]
+            for term in {term for triple in triples for term in triple[:3] if isinstance(term, str) and term[:1] != '?'
+                         and not term.startswith(COMMON_VOCABULARY)}:
+                terms[term].append(number)
+    name_replaced(db, rows)
+    titles = collections.defaultdict(list)
+    for key in documents:
+        for word in {word for sequence in _subject_words(key[1] or '') for word, _ in sequence}:
+            titles[word].append(key)
+    for one, predicate, other in links:
+        for found, rule in ((one, other), (other, one)):
+            if rule in statements:
+                near[found].append((statements[rule], predicate))
+    return dict(rows=rows, pairs=dict(pairs), titles=dict(titles), documents=dict(documents), singles=dict(singles),
+                terms=dict(terms), passages=dict(passages), links=dict(near), missing=missing)
+
+
+def related_rules(db, found, term, shown=(), stopped=lambda: False):
+    """The general rules that relate to the found records of one file: (rules, best first, the read state).
+
+    found holds (record kind, ID, record). shown holds the (kind, ID) of each record that the reply shows. A relation is a
+    stored link, a term that the pattern of the rule reads, one passage, a pair of neighbouring words, or one word of the
+    title of the rule document, in this order. Neighbouring words with a word of the term come before other ones.
+    When no record has such a relation, one word of the rule counts.
+    Shared words say that both texts name one subject, and not that the rule applies."""
+    from file_cache import file_value
+    known = file_value(db, 'general_rules', general_rules)
+    rows, shown, best, count, read = known['rows'], set(shown), {}, collections.Counter(), 0
+    shown |= {('statement', record['statement_id']) for kind, _, record in found
+              if kind == 'passage' and record.get('statement_id') and record.get('summary')}
+    asked = {word for sequence in _subject_words(term or '') for word, _ in sequence}
+    weight = lambda numbers, total=len(rows): math.log(1 + total / len(numbers))
+    titled = {}         # document of a rule -> (points, words, record kind, ID, count of records) of its title
+
+    def add(kind, ident, relations):
+        """relations: rule number -> (rank of the relation, points, name, reason)."""
+        for number, value in relations.items():
+            row = rows[number]
+            if (row['kind'], row['id']) in shown:
+                continue
+            count[number] += 1
+            if number not in best or value[:2] > best[number][0][:2]:
+                best[number] = value, kind, ident
+
+    @functools.lru_cache(maxsize=None)
+    def sequences(text):
+        return _subject_words(text)
+
+    def subject(kind, record):
+        forms = (record.get('object_entity') or {}).get('canonical_forms', ()) if kind == 'fact' else ()
+        texts = [str(record.get(name) or '') for name in RECORD_TEXTS.get(kind, ())] + [form['written_form'] for form in forms]
+        return [sequence for text in texts for sequence in sequences(text)]
+
+    def single_words(found_words, place, total):
+        points, shared = collections.Counter(), collections.defaultdict(list)
+        for word, written in {item[0]: item[1] for sequence in found_words for item in sequence}.items():
+            entries = known[place].get(word, ())
+            value = entries and weight(entries, total)
+            for entry in entries:
+                points[entry] += value
+                shared[entry].append(written)
+        return {entry: (value, '; '.join(sorted(shared[entry]))) for entry, value in points.items()}
+    for kind, ident, record in found if rows else ():
+        if stopped():
+            break
+        read += 1
+        relations, found_words = {}, subject(kind, record)
+        for key, (value, named) in single_words(found_words, 'titles', len(known['documents'])).items():
+            before = titled.get(key, (0, '', '', '', 0))
+            titled[key] = (*((value, named, kind, ident) if value > before[0] else before[:4]), before[4] + 1)
+        points, shared, close = collections.Counter(), collections.defaultdict(list), set()
+        for pair, words_ in _pairs(found_words).items():
+            numbers = known['pairs'].get(pair, ())
+            value = numbers and weight(numbers)
+            if numbers and not asked.isdisjoint(pair):
+                close.update(numbers)
+            for number in numbers:
+                points[number] += value
+                shared[number].append((value, words_))
+        for number, value in points.items():
+            named = [words_ for _, words_ in sorted(shared[number], key=lambda item: (-item[0], item[1]))]
+            relations[number] = 2 if number in close else 1, value, 'shared words', (
+                f'The rule and the {kind} {ident} share the words: ' + '; '.join(named) + '.')
+        for number in known['passages'].get(ident if kind == 'passage' else record.get('passage_id'), ()):
+            relations[number] = 3, points[number], 'one passage', (
+                f"The rule and the {kind} {ident} come from the passage {rows[number]['passage_id']}.")
+        if kind == 'fact':
+            for name in ('subject', 'predicate', 'object'):
+                general = name == 'predicate' and str(record.get(name)).startswith(COMMON_PREDICATES)
+                for number in () if general else known['terms'].get(record.get(name), ()):
+                    relations[number] = 4, points[number] + weight(known['terms'][record[name]]), 'term of the pattern', (
+                        f'The pattern of the rule reads {record[name]}, the {name} of the fact {ident}.')
+        if kind in ('statement', 'passage'):
+            for number, predicate in known['links'].get(ident if kind == 'statement' else record.get('statement_id'), ()):
+                relations[number] = 5, points[number], 'stored link', f'A stored link {predicate} connects the rule and the {kind} {ident}.'
+        add(kind, ident, relations)
+    for key, (value, named, kind, ident, records) in titled.items():
+        for number in known['documents'][key]:
+            if number not in best and (rows[number]['kind'], rows[number]['id']) not in shown:
+                count[number] = records
+                best[number] = (0, value, 'word of the title',
+                                f'The title of the rule document and the {kind} {ident} share the words: {named}.'), kind, ident
+    if not best and rows:
+        for kind, ident, record in found:
+            if stopped():
+                read = 0
+                break
+            add(kind, ident, {number: (-1, value, 'one word', f'The rule and the {kind} {ident} share the words: {named}.')
+                              for number, (value, named) in single_words(subject(kind, record), 'singles', len(rows)).items()})
+    further = collections.Counter(row.get('document_id') for number, row in enumerate(rows)
+                                  if number not in best and (row['kind'], row['id']) not in shown)
+    result = []
+    for number, (value, kind, ident) in sorted(best.items(), key=lambda item: (-item[1][0][0], -item[1][0][1], item[0])):
+        row = {key: item for key, item in rows[number].items() if item not in (None, '', [])}
+        if row.get('document_id') and further[row['document_id']]:
+            row['further_rules_of_document'] = further[row['document_id']]
+        result.append((-value[0], -value[1], dict(row, relation=value[2], reason=value[3], record=dict(kind=kind, id=ident),
+                                                  related_records=count[number])))
+    return result, dict(rules=len(rows), records=len(found), records_read=read if rows else len(found), missing=known['missing'],
+                        relations=collections.Counter(row['relation'] for *_, row in result))
+
+
+def related_reply(parts, args):
+    """The key related_rules of a search reply. parts holds (alias, result of related_rules, or a text with the reason of its absence)."""
+    from settings import count_limit
+    limit, offset = count_limit(args.get('related_limit'), RELATED), args.get('related_offset', 0)
+    if type(offset) is not int or offset < 0:
+        raise ValueError('related_offset must be a nonnegative integer')
+    rows, gaps, relations = [], [], collections.Counter()
+    for alias, part in parts:
+        if isinstance(part, str):
+            gaps.append(dict(kb=alias, reason=part))
+            continue
+        rows += [(rank, points, alias, place, dict(row, kb=alias)) for place, (rank, points, row) in enumerate(part[0])]
+        state = part[1]
+        relations.update(state['relations'])
+        if state['missing']:
+            gaps.append(dict(kb=alias, reason='the file holds no ' + ', no '.join(state['missing'])))
+        if state['records_read'] < state['records']:
+            gaps.append(dict(kb=alias, reason=f"the time limit ended the comparison after {state['records_read']} of {state['records']} records"))
+    rows = [row[-1] for row in sorted(rows, key=lambda row: row[:4])]
+    return related_page(rows[offset:None if limit is None else offset + limit], dict(
+        total=len(rows), offset=offset, limit=limit or 0, relations=dict(relations)), gaps)
+
+
+def related_page(page, state, gaps):
+    """The reply with some of the related rules, and the way to the rest. state gives the counts of all of them."""
+    total, offset = state['total'], state['offset']
+    more = offset + len(page) < total
+    text = (f'Stored rules and rule statements that relate to the found records and stand outside the matches of this page: {total} (' + '; '.join(
+                f'{name}: {count}' for name, count in state['relations'].items()) + '). '
+            f'This reply shows {len(page)}. reason names the relation of each one. A relation does not say that the rule applies.'
+            if total else 'No stored rule and no rule statement has a relation to the found records.')
+    documents = {(row['kb'], row['document_id']): f"{row.get('source') or row['document_id']} ({row['further_rules_of_document']})"
+                 for row in page if 'further_rules_of_document' in row}
+    if documents:
+        text += (' These documents hold further rules without such a relation, with the count of each document: '
+                 + '; '.join(documents.values()) + '.')
+    if gaps:
+        text += ' The comparison is incomplete: ' + '; '.join(f"{gap['kb']}: {gap['reason']}" for gap in gaps) + '.'
+    return dict(text=text, rules=page, **dated_fields(page), information='INCOMPLETE' if gaps else 'COMPLETE',
+                **({'gaps': gaps} if gaps else {}),
+                page=dict(state, has_more=more, next_offset=offset + len(page) if more else None))
 
 
 # The tool of the knowledge server (kb/mcp_catalog.py): description, arguments, required arguments.

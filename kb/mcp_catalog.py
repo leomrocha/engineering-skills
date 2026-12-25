@@ -99,8 +99,11 @@ CATALOG_TOOLS = {
                    'rules in a source state counts the rules that another search leaves out. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
+                   'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
+                   'and stand outside the matches, each with its source and the reason of the relation. '
+                   'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit role_text', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit role_text related_limit related_offset', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -108,11 +111,11 @@ CATALOG_TOOLS = {
     **{name: (description, 'kb '+keys+(' source_revision' if name in {'get','source','evaluate','discover','select'} else ''), 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: (description, 'kb ' + keys, 'kb ' + required) for name, (description, keys, required) in {**CASE_TOOLS, **rule_search.TOOLS}.items()},
-    **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset', 'kb') for name in SEARCH},
+    **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset related_limit related_offset', 'kb') for name in SEARCH},
     'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
               'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
               'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
-              'kb term limit offset', 'kb'),
+              'kb term limit offset related_limit related_offset', 'kb'),
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
                  'citations. Supply as_of (YYYY-MM-DD) to filter by validity. Call it to define a term. Call facts for '
                  'the facts about the entity of a meaning.', 'kb term language as_of limit offset', 'kb term'),
@@ -162,6 +165,8 @@ FIELD_TYPES.setdefault('evidence_limit', ('integer', int))
 FIELD_TYPES.setdefault('record_limit', ('integer', int))
 FIELD_TYPES.setdefault('vector_limit', ('integer', int))
 FIELD_TYPES.setdefault('role_text', ('integer', int))
+FIELD_TYPES.setdefault('related_limit', ('integer', int))
+FIELD_TYPES.setdefault('related_offset', ('integer', int))
 ARGUMENTS.update({
     'detail': 'Output detail: full or references. Default full preserves the existing response. '
               'Example: "references".',
@@ -187,6 +192,9 @@ ARGUMENTS.update({
                   '"search deadline reached" can have more matches than the reply counts. Example: 120.',
     'vector_limit': 'Count of the nearest records that the vectors of one source give, from 1 with no upper limit. '
                     'Default 500000. The state semantic of the source gives count and total. Example: 2000000.',
+    'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}. '
+                     'Example: 200.',
+    'related_offset': 'Offset in the general rules of the same page; take it from related_rules.page.next_offset. Example: 50.',
     'role_text': 'Count of characters up to which the search reads the text of a page record for its role, a contents page or an '
                  'index page; 0 reads each text. Default 1000000. page_role_missing in a record names a longer text. '
                  'Example: 30000000.',
@@ -571,8 +579,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
             raise ValueError('unknown source ID')
         result = dict(row, stored_in='source_passage') if earlier else dict(row)
         if search == 'passages':
-            return passage_with_evidence(db, result)
-        return statements_with_meanings(db, [result])[0]
+            return rule_search.name_replaced(db, [passage_with_evidence(db, result)])[0]
+        return rule_search.name_replaced(db, statements_with_meanings(db, [result]))[0]
     limits = list_range(args)
     term = args.get('term', '')
     params, filters = [], []
@@ -597,9 +605,9 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
     rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, *limits))
     result = [dict(row) for row in rows]
     if search == 'passages':
-        return [passage_with_evidence(db, row) for row in result]
+        return rule_search.name_replaced(db, [passage_with_evidence(db, row) for row in result])
     if search == 'statements':
-        return statements_with_meanings(db, result)
+        return rule_search.name_replaced(db, statements_with_meanings(db, result))
     if name == 'facts':
         from scoped_union import add_scoped_union_evidence
 
@@ -621,8 +629,21 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
             forms=object_forms.get(fact.get('object'))
             if forms:
                 fact['object_entity']=forms
-        return add_scoped_union_evidence(db, add_attestations(db, result, alias), alias)
+        return rule_search.name_replaced(db, add_scoped_union_evidence(db, add_attestations(db, result, alias), alias))
     return result
+
+
+def related_to(db, alias, name, rows, args):
+    """The key related_rules of a list of statements, passages or facts. A list without a term and an empty list have none."""
+    if not args.get('term') or not rows:
+        return {}
+    kind, key = {'statements': ('statement', 'statement_id'), 'passages': ('passage', 'passage_id'), 'facts': ('fact', 'fact_id')}[name]
+    found = [(kind, row[key], row) for row in rows]
+    try:
+        part = rule_search.related_rules(db, found, args['term'], [(kind, ident) for kind, ident, _ in found])
+    except (sqlite3.Error, ValueError) as error:
+        part = str(error)
+    return {'related_rules': rule_search.related_reply([(alias, part)], args)}
 
 
 def read_config(config):
@@ -1200,6 +1221,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             result = read_records(db, name, params, alias=alias)
             page = {} if name in SOURCES else {'page': list_page(
                 params, result, lambda: read_records(db, name, params, alias=alias, count=True))}
+            if name in SEARCH:
+                page.update(related_to(db, alias, name, result, params))
             if catalog_revision(db, info)[0] != revision:
                 raise ValueError('catalog changed during query, retry the same operation')
             return {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
@@ -1213,6 +1236,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 search['next_call'] = dict(tool=name, arguments=dict(args, offset=search['next_offset']))
         if name in SEARCH:
             reply['page'] = list_page(params, result, lambda: read_records(db, name, params, alias=alias, count=True))
+            reply.update(related_to(db, alias, name, result, params))
         return reply
     return dispatch
 

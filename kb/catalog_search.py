@@ -165,7 +165,8 @@ SNAPSHOT_MISMATCH = 'search snapshot mismatch or unavailable, restart at offset 
 
 
 def _page_receipt(result, databases, catalog, args, before):
-    query = {key: value for key, value in args.items() if not key.startswith('_') and key not in ('snapshot', 'offset', 'link_offset')}
+    query = {key: value for key, value in args.items() if not key.startswith('_') and key not in (
+        'snapshot', 'offset', 'link_offset', 'related_offset')}
     versions = []
     stable = True
     for state in result['sources']:
@@ -194,7 +195,7 @@ def _page_receipt(result, databases, catalog, args, before):
     term = query.get('term')
     # The order of these requests depends on the source text, so a page of an earlier order does not continue.
     order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
-    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'time_limit')}
+    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'time_limit', 'related_limit')}
     snapshot = _token([asked_for, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
         raise ValueError(SNAPSHOT_MISMATCH)
@@ -206,6 +207,8 @@ def _page_receipt(result, databases, catalog, args, before):
     result['query'] = {**query, 'offset': result['page']['offset']}
     if args.get('link_offset'):
         result['query']['link_offset'] = args['link_offset']
+    if args.get('related_offset'):
+        result['query']['related_offset'] = args['related_offset']
     return result
 
 
@@ -226,7 +229,7 @@ REFERENCE_FIELDS = (
     'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
     'statement_id', 'passage_id', 'status', 'valid_from', 'valid_until', 'span_sha256',
     'missing_definitions', 'language', 'source_revision', 'publication_date', 'page_number', 'source_kind',
-    'other_source_ids', 'page_role', 'page_role_missing',
+    'other_source_ids', 'page_role', 'page_role_missing', 'replaced_by_editions',
 )
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
@@ -378,6 +381,25 @@ def reply_bytes(args, default):
         raise ValueError('reply_bytes must be 0 for no limit or a positive integer') from None
 
 
+def compact_related(result, rows, related, wire_limit, dates):
+    """The compact page with as many related rules as its size leaves place for. The references come first."""
+    from resource_mcp import result_bytes
+    from rule_search import related_page
+    state = related['page']
+    part = lambda count: related_page(related['rules'][:count], {
+        name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, related.get('gaps', []))
+    page = lambda base: compact_page(base, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
+    reply = page(dict(result, related_rules=part(0)))
+    if 'related_rules' not in reply:
+        return page(result)         # the size limit has no place beside one reference
+    least, most = 0, len(related['rules']) + 1
+    while most - least > 1:
+        middle = (least + most) // 2
+        fits = wire_limit is None or result_bytes(dict(reply, related_rules=part(middle))) <= wire_limit
+        least, most = (middle, most) if fits else (least, middle)
+    return dict(reply, related_rules=part(least))
+
+
 def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
     states = result['sources']
     versions = {row['kb']: row.get('revision') for row in states}
@@ -387,6 +409,9 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
     result.pop('link_page', None)
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
+    related = result.pop('related_rules', None)
+    if related:
+        return compact_related(result, rows, related, wire_limit, shown_dates(result, rows))
     return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
                         dates=shown_dates(result, rows))
 
@@ -1404,7 +1429,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 stamp=_vector_stamp(db) if mode in {'semantic','hybrid'} else None
                 key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
-                             ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes')}])
+                             ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes',
+                              'related_limit','related_offset')}])
             ranking,state=_known_ranking(key) or search_source(db,alias,info)
             with limited([db],source_stopped):
                 ranking.advance(db,min(len(ranking),offset+count))
@@ -1521,6 +1547,19 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     else:
         linked,links,link_page=expand(databases,dispatch,records,resource_sources,known,observe,start=link_offset,
                                       limit=link_count,deadline=deadline,cancel_event=cancel_event)
+    related=[]
+    from rule_search import related_reply,related_rules
+    for alias in rankings:
+        found=[(key[1],key[2],record) for key,record in known.items() if key[0]==alias and key[1]!='private']
+        if found:
+            seen_here=[(kind,ident) for kind,ident,_ in found]
+            if args.get('detail')!='references':        # a compact reply shows no linked record
+                seen_here+=[(row['kind'],row['id']) for row in linked if row['kb']==alias]
+            try:
+                with limited([databases[alias]],stopped):
+                    related.append((alias,related_rules(databases[alias],found,term,seen_here,stopped)))
+            except ERRORS as error:
+                related.append((alias,'the time limit ended the read of the rules' if interrupted(error) else str(error)))
     interrupted_page=stopped() and bool(hydrate_gaps)
     complete=not cancelled() and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
         edge['outcome']=='resolved' for edge in links)
@@ -1551,6 +1590,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
                           next_offset=offset+shown if has_more else None))
     if hydrate_gaps: result['gaps']=hydrate_gaps
+    if related: result['related_rules']=related_reply(related,args)
     return result
 
 
