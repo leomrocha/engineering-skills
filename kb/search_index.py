@@ -159,6 +159,10 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE TABLE IF NOT EXISTS search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS search_source_row(source_table TEXT NOT NULL,value TEXT NOT NULL,time TEXT NOT NULL,
         count INTEGER NOT NULL,PRIMARY KEY(source_table,value,time)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS search_form_meanings(name TEXT NOT NULL,meaning_id TEXT NOT NULL,
+        PRIMARY KEY(name,meaning_id)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS search_entity_meanings(name TEXT NOT NULL,meaning_id TEXT NOT NULL,
+        PRIMARY KEY(name,meaning_id)) WITHOUT ROWID;
     """)
     columns={row[1] for row in db.execute('PRAGMA table_info(search_meta)')}
     if 'media_type' not in columns:
@@ -377,6 +381,37 @@ def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True) -> int:
     return changed
 
 
+def _store_names(index, source, token):
+    """Store the meanings of each written form and of each entity. The state 'names' holds the token of their source."""
+    from discovery import entity_rows, form_rows
+    index.execute("DELETE FROM search_state WHERE key='names'")
+    tables={row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type IN ('table','view')")}
+    for table,rows in (('search_form_meanings',form_rows),('search_entity_meanings',entity_rows)):
+        index.execute('DELETE FROM '+table)
+        if NAME_TABLES<=tables:
+            index.executemany(f'INSERT OR IGNORE INTO {table} VALUES(?,?)',map(tuple,rows(source)))
+    index.execute("INSERT INTO search_state VALUES('names',?)",(token,))
+
+
+def name_rows(source, name, keys):
+    """Return the rows (key, meaning ID) of 'form_meanings' or 'entity_meanings' for some keys.
+
+    None means that the index has no such rows for the present state of the source, for example an index of an earlier build.
+    """
+    if source.in_transaction: return None
+    index,_=_open_index(source)
+    if index is None: return None
+    try:
+        state=dict(index.execute("SELECT key,value FROM search_state WHERE key IN ('names','source')"))
+        if state.get('names')!=state['source']: return None
+        return index.execute(f'SELECT name,meaning_id FROM search_{name} WHERE name IN (SELECT value FROM json_each(?)) '
+                             'ORDER BY name,meaning_id',(json.dumps(sorted(keys)),)).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        index.close()
+
+
 def build_index(source_path: str | Path, index_path: str | Path | None = None) -> dict:
     """Explicit offline writer for a disposable search-index sidecar."""
     source_path=Path(source_path).resolve(strict=True)
@@ -403,22 +438,26 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
         _schema(index)
         index.execute('BEGIN IMMEDIATE')
         state=dict(index.execute('SELECT key,value FROM search_state'))
-        if state.get('version')==INDEX_VERSION and state.get('source')==token:
+        current=state.get('version')==INDEX_VERSION and state.get('source')==token
+        if current and state.get('names')==token:
             index.rollback()
             index.close()
             index=None
             if any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
             return dict(source=str(source_path),index=str(target),changed_documents=0,status='current')
-        # The row times come before the documents, so a row that changes during the build differs from its stored time.
-        index.execute('DELETE FROM search_source_row')
-        for table,column in SOURCE_ROWS:
-            index.executemany('INSERT INTO search_source_row VALUES(?,?,?,?)',
-                              ((table,*row) for row in _row_times(source,table,column)))
-        index.execute("INSERT OR REPLACE INTO search_state VALUES('source_rows','1')")
-        changed=_index_rows(index,_documents(source))
-        index.execute('DELETE FROM search_term')
-        index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+        changed=0
+        if not current:
+            # The row times come before the documents, so a row that changes during the build differs from its stored time.
+            index.execute('DELETE FROM search_source_row')
+            for table,column in SOURCE_ROWS:
+                index.executemany('INSERT INTO search_source_row VALUES(?,?,?,?)',
+                                  ((table,*row) for row in _row_times(source,table,column)))
+            index.execute("INSERT OR REPLACE INTO search_state VALUES('source_rows','1')")
+            changed=_index_rows(index,_documents(source))
+            index.execute('DELETE FROM search_term')
+            index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+        _store_names(index,source,token)
         after=_source_token(source)
         index.execute("INSERT OR REPLACE INTO search_state VALUES('version',?)",(INDEX_VERSION,))
         index.execute("INSERT OR REPLACE INTO search_state VALUES('source',?)",
@@ -623,6 +662,8 @@ def _related(source, sql, values):
 RECORD_KEYS = {'statement': ('source_statement', 'statement_id,NULL'), 'passage': ('src_source_passage', 'passage_id,NULL'),
                'fact': ('kb_fact', 'fact_id,NULL'), 'resource': ('resource_revision', 'resource_id,revision'),
                'media': ('media_reference', 'media_reference_id,revision')}
+# The tables of the written forms and their meanings.
+NAME_TABLES = {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'}
 
 
 class Changes:

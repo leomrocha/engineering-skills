@@ -40,6 +40,10 @@ DISCOVERY_STATES = {'ready', 'partial', 'failed', 'excluded'}
 SEARCH_LIMIT = 100
 # A catalog search reads the rows of its page and of the pages before it in one call.
 EXCERPT_LIMIT = 600
+# A record with more characters is a file and no page: the search reads no page role from it. 0 reads each record.
+ROLE_TEXT = 1_000_000
+# The search for the excerpt of a long text reads one part after the other. Two parts share PART_OVERLAP characters.
+EXCERPT_PART, PART_OVERLAP = 1_000_000, 10_000
 
 
 def _json(value):
@@ -1794,33 +1798,38 @@ def listing_role(content):
 
 
 class _Folds(dict):
-    """Cache per character: its casefold form without diacritics."""
-    def __missing__(self, char):
+    """Cache per code point: the casefold form of the character without diacritics."""
+    def __missing__(self, code):
+        char = chr(code)
         # The sound mark of a Japanese character changes the word. A diacritic of another script does not.
         if UNSPACED_SCRIPT.match(char):
             value = unicodedata.normalize('NFKC', char).casefold()
         else:
             value = ''.join(part for part in unicodedata.normalize('NFKD', char).casefold()
                             if not unicodedata.combining(part))
-        self[char] = value
+        self[code] = value
         return value
 
 
 FOLDS = _Folds()
 
 
+def _fold(text):
+    """Return the text in casefold without diacritics."""
+    return text.lower() if text.isascii() else text.translate(FOLDS)
+
+
 def _folded(text):
     """Return the text in casefold without diacritics, and the position in the text of each returned character."""
-    parts = [FOLDS[char] for char in text]
-    folded = ''.join(parts)
-    if len(folded) == len(text) and '' not in parts:
+    folded = _fold(text)
+    if text.isascii() or all(len(FOLDS[ord(char)]) == 1 for char in set(text)):
         return folded, range(len(text))
-    return folded, [position for position, part in enumerate(parts) for _ in part]
+    return folded, [position for position, char in enumerate(text) for _ in FOLDS[ord(char)]]
 
 
 def _words(text):
     """Return the words of a text as the full-text tokenizer compares them, joined by one space."""
-    return ' '.join(re.findall(r'[^\W_]+', _folded(text)[0]))
+    return ' '.join(re.findall(r'[^\W_]+', _fold(text)))
 
 
 def _word_pattern(text, *, prefix=False, substring=False):
@@ -1828,8 +1837,11 @@ def _word_pattern(text, *, prefix=False, substring=False):
     words = _words(text).split()
     if not words:
         return None
-    body = r'[\W_]*'.join(''.join(words)) if substring else r'[\W_]+'.join(words)
-    return re.compile(body if substring else r'(?<![^\W_])' + body + ('' if prefix else r'(?![^\W_])'))
+    if substring:
+        return re.compile(r'[\W_]*'.join(''.join(words)))
+    # The pattern starts with the first word itself: re then reads a long text with its search for a fixed text.
+    first = words[0] + r'(?<![^\W_]' + words[0] + ')'
+    return re.compile(r'[\W_]+'.join([first, *words[1:]]) + ('' if prefix else r'(?![^\W_])'))
 
 
 def _uppercase_form(form):
@@ -1856,30 +1868,53 @@ def _match_query(query):
     return f'{WORD_COLUMNS} : "{body}"' + ('*' if prefix else ''), f'ngram_text : "{ngrams}"' if ngrams else ''
 
 
-def _form_words(db):
-    """Return the IDs of the stored written forms for each word sequence."""
-    result = {}
-    for form_id, written in db.execute('SELECT form_id,written_form FROM kb_lexical_form ORDER BY form_id'):
-        words = _words(written)
+def form_rows(db):
+    """Yield (words, meaning ID) for each written form. The ID is '' for a form without a meaning."""
+    last = words = None
+    for form_id, written, meaning in db.execute(
+            'SELECT f.form_id,f.written_form,mf.meaning_id FROM kb_lexical_form f '
+            'LEFT JOIN kb_meaning_form mf ON mf.form_id=f.form_id WHERE f.written_form IS NOT NULL'):
+        if (form_id, written) != last:
+            last, words = (form_id, written), _words(written)
         if words:
-            result.setdefault(words, []).append(form_id)
-    return result
+            yield words, meaning or ''
 
 
-def _form_meanings(db):
-    """Return the meaning IDs of each written form. The table has no index on form_id."""
+def entity_rows(db):
+    """Yield (entity ID, meaning ID) for each meaning."""
+    yield from db.execute('SELECT entity_id,meaning_id FROM kb_meaning WHERE entity_id IS NOT NULL AND meaning_id IS NOT NULL '
+                          'ORDER BY entity_id,meaning_id')
+
+
+def _grouped(rows):
     result = {}
-    for form_id, meaning in db.execute('SELECT form_id,meaning_id FROM kb_meaning_form ORDER BY form_id,meaning_id'):
-        result.setdefault(form_id, []).append(meaning)
+    for key, meaning in rows:
+        result.setdefault(key, []).append(meaning)
     return result
+
+
+def form_meanings(db):
+    """Return the meaning IDs of the stored written forms for each word sequence."""
+    return _grouped(form_rows(db))
 
 
 def entity_meanings(db):
     """Return the meaning IDs of each entity. The table has no index on entity_id."""
-    result = {}
-    for entity, meaning in db.execute('SELECT entity_id,meaning_id FROM kb_meaning ORDER BY entity_id,meaning_id'):
-        result.setdefault(entity, []).append(meaning)
-    return result
+    return _grouped(entity_rows(db))
+
+
+def stored_meanings(db, read, keys):
+    """Return the meaning IDs of the keys that are stored. read is form_meanings or entity_meanings.
+
+    The word index holds the same rows with an index on the key. Without them, read() reads the complete source table one
+    time for each process and each state of the file.
+    """
+    from search_index import name_rows
+    found = name_rows(db, read.__name__, keys)
+    if found is not None:
+        return _grouped(found)
+    known = file_value(db, read.__name__, read)
+    return {key: known[key] for key in keys if key in known}
 
 
 def expand_query(db, query, tables, as_of=None):
@@ -1900,18 +1935,16 @@ def expand_query(db, query, tables, as_of=None):
         period += [f'{alias}.{name}' if name in known and not as_of else 'NULL' for name in ('valid_from', 'valid_until')]
     entity_row = 'LEFT JOIN kb_entity e ON e.entity_id=m.entity_id' if period[2:] != ['NULL', 'NULL'] else ''
     current = ' AND ' + condition if condition else ''
-    same = file_value(db, 'form_words', _form_words).get(wanted, [])
-    if not same:
+    meanings = sorted(set(stored_meanings(db, form_meanings, [wanted]).get(wanted, ())) - {''})
+    if not meanings:
         return []
-    by_form = file_value(db, 'form_meanings', _form_meanings)
-    meanings = sorted({meaning for form_id in same for meaning in by_form.get(form_id, ())})
     entities = [row[0] for row in db.execute(
         f'SELECT DISTINCT m.entity_id FROM kb_meaning m '
         f'WHERE m.meaning_id IN (SELECT value FROM json_each(?)){current} ORDER BY m.entity_id',
         (json.dumps(meanings), *dates))]
     if not entities:
         return []
-    by_entity = file_value(db, 'entity_meanings', entity_meanings)
+    by_entity = stored_meanings(db, entity_meanings, entities)
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
     for entity, form, language, form_type, start, end, entity_start, entity_end in db.execute(
@@ -1967,7 +2000,8 @@ def question_match(db, query, tables, as_of=None):
         return '', subject, []
     added, taken = [], set()
     if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
-        stored = file_value(db, 'form_words', _form_words)
+        stored = stored_meanings(db, form_meanings, {' '.join(sequence[start:end]) for start in range(len(sequence))
+                                                     for end in range(start + 1, len(sequence) + 1)})
         for length in range(len(sequence), 0, -1):
             for start in range(len(sequence) - length + 1):
                 places = set(range(start, start + length))
@@ -2011,14 +2045,43 @@ def _form_in(form, text, folded):
     """True when the text holds the form: with case for an uppercase form, as a substring for an unspaced script."""
     if _uppercase_form(form):
         return re.search(r'(?<![^\W_])' + re.escape(form) + r'(?![^\W_])', text) is not None
-    pattern = _word_pattern(form, substring=bool(UNSPACED_SCRIPT.search(form)))
+    if UNSPACED_SCRIPT.search(form):
+        pattern = _word_pattern(form, substring=True)
+    else:       # the test of the single words needs less time than the pattern in a long text
+        pattern = _word_pattern(form) if all(word in folded for word in _words(form).split()) else None
     return pattern is not None and pattern.search(folded) is not None
+
+
+def _around(content, patterns):
+    """Return the text around the match that _excerpt shows of a long text, and True when text stands before it.
+
+    Without a match in a part, the text is the first part. A match of more than PART_OVERLAP characters is not found."""
+    patterns, found = [pattern for pattern in patterns if pattern], {}
+    for begin in range(0, len(content), EXCERPT_PART - PART_OVERLAP):
+        folded, positions = _folded(content[begin:begin + EXCERPT_PART])
+        last = begin + EXCERPT_PART >= len(content)
+        for place, pattern in enumerate(patterns):
+            # The next part and the part before it show a match at the edge with its neighbor characters.
+            if place not in found and (match := pattern.search(folded, 1 if begin else 0)) and match.end() and (
+                    last or match.end() < len(folded)):
+                found[place] = begin + positions[match.start()], begin + positions[match.end() - 1] + 1
+        if last or 0 in found:
+            break
+    if not found:
+        return content[:EXCERPT_PART], False
+    first, last = found[min(found)]
+    space = re.compile(r'\s').search(content, max(0, first - PART_OVERLAP), first) if first > PART_OVERLAP else None
+    start = space.end() if space else max(0, first - PART_OVERLAP)
+    return content[start:last + PART_OVERLAP], start > 0
 
 
 def _excerpt(content, patterns):
     """Return the text around the first match of the first pattern that matches, on at most EXCERPT_LIMIT characters."""
     if len(content) <= EXCERPT_LIMIT:
         return content
+    before = False
+    if len(content) > EXCERPT_PART:
+        content, before = _around(content, patterns)
     content = re.sub(r'\s*\n\s*', '\n', re.sub(r'[^\S\n]{2,}', ' ', content)).strip()
     folded, positions = _folded(content)
     found = next((match for pattern in patterns if pattern and (match := pattern.search(folded))), None)
@@ -2033,7 +2096,7 @@ def _excerpt(content, patterns):
     if end < len(content):
         space = content.rfind(' ', last, end)
         end = space if space > last else end
-    return ('\u2026 ' if start else '') + content[start:end].strip() + (' \u2026' if end < len(content) else '')
+    return ('\u2026 ' if start or before else '') + content[start:end].strip() + (' \u2026' if end < len(content) else '')
 
 
 def _score(tier, rank):
@@ -2119,7 +2182,8 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
     """Return every matching record in its order, and the state. No count limits the records.
 
     The value holds rows, a list of (row number, score, discovery ID), and the parts that describe_discoveries needs.
-    A contents page keeps its place in rows: page_roles names it, and the caller moves it.
+    A contents page keeps its place in rows: page_roles names it, and the caller moves it. The reading of the other written
+    forms gets half of the time that is left, so the rows of the typed words stay when it needs more.
     """
     query = str(args.get('query', args.get('term', ''))).strip()
 
@@ -2146,6 +2210,26 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             # A page with the whole text holds its first words. FTS5 reads the pages of each word of a phrase, so a long
             # text without such a page needs no comparison.
             return first_words is None or not first_words[place] or next(matching(first_words[place], '0.0'), None) is not None
+
+        unread = []     # texts whose other written forms the time limit left out
+
+        def other_forms(text):
+            if not automatic or unread:
+                return []
+            try:
+                if deadline is not None:
+                    now = time.monotonic()
+                    end = now + max(0, deadline - now) / 2
+                    db.set_progress_handler(lambda: int(stopped() or time.monotonic() >= end), 1000)
+                return expand_query(db, text, tables)
+            except sqlite3.OperationalError as error:
+                if stopped() or 'interrupted' not in str(error).lower():
+                    raise
+                unread.append(text)
+                return []
+            finally:
+                if deadline is not None:
+                    db.set_progress_handler(lambda: int(stopped()), 1000)
 
         rules = {}      # row number -> name of the rule that gave the score
         counts = {}     # rule -> 0 for each rule that ran
@@ -2174,7 +2258,7 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             unspaced = bool(UNSPACED_SCRIPT.search(text))
             if substring and unspaced:
                 keep(matching(substring), tier, rule)
-            groups = expand_query(db, text, tables) if automatic else []
+            groups = other_forms(text)
             plain, uppercase = _form_matches(groups)
             for match in plain:
                 keep(matching(match), FORM_TIER, FORM_RULE)
@@ -2235,6 +2319,10 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             state['subject_words_omitted'] = omitted
         if groups:
             state['added_forms'] = groups
+        if unread:
+            state.update(outcome='incomplete', reason=(
+                'the time limit ended the reading of the stored written forms, so this result holds no page that has only '
+                f'another written form of "{unread[0]}"; the word index of this source has no current table of these forms'))
         return dict(rows=rows, groups=groups, question=question, query=query, rules=rules), state
 
     try:
@@ -2244,14 +2332,20 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                       'outcome': 'incomplete', 'reason': str(error)}
 
 
-def page_roles(db, rowids):
-    """Return the role of each record: 'contents', 'index' or ''. The call reads the text of the records."""
-    result = {}
+def page_roles(db, rowids, limit=ROLE_TEXT):
+    """Return the role of each record: 'contents', 'index' or ''. The call reads the text of the records.
+
+    A record with more than limit characters gets the role '' without a read of its text. 0 or None means no limit.
+    """
+    result, limit = {}, count_limit(limit)
+    # octet_length() takes the size from the head of the row. One character has 1 to 4 bytes in UTF-8.
+    small = ('1' if limit is None else f'octet_length(content)<={4 * limit}' if sqlite3.sqlite_version_info >= (3, 43)
+             else f'length(content)<={limit}')
     for start in range(0, len(rowids), 200):
         for rowid, content in db.execute(
-                'SELECT rowid,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
-                (json.dumps(rowids[start:start + 200]),)):
-            result[rowid] = listing_role(content or '')
+                f'SELECT rowid,CASE WHEN {small} THEN content END FROM discovery_record '
+                'WHERE rowid IN (SELECT value FROM json_each(?))', (json.dumps(rowids[start:start + 200]),)):
+            result[rowid] = listing_role(content) if content and (limit is None or len(content) <= limit) else ''
     return result
 
 
@@ -2280,7 +2374,7 @@ def describe_discoveries(db, match, chosen):
         record_title = row.get('title', '')
         row['title'] = row.pop('source_title', record_title)
         text = '\n'.join((record_title, metadata_text, content))
-        folded = _folded(text)[0] if groups else ''
+        folded = _fold(text) if groups else ''
         added = [{'entity_id': group['entity_id'], 'label': group['label'], 'form': item['form'],
                   'language': item['language'], **{name: item[name] for name in ('valid_from', 'valid_until') if name in item}}
                  for group in groups for item in group['forms']
@@ -2292,8 +2386,13 @@ def describe_discoveries(db, match, chosen):
         row['excerpt'] = _excerpt(content or row['title'] or metadata_text,
                                   [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True),
                                    *question_patterns])
+        role_limit = count_limit(match.get('role_text', ROLE_TEXT))
         if role:
             row['page_role'] = role
+        elif role_limit is not None and len(content) > role_limit:
+            row['page_role_missing'] = (f'the text has {len(content):,} characters, and the search reads the role of a contents '
+                                        f'page or an index page from texts of up to {role_limit:,} characters; '
+                                        'the place of this record in the order uses no role')
         if row['source_sha256'] in shared:
             others = [other[0] for other in db.execute(
                 """SELECT DISTINCT s.source_id FROM discovery_source s JOIN discovery_record o
@@ -2323,6 +2422,7 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     source_sha256 and one locator give one row, and other_source_ids names the other sources.
     mode: 'auto' (default) adds the other forms and the subject words; each other mode searches the typed text only.
     page_size sets the count of the rows of one page. offset has no upper limit, and state['count'] counts all rows.
+    role_text sets the longest text, in characters, that gives a page role (default ROLE_TEXT, 0 for no limit).
     """
     page_size = args.get('page_size', args.get('limit', 10))
     offset = args.get('offset', 0)
@@ -2330,10 +2430,12 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
         raise ValueError('page_size must be a positive integer')
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
+    role_text = args.get('role_text', ROLE_TEXT)
     match, state = match_discoveries(db, args, deadline, catalog_order=catalog_order)
     state['offset'] = offset
     if match is None or not match['rows']:
         return [], state
+    match['role_text'] = role_text
 
     def work(stopped):
         # Read page texts in their order until the requested page is full. Contents and index pages go to the end.
@@ -2343,7 +2445,7 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 raise sqlite3.OperationalError('interrupted')
             batch = rows[position:position + max(10, min(200, needed - len(selected)))]
             position += len(batch)
-            roles = page_roles(db, [row[0] for row in batch])
+            roles = page_roles(db, [row[0] for row in batch], role_text)
             for rowid, score, _ in batch:
                 role = '' if score == 1.0 else roles.get(rowid, '')
                 (listings if role else selected).append((rowid, score / 4 if role else score, role))

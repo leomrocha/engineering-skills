@@ -2645,6 +2645,7 @@
     "tests/test_docling_convert.py",
     "tests/test_document_items.py",
     "tests/test_file_cache.py",
+    "tests/test_form_tables.py",
     "tests/test_rule_evaluation.py",
     "tests/test_consult_fresh.py",
     "tests/test_evaluation_equality.py",
