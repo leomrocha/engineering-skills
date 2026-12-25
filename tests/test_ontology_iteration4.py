@@ -1559,6 +1559,38 @@ class GateTests(GateFixture, unittest.TestCase):
         lists = json.loads((self.out / 'defects' / 'oops.pitfalls.json').read_text())['lists']
         self.assertEqual(sorted(lists), pitfalls)
 
+    def test_a_gate_that_checked_nothing_gives_no_pass(self):
+        (self.folder / 'cq.sql').write_text('')
+        (self.folder / 'maps' / '_index.json').write_text('{}')
+        source = ontology.gate(self.db, self.out, self.inputs)['source']
+        self.assertEqual((source['cq']['status'], source['cq']['information'], source['cq']['blocks']),
+                         ('UNDETERMINED', 'INCOMPLETE', 0))
+        self.assertIn('no question of this level was checked. Questions without a block (1): CQ-T-01.', source['cq']['reason'])
+        for name in ('quote_check', 'support'):
+            self.assertEqual((source[name]['status'], source[name]['reason']), (
+                'UNDETERMINED', 'The map index names no document, so no definition was checked.'))
+        self.assertEqual(ontology.gate_oops(None, dict(checks=[], oops_not_detectable=['P01'])), dict(
+            status='UNDETERMINED', reason='The checks hold no check of kind oops, so no pitfall check ran.',
+            not_detectable=['P01']))
+
+    def test_a_question_that_no_block_or_level_covers_stands_beside_the_result(self):
+        (self.folder / 'questions.md').write_text(GATE_QUESTIONS + '| CQ-T-04 | L1 | Question four? |\n| Q-5 | L1 | Five? |\n')
+        expect = self.folder / 'expect.json'
+        expect.write_text(json.dumps([dict(id='CQ-T-06'), dict(id='Q-5', accepted_absence='No source answers it.')]))
+        (self.folder / 'cq.sql').write_text(GATE_CQ.replace('[[1]]', '[[2]]'))
+        found = ontology.gate(self.db, self.out, dict(self.inputs, cq_expect=str(expect)))['source']['cq']
+        self.assertEqual((found['status'], found['information']), ('PASS', 'INCOMPLETE'))
+        self.assertIn('Blocks without a level (1): CQ-T-03. Questions without a block (2): CQ-T-04, CQ-T-06.', found['reason'])
+        lists = json.loads((self.out / 'defects' / 'source.cq.json').read_text())['lists']
+        self.assertEqual(lists, dict(not_passed=[], no_level=[['CQ-T-03', 'FAIL']], without_block=[['CQ-T-04'], ['CQ-T-06']],
+                                     accepted_absence=[['Q-5', 'No source answers it.']]))
+
+    def test_a_gate_with_a_block_for_each_question_names_nothing_missing(self):
+        (self.folder / 'questions.md').write_text(GATE_QUESTIONS + '| CQ-T-03 | L1 | Question three? |\n')
+        found = ontology.gate(self.db, self.out, self.inputs)['source']['cq']
+        self.assertEqual((found['status'], found['blocks']), ('PASS', 2))
+        self.assertTrue({'information', 'reason'}.isdisjoint(found))
+
     def test_the_expectation_file_gives_the_level_of_a_question_that_the_questions_file_lacks(self):
         expect = self.folder / 'expect.json'
         expect.write_text(json.dumps([dict(id='CQ-T-03', level='L1'), dict(id='CQ-T-02', level='L2'),

@@ -3770,7 +3770,7 @@ SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
                      'owl2rl_stale', 'ungrounded_proof')
 GATE_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, re.error)
-CQ_LEVEL = re.compile(r'^\|\s*(CQ-[\w-]+)\s*\|\s*(L\d)\s*\|', re.M)
+CQ_LEVEL = re.compile(r'^\|\s*(\w[\w.:-]*)\s*\|\s*(L\d)\s*\|', re.M)
 
 
 def checks_path(checks_file, value):
@@ -3805,32 +3805,39 @@ def structure_sets(result, names):
 
 def cq_levels(path):
     """Level of each competency question of a questions file: question ID to L1 or L2, from each table row
-    '| ID | LEVEL |'."""
+    '| ID | LEVEL |'. An ID starts with a letter, a digit or _, and holds these characters, '.', ':' and '-'."""
     return dict(CQ_LEVEL.findall(Path(path).read_text()))
 
 
-def cq_expect_levels(path):
-    """Level of each competency question of an expectation file (a JSON list of entries with the keys id and
-    level): question ID to L1 or L2. An entry without the key level gives no level."""
+def cq_expect_entries(path):
+    """The entries of an expectation file (a JSON list) with the key id: question ID to the entry."""
     entries = json.loads(Path(path).read_text())
     if not isinstance(entries, list):
         raise ValueError(f'{path}: the expectation file is no JSON list')
-    return {entry['id']: entry['level'] for entry in entries
-            if isinstance(entry, dict) and entry.get('id') and entry.get('level') in ('L1', 'L2')}
+    return {entry['id']: entry for entry in entries if isinstance(entry, dict) and entry.get('id')}
+
+
+def cq_expect_levels(path):
+    """Level of each competency question of an expectation file (cq_expect_entries, key level): question ID to L1 or L2.
+    An entry without the key level gives no level."""
+    return {ident: entry['level'] for ident, entry in cq_expect_entries(path).items() if entry.get('level') in ('L1', 'L2')}
 
 
 def gate_oops(db, checks):
     """oops for the gate: each check of kind oops of the checks (the pitfalls of the OOPS! catalogue that an SQL
     query detects). Result: for each pitfall ID, the rows of its query (count, items), its title and the check ID;
-    status PASS when each query returns no row, else FAIL; not_detectable: the pitfall IDs of the key
-    oops_not_detectable."""
+    status PASS when each query returns no row, else FAIL, and UNDETERMINED with a reason when the checks hold no check of
+    kind oops; not_detectable: the pitfall IDs of the key oops_not_detectable."""
     out = {}
     for check in checks.get('checks', []):
         if check.get('kind') != 'oops':
             continue
         out[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
                                      title=check.get('title'))
-    out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+    if out:
+        out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+    else:
+        out.update(status='UNDETERMINED', reason='The checks hold no check of kind oops, so no pitfall check ran.')
     out['not_detectable'] = list(checks.get('oops_not_detectable', []))
     return out
 
@@ -3860,20 +3867,27 @@ def gate_sql(db, checks, group):
 def gate_cq(db, checks_file, keys, level, inputs):
     """cq for the gate: the blocks of the SQL file of the parameter --cq-file whose question has the level, by the
     questions file of the key cq.questions, and by the key level of the expectation file of the parameter --cq-expect
-    (cq_expect_levels; a level of the expectation file replaces the level of the questions file). Status PASS when each block of the level has the status PASS, else FAIL. A
-    block without an expectation counts as status NONE. The parameter --cq-expect names the expectation file; cq of
+    (cq_expect_levels; a level of the expectation file replaces the level of the questions file). Status PASS when each block of
+    the level has the status PASS, UNDETERMINED when the SQL file holds no block of the level, else FAIL. A block without an
+    expectation counts as status NONE.
+    no_level: each block without a level, with its status. without_block: each question of the level, or without a level,
+    that has no block. accepted_absence: each question without a block whose entry of the expectation file gives a reason
+    in the key accepted_absence, with the reason. information is INCOMPLETE when no_level or without_block holds a row, and
+    reason then names each of them. The parameter --cq-expect names the expectation file; cq of
     this code reads the expectations from the '-- expect:' lines of the SQL file, and gate reports the path only."""
     if not inputs.get('cq_file'):
         raise ValueError('no competency question file: give --cq-file')
     if 'questions' not in keys:
         raise ValueError(f'{checks_file}: no key cq.questions')
     sql_file, questions = Path(inputs['cq_file']), checks_path(checks_file, keys['questions'])
-    levels = cq_levels(questions)
+    levels, entries = cq_levels(questions), {}
     if inputs.get('cq_expect') is not None:
+        entries = cq_expect_entries(inputs['cq_expect'])
         levels.update(cq_expect_levels(inputs['cq_expect']))
-    by_status, not_passed, no_level, blocks = {}, [], [], 0
+    by_status, not_passed, no_level, blocks, seen = {}, [], [], 0, set()
     for result in competency(db, sql_file):
         status = result.get('status', 'NONE')
+        seen.add(result['id'])
         if result['id'] not in levels:
             no_level.append([result['id'], status])
             continue
@@ -3883,10 +3897,24 @@ def gate_cq(db, checks_file, keys, level, inputs):
         by_status[status] = by_status.get(status, 0) + 1
         if status != 'PASS':
             not_passed.append([result['id'], status])
-    out = dict(status='PASS' if not not_passed else 'FAIL', level=level, blocks=blocks, by_status=by_status,
-               not_passed=dict(count=len(not_passed), items=not_passed),
-               no_level=dict(count=len(no_level), items=no_level), file=str(sql_file), questions=str(questions),
+    unread = sorted(q for q in levels.keys() | entries.keys() if q not in seen and levels.get(q, level) == level)
+    absence = [[q, entries[q]['accepted_absence']] for q in unread if entries.get(q, {}).get('accepted_absence')]
+    without_block = [[q] for q in unread if not entries.get(q, {}).get('accepted_absence')]
+    out = dict(status='FAIL' if not_passed else 'PASS' if blocks else 'UNDETERMINED', level=level, blocks=blocks,
+               by_status=by_status, not_passed=dict(count=len(not_passed), items=not_passed),
+               no_level=dict(count=len(no_level), items=no_level),
+               without_block=dict(count=len(without_block), items=without_block),
+               accepted_absence=dict(count=len(absence), items=absence), file=str(sql_file), questions=str(questions),
                expect=None)
+    reasons = [] if blocks else [f'The SQL file holds no block of the level {level}, so no question of this level was checked.']
+    if no_level or without_block:
+        out['information'] = 'INCOMPLETE'
+        for text, rows in (('Blocks without a level', no_level), ('Questions without a block', without_block)):
+            if rows:
+                reasons.append(f"{text} ({len(rows)}): {', '.join(row[0] for row in rows)}.")
+        reasons.append('The status does not cover them.')
+    if reasons:
+        out['reason'] = ' '.join(reasons)
     if inputs.get('cq_expect') is not None:
         out['expect'] = str(Path(inputs['cq_expect']))
         out['note'] = 'cq reads the expectations of the -- expect: lines of the SQL file, not the file of cq.expect'
@@ -3919,7 +3947,7 @@ def gate_passages(db, checks_file, inputs, check, as_of, min_words, min_share):
     that the map names (passages.definition_scope). Result: the sums of definitions, checked and skipped over the
     documents, the records of each document (the denominators, and documents: the document IDs of the database),
     the findings and the skipped definitions with the document ID. Status PARTIAL when one document is PARTIAL or
-    gives an error, else ALL_CHECKED."""
+    gives an error, UNDETERMINED with a reason when the index names no document, else ALL_CHECKED."""
     if not inputs.get('maps_index') or not isinstance(inputs.get('map_roots'), dict):
         raise ValueError('no map index: give --maps-index and --map-root NAME=FOLDER')
     keys = dict(roots=inputs['map_roots'])
@@ -3950,7 +3978,8 @@ def gate_passages(db, checks_file, inputs, check, as_of, min_words, min_share):
         findings += [dict(record, document=document) for record in result['findings']]
         skipped += [dict(record, document=document) for record in result['skipped_definitions']]
     partial = any(d['status'] != 'ALL_CHECKED' for d in documents.values())
-    return dict(status='PARTIAL' if partial else 'ALL_CHECKED', **sums,
+    empty = {} if documents else dict(reason='The map index names no document, so no definition was checked.')
+    return dict(status='PARTIAL' if partial else 'ALL_CHECKED' if documents else 'UNDETERMINED', **empty, **sums,
                 errors=sum(d['status'] == 'ERROR' for d in documents.values()), documents=documents,
                 findings=dict(count=len(findings), items=findings),
                 skipped_definitions=dict(count=len(skipped), items=skipped), map_index=str(index_path))
