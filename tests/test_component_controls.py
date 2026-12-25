@@ -274,6 +274,17 @@ class ComponentControls(unittest.TestCase):
         self.assertEqual(len(replies[6]["result"]["tools"]), 6)
         self.assertEqual(replies[7]["result"]["structuredContent"], {"status": "VERIFIED"})
 
+    def test_action_connection_answers_after_a_line_with_too_many_levels(self):
+        output = StringIO()
+        lines = ["[" * 100000 + "]" * 100000 + "\n", "{broken\n", self.message("ping", 3)]
+        with patch("sys.stdin", iter(lines)), redirect_stdout(output):
+            action_mcp.serve(self.store)
+        nested, broken, ping = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual((nested["id"], nested["error"]["code"], nested["error"]["message"]),
+                         (None, -32602, "The request nests too many levels."))
+        self.assertEqual((broken["id"], broken["error"]["code"]), (None, -32602))
+        self.assertEqual((ping["id"], ping["result"]), (3, {}))
+
     def test_project_identity_is_shared_across_bound_subdirectory_launchers(self):
         binder = ROOT / "installers/multiclient/adapter/bind_runtime.py"
         subprocess.run([sys.executable, "-B", binder, "--project", self.project, "--runtime", ROOT],

@@ -249,6 +249,14 @@ class Phase1Capabilities(unittest.TestCase):
                 self.assertEqual(capabilities.dependency_order(load([a, b, c, d])),
                                  ["leaf", "branch-b", "branch-c", "root"])
 
+    def test_dependency_order_reads_a_chain_of_any_length(self):
+        entries = {f"c{index}": dict(prerequisites=[f"c{index + 1}"] if index < 3000 else []) for index in range(3001)}
+        self.assertEqual(capabilities.dependency_order(entries), list(reversed(entries)))
+        for last, reason in (("c0", "capability dependency cycle at c0"), ("zz", "c3000: unknown capability dependency zz")):
+            entries["c3000"]["prerequisites"] = [last]
+            with self.assertRaisesRegex(ValueError, reason):
+                capabilities.dependency_order(entries)
+
     def test_missing_and_stale_reader_leave_status_then_restore_cad(self):
         unavailable = self.inventory()
         self.assertFalse(unavailable["cad-projection-reader"]["available"])

@@ -35,7 +35,10 @@ def serve(store):
         ident = None
         action = request_id = None
         try:
-            event = json.loads(line)
+            try:
+                event = json.loads(line)
+            except RecursionError:
+                raise ValueError("The request nests too many levels.") from None
             require(
                 type(event) is dict and event.get("jsonrpc") == "2.0", "invalid request"
             )

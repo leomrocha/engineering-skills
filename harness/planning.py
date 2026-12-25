@@ -48,24 +48,44 @@ def positive(value):
     return value
 
 
-def stage_graph(stages, targets):
-    """Trace all dependencies from the requested outputs in dependency order."""
-    ordered, visiting = {}, set()
+def prerequisite_order(entries, targets, missing, cycle):
+    """Give each target and its prerequisites, prerequisites first, for a chain of any length.
 
-    def visit(ident):
-        require(ident in stages, f"missing stage {ident}")
-        require(ident not in visiting, f"stage dependency cycle at {ident}")
+    missing(ident, dependent) and cycle(ident) give the text of the error."""
+    ordered, visiting, stack = {}, set(), []
+
+    def enter(ident, dependent=None):
+        require(ident in entries, missing(ident, dependent))
+        require(ident not in visiting, cycle(ident))
         if ident in ordered:
-            return
+            return False
         visiting.add(ident)
-        for previous in stages[ident]["prerequisites"]:
-            visit(previous)
-        visiting.remove(ident)
-        ordered[ident] = stages[ident]
+        stack.append((ident, iter(entries[ident]["prerequisites"])))
+        return True
 
     for target in targets:
-        visit(target)
+        enter(target)
+        while stack:
+            ident, previous = stack[-1]
+            if not any(enter(name, ident) for name in previous):
+                stack.pop()
+                visiting.remove(ident)
+                ordered[ident] = entries[ident]
     return ordered
+
+
+def stage_graph(stages, targets):
+    """Trace all dependencies from the requested outputs in dependency order."""
+    return prerequisite_order(stages, targets, lambda ident, _: f"missing stage {ident}",
+                              lambda ident: f"stage dependency cycle at {ident}")
+
+
+def same_condition(first, second):
+    """True when two condition values are equal, for example 20 and 20.0, or 5 kN and 5000 N."""
+    from . import operations  # noqa: F401  the import puts the folder kb/ on the module path
+    from units import equal_values
+
+    return equal_values(first, second)
 
 
 def purpose_applies(record, purpose, default):
@@ -314,7 +334,7 @@ def route_record(raw, request, evidence, common, mandatory, *, original_purpose=
     expected = request.get("conditions", {})
     require(
         all(
-            expected.get(key) == value
+            same_condition(expected.get(key), value)
             for key, value in route.get("conditions", {}).items()
         ),
         "route operating conditions differ",
@@ -536,7 +556,7 @@ def procedure_routes(request, evidence):
                 )
             )
             continue
-        if procedure.get("purpose", request["purpose"]) != request["purpose"]:
+        if not purpose_applies(procedure, request["purpose"], request["purpose"]):
             unavailable.append(dict(id=ident, prerequisite=f"Procedure purpose differs: {procedure['purpose']}"))
             continue
         context = procedure.get("conditions", {})
@@ -544,7 +564,7 @@ def procedure_routes(request, evidence):
         declared.update({key: procedure[key] for key in ("function", "occurrence", "interface")
                          if key in procedure})
         supplied = {**request.get("conditions", {}), **{key: request[key] for key in declared if key in request}}
-        mismatched = [key for key, value in declared.items() if key in supplied and value != supplied[key]]
+        mismatched = [key for key, value in declared.items() if key in supplied and not same_condition(value, supplied[key])]
         missing = [key for key in declared if key not in supplied]
         # A procedure with declared occurrence/interface scope must also state
         # each requested functional field. A truly generic procedure has no
@@ -598,7 +618,7 @@ def procedure_routes(request, evidence):
                 )
                 require(
                     all(
-                        request.get("conditions", {}).get(key) == value
+                        same_condition(request.get("conditions", {}).get(key), value)
                         for key, value in source.get("conditions", {}).items()
                     ),
                     f"procedure {step['id']} uses different operating conditions",
@@ -784,7 +804,7 @@ def plan(request, *, store=None, state=None):
             declared = {**declared, **procedure["conditions"]}
         declared = {**declared, **{key: pin[key] for key in ("function", "occurrence", "interface")
                                    if key in pin}}
-        if any(key in requested_context and requested_context[key] != value
+        if any(key in requested_context and not same_condition(requested_context[key], value)
                for key, value in declared.items()):
             continue
         if any(key not in requested_context for key in ("occurrence",) if key in declared):
@@ -797,7 +817,9 @@ def plan(request, *, store=None, state=None):
     request["conditions"] = {**requested_context, **functional["conditions"]}
     generated, unavailable = procedure_routes(request, evidence)
     for proposal in generated:
-        raw.setdefault(proposal["id"], proposal)
+        if raw.setdefault(proposal["id"], proposal) is not proposal:
+            unavailable.append(dict(id=proposal["id"], prerequisite=(
+                "an ID of its own. A supplied route has the ID of this procedure, and the plan shows the supplied route")))
     available = {}
     for key, candidate in raw.items():
         try:
