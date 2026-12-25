@@ -10028,7 +10028,7 @@ def find_knowledge(store, state, clauses, offset, count, size):
         if not kept:
             gaps = [f"{row['kb']} (unavailable)" for row in inventory if "error" in row]
             recovery = call(None, "search_kbs", dict(term=term, mode="auto", page_size=size)).get("recovery")
-            return [], 0, None, gaps, "unavailable", without_command(recovery)
+            return [], 0, None, gaps, "unavailable", recall_recovery(recovery, term, size)
 
         def page(start, **selection):
             return call(None, "search_kbs", dict(selection, term=term, mode="auto", page_size=size, offset=start,
@@ -10068,13 +10068,20 @@ def find_knowledge(store, state, clauses, offset, count, size):
                               dict(reason="the record cannot be read", terms=[]), "the record cannot be read"))
     gaps += unread_sources(result)
     # The first search names each source, also a source without a stable page.
-    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete", without_command(
-        recovery if "recovery" in result or not result["page"]["total"] else None)
+    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete", recall_recovery(
+        recovery if "recovery" in result or not result["page"]["total"] else None, term, size)
 
 
-def without_command(recovery):
-    """The recovery of a knowledge search without the command of this same recall."""
-    return recovery and {name: value for name, value in recovery.items() if name != "earlier_work"}
+def recall_recovery(recovery, term, size):
+    """The recovery of a knowledge search without the command of this same recall, and with the call for the rest of its lists."""
+    if not recovery:
+        return recovery
+    result = {name: value for name, value in recovery.items() if name != "earlier_work"}
+    following = [row["next_offset"] for row in (recovery.get("page", {}), *recovery.get("causes", ())) if row.get("next_offset")]
+    if following:
+        result["rest"] = dict(tool="search_kbs", arguments=dict(
+            term=term, mode="auto", page_size=size, recovery_limit=size, recovery_offset=min(following)))
+    return result
 
 
 def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE):
@@ -10147,6 +10154,9 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     def command(**options):
         return recall_command(store, repeat, operation=operation, task=task, limit=limit, **options)
 
+    if recovery and "rest" in recovery:
+        recovery["rest"]["command"] = recall_command(
+            store, repeat, operation=operation, task=task, sources=("knowledge",), limit="all")
     own = [job for job in state["jobs"].values() if own_job(store, job)]
     counts, without = {}, 0
     for job in own:
