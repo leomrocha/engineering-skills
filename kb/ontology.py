@@ -1878,9 +1878,9 @@ def _load_record(db, field, record, correction_index):
         insert(db, 'kb_domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
     elif field == 'entities':
         e = record
-        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e.get('kind'), e.get('status', 'active'),
+        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'),
                                          e.get('replaced_by'), e.get('valid_from'), e.get('valid_until')),
-                       _absent(e, status='status', kind='kind'))
+                       _absent(e, status='status') + (('kind',) if e['kind'] is None else ()))
     elif field == 'meanings':
         m = record
         stored = db.execute('SELECT definition,definitions,examples FROM kb_meaning WHERE meaning_id=?',

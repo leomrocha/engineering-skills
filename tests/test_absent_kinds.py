@@ -75,7 +75,7 @@ class AbsentKindTest(unittest.TestCase):
     def test_a_load_stores_no_kind_that_a_record_does_not_state_and_names_the_records(self):
         ontology.open_db(self.path, 'init').close()
         data = dict(domains=[dict(domain_id='general', label='general')],
-                    entities=[dict(entity_id='x:a'), dict(entity_id='x:b', kind='class'),
+                    entities=[dict(entity_id='x:a', kind=None), dict(entity_id='x:b', kind='class'),
                               dict(entity_id='obo:IAO_0000123', kind='class')],
                     meanings=[dict(MEANING, meaning_id='m:a', entity_id='x:a', definition=''),
                               dict(MEANING, meaning_id='m:b', entity_id='x:b', definition='', definition_kind='logical')])
@@ -113,7 +113,7 @@ class AbsentKindTest(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), content)
         self.assertEqual(before, dict(kb_entity={'x:old': 'class'}, kb_meaning={'m:old': 'textual'},
                                       source_statement={'st': 'definition'}))
-        self.load(dict(entities=[dict(entity_id='x:new')],
+        self.load(dict(entities=[dict(entity_id='x:new', kind=None)],
                        meanings=[dict(MEANING, meaning_id='m:new', entity_id='x:new', definition='A valve.')]))
         with closing(ontology.open_db(self.path, 'read')) as db:
             after = kinds(db)
