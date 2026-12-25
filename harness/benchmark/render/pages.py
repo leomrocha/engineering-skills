@@ -664,7 +664,7 @@ def kb(view):
         left = saved['suppressed']
         page.text(f'Public projection. It leaves out {left["collections"]} collections, {left["counts"]} counts, '
                   f'{left["groups"]} groups and {left["small_groups"]} small groups (limit {saved["small_group_limit"]}).')
-        page.text(f'Mode: {saved["mode"]}. As-of date: {saved["as_of"]}. Observation: {saved["generated_at"]}.')
+        page.text(f'Mode: {saved["mode"]}. As-of date: {saved["as_of"] or "none"}. Observation: {saved["generated_at"]}.')
         for alias, item in saved['collections'].items():
             page.heading(alias)
             page.table(f'{alias}: counts', ['Count', 'Value', 'Status', 'Reason'], [

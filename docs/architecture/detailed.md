@@ -137,7 +137,7 @@ flowchart TD
     object["Object named in the request"] --> match["Compare with recorded objects"]
     match --> recall
     sources["Project documents, scripts, procedures, preferences and knowledge collections"] -->|"--source"| recall
-    recall --> context["Context: subject, goal, exclusions, instructions, decisions, failures, earlier work, changed sources and gaps"]
+    recall --> context["Context: subject, work and permissions, goal, exclusions, instructions, decisions, failures, earlier work, changed sources and gaps"]
     recall --> current["Working memory: task state"]
     recall --> episodic["Episodic memory: verified cases, failures, stage results and private logs"]
     recall --> pinned["Semantic memory: documents and pinned knowledge evidence"]
@@ -154,7 +154,7 @@ flowchart TD
     original --> context["Optional case, component, units, conditions and outcome"]
 ```
 
-For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. Each reference names its memory role. The context names each gap and fills none. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
+For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. A knowledge search without a match names the cause for each collection, and gives the records behind other written forms, linked concepts, removed filters and source passages. It states nothing about the content of a publication. Each reference names its memory role. The context names each gap and fills none. Its field `work` gives the instructions for the kind of work and grants no permission. `eng_sk delegate` puts them in the assignment of another agent, and `eng_sk delegate --check` compares the return with files and digests. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
 ## 4. Knowledge-base schemas and source evidence
 
@@ -258,7 +258,7 @@ The cognitive and clinical papers describe human memory. For software behavior, 
 
 ## 8. Benchmark data flow
 
-The benchmark runs offline and starts no language model of a provider. Each page value goes back to one saved observation.
+The benchmark runs offline and starts no language model of a provider. The separate command `eng_sk benchmark --levels` makes model calls and keeps its own results in `_local/benchmarks/levels`. Each page value goes back to one saved observation.
 
 ```mermaid
 flowchart LR

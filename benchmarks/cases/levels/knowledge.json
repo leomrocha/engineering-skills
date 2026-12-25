@@ -1,0 +1,717 @@
+{
+ "version": 1,
+ "tasks": {
+  "release-approval": {
+   "facts": [
+    {
+     "triple": [
+      "bm:CR-204",
+      "rdf:type",
+      "bm:Change"
+     ],
+     "passage": "CR-204-ed1:1"
+    },
+    {
+     "triple": [
+      "bm:CR-204",
+      "bm:service",
+      "bm:ledger"
+     ],
+     "passage": "CR-204-ed1:1"
+    },
+    {
+     "triple": [
+      "bm:CR-204",
+      "bm:alters",
+      "bm:database-schema"
+     ],
+     "passage": "CR-204-ed1:1"
+    },
+    {
+     "triple": [
+      "bm:CR-204",
+      "rdf:type",
+      "bm:AdditiveSchemaChange"
+     ],
+     "passage": "CR-204-ed1:1"
+    },
+    {
+     "triple": [
+      "bm:CR-204",
+      "bm:planned-date",
+      "2026-10-23"
+     ],
+     "passage": "CR-204-ed1:2",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:W-88",
+      "bm:waiver-for",
+      "bm:CR-204"
+     ],
+     "passage": "CR-204-ed1:3"
+    },
+    {
+     "triple": [
+      "bm:W-88",
+      "bm:issued",
+      "2026-10-09"
+     ],
+     "passage": "CR-204-ed1:3",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:ledger",
+      "bm:criticality",
+      "bm:level-2"
+     ],
+     "passage": "SR-12-ed9:1",
+     "valid_from": "2025-02-01",
+     "valid_until": "2026-06-15"
+    },
+    {
+     "triple": [
+      "bm:ledger",
+      "bm:criticality",
+      "bm:level-1"
+     ],
+     "passage": "SR-12-ed9:1",
+     "valid_from": "2026-06-15"
+    }
+   ],
+   "rules": [
+    {
+     "rule_id": "bm:schema-change-level-1",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 0,
+     "priority": 50,
+     "passage": "CP-31-ed5:3",
+     "condition": "A schema change alters a service with the criticality level 1.",
+     "action": "The schema change stays class A.",
+     "body": [
+      [
+       "?c",
+       "bm:alters",
+       "bm:database-schema"
+      ],
+      [
+       "?c",
+       "bm:service",
+       "?s"
+      ],
+      [
+       "?s",
+       "bm:criticality",
+       "bm:level-1"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:exception-refused",
+      "bm:level-1"
+     ],
+     "valid_from": "2026-03-01"
+    },
+    {
+     "rule_id": "bm:additive-class-b",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 1,
+     "priority": 50,
+     "passage": "CP-31-ed5:3",
+     "condition": "A schema change is additive, and the service does not have the criticality level 1.",
+     "action": "The change is class B.",
+     "body": [
+      [
+       "?c",
+       "rdf:type",
+       "bm:AdditiveSchemaChange"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:exception",
+      "bm:additive"
+     ],
+     "negated": [
+      [
+       [
+        "?c",
+        "bm:exception-refused",
+        "bm:level-1"
+       ]
+      ]
+     ],
+     "exceptions": [
+      {
+       "negated_predicate": "bm:exception-refused",
+       "description": "The exception does not apply to a service with the criticality level 1."
+      }
+     ],
+     "valid_from": "2026-03-01"
+    },
+    {
+     "rule_id": "bm:schema-class-a",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 2,
+     "priority": 50,
+     "passage": "CP-31-ed5:2",
+     "condition": "A change alters a database schema.",
+     "action": "The change is class A.",
+     "body": [
+      [
+       "?c",
+       "bm:alters",
+       "bm:database-schema"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:change-class",
+      "bm:class-A"
+     ],
+     "negated": [
+      [
+       [
+        "?c",
+        "bm:exception",
+        "bm:additive"
+       ]
+      ]
+     ],
+     "exceptions": [
+      {
+       "negated_predicate": "bm:exception",
+       "description": "An additive schema change is class B."
+      }
+     ],
+     "valid_from": "2026-03-01"
+    },
+    {
+     "rule_id": "bm:exception-class-b",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 2,
+     "priority": 50,
+     "passage": "CP-31-ed5:3",
+     "condition": "The exception for additive schema changes applies.",
+     "action": "The change is class B.",
+     "body": [
+      [
+       "?c",
+       "bm:exception",
+       "bm:additive"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:change-class",
+      "bm:class-B"
+     ],
+     "valid_from": "2026-03-01"
+    },
+    {
+     "rule_id": "bm:approvals-a",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 3,
+     "priority": 50,
+     "passage": "CP-31-ed5:4",
+     "condition": "A change is class A.",
+     "action": "The change needs 3 approvals.",
+     "body": [
+      [
+       "?c",
+       "bm:change-class",
+       "bm:class-A"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:needs",
+      "bm:3-approvals"
+     ],
+     "valid_from": "2026-03-01"
+    },
+    {
+     "rule_id": "bm:approvals-b",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 3,
+     "priority": 50,
+     "passage": "CP-31-ed5:4",
+     "condition": "A change is class B.",
+     "action": "The change needs 2 approvals.",
+     "body": [
+      [
+       "?c",
+       "bm:change-class",
+       "bm:class-B"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:needs",
+      "bm:2-approvals"
+     ],
+     "valid_from": "2026-03-01"
+    },
+    {
+     "rule_id": "bm:approvals-a-edition-4",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 0,
+     "priority": 50,
+     "passage": "CP-31-ed4:3",
+     "condition": "A change alters a database schema.",
+     "action": "The change needs 2 approvals.",
+     "body": [
+      [
+       "?c",
+       "bm:alters",
+       "bm:database-schema"
+      ]
+     ],
+     "head": [
+      "?c",
+      "bm:needs",
+      "bm:2-approvals"
+     ],
+     "valid_from": "2025-02-01",
+     "valid_until": "2026-03-01"
+    }
+   ]
+  },
+  "valve-retest": {
+   "facts": [
+    {
+     "triple": [
+      "bm:V-17",
+      "rdf:type",
+      "bm:ReliefValve"
+     ],
+     "passage": "VL-3-ed7:1"
+    },
+    {
+     "triple": [
+      "bm:V-17",
+      "bm:medium",
+      "bm:HN-4"
+     ],
+     "passage": "VL-3-ed7:1"
+    },
+    {
+     "triple": [
+      "bm:V-17",
+      "bm:set-pressure-value",
+      "4.6 MPa"
+     ],
+     "passage": "VL-3-ed7:1",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    },
+    {
+     "triple": [
+      "bm:V-17",
+      "bm:inlet-device",
+      "bm:rupture-disc"
+     ],
+     "passage": "VL-3-ed7:1"
+    },
+    {
+     "triple": [
+      "bm:V-17",
+      "bm:disc-space-device",
+      "bm:pressure-gauge"
+     ],
+     "passage": "VL-3-ed7:2",
+     "valid_from": "2026-02-10"
+    },
+    {
+     "triple": [
+      "bm:HN-4",
+      "rdf:type",
+      "bm:CorrosiveMedium"
+     ],
+     "passage": "MD-2-ed3:1"
+    },
+    {
+     "triple": [
+      "bm:V-17",
+      "bm:last-bench-test",
+      "2025-03-12"
+     ],
+     "passage": "TR-55-ed1:1",
+     "object_kind": "literal"
+    }
+   ],
+   "rules": [
+    {
+     "rule_id": "bm:disc-effective",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 0,
+     "priority": 50,
+     "passage": "PM-08-ed2:4",
+     "condition": "A valve has a rupture disc at the inlet, and the space between the disc and the valve has a pressure gauge.",
+     "action": "The valve counts as a valve in non-corrosive service.",
+     "body": [
+      [
+       "?v",
+       "bm:inlet-device",
+       "bm:rupture-disc"
+      ],
+      [
+       "?v",
+       "bm:disc-space-device",
+       "bm:pressure-gauge"
+      ]
+     ],
+     "head": [
+      "?v",
+      "bm:counts-as",
+      "bm:non-corrosive-service"
+     ]
+    },
+    {
+     "rule_id": "bm:corrosive-12",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 1,
+     "priority": 50,
+     "passage": "PM-08-ed2:3",
+     "condition": "A valve is in corrosive service.",
+     "action": "The interval is 12 months.",
+     "body": [
+      [
+       "?v",
+       "bm:medium",
+       "?m"
+      ],
+      [
+       "?m",
+       "rdf:type",
+       "bm:CorrosiveMedium"
+      ]
+     ],
+     "head": [
+      "?v",
+      "bm:interval",
+      "bm:12-months"
+     ],
+     "negated": [
+      [
+       [
+        "?v",
+        "bm:counts-as",
+        "bm:non-corrosive-service"
+       ]
+      ]
+     ],
+     "exceptions": [
+      {
+       "negated_predicate": "bm:counts-as",
+       "description": "A valve with a rupture disc at the inlet counts as a valve in non-corrosive service."
+      }
+     ]
+    },
+    {
+     "rule_id": "bm:pressure-24",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 0,
+     "priority": 50,
+     "passage": "PM-08-ed2:3",
+     "condition": "A valve has a set pressure above 40 bar.",
+     "action": "The interval is 24 months.",
+     "body": [
+      [
+       "?v",
+       "bm:set-pressure-value",
+       "?p",
+       "literal"
+      ]
+     ],
+     "head": [
+      "?v",
+      "bm:interval",
+      "bm:24-months"
+     ],
+     "filters": [
+      [
+       "?p",
+       ">",
+       "40 bar"
+      ]
+     ]
+    },
+    {
+     "rule_id": "bm:base-36",
+     "version": 1,
+     "kind": "kb",
+     "stratum": 0,
+     "priority": 50,
+     "passage": "PM-08-ed2:2",
+     "condition": "A relief valve is in the plant.",
+     "action": "The interval is 36 months.",
+     "body": [
+      [
+       "?v",
+       "rdf:type",
+       "bm:ReliefValve"
+      ]
+     ],
+     "head": [
+      "?v",
+      "bm:interval",
+      "bm:36-months"
+     ]
+    }
+   ]
+  },
+  "bolt-wrench": {
+   "facts": [
+    {
+     "triple": [
+      "bm:J-9",
+      "bm:lowest-permitted-preload",
+      "42 kN"
+     ],
+     "passage": "JR-9-ed3:1",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    },
+    {
+     "triple": [
+      "bm:J-9",
+      "bm:highest-permitted-preload",
+      "50 kN"
+     ],
+     "passage": "JR-9-ed3:1",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    },
+    {
+     "triple": [
+      "bm:J-9",
+      "bm:bolt-diameter",
+      "12 mm"
+     ],
+     "passage": "JR-9-ed3:2",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    },
+    {
+     "triple": [
+      "bm:J-9",
+      "bm:bolt-surface",
+      "zinc-plated"
+     ],
+     "passage": "JR-9-ed3:2",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:J-9",
+      "bm:bolt-lubricant",
+      "M"
+     ],
+     "passage": "JR-9-ed3:2",
+     "object_kind": "literal"
+    }
+   ]
+  },
+  "cable-current": {
+   "facts": [
+    {
+     "triple": [
+      "bm:current-at-30-degC",
+      "rdf:type",
+      "owl:FunctionalProperty"
+     ],
+     "passage": "EP-2-ed6:1"
+    },
+    {
+     "triple": [
+      "bm:C-70",
+      "bm:current-at-30-degC",
+      "160 A"
+     ],
+     "passage": "CT-5-ed2:1",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    },
+    {
+     "triple": [
+      "bm:C-70",
+      "bm:current-at-30-degC",
+      "148 A"
+     ],
+     "passage": "LR-18-ed1:1",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    }
+   ]
+  },
+  "joint-method": {
+   "case_rules": [
+    {
+     "passage": "JM-1-ed3:1",
+     "condition": "The two sheets have the same metal and the assembly has access from both sides.",
+     "action": "Spot welding joins the sheets."
+    },
+    {
+     "passage": "JM-1-ed3:2",
+     "condition": "The sheets have different metals and the continuous temperature stays at or below 90 °C.",
+     "action": "An adhesive bond joins the sheets. An adhesive bond does not fit a part that the service plan removes."
+    },
+    {
+     "passage": "JM-1-ed3:3",
+     "condition": "The sheets have different metals and the assembly has access from both sides.",
+     "action": "Clinching joins the sheets without an additional part."
+    },
+    {
+     "passage": "JM-1-ed3:4",
+     "condition": "The assembly has access from one side and the total sheet thickness lies between 1.5 mm and 5 mm.",
+     "action": "A blind rivet fits a part with at most 2 removals during the service life."
+    },
+    {
+     "passage": "JM-1-ed3:5",
+     "condition": "The assembly has access from one side and the sheet that holds the nut has a thickness of at least 1.2 mm.",
+     "action": "A blind rivet nut with a screw fits. The number of removals has no limit. The screw needs an insulating washer when the two sheets have different metals."
+    },
+    {
+     "passage": "JM-1-ed3:6",
+     "condition": "Several methods fit.",
+     "action": "The design uses the method with the lowest mass for each joint."
+    }
+   ]
+  },
+  "change-trace": {
+   "links": [
+    [
+     "AR-3-ed11:1",
+     "reads",
+     "IF-12-ed4:1"
+    ],
+    [
+     "AR-3-ed11:2",
+     "reads",
+     "AR-3-ed11:1"
+    ],
+    [
+     "AR-3-ed11:3",
+     "reads",
+     "IF-12-ed4:1"
+    ],
+    [
+     "AR-3-ed11:4",
+     "reads",
+     "AR-3-ed11:3"
+    ],
+    [
+     "AR-3-ed11:5",
+     "reads",
+     "AR-3-ed11:2"
+    ],
+    [
+     "AR-3-ed11:6",
+     "reads",
+     "AR-3-ed11:2"
+    ],
+    [
+     "AR-3-ed11:7",
+     "reads",
+     "AR-3-ed11:6"
+    ],
+    [
+     "AR-3-ed11:8",
+     "reads",
+     "AR-3-ed11:5"
+    ],
+    [
+     "AR-3-ed11:9",
+     "reads",
+     "AR-3-ed11:2"
+    ]
+   ]
+  },
+  "gearbox-oil": {
+   "facts": [
+    {
+     "triple": [
+      "bm:L4",
+      "bm:oil",
+      "synthetic oil"
+     ],
+     "passage": "PO-14-ed1:2",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:L4",
+      "bm:oil-temperature",
+      "363 K"
+     ],
+     "passage": "OT-6-ed1:1",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    },
+    {
+     "triple": [
+      "bm:G",
+      "bm:oil-change-at-70-degC",
+      "20000 h"
+     ],
+     "passage": "GM-2-ed5:2",
+     "object_kind": "literal",
+     "datatype": "cdt:ucum"
+    }
+   ]
+  },
+  "log-retention": {
+   "facts": [
+    {
+     "triple": [
+      "bm:audit-log",
+      "bm:volume-for-each-day",
+      "2.4 GB"
+     ],
+     "passage": "LS-2-ed6:1",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:access-log",
+      "bm:volume-for-each-day",
+      "5.0 GB"
+     ],
+     "passage": "LS-2-ed6:1",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:audit-log",
+      "bm:age-at-compression",
+      "30 days"
+     ],
+     "passage": "LS-2-ed6:2",
+     "object_kind": "literal"
+    },
+    {
+     "triple": [
+      "bm:audit-log",
+      "bm:size-after-compression",
+      "25 %"
+     ],
+     "passage": "LS-2-ed6:2",
+     "object_kind": "literal"
+    }
+   ]
+  }
+ }
+}

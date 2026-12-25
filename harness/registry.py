@@ -90,7 +90,19 @@ class Mismatch(ValueError):
 
 
 class Refusal(ValueError):
-    """The entry ended with an error."""
+    """The entry ended with an error. `condition` is the last line of its message, or its return code."""
+
+    def __init__(self, message, condition=None):
+        super().__init__(message)
+        self.condition = condition
+
+
+class StepOutput(ValueError):
+    """A step ended without an error, and its result is no JSON object or does not fit."""
+
+    def __init__(self, message, place):
+        super().__init__(message)
+        self.place = place
 
 
 def reported(message, place):
@@ -143,7 +155,8 @@ def record(value, place, required, optional=()):
     require(type(value) is dict, f"{place}: expected an object")
     fields = dict(required, **dict(optional))
     for name in value:
-        require(name in fields, reported(f"{place}: unknown field {name}", f"{place}: unknown field"))
+        if name not in fields:
+            raise ValueError(reported(f"{place}: unknown field {name}", f"{place}: unknown field"))
     for name in required:
         require(name in value, f"{place}.{name}: missing field")
     for name, item in value.items():
@@ -156,9 +169,15 @@ def records(value, place, required, optional=(), *, key=None):
     for index, item in enumerate(value):
         record(item, f"{place}[{index}]", required, optional)
         if key:
-            require(item[key] not in seen, reported(f"{place}[{index}].{key}: repeated value {item[key]}",
-                                                    f"{place}[{index}].{key}: repeated value"))
+            if item[key] in seen:
+                raise ValueError(reported(f"{place}[{index}].{key}: repeated value {item[key]}",
+                                          f"{place}[{index}].{key}: repeated value"))
             seen.add(item[key])
+
+
+def distinct(value, place):
+    lines(value, place)
+    require(len(set(value)) == len(value), f"{place}: repeated value")
 
 
 def value_type(value, place):
@@ -200,7 +219,8 @@ def interface_field(value, place):
 
 DEFINITION = dict(
     subject=line, goal=line, method=line, prerequisites=lines, effects=lines, selection=lines,
-    steps=lambda value, place: records(value, place, dict(id=line, action=line), key="id"),
+    steps=lambda value, place: records(value, place, dict(id=line, action=line),
+                                       dict(entry=line, inputs=distinct, needs=distinct, outputs=quantities), key="id"),
     inputs=lambda value, place: quantities(value, place, required=boolean),
     outputs=quantities,
     references=lambda value, place: records(value, place, dict(id=line),
@@ -216,7 +236,48 @@ def definition(contract):
     if "definition" not in contract:
         return {}
     record(contract["definition"], "definition", {}, DEFINITION)
+    if "entry" in contract:
+        check_steps(contract)
     return contract["definition"]
+
+
+def check_steps(contract):
+    """Check the relations between the steps, the inputs and the files of a contract. A step with `entry` is bound."""
+    stated = contract["definition"]
+    steps = stated.get("steps", [])
+    if not any("entry" in step for step in steps):
+        for index, step in enumerate(steps):
+            for name in ("inputs", "needs", "outputs"):
+                require(name not in step, f"definition.steps[{index}].{name}: this field needs the field entry")
+        return
+    require("cad_reader" not in contract, "definition.steps: the contract of a CAD reader accepts no step with an entry")
+    inputs = [row["name"] for row in stated.get("inputs", [])]
+    for index, name in enumerate(inputs):
+        require(name.split(".")[0] != "steps",
+                f"definition.inputs[{index}].name: the name steps holds the results of the earlier steps")
+    files, earlier = [contract["entry"], *contract.get("dependencies", [])], []
+
+    def known(names, allowed, place, problem):
+        for index, name in enumerate(names):
+            if name not in allowed:
+                raise ValueError(reported(f"{place}[{index}]: {name} {problem}", f"{place}[{index}]: the value {problem}"))
+
+    for index, step in enumerate(steps):
+        place = f"definition.steps[{index}]"
+        require("entry" in step, f"{place}.entry: missing field. Each step has an entry or no step has it")
+        require(step["entry"] in files and step["entry"].endswith(".py"),
+                f"{place}.entry: expected the entry of the contract or a Python file of its dependencies")
+        known(step.get("inputs", []), inputs, f"{place}.inputs", "is no name of definition.inputs")
+        known(step.get("needs", []), earlier, f"{place}.needs", "is no earlier step")
+        earlier.append(step["id"])
+    require(steps[-1]["entry"] == contract["entry"],
+            f"definition.steps[{len(steps) - 1}].entry: the last step has the entry of the contract")
+
+
+def bound_steps(contract):
+    """Return the steps of a contract when each one has its own entry, or []."""
+    steps = definition(contract).get("steps", [])
+    return steps if steps and "entry" in steps[0] else []
 
 
 def locate(data, path):
@@ -309,16 +370,23 @@ def check_input(contract, data):
 
 def invoke(snapshot, data):
     """Run one procedure in the sandbox. `snapshot["record"]`, a dictionary of the caller, receives its messages."""
-    record = snapshot.get("record", {})
-    limit = snapshot["contract"].get("timeout_s", TIMEOUT_S)
-    shown = snapshot["contract"].get("message_limit", MESSAGE_LIMIT)
+    contract = snapshot["contract"]
     require(
         snapshot["host"] == host(), "host changed, stage and check this procedure again"
     )
-    data = check_input(snapshot["contract"], data)
+    data = check_input(contract, data)
+    if bound_steps(contract):
+        return run_steps(snapshot, data)
+    return run_entry(snapshot, contract["entry"], snapshot["files"], data, snapshot.get("record", {}))
+
+
+def run_entry(snapshot, entry, files, data, record):
+    """Run one file with these files beside it. `record` receives its messages."""
+    limit = snapshot["contract"].get("timeout_s", TIMEOUT_S)
+    shown = snapshot["contract"].get("message_limit", MESSAGE_LIMIT)
     with tempfile.TemporaryDirectory() as work:
         root = Path(work).resolve()
-        for name, blob in snapshot["files"].items():
+        for name, blob in files.items():
             path = root / relative(name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(base64.b64decode(blob, validate=True))
@@ -330,7 +398,7 @@ def invoke(snapshot, data):
                 sys.executable,
                 "-IB",
                 str(WORKER),
-                snapshot["contract"]["entry"],
+                entry,
                 str(request),
             ]
         )
@@ -361,7 +429,10 @@ def invoke(snapshot, data):
             raise ProcedureNotRun("the sandbox did not start the procedure: " + (
                 said[-FAILURE_TEXT:].decode(errors="replace").strip() or f"return code {process.returncode}"))
         if process.returncode:
-            raise Refusal("procedure failed: " + said[-FAILURE_TEXT:].decode(errors="replace"))
+            failure = said[-FAILURE_TEXT:].decode(errors="replace")
+            shown_lines = [row.strip() for row in failure.splitlines() if row.strip()]
+            raise Refusal("procedure failed: " + failure,
+                          shown_lines[-1] if shown_lines else f"return code {process.returncode}")
         output = procedure_output(process.stdout, record, shown)
         reader = snapshot["contract"].get("cad_reader")
         if reader:
@@ -377,6 +448,183 @@ def invoke(snapshot, data):
                 "procedure read a different input",
             )
         return output
+
+
+STEP_RESULT = ("key", "result", "result_digest", "request_id")
+
+
+def step_files(snapshot, step):
+    """The files that a step can read: its entry and each file that is no entry of another step."""
+    entries = {row["entry"] for row in bound_steps(snapshot["contract"])}
+    return {name: blob for name, blob in snapshot["files"].items() if name == step["entry"] or name not in entries}
+
+
+def step_values(contract, step, data):
+    """Return {path: value} of the declared inputs in their declared units, or None when one of them does not fit."""
+    names = step.get("inputs", [])
+    try:
+        data = check_input(contract, data)
+    except Mismatch:
+        # Another input can cause the refusal. This step reads its own inputs only.
+        rows = [row for row in definition(contract)["inputs"] if row["name"] in names]
+        try:
+            data = check_input(dict(definition=dict(inputs=rows)), data)
+        except Mismatch:
+            return None
+    return picked(step, data)
+
+
+def picked(step, data):
+    found = ((path, *locate(data, path)) for path in step.get("inputs", []))
+    return {path: parent[name] for path, parent, name in found if parent is not None}
+
+
+def used_results(step, rows):
+    """Return {step ID: result digest} for the steps that this step needs, or None while one of them has no result."""
+    used = {name: rows.get(name, {}).get("result_digest") for name in step.get("needs", [])}
+    return None if None in used.values() else used
+
+
+def step_key(project, snapshot, step, values, used):
+    """Identify the result of a step by all that the step reads and by the check of its result."""
+    files = {name: digest(base64.b64decode(blob)) for name, blob in step_files(snapshot, step).items()}
+    return digest([project, snapshot["host"], step["entry"], files, values, step.get("outputs", []), used])
+
+
+def take_step(row, found, request_id):
+    row.update({name: found[name] for name in STEP_RESULT},
+               state="verified" if found["request_id"] == request_id else "reused")
+
+
+def step_rows(project, snapshot, data, stored, request_id=None):
+    """Return one row for each bound step before a run. `stored` gives the stored row of a key, or None."""
+    contract, rows = snapshot["contract"], {}
+    for step in bound_steps(contract):
+        row = rows[step["id"]] = dict(id=step["id"], action=step["action"], state="not_started",
+                                      inputs=step.get("inputs", []), needs=step.get("needs", []))
+        values, used = step_values(contract, step, data), used_results(step, rows)
+        found = None if values is None or used is None else stored(step_key(project, snapshot, step, values, used))
+        if found:
+            take_step(row, found, request_id)
+    return list(rows.values())
+
+
+def run_steps(snapshot, data):
+    """Run each bound step alone, in the order of the definition, and return the result of the last one.
+
+    `snapshot["stored"]` gives the stored row of a key, and `snapshot["keep"]` writes the rows before the next step.
+    """
+    contract, record = snapshot["contract"], snapshot.get("record", {})
+    steps, project, request_id = bound_steps(contract), snapshot.get("project"), snapshot.get("request_id")
+    stored = snapshot.get("stored", lambda key: None)
+    rows = record["steps"] = step_rows(project, snapshot, data, stored, request_id)
+    known = {row["id"]: row for row in rows}
+    for index, (step, row) in enumerate(zip(steps, rows)):
+        if "result" in row:
+            continue
+        values, used = picked(step, data), used_results(step, known)
+        key = step_key(project, snapshot, step, values, used)
+        # A step that ran in this request can give the result that a stored row needs.
+        found = stored(key)
+        if found:
+            take_step(row, found, request_id)
+        else:
+            own = {}
+            try:
+                output = run_entry(snapshot, step["entry"], step_files(snapshot, step), step_input(values, known, used), own)
+                fit_step(contract, step, output, own, last=index == len(steps) - 1)
+                row.update(state="verified", key=key, result=output, result_digest=digest(output), request_id=request_id)
+            except (ValueError, OSError) as error:
+                row["state"] = "failed"
+                record["failed_step"] = failed_step(step, error, values, rows, index, request_id)
+                raise step_error(index, error, record["failed_step"]) from error
+            finally:
+                messages = own.pop("procedure_messages", None)
+                if messages:
+                    record["procedure_messages"] = joined_messages(record.get("procedure_messages"), step["id"], messages)
+                record.update(own)
+        if index < len(steps) - 1:
+            # The caller stores the result of the last step with the result of the procedure.
+            snapshot.get("keep", lambda rows: None)(rows)
+    return rows[-1]["result"]
+
+
+def step_input(values, known, used):
+    """Put each value at its path. A path inside another declared path stands after it."""
+    given = {}
+    for path in sorted(values, key=len):
+        *parents, name = path.split(".")
+        parent = given
+        for key in parents:
+            parent = parent.setdefault(key, {})
+        parent[name] = copy.deepcopy(values[path])
+    return dict(given, steps={name: known[name]["result"] for name in used}) if used else given
+
+
+def fit_step(contract, step, output, record, *, last):
+    """Check the result of a step. The result of the last step is the result of the procedure."""
+    try:
+        check_output(dict(checks=[], definition=dict(outputs=step.get("outputs", []))), output)
+        if last:
+            for path in contract["checks"]:
+                parent, name = locate(output, path)
+                require(parent is not None and parent[name] is not None, f"missing result field {path}")
+            check_output(contract, output)
+    except ValueError:
+        record["rejected_output"] = kept_text(encode(output), contract.get("message_limit", MESSAGE_LIMIT))
+        raise
+
+
+def failed_step(step, error, values, rows, index, request_id):
+    """State which step failed, its condition, the values that it read and the way to continue."""
+    known = {row["id"]: row for row in rows}
+    completed = [row["id"] for row in rows if "result" in row]
+    message = str(error)
+    if isinstance(error, Refusal):
+        cause, condition = "refused", error.condition
+    elif isinstance(error, OSError):
+        cause, condition = "not_run", message
+    else:
+        cause = "output"
+        condition = f"the result is no JSON object: {message}" if isinstance(error, json.JSONDecodeError) else message
+    kept = ", ".join(completed)
+    if cause == "not_run":
+        recovery = f"Run: eng_sk resume {request_id}" + (f". It reuses the results of the steps {kept}" if kept else "")
+    else:
+        inputs = ", ".join(step.get("inputs", []))
+        needs = ", ".join(step.get("needs", []))
+        source = f"the inputs {inputs}" if inputs else f"the inputs of the steps {needs}" if needs else ""
+        recovery = ((f"Correct {source}, or stage and activate" if source else "Stage and activate")
+                    + f" a correction of {step['entry']}. Then send a new request ID."
+                    + (f" It reuses each completed step whose files, inputs and used results stay equal: {kept}." if kept else ""))
+    return dict(
+        id=step["id"], action=step["action"], cause=cause, condition=condition,
+        evidence=dict(inputs=values, message=message, needs=[
+            dict(id=name, request_id=known[name]["request_id"], result_digest=known[name]["result_digest"])
+            for name in step.get("needs", [])]),
+        recovery=recovery, completed=completed, not_started=[row["id"] for row in rows[index + 1:]])
+
+
+def step_error(index, error, failure):
+    """Return the error of a step in its own class with the ID of the step before its text."""
+    message = f"step {failure['id']}: " + (failure["evidence"]["message"])
+    if isinstance(error, Refusal):
+        silent = failure["evidence"]["message"].endswith(": ")
+        return Refusal(message + (error.condition if silent else ""), error.condition)
+    if isinstance(error, OSError):
+        return (TimeoutError if isinstance(error, TimeoutError) else ProcedureNotRun)(message)
+    return StepOutput(message, f"definition.steps[{index}]: the result does not fit")
+
+
+def joined_messages(earlier, ident, messages):
+    """Join the messages of the steps of one run, each one after the ID of its step."""
+    parts = [row for row in (earlier, messages) if row]
+    row = dict(text=(earlier["text"].rstrip("\n") + "\n" if earlier else "") + f"step {ident}: " + messages["text"],
+               bytes_total=sum(part["bytes_total"] for part in parts))
+    cut = next((part["left_out"] for part in parts if "left_out" in part), None)
+    if cut:
+        row.update(bytes_shown=sum(part.get("bytes_shown", part["bytes_total"]) for part in parts), left_out=cut)
+    return row
 
 
 def field(record, path):
@@ -603,7 +851,7 @@ def stage(store, contract, *, bundle=None):
             record = {}
             output = invoke(dict(snapshot, record=record), case["input"])
             check_output(contract, output)
-        except Mismatch as error:
+        except (Mismatch, StepOutput) as error:
             place = f"cases[{index}]"
             raise ValueError(reported(f"{place}: {error}", f"{place}: {error.place}")) from error
         require(case["expected"], "missing regression criteria")

@@ -1,4 +1,5 @@
 """Command gate with the checks file of the ontology KB: kb/ontology-engineering/checks.json."""
+import importlib.util
 import sys
 import unittest
 from pathlib import Path
@@ -9,7 +10,12 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import ontology  # noqa: E402
 import passages  # noqa: E402
-from test_ontology_iteration4 import GateFixture  # noqa: E402
+
+# The generic module has the file name of this one, so it is loaded by its path under another name.
+_spec = importlib.util.spec_from_file_location('generic_test_ontology_iteration4', ROOT / 'tests' / 'test_ontology_iteration4.py')
+_generic = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_generic)
+GateFixture = _generic.GateFixture
 
 
 class GateTests(GateFixture, unittest.TestCase):

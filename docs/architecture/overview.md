@@ -47,7 +47,7 @@ The [installation guide](https://github.com/leomrocha/engineering-skills/blob/ma
 
 > Review the inspection record against the current drawing limits. Identify the source records and leave the drawing unchanged.
 
-1. **Route.** The engineering router selects the discipline and relevant procedures. A request to load a role alone waits for the task.
+1. **Route.** The engineering router selects the discipline and relevant procedures. The hook gives the instructions for the kind of work: here a review, with the edit of the drawing refused. A request to load a role alone waits for the task.
 2. **Find evidence.** The project can use its records or query a configured knowledge collection through the Model Context Protocol (MCP). Keep source revisions and locators with each claim. A drawing limit needs the right feature, units, revision and boundary conditions.
 3. **Reuse.** The Associative Memory and Retrieval Module returns scoped references for five memory roles: working (task state), episodic (verified cases, failures and stage results), semantic (documents and pinned knowledge evidence), procedural (procedures and scripts) and decision (rules, conflicts, routes and choices). Each candidate keeps its provenance and eligibility. A previous comparison belongs to its original inputs. If only a limit changes, the measurement can still apply while the verdict needs a new comparison.
 4. **Act within scope.** The tolerance tool can compare the supplied value and limits. The launcher can reuse a matching verified read-only calculation after checking its authority and pinned basis. A review leaves the product unchanged. An authorized operation through the launcher checks its own prerequisites and records an outcome.

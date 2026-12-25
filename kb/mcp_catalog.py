@@ -78,10 +78,10 @@ SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 SEARCH_DESCRIPTIONS = {
     'statements': ('Return the source statements of the selected KB whose ID or text contains term or whose term '
                    'alias equals term, case ignored, each with its section, edition and document. Call it to read statement text by a literal substring. Call '
-                   'statement_source for one statement by exact ID; call search_kbs for a ranked search over aliases.'),
+                   'statement_source for one statement by exact ID; recovery stands in a reply without a row, as in search_kbs; call search_kbs for a ranked search over aliases.'),
     'passages': ('Return the source passages of the selected KB whose ID, summary or locator contains term, each with '
                  'its section, edition, document and ingestion evidence. Call it to find a passage by a literal '
-                 'substring. Call passage_source for one passage by exact ID; call search_kbs for a ranked search.'),
+                 'substring. recovery stands in a reply without a row, as in search_kbs. Call passage_source for one passage by exact ID; call search_kbs for a ranked search.'),
 }
 CATALOG_TOOLS = {
     'list_kbs': ('Return each configured KB alias with its availability, layers, supported tools and error. Call it '
@@ -102,8 +102,12 @@ CATALOG_TOOLS = {
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
                    'and stand outside the matches, each with its source and the reason of the relation. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
+                   'recovery stands in a reply without a match, and when each match is only a link between two concepts. causes names '
+                   'what each source lacks. records holds what the other written forms, the linked concepts, the text without the '
+                   'filters and the passages of the entity give, each with its step, its basis and its limit. A record of recovery is '
+                   'no match, and an empty search states nothing about the content of a publication. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit role_text related_limit related_offset', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit role_text related_limit related_offset recovery_limit recovery_offset', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -111,14 +115,16 @@ CATALOG_TOOLS = {
     **{name: (description, 'kb '+keys+(' source_revision' if name in {'get','source','evaluate','discover','select'} else ''), 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: (description, 'kb ' + keys, 'kb ' + required) for name, (description, keys, required) in {**CASE_TOOLS, **rule_search.TOOLS}.items()},
-    **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset related_limit related_offset', 'kb') for name in SEARCH},
+    **{name: (SEARCH_DESCRIPTIONS.get(name, ''), 'kb term limit offset related_limit related_offset recovery_limit recovery_offset', 'kb') for name in SEARCH},
     'facts': ('Return the stored facts of the selected KB whose ID, subject, predicate, object, subject form or '
               'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
+              'recovery stands in a reply without a row, as in search_kbs. '
               'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
-              'kb term limit offset related_limit related_offset', 'kb'),
+              'kb term limit offset related_limit related_offset recovery_limit recovery_offset', 'kb'),
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
-                 'citations. Supply as_of (YYYY-MM-DD) to filter by validity. Call it to define a term. Call facts for '
-                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset', 'kb term'),
+                 'citations. Supply as_of (YYYY-MM-DD) to filter by validity. recovery stands in a reply without a meaning, as in search_kbs. '
+                 'Call it to define a term. Call facts for '
+                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset recovery_limit recovery_offset', 'kb term'),
     'fact_record': ('Read one fact by exact ID and optional catalog source revision. derivation gives the rule, run '
                     'date, premises and limits of the one stored proof. origin and the validity dates describe the '
                     'stored assertion. conflicts lists the violations that use a fact of the proof.',
@@ -167,6 +173,8 @@ FIELD_TYPES.setdefault('vector_limit', ('integer', int))
 FIELD_TYPES.setdefault('role_text', ('integer', int))
 FIELD_TYPES.setdefault('related_limit', ('integer', int))
 FIELD_TYPES.setdefault('related_offset', ('integer', int))
+FIELD_TYPES.setdefault('recovery_limit', ('integer', int))
+FIELD_TYPES.setdefault('recovery_offset', ('integer', int))
 ARGUMENTS.update({
     'detail': 'Output detail: full or references. Default full preserves the existing response. '
               'Example: "references".',
@@ -195,6 +203,10 @@ ARGUMENTS.update({
     'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}. '
                      'Example: 200.',
     'related_offset': 'Offset in the general rules of the same page; take it from related_rules.page.next_offset. Example: 50.',
+    'recovery_limit': 'Count of the records, and of the documents of each cause, in recovery, with no upper limit; 0 gives each one. '
+                      'Default 1000. Example: 200.',
+    'recovery_offset': 'Offset in the records and the documents of recovery; take it from recovery.page.next_offset or from '
+                       'next_offset of a cause. Example: 1000.',
     'role_text': 'Count of characters up to which the search reads the text of a page record for its role, a contents page or an '
                  'index page; 0 reads each text. Default 1000000. page_role_missing in a record names a longer text. '
                  'Example: 30000000.',
@@ -691,6 +703,18 @@ def read_annotation_extensions(config):
 
 
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
+SUBSET = ('This file is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
+          'not show that the complete knowledge base has no record.')
+
+
+def mini_file(path):
+    """The subset database that Git holds beside a complete database: mini-ontology.sqlite3 for ontology.sqlite3."""
+    return path.with_name('mini-' + path.name)
+
+
+def installed_file(path):
+    """The complete database at path, or its subset when nothing exists at path. A damaged complete file stays selected."""
+    return mini_file(path) if not os.path.lexists(path) and mini_file(path).is_file() else path
 
 
 def catalog_metadata(config, data_root=None, *, project=None, compact=False):
@@ -699,13 +723,17 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     extensions = read_annotation_extensions(config)
     if (set(canonical) | {'engineering-resources'}) & {alias.casefold() for alias in extra}:
         raise ValueError('project catalog cannot redefine a canonical or retired KB alias')
-    paths = {name: data_root / rel if data_root else None for name, rel in canonical.items()}
+    complete = [data_root / rel for rel in canonical.values()] if data_root else []
+    paths = {name: installed_file(data_root / rel) if data_root else None for name, rel in canonical.items()}
+    unused = {mini_file(path) for path in complete if installed_file(path) == path}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
     discoveries = {}
     settings_record = {}
     if project is not None:
         settings_record = read_project_data(project_binding(project))
         for path,group,error in discovery(project,settings_record,inspect_headers=not compact):
+            if path in unused:      # the complete database of this subset is the source of the alias
+                continue
             alias = source_name(project,path)
             prior = discoveries.get(alias)
             if prior and prior[0] != path:
@@ -896,6 +924,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             connections[alias] = db
             identities[identity] = alias
             info.update(layers=layers, tools=ops, _identity=identity)
+            if alias in canonical and path == mini_file(data_root / canonical[alias]):
+                info['subset'] = SUBSET
         except OSError:
             info.update(error='cannot access designated KB file', tools=[])
         except (ValueError, sqlite3.Error) as exc:
@@ -970,7 +1000,8 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
             kinds.extend(kind for tool, kind in (('media_record', 'media'), ('discovery_record', 'discovery'))
                          if tool in tools)
             rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
-                             revision=revision, impact_kinds=impact_kinds(info)))
+                             revision=revision, impact_kinds=impact_kinds(info),
+                             **({'subset': info['subset']} if 'subset' in info else {})))
         else:
             status = 'absent' if info is None else info.get('_availability', 'unavailable')
             reason = 'unknown KB alias' if info is None else info.get('error', 'the source is unavailable')
@@ -1050,6 +1081,17 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             public['tools'] = list(dict.fromkeys([*info['tools'], 'impact']))
             public['impact_kinds'] = kinds
         return public
+
+    def recovered(databases, alias, name, args, page):
+        """The key recovery of a list tool that gives no row for a text."""
+        from search_recovery import needed, page_of
+        page_of(args)
+        if not needed(args.get('term'), [], page['total']):
+            return {}
+        from catalog_search import LINK_SECONDS, TOOLS, recover_search
+        kinds = [TOOLS[name]] if name in TOOLS else []
+        return {'recovery': recover_search(databases, catalog, dict(args, kinds=kinds), dispatch, read_records,
+                                           [dict(kb=alias, outcome='complete_no_match')], [], LINK_SECONDS, name)}
 
     def dispatch(databases, name, args):
         if name == 'list_kbs' and args.get('detail') == 'references':
@@ -1153,8 +1195,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             return {'kb': alias, 'result': found[0]}
         if name == 'meanings':
             result = meanings(db, params)
-            return {'kb': alias, 'result': result,
-                    'page': list_page(params, result, lambda: meanings(db, params, count=True), CASE_LIMIT)}
+            page = list_page(params, result, lambda: meanings(db, params, count=True), CASE_LIMIT)
+            return {'kb': alias, 'result': result, 'page': page, **recovered(databases, alias, name, params, page)}
         if name == 'media_record':
             from catalog_search import media_record
             return {'kb':alias,'result':media_record(db,params['id'])}
@@ -1223,6 +1265,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 params, result, lambda: read_records(db, name, params, alias=alias, count=True))}
             if name in SEARCH:
                 page.update(related_to(db, alias, name, result, params))
+                page.update(recovered(databases, alias, name, params, page['page']))
             if catalog_revision(db, info)[0] != revision:
                 raise ValueError('catalog changed during query, retry the same operation')
             return {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
@@ -1237,6 +1280,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if name in SEARCH:
             reply['page'] = list_page(params, result, lambda: read_records(db, name, params, alias=alias, count=True))
             reply.update(related_to(db, alias, name, result, params))
+            reply.update(recovered(databases, alias, name, params, reply['page']))
         return reply
     return dispatch
 
@@ -1461,6 +1505,10 @@ def complete_external(result, live, phrase, resource, observe=None, term=None):
         result['matches'] = [row for row in result['matches'] if row['kb'] != alias]
         result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,
                                       source_url=state.get('used_endpoint'), retrieved_at=state.get('retrieved_at')) for row in rows)
+    recovery = result.pop('recovery', None)
+    if recovery and not result['matches']:
+        from search_recovery import with_live_states
+        result['recovery'] = with_live_states(recovery, [item for item in result['sources'] if item['kb'] in live])
     if term is not None:
         from catalog_ranking import rank
         rank(result['matches'], term or phrase)

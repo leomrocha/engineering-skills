@@ -249,7 +249,7 @@ def build(source_id, lines, passages, entities, language='und', valid_from=None)
                 entity = stored or resolve(english or term, kind)
                 if stored:
                     english = ''
-                if kinds.setdefault(entity, kind) != kind:
+                if kinds.setdefault(entity, kind) not in (None, kind):
                     note(count, f'the line gives the kind {kind}, and {entity} has the kind {kinds[entity]}: the first kind stays',
                          ' || '.join(cells))
                 definition = (find_quote(quote, row['text']) or row.get('layout_text')

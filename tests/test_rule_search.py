@@ -427,6 +427,59 @@ class RelatedRules(unittest.TestCase):
         self.assertEqual((page['total'], page['next_offset'], page['has_more']), (43, len(shown), True))
         self.assertIn(f'This reply shows {len(shown)}.', small['related_rules']['text'])
 
+    def test_a_small_reply_leads_to_each_rule(self):
+        # The references fill the size limit, and the page keeps place for one rule.
+        self.write(*(f"INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) VALUES('f{n}','x:T-9','x:part{n}',"
+                     "'x:outlet_valve','asserted','p-old')" for n in range(60)))
+        ask = lambda size, **args: self.call('search_kbs', 'T-9', detail='references', page_size=100, reply_bytes=size, **args)  # noqa: E731
+        whole = self.call('search_kbs', 'T-9', detail='references', page_size=100, reply_bytes=0)
+        for size in (9000, 16384, 30000):
+            with self.subTest(size=size):
+                read, offset = [], 0
+                while offset is not None:
+                    reply = ask(size, related_offset=offset)
+                    self.assertTrue(0 < len(reply['matches']) == reply['page']['next_offset'] < len(whole['matches']))
+                    part = reply['related_rules']
+                    self.assertTrue(part['rules'])
+                    read += [row['id'] for row in part['rules']]
+                    offset = part['page']['next_offset']
+                self.assertEqual(sorted(read), sorted(row['id'] for row in whole['related_rules']['rules']))
+
+    def test_a_rule_beyond_the_size_limit_is_named_with_the_limit(self):
+        self.write(f"UPDATE kb_inference_rule SET action='{'Close the inlet. ' * 3000}'", 'DELETE FROM source_statement '
+                   "WHERE statement_id IN ('valve','sign')")
+        reply = self.call('search_kbs', 'T-9', detail='references', page_size=100, reply_bytes=16384)
+        self.assertTrue(reply['matches'])
+        related = reply['related_rules']
+        self.assertEqual((related['rules'], related['page']['total'], related['page']['has_more'], related['page']['next_offset']),
+                         ([], 1, True, None))
+        self.assertIn('The size limit of this reply leaves no place for a rule. The argument reply_bytes gives the limit', related['text'])
+        whole = self.call('search_kbs', 'T-9', detail='references', page_size=100, reply_bytes=0)['related_rules']
+        self.assertEqual(([row['id'] for row in whole['rules']], 'size limit' in whole['text']), (['leak'], False))
+
+    def test_a_rule_with_an_unreadable_pattern_keeps_the_other_rules(self):
+        for pattern in ('no JSON', '[1]', '{"body":[7]}'):
+            with self.subTest(pattern=pattern):
+                self.write(f"UPDATE kb_inference_rule SET body_pattern='{pattern}'")
+                related = self.call('statements', 'T-9')['related_rules']
+                self.assertEqual({row['id'] for row in related['rules']}, {'leak', 'sign', 'valve'})
+                self.assertEqual(related['information'], 'INCOMPLETE')
+                self.assertIn('store: count of rules with an unreadable pattern: 1 (for example leak).', related['text'])
+
+    def test_a_statement_without_a_kind_is_named(self):
+        self.write("UPDATE source_statement SET statement_kind=NULL WHERE statement_id IN ('sign','valve')")
+        related = self.call('statements', 'T-9')['related_rules']
+        # The title of the document of valve names rules, so its kind is not needed.
+        self.assertEqual({row['id'] for row in related['rules']}, {'leak', 'valve'})
+        self.assertEqual(related['information'], 'INCOMPLETE')
+        self.assertIn('count of statements without a recorded kind: 1 (for example sign).', related['text'])
+
+    def test_a_failed_comparison_states_no_absence(self):
+        with mock.patch('rule_search.general_rules', side_effect=sqlite3.OperationalError('interrupted')):
+            text = self.call('search_kbs', 'T-9', time_limit=30)['related_rules']['text']
+        self.assertEqual(text, 'The comparison gave no rule with a relation to the found records. The comparison is incomplete: '
+                               'store: the time limit ended the read of the rules.')
+
     def test_a_file_without_a_related_rule_says_so(self):
         self.write("DELETE FROM kb_rule_exception", "DELETE FROM kb_inference_rule", "UPDATE source_statement SET statement_kind='reported_result'",
                    "UPDATE source_document SET title='Notes'")

@@ -120,6 +120,10 @@
       "source_guidance",
       "digest"
     ],
+    "optional": [
+      "partial"
+    ],
+    "partial": "Present when no alternative reaches the intended result and a stage of an incomplete chain is usable. Each row has id, outcome, usable, open with the reasons, and waiting.",
     "authority": "A proposal grants no approval or execution authority."
   }
 }

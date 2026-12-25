@@ -55,7 +55,7 @@ def run(args, cwd=None, ok=True):
 class MultiClientSetup(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='engineering-skills-multi-')
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.addCleanup(self.temp.cleanup)
 
     def project(self, name):

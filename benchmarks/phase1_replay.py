@@ -371,11 +371,19 @@ def lifecycle(store, data, observed, calls):
     return output, layers
 
 
+IMAGE_BYTES = {".png": b"\x89PNG\r\n\x1a\nsynthetic", ".jpg": b"\xff\xd8\xff\xe0synthetic"}
+
+
 def render_report(store, data, observed, calls):
-    """Write the synthetic records of a case, then let the public command read the records that its sections name."""
-    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records"))
+    """Write the synthetic records and images of a case, then let the public command read those that its sections name."""
+    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records", "image_files"))
     require(isinstance(data["sections"], list) and len(data["sections"]) <= 64, "invalid report sections")
-    request = {key: value for key, value in data.items() if key != "records"}
+    request = {key: value for key, value in data.items() if key not in ("records", "image_files")}
+    for name in data.get("image_files", ()):
+        path = Path(identifier(name))
+        require(path.suffix in IMAGE_BYTES and not path.is_absolute() and ".." not in path.parts, "invalid image name")
+        (store.project / path).parent.mkdir(parents=True, exist_ok=True)
+        (store.project / path).write_bytes(IMAGE_BYTES[path.suffix])
     for name, value in data.get("records", {}).items():
         require(name.endswith(".json") and "/" not in identifier(name), "invalid record name")
         (store.project / name).write_bytes(encode(value))
@@ -394,6 +402,15 @@ def render_report(store, data, observed, calls):
         path = store.project / row["path"]
         if path in read and digest(path.read_bytes()) == row["sha256"]:
             observed["evidence_reads"].add(path.stem)
+    links = result.get("image_links", [])
+    if links and all(row["state"] == "verified" and store.project / row["path"] in read
+                     and digest((store.project / row["path"]).read_bytes()) == row["sha256"] for row in links):
+        observed["obligations"].add("validate.image-links")
+    for section in result.get("sections", ()):
+        words = section.get("vocabulary") or {"applied": [], "kept": []}
+        # The same word changed in the prose and stayed in a literal field.
+        if any(row["to"] in section["markdown"] and row["from"] in {kept["word"] for kept in words["kept"]} for row in words["applied"]):
+            observed["obligations"].add("vocabulary.prose-only")
     return result, {"host_input": data, "report_output": result.get("markdown", "")}
 
 

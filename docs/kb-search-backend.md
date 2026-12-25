@@ -112,7 +112,40 @@ The candidates are the active rows of `kb_inference_rule` of the kinds `case` an
 
 A shared word shows that both texts name one subject. It does not show that the rule applies, and `text` of the reply says this. Each row has the text of the rule, its source, edition, locator, passage or statement ID, its known dates, `record` (the found record) and `related_records` (the count of found records with the relation). `further_rules_of_document` counts the rules of the same document that have no relation, and `text` names these documents.
 
-`related_limit` sets the count of the rows, and 0 gives each one. The default is 50. `related_rules.page` gives `total`, the counts by relation and `next_offset` for the argument `related_offset`. A compact reply shows as many rows as its size limit leaves place for, after all its references. When the time limit or an error ends the comparison, `information` is `INCOMPLETE` and `gaps` gives the reason.
+`related_limit` sets the count of the rows, and 0 gives each one. The default is 50. `related_rules.page` gives `total`, the counts by relation and `next_offset` for the argument `related_offset`. A compact reply shows as many rows as its size limit leaves place for beside its references. It keeps place for one rule, so `next_offset` leads to each rule, and `page.next_offset` leads to the references that this place takes. When the size limit has no place for the next rule, `has_more` is true, `next_offset` is null, and `text` names the argument `reply_bytes`.
+
+`information` is `INCOMPLETE` and `gaps` gives the reason in these cases: the time limit or an error ended the comparison, the file lacks a part of the schema, a rule holds an unreadable pattern, or a statement has no recorded kind and the title of its document names no rules. A reply without a rule then says that the comparison gave none, and it does not say that no rule exists.
+
+## Result without a match
+
+A request without a match shows that the stored records do not hold the typed text. It does not show what a publication contains. `search_kbs`, `statements`, `passages`, `facts`, `meanings` and `eng_sk recall` with the source `knowledge` then hold the key `recovery`. `search_kbs` and `eng_sk recall` hold it also when each match is a link between two concepts, because such a match gives no record about the term. `kb/search_recovery.py` holds the code. A request with another match has no key `recovery`.
+
+`recovery.causes` gives each cause with its source in `kb` and its `reason`:
+
+- `unsupported-argument`: the source does not support an argument or a record kind of the request.
+- `catalogue-unavailable`: the source did not open.
+- `ranking-miss`: the source holds records that a step of the recovery found.
+- `indexing-incomplete`: a time limit, a cancellation, an absent part of an index, or passages without a stored text, with their `count`.
+- `original-absent`: the source names a failed document without a file digest.
+- `extraction-failed`: the source has the original, and the text of the document or of some pages is absent. `pages_without_text` counts these pages.
+- `insufficient-evidence`: each step completed and found no record, and the source has no other cause.
+
+`original-absent` and `extraction-failed` list the `documents` with their states and the call of `discovery_record`, and `total` counts them. The server reads the recorded states. It opens no original file.
+
+`recovery.steps` gives each step with its search texts and its count of records. `already_found` counts the records that an earlier step or the request found:
+
+1. `written forms`: the other stored forms of the entity of the term, or of a run of its words, and the other aliases of the same statement.
+2. `linked concepts`: the forms of each entity that one stored fact connects with an entity of the term. The links are `skos:broader`, `skos:narrower`, `skos:related`, the `skos` matches, `rdfs:subClassOf`, `owl:equivalentClass` and `owl:sameAs`. The step follows one link and no chain.
+3. `other filters`: the typed text without the filters and the mode of the request. A list tool compares the whole text, so this step searches the words of the text in every record kind.
+4. `original passages`: the passages of the stored occurrences and of the definitions of the entity.
+
+`recovery.records` gives each found record one time, with `step`, `basis` (the form or the link), `limit` and `expand`. A recovered record is no match, and `matches` and `page.total` do not count it. A record of a linked concept has `link` with the stored fact and its known dates. `limit` then says that no stored record extends the record to the asked concept.
+
+`recovery_limit` sets the count of the records and of the documents of each cause. The default is 1000, and 0 gives each one. `recovery.page.next_offset` and `next_offset` of a cause give the value for `recovery_offset`. The recovery uses the time that the request has left, at most 10 seconds without `time_limit`. When this time ends, the step has a `reason` and `information` is `INCOMPLETE`. The request with one source and `time_limit` 0 has no time limit. `earlier_work` gives the command that searches the earlier tasks and the documents of the project. For a text of more than 4096 characters the command is `eng_sk recall -`: supply the text on the standard input.
+
+A source that holds none of the requested record kinds has the state `kind-unsupported` with `kinds_not_supported`, and its outcome is `incomplete`.
+
+The recovery needs a stored form or a stored link. It translates no text. Try it with invented records: `uv run --offline --no-sync python -B benchmarks/empty_search.py`.
 
 ## Quantities, sound marks and long terms
 

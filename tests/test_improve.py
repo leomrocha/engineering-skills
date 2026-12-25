@@ -699,7 +699,7 @@ class MeasureStepTest(MeasureRepoTestCase):
         self.assertEqual(measures['errors'], {})
         self.assertEqual(measures['competency_queries']['source.cq'],
                          dict(status='FAIL', level='L1', blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1,
-                              no_level=0))
+                              no_level=0, without_block=0))
         self.assertEqual(measures['gate']['checks']['source.closure']['defects']['entity_without_definition'], 1)
         self.assertEqual(measures['gate']['checks']['source.structure']['defects']['class_outside_upper'], 0)
         self.assertEqual(measures['gate']['checks']['source.quote_check']['defects'], 'unavailable')

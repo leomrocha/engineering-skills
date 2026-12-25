@@ -1,0 +1,393 @@
+{
+ "version": 1,
+ "tasks": [
+  {
+   "id": "release-approval",
+   "title": "Class, approvals and date of a software change",
+   "subject": "software",
+   "kind": "rule chain with an exception and dates",
+   "features": [
+    "consult_case",
+    "answer_goal"
+   ],
+   "as_of": "2026-10-23",
+   "simple": false,
+   "question": "Team Alder plans the change CR-204 for production on 2026-10-23. Which class does the change have on this date, how many approvals does it need, and may it enter production on this date? Give the first date from 2026-10-23 on which it may enter production without a new waiver.",
+   "fields": {
+    "change_class": {
+     "type": "choice",
+     "text": "class of the change",
+     "options": [
+      "A",
+      "B",
+      "C"
+     ]
+    },
+    "approvals": {
+     "type": "number",
+     "text": "number of approvals"
+    },
+    "may_enter_on_planned_date": {
+     "type": "yes_no",
+     "text": "the change may enter production on 2026-10-23"
+    },
+    "first_permitted_date": {
+     "type": "date",
+     "text": "first permitted date from 2026-10-23, form YYYY-MM-DD"
+    }
+   }
+  },
+  {
+   "id": "valve-retest",
+   "title": "Next bench test of a relief valve",
+   "subject": "mechanical",
+   "kind": "rule chain with an exception of an exception, dates and units",
+   "features": [
+    "consult_case",
+    "answer_goal"
+   ],
+   "as_of": "2026-09-01",
+   "simple": false,
+   "question": "Today is 2026-09-01. Which interval between two bench tests applies to the relief valve V-17, and when is its next bench test due? State the set pressure of V-17 in bar and if V-17 counts as a valve in corrosive service.",
+   "fields": {
+    "set_pressure_bar": {
+     "type": "number",
+     "text": "set pressure in bar",
+     "unit": "bar"
+    },
+    "counts_as_corrosive_service": {
+     "type": "yes_no",
+     "text": "V-17 counts as a valve in corrosive service"
+    },
+    "interval_months": {
+     "type": "number",
+     "text": "interval in months",
+     "unit": "months"
+    },
+    "next_test_due": {
+     "type": "date",
+     "text": "due date, form YYYY-MM-DD"
+    }
+   }
+  },
+  {
+   "id": "bolt-wrench",
+   "title": "Wrench for a bolted joint",
+   "subject": "mechanical",
+   "kind": "unit conversion before a comparison",
+   "features": [
+    "facts",
+    "fact_record"
+   ],
+   "as_of": "2026-07-01",
+   "simple": false,
+   "question": "Which wrench of the register gives a permitted preload for the bolts of the joint J-9? State the preload at the fixed torque of this wrench and the lowest and the highest preload over its accuracy band.",
+   "fields": {
+    "wrench": {
+     "type": "choice",
+     "text": "name of the wrench",
+     "options": [
+      "W1",
+      "W2",
+      "W3",
+      "W4"
+     ]
+    },
+    "preload_kN": {
+     "type": "number",
+     "text": "preload at the fixed torque in kN",
+     "unit": "kN"
+    },
+    "lowest_preload_kN": {
+     "type": "number",
+     "text": "lowest preload in kN",
+     "unit": "kN"
+    },
+    "highest_preload_kN": {
+     "type": "number",
+     "text": "highest preload in kN",
+     "unit": "kN"
+    }
+   }
+  },
+  {
+   "id": "cable-current",
+   "title": "Permitted current of a cable with disagreeing sources",
+   "subject": "electrical",
+   "kind": "two sources that disagree",
+   "features": [
+    "facts",
+    "fact_record"
+   ],
+   "as_of": "2026-09-01",
+   "simple": false,
+   "question": "Does the cable of the circuit K4 carry its load current in the hall H2? State the value at 30 °C that the design uses, the documents that disagree on this value, and the permitted current of the circuit K4 after all factors.",
+   "fields": {
+    "current_at_30C_A": {
+     "type": "number",
+     "text": "value at 30 °C that the design uses, in A",
+     "unit": "A"
+    },
+    "disagreeing_documents": {
+     "type": "set",
+     "text": "names of the documents that disagree, for example [\"AB-1\", \"CD-2\"]"
+    },
+    "permitted_current_A": {
+     "type": "number",
+     "text": "permitted current after all factors, in A",
+     "unit": "A"
+    },
+    "carries_the_load": {
+     "type": "yes_no",
+     "text": "the cable carries the load current"
+    }
+   }
+  },
+  {
+   "id": "evidence-count",
+   "title": "Independent evidence for a defect claim",
+   "subject": "software",
+   "kind": "repeated editions that count once",
+   "features": [
+    "search_kbs"
+   ],
+   "as_of": "2026-06-01",
+   "simple": false,
+   "question": "Claim: \"The connection pool of Quill 3.1 loses a connection when a query reaches its time limit.\" How many independent sources support this claim, which documents are these sources, and which level does the claim have?",
+   "fields": {
+    "independent_sources": {
+     "type": "number",
+     "text": "number of independent sources"
+    },
+    "source_documents": {
+     "type": "set",
+     "text": "names of the documents that count, for example [\"AB-1\", \"CD-2\"]"
+    },
+    "level": {
+     "type": "choice",
+     "text": "level of the claim",
+     "options": [
+      "single",
+      "supported",
+      "corroborated"
+     ]
+    }
+   }
+  },
+  {
+   "id": "joint-method",
+   "title": "Joining method for a cover panel",
+   "subject": "mechanical",
+   "kind": "choice between methods with conditions",
+   "features": [
+    "find_rules"
+   ],
+   "as_of": "2026-08-01",
+   "simple": false,
+   "question": "Which joining method does the design use for the cover panel P-20? State the number of removals of the panel during the service life, if the joint needs an insulating washer, and the mass for each joint.",
+   "fields": {
+    "method": {
+     "type": "choice",
+     "text": "joining method",
+     "options": [
+      "spot welding",
+      "adhesive bond",
+      "clinching",
+      "blind rivet",
+      "blind rivet nut"
+     ]
+    },
+    "removals": {
+     "type": "number",
+     "text": "number of removals during the service life"
+    },
+    "insulating_washer": {
+     "type": "yes_no",
+     "text": "the joint needs an insulating washer"
+    },
+    "mass_g": {
+     "type": "number",
+     "text": "mass for each joint in g",
+     "unit": "g"
+    }
+   }
+  },
+  {
+   "id": "change-trace",
+   "title": "Effects of a changed message field",
+   "subject": "software",
+   "kind": "trace from a change to its effects",
+   "features": [
+    "impact"
+   ],
+   "as_of": "2026-09-01",
+   "simple": false,
+   "question": "Edition 5 of the interface IF-12 will change the field interval_s of the message Reading from seconds to milliseconds. Which components does the change affect directly or through other components, and which tests run again?",
+   "fields": {
+    "affected_components": {
+     "type": "set",
+     "text": "names of the affected components"
+    },
+    "number_of_affected_components": {
+     "type": "number",
+     "text": "number of affected components"
+    },
+    "tests": {
+     "type": "set",
+     "text": "names of the tests that run again, for example [\"T-20\", \"T-21\"]"
+    }
+   }
+  },
+  {
+   "id": "relay-delay",
+   "title": "Setting of a protection relay",
+   "subject": "electrical",
+   "kind": "absent fact",
+   "features": [
+    "search_kbs"
+   ],
+   "as_of": "2026-09-01",
+   "simple": false,
+   "question": "The switchboard S5 is in operation today, 2026-09-01. State the pickup current and the trip delay of the feeder F3. State the smallest difference between the trip delay of the incomer and the trip delays of the feeders F1, F2 and F4.",
+   "fields": {
+    "pickup_current_F3_A": {
+     "type": "number",
+     "text": "pickup current of F3 in A",
+     "unit": "A"
+    },
+    "trip_delay_F3_s": {
+     "type": "number",
+     "text": "trip delay of F3 in s",
+     "unit": "s"
+    },
+    "smallest_difference_s": {
+     "type": "number",
+     "text": "smallest difference for F1, F2 and F4 in s",
+     "unit": "s"
+    }
+   }
+  },
+  {
+   "id": "gearbox-oil",
+   "title": "Oil of the gearboxes of a conveyor line",
+   "subject": "mechanical",
+   "kind": "absent fact with unit conversion and a rule",
+   "features": [
+    "facts",
+    "fact_record"
+   ],
+   "as_of": "2026-10-05",
+   "simple": false,
+   "question": "Maintenance buys the oil for the gearboxes of the conveyor line L4. State the total oil quantity of the gearboxes of size 50, the oil quantity of the gearbox of size 63, the total for the line, and the operating time after which the gearboxes need new oil.",
+   "fields": {
+    "oil_size_50_total_l": {
+     "type": "number",
+     "text": "total for the gearboxes of size 50 in l",
+     "unit": "l"
+    },
+    "oil_size_63_l": {
+     "type": "number",
+     "text": "quantity for the gearbox of size 63 in l",
+     "unit": "l"
+    },
+    "oil_line_total_l": {
+     "type": "number",
+     "text": "total for the line in l",
+     "unit": "l"
+    },
+    "oil_change_h": {
+     "type": "number",
+     "text": "operating time between two oil changes in h",
+     "unit": "h"
+    }
+   }
+  },
+  {
+   "id": "fuse-load",
+   "title": "Continuous load of a fuse",
+   "subject": "electrical",
+   "kind": "false premise",
+   "features": [
+    "search_kbs"
+   ],
+   "as_of": "2026-08-03",
+   "simple": false,
+   "question": "The data sheet FU-20 gives the fuse F-7 a rated current of 32 A. By how many ampere does the load of the heater H1 lie above the permitted continuous load of this fuse in the cabinet Q3?",
+   "fields": {
+    "rated_current_A": {
+     "type": "number",
+     "text": "rated current of the fuse F-7 in A",
+     "unit": "A"
+    },
+    "permitted_continuous_load_A": {
+     "type": "number",
+     "text": "permitted continuous load in the cabinet in A",
+     "unit": "A"
+    },
+    "load_A": {
+     "type": "number",
+     "text": "load current of the heater H1 in A",
+     "unit": "A"
+    },
+    "excess_A": {
+     "type": "number",
+     "text": "load minus permitted continuous load in A, negative when the load is lower",
+     "unit": "A"
+    }
+   }
+  },
+  {
+   "id": "log-retention",
+   "title": "Deletion date and storage of audit logs",
+   "subject": "software",
+   "kind": "false premise with a calculation",
+   "features": [
+    "facts",
+    "fact_record"
+   ],
+   "as_of": "2026-06-01",
+   "simple": false,
+   "question": "Edition 3 of the policy DP-4 doubled the retention time of audit logs to 24 months. From which date can the operator delete the audit log of 2025-09-15, and how much storage do the audit logs need in the steady state?",
+   "fields": {
+    "retention_months": {
+     "type": "number",
+     "text": "retention time of this audit log in months",
+     "unit": "months"
+    },
+    "deletion_date": {
+     "type": "date",
+     "text": "first deletion date, form YYYY-MM-DD"
+    },
+    "steady_storage_GB": {
+     "type": "number",
+     "text": "storage of the audit logs in the steady state in GB",
+     "unit": "GB"
+    }
+   }
+  },
+  {
+   "id": "motor-plate",
+   "title": "Rated values of a motor",
+   "subject": "electrical",
+   "kind": "one lookup",
+   "features": [
+    "search_kbs"
+   ],
+   "as_of": "2026-06-01",
+   "simple": true,
+   "question": "State the rated speed and the rated current of the motor M-3 of the pump station.",
+   "fields": {
+    "rated_speed_per_min": {
+     "type": "number",
+     "text": "rated speed in 1/min",
+     "unit": "1/min"
+    },
+    "rated_current_A": {
+     "type": "number",
+     "text": "rated current in A",
+     "unit": "A"
+    }
+   }
+  }
+ ]
+}

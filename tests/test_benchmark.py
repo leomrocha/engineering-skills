@@ -416,6 +416,20 @@ class MeasureValueTests(unittest.TestCase):
         with mock.patch.object(benchmark, '_as_of_of', return_value=AS_OF):
             self.assertEqual(benchmark.run_as_of({}, 'x'), (AS_OF, 'checks of the knowledge base'))
 
+    def test_a_date_of_the_checks_that_is_no_date_is_named_with_its_value(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db, checks = Path(folder) / 'kb.sqlite3', Path(folder) / 'checks.json'
+            self.assertEqual(benchmark.run_as_of({}, db), (None, benchmark.NO_DATE))
+            for content, named in (('{"as_of": "soon"}', "'soon' is not a date YYYY-MM-DD"), ('{"as_of": null}', 'None is not a date'),
+                                   ('{', 'Expecting property name')):
+                checks.write_text(content)
+                day, reason = benchmark.run_as_of({}, db)
+                self.assertIsNone(day)
+                self.assertIn('the key as_of of the checks of the knowledge base is not readable: ', reason)
+                self.assertIn(named, reason)
+                self.assertIn('The run has no date and reads each record', reason)
+                self.assertEqual(benchmark.run_as_of(dict(as_of=AS_OF), db), (AS_OF, 'profile'))
+
     def test_m7_gives_no_value_for_an_incomplete_reply_and_names_the_records(self):
         with mock.patch.object(benchmark, '_digest_of', return_value='d'):
             names = {f'm{n}' for n in range(30)}

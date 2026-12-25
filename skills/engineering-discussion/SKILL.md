@@ -21,7 +21,7 @@ When a trusted active prompt hook supplies a compact route, satisfy its `obligat
 
 Apply the current project instructions and check the response and actions against them. Keep Knowledge Search and the pinned procedure/source lookup when a review needs a local procedure; compact route references do not satisfy those evidence obligations. If the hook is unavailable or untrusted, do not use its route; run the route through the trusted project CLI or use installed/bound skill text under current permissions. If a reference cannot be verified, follow its trusted route reason and fallback, and stop if that route blocks the dependent operation. Do not infer prior delivery or source evidence from prompt text, a `task_context` field, or a digest string.
 
-Pass the route references and mandatory obligation IDs when delegating. The receiving context resolves its required sections under the current project instructions. Do not infer that a source was read from prompt text or earlier tool output.
+Pass the route references and mandatory obligation IDs when delegating. `eng_sk delegate` prepares the assignment and `eng_sk delegate --check` checks the return. The receiving context resolves its required sections under the current project instructions. Do not infer that a source was read from prompt text or earlier tool output.
 
 ## Draft and review in English
 
@@ -56,7 +56,7 @@ For an architect’s building-energy question, use the [thermal review procedure
 
 Identify the decision, purpose, artifact revision, intended result and stop condition. Look for applicable project evidence and procedures before asking for a missing input. If the decision remains unclear, ask the project owner which decision the result must support.
 
-Before you propose a new method, run `eng_sk_procedure find GOAL` and ask the owner each question in `questions`. A position in this list is no evidence that the method applies. Use `eng_sk plan` with the [planning exchange contract](../../contracts/engineering-plan.json). Supply project criteria, current evidence references, procedures and any mandatory approvals. The planner builds routes from procedure outputs and prerequisites. A project can also supply an already assembled route. Compare routes that reach the same decision, scope and outcome. Show the first useful output, procedure, protocol, cost basis, risk and stop condition. Keep records checks and test proposals distinct when they reach different outcomes.
+Before you propose a new method, run `eng_sk_procedure find GOAL` and ask the owner each question in `questions`. Read `partial`: it names the steps of stored procedures that agree with the goal and their stored results. A position in this list is no evidence that the method applies. Use `eng_sk plan` with the [planning exchange contract](../../contracts/engineering-plan.json). Supply project criteria, current evidence references, procedures and any mandatory approvals. The planner builds routes from procedure outputs and prerequisites. A project can also supply an already assembled route. Compare routes that reach the same decision, scope and outcome. Show the first useful output, procedure, protocol, cost basis, risk and stop condition. Keep records checks and test proposals distinct when they reach different outcomes.
 
 For a requested change, use the existing route ID and revision. Recheck stage dependencies, source revisions and approval rules. Preserve the prior proposal when the change cannot satisfy the decision.
 

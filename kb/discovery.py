@@ -1187,10 +1187,7 @@ def _prepare_import(db, db_path):
 
         checks_path = passages.kb_checks(db_path)
         try:
-            as_of = passages.checks_as_of(checks_path)
-            if as_of is None:
-                raise ValueError(f'{checks_path}: missing as_of')
-            ontology.use_as_of(db, as_of)
+            ontology.use_as_of(db, passages.checks_as_of(checks_path))
         except ValueError as error:
             detail = str(error)
             raise ValueError(detail if str(checks_path) in detail else f'{checks_path}: {detail}') from error
@@ -1952,15 +1949,35 @@ def stored_meanings(db, read, keys):
     return read(db, keys) if found is None else _grouped(found)
 
 
-def expand_query(db, query, tables, as_of=None):
+def form_entities(db, query, tables, as_of=None):
+    """Return the entity IDs of the meanings that have the query as a written form."""
+    wanted = _words(query)
+    if not wanted or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
+        return []
+    from passages import current_filter
+    condition, dates = current_filter(db, as_of) if as_of else ('', ())
+    current = ' AND ' + condition if condition else ''
+    meanings = sorted(set(stored_meanings(db, form_meanings, [wanted]).get(wanted, ())) - {''})
+    return [row[0] for row in db.execute(
+        f'SELECT DISTINCT m.entity_id FROM kb_meaning m '
+        f'WHERE m.meaning_id IN (SELECT value FROM json_each(?)){current} ORDER BY m.entity_id',
+        (json.dumps(meanings), *dates))] if meanings else []
+
+
+def expand_query(db, query, tables, as_of=None, *, entities=None):
     """Return, per entity, the other written forms of the meanings that have the query as a form.
 
     The comparison ignores case, diacritics and the characters between words. Each item holds entity_id, label (the
     canonical form) and forms (form, language, form_type). as_of selects the meanings that are current on a date. Without a
     date every meaning counts. A form then shows the validity dates that its meaning and its entity have in common.
+    With entities, a list of entity IDs, the reply holds every form of these entities, and query is not in use.
     """
-    wanted = _words(query)
-    if not wanted or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
+    if entities is None:
+        entities = form_entities(db, query, tables, as_of)
+        wanted = _words(query)
+    else:
+        wanted = None
+    if not entities or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
         return []
     from passages import current_filter
     condition, dates = current_filter(db, as_of) if as_of else ('', ())
@@ -1970,15 +1987,6 @@ def expand_query(db, query, tables, as_of=None):
         period += [f'{alias}.{name}' if name in known and not as_of else 'NULL' for name in ('valid_from', 'valid_until')]
     entity_row = 'LEFT JOIN kb_entity e ON e.entity_id=m.entity_id' if period[2:] != ['NULL', 'NULL'] else ''
     current = ' AND ' + condition if condition else ''
-    meanings = sorted(set(stored_meanings(db, form_meanings, [wanted]).get(wanted, ())) - {''})
-    if not meanings:
-        return []
-    entities = [row[0] for row in db.execute(
-        f'SELECT DISTINCT m.entity_id FROM kb_meaning m '
-        f'WHERE m.meaning_id IN (SELECT value FROM json_each(?)){current} ORDER BY m.entity_id',
-        (json.dumps(meanings), *dates))]
-    if not entities:
-        return []
     by_entity = stored_meanings(db, entity_meanings, entities)
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
@@ -1995,7 +2003,7 @@ def expand_query(db, query, tables, as_of=None):
                               **{name: value for name, value in (('valid_from', start), ('valid_until', end)) if value}})
     groups = []
     for entity, forms in found.items():
-        seen, added = {wanted: None}, []
+        seen, added = {} if wanted is None else {wanted: None}, []
         for item in forms:
             words = _words(item['form'])
             if words and words not in seen:
@@ -2022,6 +2030,39 @@ lorsque lui m mais meme mes moins mon n ne nos notre nous on ont ou par parce pa
 pour pourquoi puis qu quand que quel quelle quelles quels qui quoi s sa sans se ses si son sont sous sur t ta te tous
 tout toute toutes un une utilise utiliser vers voir vos votre vous y
 """.split())
+LONG_TEXT = 40      # words; a longer text compares no run that is longer than the longest stored name
+
+
+def word_runs(db, sequence, table, column):
+    """Return the runs of the words, up to the length of the longest name in the column of the table."""
+    longest = len(sequence) if len(sequence) <= LONG_TEXT else file_value(db, f'longest name of {table}', lambda db: max(
+        (len(_words(name).split()) for name, in db.execute(f'SELECT {column} FROM {table}') if name), default=0))
+    return {' '.join(sequence[start:end]) for start in range(len(sequence))
+            for end in range(start + 1, min(len(sequence), start + longest) + 1)}
+
+
+def form_runs(db, query, tables):
+    """Return the runs of words of a text that are stored written forms, the longest first and each one time.
+
+    A word in a run of several words gives no shorter run. A run of question words only gives none."""
+    sequence = _words(query).split()
+    if not sequence or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
+        return []
+    stored = stored_meanings(db, form_meanings, word_runs(db, sequence, 'kb_lexical_form', 'written_form'))
+    runs, taken = [], set()
+    for length in sorted({len(run.split()) for run in stored}, reverse=True):
+        for start in range(len(sequence) - length + 1):
+            run = sequence[start:start + length]
+            if ' '.join(run) not in stored or all(word in QUESTION_WORDS for word in run):
+                continue
+            places = set(range(start, start + length))
+            if places & taken:
+                continue
+            if length > 1:
+                taken |= places
+            runs.append(' '.join(run))
+    return list(dict.fromkeys(runs))
+
 
 def question_match(db, query, tables, as_of=None):
     """Return a full-text match for any subject word of a question, the subject words and the added written forms.
@@ -2033,22 +2074,8 @@ def question_match(db, query, tables, as_of=None):
     subject = [word for word in dict.fromkeys(sequence) if word not in QUESTION_WORDS]
     if not subject:
         return '', subject, []
-    added, taken = [], set()
-    if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
-        stored = stored_meanings(db, form_meanings, {' '.join(sequence[start:end]) for start in range(len(sequence))
-                                                     for end in range(start + 1, len(sequence) + 1)})
-        for length in range(len(sequence), 0, -1):
-            for start in range(len(sequence) - length + 1):
-                places = set(range(start, start + length))
-                run = sequence[start:start + length]
-                term = ' '.join(run)
-                if places & taken or term not in stored or all(word in QUESTION_WORDS for word in run):
-                    continue
-                groups = expand_query(db, term, tables, as_of)
-                if length > 1:
-                    taken |= places
-                added.extend(item['form'] for group in groups for item in group['forms']
-                             if not _uppercase_form(item['form']))
+    added = [item['form'] for run in form_runs(db, query, tables) for group in expand_query(db, run, tables, as_of)
+             for item in group['forms'] if not _uppercase_form(item['form'])]
     forms = []
     for form in added:
         words = _words(form)

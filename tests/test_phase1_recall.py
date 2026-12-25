@@ -1402,6 +1402,31 @@ class SourceRecallTests(RecallProject):
         state = self.source(page(), "knowledge")
         self.assertEqual((state["outcome"], state["total"]), ("unavailable", 0))
 
+    def test_a_knowledge_search_without_a_match_names_its_causes(self):
+        folder = self.knowledge(("first",), 3)
+
+        def recall(text, sources=("knowledge",), **more):
+            return operations.recall_page(self.store, self.store.snapshot(), text, sources=list(sources), **more)
+
+        found = recall("dosing pump DP-3")
+        self.assertEqual((found["total"], "recovery" in found), (3, False))
+        self.assertNotIn("recovery", recall("planet carrier", ("documents",)))
+        with closing(sqlite3.connect(folder / "first.sqlite3")) as db:
+            db.execute("UPDATE discovery_source SET text_status='no_native_text',ocr_status='pending' WHERE source_id='s1'")
+            db.execute("DELETE FROM discovery_record WHERE source_id='s1'")
+            db.commit()
+        for limit in (operations.RECALL_PAGE, "all"):
+            reply = recall("planet carrier", limit=limit)
+            causes = {(row["kb"], row["cause"]) for row in reply["recovery"]["causes"]}
+            self.assertLessEqual({("first", "extraction-failed"), ("gone", "catalogue-unavailable")}, causes)
+            self.assertEqual((reply["total"], reply["references"], reply["recovery"]["page"]["total"]), (0, [], 0))
+            self.assertNotIn("earlier_work", reply["recovery"])
+        (folder / "catalog.json").write_text(json.dumps({"gone": "gone.sqlite3"}), encoding="utf-8")
+        reply = recall("planet carrier")
+        self.assertEqual({row["cause"] for row in reply["recovery"]["causes"]}, {"catalogue-unavailable"})
+        self.assertIn("gone", {row["kb"] for row in reply["recovery"]["causes"]})
+        self.assertEqual(self.source(reply, "knowledge")["outcome"], "unavailable")
+
     def test_a_provision_of_a_long_page_and_of_twelve_sources_is_complete(self):
         names = [f"base{number:02}" for number in range(12)]
         folder = self.knowledge(names, 1)

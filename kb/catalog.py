@@ -9,7 +9,7 @@ import re
 import sqlite3
 from urllib.parse import quote
 
-from relational import ROOT, insert, rebuild_index
+from relational import ROOT, allow_empty_kinds, insert, rebuild_index
 from resource_store import BASE_TABLES as TABLES, MERGE_RECEIPT, TABLES as RESOURCE_TABLES, merge_receipt_contract, public_only, rebuild_resource_index, verify_common
 from row_write import add_time_columns, content_columns
 
@@ -151,6 +151,7 @@ def main():
     elif a.cmd=='restore':
         db.executescript((ROOT/'schema.sql').read_text())
         add_time_columns(db)
+        allow_empty_kinds(db)
         with db,a.file.open() as stream:
             db.execute("BEGIN")
             db.execute("PRAGMA defer_foreign_keys=ON")

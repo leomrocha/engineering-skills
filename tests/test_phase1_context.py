@@ -845,7 +845,7 @@ class ProjectContext(test_phase1_recall.RecallProject):
                 self.assertIn("check the scope", work["reason"])
                 self.assertEqual([(row["task"], row["state"], row["reason"]) for row in found["changed_sources"]["items"]],
                                  [(f"changed-{number}", "changed", "result artifact digest differs")])
-                self.assertEqual({row["field"] for row in found["gaps"]} - {"goal.operation"}, {"sources", "decisions"})
+                self.assertEqual({row["field"] for row in found["gaps"]} - {"goal.operation", "work.kinds", "work.permissions"}, {"sources", "decisions"})
                 self.assertNotIn(test_phase1_recall.SECRET, json.dumps(found))
                 self.assertNotIn("other work", json.dumps(found))
                 rows = self.cli("recall", request)["references"]

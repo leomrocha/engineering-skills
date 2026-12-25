@@ -6,6 +6,7 @@ that a check did not run: the exit code is 1, and the report names the test and 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -47,7 +48,14 @@ def run_module(path, report):
         top = top.parent  # A module of a package can import its neighbours with a relative name.
     sys.path[0] = str(ROOT)  # As in python -m unittest from the repository root, not the folder of this script.
     sys.path.insert(0, str(path.parent))
-    suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name, top_level_dir=str(top))
+    if top == path.parent != ROOT / 'tests' and (ROOT / 'tests' / path.name).is_file():
+        # The module gets its own name, so it can import the module of tests/ with the same file name.
+        spec = importlib.util.spec_from_file_location(f'{path.parent.name}_{path.stem}', path)
+        module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    else:
+        suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name, top_level_dir=str(top))
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
     problems = [dict(kind=kind, test=str(test), text=text) for kind, rows in
                 (('FAIL', result.failures), ('ERROR', result.errors)) for test, text in rows]

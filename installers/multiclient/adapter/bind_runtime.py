@@ -93,10 +93,17 @@ def data_root_state(project, runtime):
             raise ValueError(f'the folder of data_root is no Git checkout: {root}')
     except (OSError, ValueError) as error:
         return dict(result, state='invalid', message=f'{name} names no usable data checkout: {error}.' + affected + form)
+    for alias, path in files.items():       # the server reads this subset when the complete database is absent
+        mini = Path(path).with_name('mini-' + Path(path).name)
+        if not os.path.lexists(root / path) and (root / mini).is_file():
+            files[alias] = mini.as_posix()
     absent = sorted(alias for alias, path in files.items() if not (root / path).is_file())
     other = sorted(alias for alias in set(files) - set(absent) if not is_database(root / files[alias]))
     readable = sorted(set(files) - set(absent) - set(other))
     message = f"The data checkout {root} holds these knowledge bases: {', '.join(readable) or 'none'}."
+    subsets = [alias for alias in readable if Path(files[alias]).name.startswith('mini-')]
+    if subsets:
+        message += ' These files are subsets of the complete database: ' + ', '.join(f'{files[a]} ({a})' for a in subsets) + '.'
     for aliases, text in ((absent, 'are absent'), (other, 'hold no SQLite database that this command can read')):
         if aliases:
             message += f' These files {text}: ' + ', '.join(f'{files[alias]} ({alias})' for alias in aliases) + '.'

@@ -69,6 +69,23 @@ class ConsultTests(unittest.TestCase):
         self.assertIn('kb:second-team', row['chain'])
         self.assertEqual(result['final_decision'], 'owner')
 
+    def test_an_observation_that_no_rule_reads_is_named(self):
+        color = seen('o3', 'my:outage', 'ex:color', 'red', object_kind='literal')
+        other = seen('o4', 'my:outage', 'ex:visibleTo', 'ex:Operator')
+        result = consult.consult(base(), [OUTAGE, VISIBLE, color, other], AS_OF)
+        rows = {row['id']: row for row in result['unread_observations']}
+        self.assertEqual(set(rows), {'o3', 'o4'})
+        self.assertEqual((rows['o3']['triple'], rows['o3']['rules']), (['my:outage', 'ex:color', 'red'], []))
+        self.assertEqual(rows['o3']['reason'], 'no active rule pattern reads the predicate ex:color')
+        self.assertEqual(rows['o4']['rules'], ['kb:second-team'])
+        self.assertIn('the entity ex:Operator', rows['o4']['reason'])
+
+    def test_an_observation_that_a_rule_reads_has_no_unread_row(self):
+        # ex:Outage reaches a rule through the class hierarchy, and ex:hasPlan stands in a negated part only.
+        for observations in ([OUTAGE], [OUTAGE, VISIBLE], [OUTAGE, seen('o5', 'my:outage', 'ex:hasPlan', 'my:plan')],
+                             [seen('o6', 'my:pump', 'ex:uses', 'my:queue')]):
+            self.assertEqual(consult.consult(base(), observations, AS_OF)['unread_observations'], [], observations)
+
     def test_stored_conclusions_without_the_case_stay_out(self):
         result = consult.consult(base(), [OUTAGE], AS_OF)
         self.assertFalse([t for t in triples(result['conclusions'] + result['checks']) if t[0] == 'ex:Queue'])

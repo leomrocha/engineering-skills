@@ -106,7 +106,10 @@ def _key_columns(db, table):
 def _sync_schema(db, schema=PACKAGE):
     """Create each table, view and index of the attached database schema (default: the package database) that the
     user database does not hold, and add each column of that schema that a user table does not hold. Return the
-    created objects and the added columns. kb/merge_kbs.py uses this function for the from database."""
+    created objects and the added columns. A kind column of an earlier version can hold null afterwards, so that a row
+    without a recorded kind enters. kb/merge_kbs.py uses this function for the from database."""
+    from relational import allow_empty_kinds
+    allow_empty_kinds(db)
     created, columns = [], []
     present = {r[0] for r in db.execute('SELECT name FROM main.sqlite_schema')}
     shadow = {r[1] for r in db.execute(f'PRAGMA {schema}.table_list') if r[2] == 'shadow'}

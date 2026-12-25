@@ -301,11 +301,8 @@ def require_review(stages, targets, route, request):
     return [*targets[:-1], ident]
 
 
-def route_record(raw, request, evidence, common, mandatory, *, original_purpose=None,
-                 store=None, state=None):
-    route = dict(raw)
-    if original_purpose is None:
-        original_purpose = request["purpose"]
+def require_route(route, request):
+    """Check the statements of a route that concern each of its stages."""
     for field in ROUTE_TEXT.split():
         text(route[field])
     require(route["kind"] in KINDS, f"unknown route kind {route['kind']}")
@@ -346,6 +343,14 @@ def route_record(raw, request, evidence, common, mandatory, *, original_purpose=
         ),
         "route operating conditions differ",
     )
+
+
+def route_record(raw, request, evidence, common, mandatory, *, original_purpose=None,
+                 store=None, state=None):
+    route = dict(raw)
+    if original_purpose is None:
+        original_purpose = request["purpose"]
+    require_route(route, request)
     own = records(route["stages"])
     require(not own.keys() & common.keys(), "route replaces a shared stage")
     stages = {
@@ -539,8 +544,71 @@ def revise(edit, available, raw_routes, request, evidence, common, mandatory, *,
     )
 
 
+def procedure_stage(ident, procedure, request):
+    """Return the stage of a procedure and each cause that makes it unavailable. The evidence has its own check."""
+    causes = []
+    refs = identifiers(procedure.get("source_refs", []))
+    if not refs:
+        causes.append("Procedure needs an applicable source reference.")
+    if not purpose_applies(procedure, request["purpose"], request["purpose"]):
+        causes.append(f"Procedure purpose differs: {procedure['purpose']}")
+    context = procedure.get("conditions", {})
+    declared = dict(context) if isinstance(context, dict) else {}
+    declared.update({key: procedure[key] for key in ("function", "occurrence", "interface")
+                     if key in procedure})
+    supplied = {**request.get("conditions", {}), **{key: request[key] for key in declared if key in request}}
+    mismatched = [key for key, value in declared.items() if key in supplied and not same_condition(value, supplied[key])]
+    missing = [key for key in declared if key not in supplied]
+    # A procedure with declared occurrence/interface scope must also state
+    # each requested functional field. A truly generic procedure has no
+    # declared context and remains eligible for independent tasks.
+    if declared:
+        missing.extend(key for key in ("function", "occurrence", "interface")
+                       if key in supplied and key not in declared)
+    missing = list(dict.fromkeys(missing))
+    if mismatched or missing:
+        details = []
+        if mismatched:
+            details.append("different " + ", ".join(sorted(set(mismatched))))
+        if missing:
+            details.append("missing " + ", ".join(missing))
+        causes.append("Procedure context " + " and ".join(details))
+    try:
+        row = dict(procedure, method=procedure.get("method", procedure.get("title", ident)))
+        row["required_observations"] = list(dict.fromkeys([*refs, *procedure.get("required_observations", [])]))
+        return stage_record(row, request), causes
+    except (ValueError, KeyError, TypeError) as error:
+        return None, [*causes, error]
+
+
+def procedure_route(ident, procedure, stage_list, request):
+    """Return the route that delivers the output of one procedure."""
+    return dict(
+        id=ident,
+        kind=procedure.get("route_kind", "procedure"),
+        scope=text(procedure["scope"]),
+        outcome=stage_list[-1]["output"],
+        rationale=procedure.get(
+            "rationale", f"Use the {stage_list[-1]['method']} procedure."
+        ),
+        first_useful_output=stage_list[0]["output"],
+        stop_condition=procedure.get(
+            "route_stop_condition", request["stop_condition"]
+        ),
+        stages=stage_list,
+        targets=[ident],
+        uncertainty=procedure.get("uncertainty"),
+        rework_risk=procedure.get("rework_risk"),
+        cost=procedure.get("cost"),
+        conditions=procedure.get("conditions", {}),
+        declared_omissions=procedure.get("declared_omissions", []),
+    )
+
+
 def procedure_routes(request, evidence):
-    """Trace project procedure contracts backwards from each available deliverable."""
+    """Trace project procedure contracts backwards from each available deliverable.
+
+    Return the routes, the unavailable procedures, and each procedure with its stage and its causes."""
     procedures = records(request.get("procedures", []))
     for ident, pin in evidence.items():
         if "procedure" in pin:
@@ -552,56 +620,14 @@ def procedure_routes(request, evidence):
             )
             procedures[key] = procedure
 
-    stages, unavailable = {}, []
+    stages, unavailable, checked = {}, [], {}
     for ident, procedure in procedures.items():
-        refs = identifiers(procedure.get("source_refs", []))
-        if not refs:
-            unavailable.append(
-                dict(
-                    id=ident,
-                    prerequisite="Procedure needs an applicable source reference.",
-                )
-            )
-            continue
-        if not purpose_applies(procedure, request["purpose"], request["purpose"]):
-            unavailable.append(dict(id=ident, prerequisite=f"Procedure purpose differs: {procedure['purpose']}"))
-            continue
-        context = procedure.get("conditions", {})
-        declared = dict(context) if isinstance(context, dict) else {}
-        declared.update({key: procedure[key] for key in ("function", "occurrence", "interface")
-                         if key in procedure})
-        supplied = {**request.get("conditions", {}), **{key: request[key] for key in declared if key in request}}
-        mismatched = [key for key, value in declared.items() if key in supplied and not same_condition(value, supplied[key])]
-        missing = [key for key in declared if key not in supplied]
-        # A procedure with declared occurrence/interface scope must also state
-        # each requested functional field. A truly generic procedure has no
-        # declared context and remains eligible for independent tasks.
-        if declared:
-            missing.extend(key for key in ("function", "occurrence", "interface")
-                           if key in supplied and key not in declared)
-        missing = list(dict.fromkeys(missing))
-        if mismatched or missing:
-            details = []
-            if mismatched:
-                details.append("different " + ", ".join(sorted(set(mismatched))))
-            if missing:
-                details.append("missing " + ", ".join(missing))
-            unavailable.append(dict(id=ident, prerequisite="Procedure context " + " and ".join(details)))
-            continue
-        row = dict(procedure)
-        row["method"] = procedure.get("method", procedure.get("title", ident))
-        row["required_observations"] = list(
-            dict.fromkeys(
-                [
-                    *refs,
-                    *procedure.get("required_observations", []),
-                ]
-            )
-        )
-        try:
-            stages[ident] = stage_record(row, request)
-        except (ValueError, KeyError, TypeError) as error:
-            unavailable.append(dict(id=ident, prerequisite=str(error)))
+        stage, causes = procedure_stage(ident, procedure, request)
+        checked[ident] = procedure, stage, causes
+        if causes:
+            unavailable.append(dict(id=ident, prerequisite=str(causes[0])))
+        else:
+            stages[ident] = stage
 
     routes = []
     for ident, stage in stages.items():
@@ -630,32 +656,107 @@ def procedure_routes(request, evidence):
                     ),
                     f"procedure {step['id']} uses different operating conditions",
                 )
-            stage_list = list(trace.values())
-            routes.append(
-                dict(
-                    id=ident,
-                    kind=kind,
-                    scope=text(procedure["scope"]),
-                    outcome=outcome,
-                    rationale=procedure.get(
-                        "rationale", f"Use the {stage['method']} procedure."
-                    ),
-                    first_useful_output=stage_list[0]["output"],
-                    stop_condition=procedure.get(
-                        "route_stop_condition", request["stop_condition"]
-                    ),
-                    stages=stage_list,
-                    targets=[ident],
-                    uncertainty=procedure.get("uncertainty"),
-                    rework_risk=procedure.get("rework_risk"),
-                    cost=procedure.get("cost"),
-                    conditions=procedure.get("conditions", {}),
-                    declared_omissions=procedure.get("declared_omissions", []),
-                )
-            )
+            routes.append(procedure_route(ident, procedure, list(trace.values()), request))
         except (ValueError, KeyError, TypeError) as error:
             unavailable.append(dict(id=ident, prerequisite=str(error)))
-    return routes, unavailable
+    return routes, unavailable, checked
+
+
+def cause_text(cause):
+    return f"missing field {cause.args[0]}" if isinstance(cause, KeyError) else str(cause)
+
+
+def partial_chain(ident, outcome, target, stages, check, mandatory=()):
+    """Separate a chain into its usable, open and waiting stages, or return None without a usable or an open stage.
+
+    `stages` maps an ID to an object with `prerequisites`. check(ID) gives the causes that make a stage unavailable.
+    """
+    known, reached = {}, [target]
+    for key in reached:
+        known[key] = dict(prerequisites=identifiers(stages.get(key, {}).get("prerequisites", [])))
+        reached.extend(name for name in known[key]["prerequisites"] if name not in reached)
+    chain, own, usable = stage_graph(known, [target]), {}, []
+    for key, stage in chain.items():
+        try:
+            own[key] = check(key) if key in stages else [f"missing stage {key}"]
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            own[key] = [error]
+        if not own[key] and all(name in usable for name in stage["prerequisites"]):
+            usable.append(key)
+    stopped = [dict(id=key, reason=". ".join(map(cause_text, causes))) for key, causes in own.items() if causes]
+    stopped += [dict(id=key, reason="the chain omits this mandatory stage") for key in sorted(set(mandatory) - chain.keys())]
+    if not usable or not stopped:
+        return None
+    return dict(id=ident, outcome=outcome, usable=usable, open=stopped,
+                waiting=[key for key in chain if not own[key] and key not in usable])
+
+
+def partial_routes(request, evidence, procedures, routes, common, mandatory, *, store=None, state=None):
+    """Return the usable part of each chain for the intended result. It authorizes no stage."""
+    purpose, wanted, result = request["purpose"], request["intended_result"], []
+    # The planner adds the review stage to a complete route.
+    mandatory = mandatory - {(request.get("review") or {}).get("id")}
+
+    def missing_pins(names, scope):
+        missing = [name for name in sorted(names) if not evidence_current(evidence.get(name), request, scope, purpose)]
+        return ["missing or inapplicable evidence: " + ", ".join(missing)] if missing else []
+
+    def stage_causes(stage, scope):
+        causes = missing_pins(stage["required_observations"], scope)
+        stale = sorted(name for name, revision in stage.get("input_versions", {}).items()
+                       if request.get("input_versions", {}).get(name) != revision)
+        if stale:
+            causes.append("stale input revisions: " + ", ".join(stale))
+        if "capability" in stage:
+            from . import capabilities
+
+            try:
+                capabilities.plan_reference(stage["capability"], stage, evidence, store=store, state=state,
+                                            entries=capabilities.load())
+            except (ValueError, KeyError, TypeError, OSError) as error:
+                causes.append(error)
+        return causes
+
+    def procedure_causes(key, scope):
+        procedure, stage, causes = procedures[key]
+        causes = [*causes, *(stage_causes(stage, scope) if stage else ())]
+        if procedure.get("scope") != scope:
+            causes.append(f"procedure {key} serves a different scope")
+        if procedure.get("applicable", True) is not True:
+            causes.append(f"procedure {key} is inapplicable")
+        return causes
+
+    def route_causes(raw, scope):
+        causes = [] if purpose_applies(raw, purpose, purpose) else [f"stage {raw['id']} serves a different purpose"]
+        return causes + stage_causes(stage_record(raw, request), scope)
+
+    def of_procedure(ident):
+        procedure = procedures[ident][0]
+        scope = text(procedure["scope"])
+        end = dict(output=wanted, method=ident)
+        # The conditions of a procedure are a check of its own stage.
+        require_route(dict(procedure_route(ident, procedure, [end], request), conditions={}), request)
+        return partial_chain(ident, wanted, ident, {key: row[0] for key, row in procedures.items()},
+                             lambda key: procedure_causes(key, scope), mandatory)
+
+    def of_route(ident):
+        route = routes[ident]
+        require_route(route, request)
+        scope, own = route["scope"], records(route["stages"])
+        require(not own.keys() & common.keys(), "route replaces a shared stage")
+        require(not missing_pins(identifiers(route.get("source_refs", [])), scope), "missing or inapplicable evidence")
+        stages = common | own
+        return partial_chain(ident, wanted, identifiers(route["targets"])[-1], stages,
+                             lambda key: route_causes(stages[key], scope), mandatory)
+
+    chains = [(of_procedure, ident) for ident, row in procedures.items() if row[0].get("output") == wanted and ident not in routes]
+    chains += [(of_route, ident) for ident, route in routes.items() if route.get("outcome") == wanted]
+    for chain, ident in chains:
+        try:
+            result.append(chain(ident))
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+            pass  # A cause concerns the complete chain. `unavailable` names it.
+    return [row for row in result if row]
 
 
 def criterion_records(values):
@@ -826,7 +927,8 @@ def plan(request, *, store=None, state=None):
     functional = functional_context({"conditions": requested_context, "input": {}},
                                     context_sources, required_conditions, differing)
     request["conditions"] = {**requested_context, **functional["conditions"]}
-    generated, unavailable = procedure_routes(request, evidence)
+    generated, unavailable, procedures = procedure_routes(request, evidence)
+    supplied = dict(raw)
     for proposal in generated:
         if raw.setdefault(proposal["id"], proposal) is not proposal:
             unavailable.append(dict(id=proposal["id"], prerequisite=(
@@ -924,6 +1026,10 @@ def plan(request, *, store=None, state=None):
                 scope="Building program release for design",
             )
         )
+    if all(route["outcome"] != request["intended_result"] for route in alternatives):
+        partial = partial_routes(request, evidence, procedures, supplied, common, mandatory, store=store, state=state)
+        if partial:
+            result["partial"] = partial
     return dict(result, digest=digest(result))
 
 

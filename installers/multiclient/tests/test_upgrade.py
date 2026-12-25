@@ -82,7 +82,9 @@ class ProjectUpgradeTests(unittest.TestCase):
         owner_file.write_bytes(b'{"data_root":"/fixture/first"}')
         old_version = json.loads(before[self.binding])['package_version']
         unrelated = json.loads(self.lock.read_text())['skills']['owner-unrelated']
-        self.preview()
+        text = self.preview().stderr
+        self.assertNotIn('data.json is absent', text)
+        self.assertIn('/fixture/first', text)
         self.assertEqual(before[self.binding], self.binding.read_bytes())
         owner_file.write_bytes(b'{"data_root":"/fixture/second"}')
         self.update('apply')

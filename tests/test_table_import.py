@@ -487,6 +487,17 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertIn('this source gives no kind for 2 entities, for example q:A: the source states no subject_type',
                       kind['reason'])
 
+    def test_an_sssom_type_that_is_empty_or_unknown_gives_no_kind(self):
+        rows = ('subject_id\tsubject_type\tpredicate_id\tobject_id\tobject_type\tmapping_justification\n'
+                'q:A\towl class\tskos:exactMatch\tx:9\t\tsemapv:ManualMappingCuration\n'
+                'q:B\tother type\tskos:exactMatch\tx:8\towl class\tsemapv:ManualMappingCuration\n')
+        self.run_import('m.tsv', rows)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            kinds = dict(db.execute("SELECT entity_id,kind FROM kb_entity WHERE entity_id IN ('q:A','q:B','x:8','x:9')"))
+        self.assertEqual(kinds, {'q:A': 'class', 'x:8': 'class', 'q:B': None, 'x:9': None})
+        [kind] = table_import.read_errors(self.tmp / 'out')
+        self.assertIn('this source gives no kind for 2 entities', kind['reason'])
+
     def test_sssom_label_of_an_entity_with_a_stored_definition_goes_to_the_stored_meaning(self):
         with closing(ontology.open_db(self.db, 'load')) as db:
             ontology.load(db, dict(entities=[dict(entity_id='q:A', kind='class')], meanings=[dict(

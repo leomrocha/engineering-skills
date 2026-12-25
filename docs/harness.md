@@ -4,7 +4,7 @@
 
 The local operator runs `scripts/eng_sk.py` from the package or the project binding. The CLI controls authorization. A host that gives a model unrestricted access to the operator shell, user state or project configuration can bypass this boundary. Restrict those paths and the shell in the host. The knowledge service continues to answer read-only queries.
 
-**On this page** — [Capture workflow evidence](#capture-workflow-evidence) · [Installation and controls](#installation-and-controls) · [Stage and recover an installed CAD reader](#stage-and-recover-an-installed-cad-reader) · [Read task status and scoped recall](#read-task-status-and-scoped-recall) · [Authorize a stage and check a repeated result](#authorize-a-stage-and-check-a-repeated-result) · [Compare engineering procedures](#compare-engineering-procedures) · [Register a project procedure](#register-a-project-procedure) · [Optional model dispatch](#optional-model-dispatch) · [Receipt conflict notices and decisions](#receipt-conflict-notices-and-decisions) · [Upgrade existing callers](#upgrade-existing-callers) · [Benchmark source identity](#benchmark-source-identity) · [Host limits](#host-limits) · [Select questions and assess individual characteristics](#select-questions-and-assess-individual-characteristics)
+**On this page** — [Capture workflow evidence](#capture-workflow-evidence) · [Installation and controls](#installation-and-controls) · [Stage and recover an installed CAD reader](#stage-and-recover-an-installed-cad-reader) · [Read task status and scoped recall](#read-task-status-and-scoped-recall) · [Delegate a part of a request and check the return](#delegate-a-part-of-a-request-and-check-the-return) · [Authorize a stage and check a repeated result](#authorize-a-stage-and-check-a-repeated-result) · [Compare engineering procedures](#compare-engineering-procedures) · [Register a project procedure](#register-a-project-procedure) · [Optional model dispatch](#optional-model-dispatch) · [Receipt conflict notices and decisions](#receipt-conflict-notices-and-decisions) · [Upgrade existing callers](#upgrade-existing-callers) · [Benchmark source identity](#benchmark-source-identity) · [Host limits](#host-limits) · [Select questions and assess individual characteristics](#select-questions-and-assess-individual-characteristics)
 
 ## Capture workflow evidence
 
@@ -72,7 +72,7 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | `/eng_sk_mcp list` | List and inspect MCP servers, or change permissions. |
 | `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
 
-Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark](../benchmarks/README.md) offline and writes its report below `_local/benchmarks/`. `eng_sk kb-stats` reads the knowledge bases and writes their [statistics](kb-stats.md). Both have their own `--help` and start no model request.
+Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark](../benchmarks/README.md) offline and writes its report below `_local/benchmarks/`. `eng_sk kb-stats` reads the knowledge bases and writes their [statistics](kb-stats.md). Both have their own `--help` and start no model request. `eng_sk benchmark --levels` is the exception: it compares a named model [with and without the skills](../benchmarks/README.md#compare-a-model-with-and-without-the-skills) and makes model calls on the account of the user.
 
 Use `eng_sk --session ID /eng_sk_harness status` for an explicit session. Project changes clear matching session overrides. Mandatory skill, hook and MCP rules can be stored in project `.engineering-skills/component-policy.json` or the system component policy. For example, `{"components":{"mcp":{"engineering-knowledge":false}}}` blocks the knowledge transport. Local evidence retrieval uses its own skill permissions.
 
@@ -112,6 +112,19 @@ A prompt that continues work, such as `continue`, gets a route only when the hos
 A French review request, such as `Vérifie le jeu du roulement sur le plan`, gets the route of the same English request.
 
 A text that starts with the words of a control, such as `Engineering status report`, is no control. The hook blocks only a control in upper case or a control with one mistyped word. For a text with one other word, the context names the family and `/eng_sk_help`.
+
+### Read the instructions for the kind of work
+
+The hook reads the kind of work and the permissions from the English and French words of the request. A route holds them in the field `work`. A request without a route gets the line `Work instructions:` with one JSON object. The request must name an engineering subject or a recorded object. Ordinary conversation and a restriction alone get no such line. `eng_sk recall` gives the same field in `context.work`.
+
+- `kinds`: `measurement`, `investigation`, `review`, `writing` and `execution`, in the order of the request. `Review the measurement report` is a review. `Review the parser, then fix it` gives `review` and `execution`.
+- `permissions`: `cancellation`, `advice`, `audit`, `edit` and `memory`. Each one has its own `state`: `requested`, `refused`, `limited` (one part is requested and one part is refused) or `not_stated`. `requested` and `refused` hold the words of the request. One permission never sets another one: a review with proposals gives no permission to edit, and a permission to edit gives no permission to keep a fact in memory.
+- `obligations`: one row for each instruction, with `id`, the condition in `applies` and `text`. A route gives the same IDs in `obligation_ids`.
+- `authority`: always `NONE`. The words of a request start no write. The launcher still checks the exact authorization.
+
+The hook shows only the stated permissions. When the texts do not fit in the reply of 4,096 bytes, the hook first removes the texts of the general obligations, then the copied words of the request, then the texts of the conditions. It keeps the kinds, the states and the IDs. An owner rule, a conflict, an exclusion of an earlier task and one reference of each named object come before the texts. `more` then gives the `eng_sk recall` command for the texts. A route always gives each ID in `obligation_ids`. In a reply without a route, the IDs give way only to an owner rule, a conflict or the recall command; `obligation_total` then gives their number.
+
+The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
 
 ### Follow compact prompt routes
 
@@ -248,6 +261,7 @@ Each page gives 200 references, `total` and `next`. `--limit N` sets another num
 
 The field `context` groups the records for the request. Each page of one search repeats it:
 
+- `work`: the [instructions for the kind of work](#read-the-instructions-for-the-kind-of-work) and the state of each permission.
 - `subject`: the subject text, the recorded `objects` and one `state`. `named`: the request names recorded objects. `ambiguous`: two or more recorded objects agree with one name, or one object has records with different `occurrence` values and the request names none of them; a gap lists them. `not_recorded`: no record holds the object. `not_named`: the request names no object. When the request names several objects and one has no record, a gap names that object when it has a number or a code.
 - `goal`: the request without its restrictions, with `operation` and `mode` from the prompt route. A value is `null` when no route agrees.
 - `exclusions`: the restrictions of the request, the exclusions of the earlier tasks and the restriction lines of the documents. `origin` is `request`, `task` or `document`. The task exclusions come from the condition fields `exclusion`, `exclusions`, `exclude`, `excluded`, `constraint` and `constraints`. A task text with an absolute path or a protected word, such as `token` or `password`, stays in the receipt; a gap gives the field, the task and the `eng_sk status` command that reads it.
@@ -289,6 +303,8 @@ eng_sk recall "Why does the mixer M20 stop?" --source documents --source helpers
 
 The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
 
+When the knowledge collections give no record, `recovery` names the cause for each collection and gives the records of the other steps. These records are no matches, and `total` does not count them. The [search guide](kb-search-backend.md#result-without-a-match) defines each cause and each step.
+
 `sources` gives one row for each source with `total` and one `outcome`:
 
 - `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no line or name agreed by these rules. It does not prove that the object is absent.
@@ -306,6 +322,33 @@ Run the demonstrations from a source checkout. They use invented records in a di
 uv run --offline --no-sync python -B benchmarks/task_recall.py
 uv run --offline --no-sync python -B benchmarks/source_recall.py
 uv run --offline --no-sync python -B benchmarks/project_context.py
+```
+
+## Delegate a part of a request and check the return
+
+`eng_sk delegate` prepares a part of a request for another agent. `eng_sk delegate --check` compares the return of this agent with the assignment. Both read one JSON object from standard input. They start no agent and write nothing.
+
+```sh
+printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.", "task": "Review panel E4 and write a report.", "inputs": ["wiring.md"], "outputs": ["report.md"]}' | eng_sk delegate
+```
+
+1. **Send `assignment` to the receiver.** It holds the task, the request, the [instructions for the kind of work](#read-the-instructions-for-the-kind-of-work), the exclusions, the project rules, the paths of the instruction files, the decisions, the failures, the earlier work, the inputs, the outputs and the fields of the return in `returns`. It holds no digest of an instruction file or an input: the receiver computes them from the bytes that it reads.
+2. **Keep `receipt`.** It holds the expected digests. Do not send it to the receiver.
+3. **Read `status`.** `CONFLICT` (exit code 1) states that the task asks for more than the request permits, for example an edit in a review. `conflicts` names each permission. Change the task, or ask the owner. `gaps` names each absent input and each fact that the request does not state.
+4. **Check the return.** Send `{"receipt": ..., "result": ...}` to `eng_sk delegate --check`.
+
+The return holds `assignment_digest`, `read` (path and SHA-256), `obligations` (`id`, `state`, `evidence`, `reason`), `written` and `retained`. The check gives one of three results:
+
+- `PASS` (exit code 0): the receiver read each file, each obligation has evidence that agrees with a project file, and each effect is permitted.
+- `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names an obligation without a row or evidence, a file that the receiver did not read, or an instruction file that changed after the assignment.
+- `FAIL` (exit code 1): a fact contradicts the assignment, for example a digest that differs, a changed input, a file out of `outputs`, or a kept fact without a request to remember. `contradictions` names each one.
+
+A malformed object gives exit code 2. The check does not prove that the work is correct. It finds no write and no kept fact that the receiver does not name, except a change of a file that the receipt pins.
+
+Run the demonstration from a source checkout. It uses invented records in a disposable project:
+
+```sh
+uv run --offline --no-sync python -B benchmarks/conditional_instructions.py
 ```
 
 ## Authorize a stage and check a repeated result
@@ -350,7 +393,7 @@ When a designated reviewer rejects a comparison, the reviewer records `dispositi
 
 The harness compares a repeated operation by its request fingerprint, procedure revision, input digest, conditions and evidence. Reusing the same request ID with changed request content returns `request ID conflict`. A matching verified local result returns its recorded result after the launcher rechecks the active procedure and result digest. When the contract needs no evidence, the reply gives `evidence_check.state: RECORDED_NOT_CHECKED` with the time of the first lookup, because the launcher does not compare the recorded matches again. A matching stable failure returns its stored cause and recovery reference. The operator resumes a transient failure under its original request ID when its prepared request still matches. For a fresh attempt, the prior receipt must belong to the same operation and have status `FAILED` or `VERIFIED`; the operator supplies a new request ID and a nonempty `recheck` reason with the prior request ID:
 
-A procedure may declare `calculation` with `access: "read-only"`, `deterministic: true`, `inputs`, `assumptions`, `formula` and `result_reference`. For a matching calculation at another stage occurrence, the launcher rechecks the current request authority and the source receipt authority, procedure revision, host, policy, evidence, input digest, comparison conditions, route artifact revision and prerequisite pins before it reuses the saved result. A reused result keeps the calculation basis and reports `invocation_count: 0` with `reused_from`; a newly invoked result reports `invocation_count: 1`. The launcher excludes writes, handed-off effects, provisional receipts and rejected results. Conflicting verified results with the same basis return `CONFLICT` and list their request IDs and result digests. Changed inputs, formula, assumptions, evidence, conditions or dependency pins prevent reuse. Each occurrence still needs its own current authorization and checks.
+A procedure may declare `calculation` with `access: "read-only"`, `deterministic: true`, `inputs`, `assumptions`, `formula` and `result_reference`. For a matching calculation at another stage occurrence, the launcher rechecks the current request authority and the source receipt authority, procedure revision, host, policy, evidence, input digest, comparison conditions, route artifact revision and prerequisite pins before it reuses the saved result. A reused result keeps the calculation basis and reports `invocation_count: 0` with `reused_from`; a newly invoked result reports `invocation_count: 1`. The launcher excludes writes, handed-off effects, provisional receipts and rejected results. Conflicting verified results with the same basis return `CONFLICT` and list their request IDs and result digests. Changed inputs, formula, assumptions, evidence, conditions or dependency pins prevent reuse. Each occurrence still needs its own current authorization and checks. A procedure whose steps have their own files also reuses the result of one step: see [Run a procedure in steps](procedure.md).
 
 ```json
 {
@@ -421,7 +464,7 @@ The incident log records a shared transition once with its `goal_revisions` map 
 
 Send a version 1 [planning request](../contracts/engineering-plan.json) to `eng_sk plan` on standard input. Pass a project-relative JSON file as a positional argument to read an existing case. Use `/eng_sk_plan CASE.json` or `/eng_sk_plan JSON` in the project prompt hook. The installed wrapper accepts `eng_sk /eng_sk_plan` on standard input and `eng_sk /eng_sk_plan CASE.json`.
 
-Supply procedure contracts with outputs and prerequisites. The planner builds candidate routes by tracing backward from the requested output. When a procedure declares `function`, `occurrence` or `interface`, the planner compares it with the requested context and excludes a mismatch with an `unavailable` reason. Procedure conditions can carry these same fields. Two condition values agree when their values and units agree: `20` agrees with `20.0`, and 5 kN written as an object with `value` and `unit` agrees with 5000 N. `functional_context.unread` names a condition value of another type. Evidence for the same object at another condition stays beside the request: `functional_context.competing` and the reason of the recommendation name both values with their sources. A procedure whose `supported_purposes` names the requested purpose is an option. When a supplied route has the ID of a procedure, the plan shows the route, and `unavailable` names the procedure. A project review record adds the same required approval to each route for that output. For a free-text `/eng_sk_plan` prompt, use Engineering Discussion to identify the decision and evidence before calling the canonical planner. A report section with `kind: planning` accepts the same request under `data`. The output groups options by decision, scope and outcome. Each option records its method, protocol, evidence, approval rule, omitted work and stop condition. The planner records a cost only when the project supplies the amount, unit, comparison basis and applicable source. It proposes a revised route under the same ID when the edited stages meet the goal and prerequisites. When no route reaches the intended result and one test proposal applies, the recommendation reason states that gap and names the separate outcome.
+Supply procedure contracts with outputs and prerequisites. The planner builds candidate routes by tracing backward from the requested output. When a procedure declares `function`, `occurrence` or `interface`, the planner compares it with the requested context and excludes a mismatch with an `unavailable` reason. Procedure conditions can carry these same fields. Two condition values agree when their values and units agree: `20` agrees with `20.0`, and 5 kN written as an object with `value` and `unit` agrees with 5000 N. `functional_context.unread` names a condition value of another type. Evidence for the same object at another condition stays beside the request: `functional_context.competing` and the reason of the recommendation name both values with their sources. A procedure whose `supported_purposes` names the requested purpose is an option. When a supplied route has the ID of a procedure, the plan shows the route, and `unavailable` names the procedure. A project review record adds the same required approval to each route for that output. For a free-text `/eng_sk_plan` prompt, use Engineering Discussion to identify the decision and evidence before calling the canonical planner. A report section with `kind: planning` accepts the same request under `data`. The output groups options by decision, scope and outcome. Each option records its method, protocol, evidence, approval rule, omitted work and stop condition. The planner records a cost only when the project supplies the amount, unit, comparison basis and applicable source. It proposes a revised route under the same ID when the edited stages meet the goal and prerequisites. When no route reaches the intended result and one test proposal applies, the recommendation reason states that gap and names the separate outcome. When no route reaches the intended result and a part of a chain is usable, `partial` gives one row for the chain. `usable` lists the stages that pass each check together with their prerequisites. `open` names each absent or refused stage with its reasons, and `waiting` lists the stages that need an open one. `partial` leaves out the review stage of `review` and authorizes no stage.
 
 ## Register a project procedure
 

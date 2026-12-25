@@ -393,7 +393,7 @@ def stage_upgrade(args):
             instruction.write_bytes(prefix)
         plan_dir = stage / ('install-' + name)
         options = dict(client=name, project=str(shadow), stage_dir=str(plan_dir),
-                       runtime=str(source), skill=skills)
+                       runtime=str(source), skill=skills, data_project=str(shadow if transition else project))
         with contextlib.redirect_stdout(sys.stderr):
             setup.plan_stage(SimpleNamespace(**options))
             info = json.loads((plan_dir / 'plan.json').read_text())

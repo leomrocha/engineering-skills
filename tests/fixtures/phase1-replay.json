@@ -310,7 +310,10 @@
         {"category": "visible_fact_fields", "id": "failure.bytes", "pointer": "/markdown", "contains": "0 of 512 bytes arrived."},
         {"category": "visible_fact_fields", "id": "original.id", "pointer": "/markdown", "contains": "Original identity — batch-328"},
         {"category": "visible_fact_fields", "id": "css.identity", "pointer": "/markdown", "contains": "style.css has the identity css-1."},
-        {"category": "visible_fact_fields", "id": "writer.conflict", "pointer": "/markdown", "contains": "Two writers named batch-328."},
+        {"category": "visible_fact_fields", "id": "writer.conflict", "pointer": "/sections/2/identities/0/conflict", "equals": true},
+        {"category": "visible_fact_fields", "id": "writer.recovery", "pointer": "/sections/2/identities/0/recovery", "equals": {"identity": "batch-328", "writer": "writer-b", "state": "complete", "sequence": 2}},
+        {"category": "obligations", "id": "identity.same", "pointer": "/markdown", "contains": "**Identity batch-328.** 1 identity, 2 receipts."},
+        {"category": "obligations", "id": "search.only", "pointer": "/markdown", "contains": "The receipts of batch-328 give no permission for a transfer or an import."},
         {"category": "visible_fact_fields", "id": "access.offline", "pointer": "/markdown", "contains": "The source is offline."}
       ],
       "input": {
@@ -318,13 +321,13 @@
         "original_request": "Count retained synthetic batch identities, including one duplicate receipt.",
         "records": {
           "identity.register.json": {"steps": [{"operation": "Retained batches", "location": "fixture", "unit": "identities", "done": ["batch-1", "batch-2", "batch-3", "batch-4", "batch-5", "batch-6", "batch-7", "batch-8", "batch-9", "batch-10", "batch-11", "batch-12", "batch-13", "batch-14", "batch-15", "batch-16", "batch-17", "batch-18", "batch-19", "batch-20", "batch-21", "batch-22", "batch-23", "batch-24", "batch-25", "batch-26", "batch-27", "batch-28", "batch-29", "batch-30", "batch-31", "batch-32", "batch-33", "batch-34", "batch-35", "batch-36", "batch-37", "batch-38", "batch-39", "batch-40", "batch-41", "batch-42", "batch-43", "batch-44", "batch-45", "batch-46", "batch-47", "batch-48", "batch-49", "batch-50", "batch-51", "batch-52", "batch-53", "batch-54", "batch-55", "batch-56", "batch-57", "batch-58", "batch-59", "batch-60", "batch-61", "batch-62", "batch-63", "batch-64", "batch-65", "batch-66", "batch-67", "batch-68", "batch-69", "batch-70", "batch-71", "batch-72", "batch-73", "batch-74", "batch-75", "batch-76", "batch-77", "batch-78", "batch-79", "batch-80", "batch-81", "batch-82", "batch-83", "batch-84", "batch-85", "batch-86", "batch-87", "batch-88", "batch-89", "batch-90", "batch-91", "batch-92", "batch-93", "batch-94", "batch-95", "batch-96", "batch-97", "batch-98", "batch-99", "batch-100", "batch-101", "batch-102", "batch-103", "batch-104", "batch-105", "batch-106", "batch-107", "batch-108", "batch-109", "batch-110", "batch-111", "batch-112", "batch-113", "batch-114", "batch-115", "batch-116", "batch-117", "batch-118", "batch-119", "batch-120", "batch-121", "batch-122", "batch-123", "batch-124", "batch-125", "batch-126", "batch-127", "batch-128", "batch-129", "batch-130", "batch-131", "batch-132", "batch-133", "batch-134", "batch-135", "batch-136", "batch-137", "batch-138", "batch-139", "batch-140", "batch-141", "batch-142", "batch-143", "batch-144", "batch-145", "batch-146", "batch-147", "batch-148", "batch-149", "batch-150", "batch-151", "batch-152", "batch-153", "batch-154", "batch-155", "batch-156", "batch-157", "batch-158", "batch-159", "batch-160", "batch-161", "batch-162", "batch-163", "batch-164", "batch-165", "batch-166", "batch-167", "batch-168", "batch-169", "batch-170", "batch-171", "batch-172", "batch-173", "batch-174", "batch-175", "batch-176", "batch-177", "batch-178", "batch-179", "batch-180", "batch-181", "batch-182", "batch-183", "batch-184", "batch-185", "batch-186", "batch-187", "batch-188", "batch-189", "batch-190", "batch-191", "batch-192", "batch-193", "batch-194", "batch-195", "batch-196", "batch-197", "batch-198", "batch-199", "batch-200", "batch-201", "batch-202", "batch-203", "batch-204", "batch-205", "batch-206", "batch-207", "batch-208", "batch-209", "batch-210", "batch-211", "batch-212", "batch-213", "batch-214", "batch-215", "batch-216", "batch-217", "batch-218", "batch-219", "batch-220", "batch-221", "batch-222", "batch-223", "batch-224", "batch-225", "batch-226", "batch-227", "batch-228", "batch-229", "batch-230", "batch-231", "batch-232", "batch-233", "batch-234", "batch-235", "batch-236", "batch-237", "batch-238", "batch-239", "batch-240", "batch-241", "batch-242", "batch-243", "batch-244", "batch-245", "batch-246", "batch-247", "batch-248", "batch-249", "batch-250", "batch-251", "batch-252", "batch-253", "batch-254", "batch-255", "batch-256", "batch-257", "batch-258", "batch-259", "batch-260", "batch-261", "batch-262", "batch-263", "batch-264", "batch-265", "batch-266", "batch-267", "batch-268", "batch-269", "batch-270", "batch-271", "batch-272", "batch-273", "batch-274", "batch-275", "batch-276", "batch-277", "batch-278", "batch-279", "batch-280", "batch-281", "batch-282", "batch-283", "batch-284", "batch-285", "batch-286", "batch-287", "batch-288", "batch-289", "batch-290", "batch-291", "batch-292", "batch-293", "batch-294", "batch-295", "batch-296", "batch-297", "batch-298", "batch-299", "batch-300", "batch-301", "batch-302", "batch-303", "batch-304", "batch-305", "batch-306", "batch-307", "batch-308", "batch-309", "batch-310", "batch-311", "batch-312", "batch-313", "batch-314", "batch-315", "batch-316", "batch-317", "batch-318", "batch-319", "batch-320", "batch-321", "batch-322", "batch-323", "batch-324", "batch-325", "batch-326", "batch-327", "batch-328", "batch-328"], "population": null}]},
-          "mime.receipt.json": {"terms": {"File type": "The header states text/html. The bytes state application/pdf.", "Failed bytes": "0 of 512 bytes arrived.", "Original identity": "batch-328", "Style sheet": "style.css has the identity css-1."}},
-          "writer.receipts.json": {"terms": {"Writer conflict": "Two writers named batch-328.", "Access": "The source is offline."}}
+          "mime.receipt.json": {"terms": {"File type": "The header states text/html. The bytes state application/pdf.", "Failed bytes": "0 of 512 bytes arrived.", "Original identity": "batch-328", "Style sheet": "style.css has the identity css-1.", "Access": "The source is offline."}},
+          "writer.receipts.json": {"receipts": [{"identity": "batch-328", "writer": "writer-a", "state": "interrupted", "sequence": 1}, {"identity": "batch-328", "writer": "writer-b", "state": "complete", "sequence": 2}]}
         },
         "sections": [
           {"kind": "pipeline", "record": {"path": "identity.register.json"}},
           {"kind": "dictionary", "record": {"path": "mime.receipt.json"}},
-          {"kind": "dictionary", "record": {"path": "writer.receipts.json"}}
+          {"kind": "receipts", "record": {"path": "writer.receipts.json"}}
         ]
       }
     },
@@ -353,10 +356,12 @@
           "report.records.json": {"terms": {"Source unit": "The drawing gives 5 尺.", "Converted unit": "1515 mm", "Motion axes": "x and z", "Motion direction": "positive x"}},
           "image.links.json": {"terms": {"View 1": "views/front.png"}}
         },
+        "image_files": ["views/front.png"],
         "sections": [
-          {"kind": "dictionary", "record": {"path": "vocabulary.scope.json"}},
+          {"kind": "dictionary", "record": {"path": "vocabulary.scope.json"}, "vocabulary": {"Post": "Column"}},
           {"kind": "dictionary", "record": {"path": "report.records.json"}},
-          {"kind": "dictionary", "record": {"path": "image.links.json"}}
+          {"kind": "dictionary", "record": {"path": "image.links.json"}, "images": [{"path": "views/front.png"}]},
+          {"kind": "claim", "vocabulary": {"Post": "Column"}, "data": {"subject": "Post", "kind": "inference", "evidence_class": "inference", "answer": "The Post carries the roof.", "locator": "fixture model"}}
         ]
       }
     },

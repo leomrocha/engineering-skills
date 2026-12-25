@@ -415,7 +415,10 @@ class Checker:
         ident = self.text(record, 'entity_id')
         if any(c.isspace() for c in ident):
             raise RecordError(f'entity_id {ident!r} holds white space', 'entity_id')
-        self.choice(record, 'kind', KINDS)
+        if record.get('kind') in (None, ''):
+            self.remove(record, 'kind', 'kind is missing', None, keep=True)
+        else:
+            self.choice(record, 'kind', KINDS)
         self.choice(record, 'status', ('active', 'deprecated'), required=False)
         self.optional_text(record, 'iri', 'replaced_by')
         self.dates(record)

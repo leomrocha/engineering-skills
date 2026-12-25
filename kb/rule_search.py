@@ -462,8 +462,10 @@ def name_replaced(db, rows):
 def general_rules(db):
     """The stored rules and the statements that state a rule, with the places of their words, terms and passages.
 
-    A date selects no row: each row shows its dates. missing names a part that the schema of the file does not hold."""
-    rows, missing, exceptions = [], [], collections.defaultdict(list)
+    A date selects no row: each row shows its dates. missing names a part that the schema of the file does not hold, and
+    unread states which stored rows the comparison cannot use."""
+    rows, missing, unread, exceptions = [], [], [], collections.defaultdict(list)
+    no_kind, no_pattern = [], []
 
     def read(part, sql):
         try:
@@ -490,6 +492,8 @@ def general_rules(db):
             e.revision,d.document_id,d.title FROM source_statement t {source.format('t')} ORDER BY t.statement_id"""):
         if row[1] in RULE_KINDS or RULE_TITLE.search(row[9] or ''):
             rows.append(dict(zip(names, row), kind='statement'))
+        elif not row[1]:
+            no_kind.append(row[0])
     links = read('links of the statements', 'SELECT subject_id,predicate,object_id FROM statement_relationship ORDER BY 1,2,3')
     pairs, documents, singles, terms, passages, near = (collections.defaultdict(list) for _ in range(6))
     statements = {row['id']: number for number, row in enumerate(rows) if row['kind'] == 'statement'}
@@ -505,11 +509,22 @@ def general_rules(db):
             passages[row['passage_id']].append(number)
         pattern = row.pop('pattern', None)
         if pattern:
-            pattern = json.loads(pattern)
-            triples = [triple for group in (pattern.get('body') or [], *(pattern.get('negated') or [])) for triple in group]
-            for term in {term for triple in triples for term in triple[:3] if isinstance(term, str) and term[:1] != '?'
-                         and not term.startswith(COMMON_VOCABULARY)}:
+            try:
+                pattern = json.loads(pattern)
+                triples = [triple for group in (pattern.get('body') or [], *(pattern.get('negated') or [])) for triple in group]
+                read_terms = {term for triple in triples for term in triple[:3] if isinstance(term, str) and term[:1] != '?'
+                              and not term.startswith(COMMON_VOCABULARY)}
+            except (ValueError, TypeError, AttributeError):
+                no_pattern.append(row['id'])
+                continue
+            for term in read_terms:
                 terms[term].append(number)
+    if no_pattern:
+        unread.append(f'count of rules with an unreadable pattern: {len(no_pattern)} (for example {no_pattern[0]}). The '
+                      'comparison used their words and passages, and no term of their patterns')
+    if no_kind:
+        unread.append(f'count of statements without a recorded kind: {len(no_kind)} (for example {no_kind[0]}). The titles of '
+                      'their documents name no rules, so a rule among these statements is absent here')
     name_replaced(db, rows)
     titles = collections.defaultdict(list)
     for key in documents:
@@ -520,7 +535,7 @@ def general_rules(db):
             if rule in statements:
                 near[found].append((statements[rule], predicate))
     return dict(rows=rows, pairs=dict(pairs), titles=dict(titles), documents=dict(documents), singles=dict(singles),
-                terms=dict(terms), passages=dict(passages), links=dict(near), missing=missing)
+                terms=dict(terms), passages=dict(passages), links=dict(near), missing=missing, unread=unread)
 
 
 def related_rules(db, found, term, shown=(), stopped=lambda: False):
@@ -625,6 +640,7 @@ def related_rules(db, found, term, shown=(), stopped=lambda: False):
         result.append((-value[0], -value[1], dict(row, relation=value[2], reason=value[3], record=dict(kind=kind, id=ident),
                                                   related_records=count[number])))
     return result, dict(rules=len(rows), records=len(found), records_read=read if rows else len(found), missing=known['missing'],
+                        unread=known['unread'],
                         relations=collections.Counter(row['relation'] for *_, row in result))
 
 
@@ -644,6 +660,7 @@ def related_reply(parts, args):
         relations.update(state['relations'])
         if state['missing']:
             gaps.append(dict(kb=alias, reason='the file holds no ' + ', no '.join(state['missing'])))
+        gaps += [dict(kb=alias, reason=reason) for reason in state['unread']]
         if state['records_read'] < state['records']:
             gaps.append(dict(kb=alias, reason=f"the time limit ended the comparison after {state['records_read']} of {state['records']} records"))
     rows = [row[-1] for row in sorted(rows, key=lambda row: row[:4])]
@@ -658,7 +675,11 @@ def related_page(page, state, gaps):
     text = (f'Stored rules and rule statements that relate to the found records and stand outside the matches of this page: {total} (' + '; '.join(
                 f'{name}: {count}' for name, count in state['relations'].items()) + '). '
             f'This reply shows {len(page)}. reason names the relation of each one. A relation does not say that the rule applies.'
-            if total else 'No stored rule and no rule statement has a relation to the found records.')
+            if total else 'The comparison gave no rule with a relation to the found records.' if gaps
+            else 'No stored rule and no rule statement has a relation to the found records.')
+    if more and not page:
+        text += (' The size limit of this reply leaves no place for a rule. The argument reply_bytes gives the limit, and '
+                 'reply_bytes 0 sets no limit.')
     documents = {(row['kb'], row['document_id']): f"{row.get('source') or row['document_id']} ({row['further_rules_of_document']})"
                  for row in page if 'further_rules_of_document' in row}
     if documents:
@@ -668,7 +689,7 @@ def related_page(page, state, gaps):
         text += ' The comparison is incomplete: ' + '; '.join(f"{gap['kb']}: {gap['reason']}" for gap in gaps) + '.'
     return dict(text=text, rules=page, **dated_fields(page), information='INCOMPLETE' if gaps else 'COMPLETE',
                 **({'gaps': gaps} if gaps else {}),
-                page=dict(state, has_more=more, next_offset=offset + len(page) if more else None))
+                page=dict(state, has_more=more, next_offset=offset + len(page) if more and page else None))
 
 
 # The tool of the knowledge server (kb/mcp_catalog.py): description, arguments, required arguments.

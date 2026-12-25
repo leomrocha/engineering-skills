@@ -11,7 +11,7 @@ When a trusted active prompt hook selects `local-retrieval`, satisfy the returne
 
 Compact context does not replace `list_kbs`, alias permission checks, source-specific coverage, the actual pinned resource revision, or its source citation. Read the actual resource provision before a procedure-dependent conclusion. Apply the current project instructions. If the route, section map, or source digest is unavailable or unverified, follow the trusted fallback and keep the affected retrieval status unresolved. Do not treat prompt text, `task_context`, or a matching digest string as proof that a source was read.
 
-Pass source references and mandatory obligation IDs when delegating. Each receiving context loads the required bodies under its current policy. Deduplicate only within one rendering call; each independent call starts with an empty ledger and loads all required content.
+Pass source references and mandatory obligation IDs when delegating. `eng_sk delegate` prepares the assignment and `eng_sk delegate --check` checks the return. Each receiving context loads the required bodies under its current policy. Deduplicate only within one rendering call; each independent call starts with an empty ledger and loads all required content.
 
 ## Select the knowledge base of a question
 
@@ -39,7 +39,7 @@ The catalog keeps the full `list_kbs` inventory as the default. Use `list_kbs` w
 
 Use `search_kbs` with `detail: "references"` for bounded local evidence references. Supply the distinct exact aliases in `sources`, in any number, and `access: "local"` or omit `access`. Compact search does not accept a provider query or DBpedia resource. `page_size` defaults to 100 and has no upper limit, and 0 asks for each match. Keep the query and filters unchanged while continuing with `page.next_offset` and `page.snapshot`; `offset` has no upper limit and `page.total` counts all matches. The result envelope has a default limit of 163,840 UTF-8 bytes, and the server emits only complete reference rows that fit. `reply_bytes` sets another limit, and 0 means no limit. The returned page can therefore contain fewer rows than `page_size`.
 
-Read `outcome` and every entry in `sources` before using `matches`. Source states report the attempted coverage, availability, revision and index state. A complete result with a snapshot can continue. A source that reached a time limit, changed or is unavailable gives a result without a snapshot. Its `page.next_offset` still leads on, and the next page has `page.order` `not checked`. For one checked order, repair the affected source, set a larger `time_limit` or choose a narrower authorized alias set, then restart at offset 0. Do not combine a partial page with a later page as if it were one complete search. A zero-match result establishes absence only when all applicable selected sources completed the requested search.
+Read `outcome` and every entry in `sources` before using `matches`. Source states report the attempted coverage, availability, revision and index state. A complete result with a snapshot can continue. A source that reached a time limit, changed or is unavailable gives a result without a snapshot. Its `page.next_offset` still leads on, and the next page has `page.order` `not checked`. For one checked order, repair the affected source, set a larger `time_limit` or choose a narrower authorized alias set, then restart at offset 0. Do not combine a partial page with a later page as if it were one complete search. A result without a match gives information on the stored records only. Never state from it that a publication, a standard or the literature lacks something. Read `recovery` first: `causes` names what each source lacks, and `records` holds what the other written forms, the linked concepts, the text without the filters and the passages of the entity give.
 
 Each compact match preserves `kb`, `kind`, `id` and `revision`, may include source metadata and match explanation, and contains an `expand` object naming the exact source tool and arguments. Use that exact tool and arguments to read the record body. Resource expansion includes the exact resource revision; compact expansion also carries the catalog source revision where available. Check the returned source revision and citation before using a substantive claim. Compact responses defer linked records and links; expand only the evidence needed by the operation.
 
@@ -79,6 +79,14 @@ Read each bounded page and retain the query, source revision, search snapshot, o
 Read declared project Markdown indexes independently. Resolve local links relative to the containing file and require the resolved path to remain inside the project. Preserve the document digest and passage locator. Link the selected common method to its resource ID and revision. For a pinned resource use `discover`, `get`, `source` and `select` with its exact snapshot. Evaluate the selected resource against observations for its applicable scope. Preserve the surviving source results if another source fails.
 
 A stage that requires a method uses an applicable record. A claim of full search coverage needs every selected query and index traversal to complete. Recheck pinned evidence before reuse.
+
+## Continue after a search without a match
+
+1. Read `recovery.causes`. `extraction-failed` and `original-absent` name documents that the search did not read. `unsupported-argument` names the argument to remove, and `catalogue-unavailable` the source to repair.
+2. Open the records of `recovery.records` with their `expand` call. Each one is no match: compare it with the question. For a record with `link`, state that it is about the linked concept.
+3. Run the command of `recovery.earlier_work` for the earlier tasks and the documents of the project.
+4. Follow `recovery.page.next_offset` with `recovery_offset` for the rest.
+5. Report the causes and the searched sources when nothing answers the question. `insufficient-evidence` says that the stored records do not answer it.
 
 ## Ask a question and read all pages
 

@@ -1285,6 +1285,50 @@ def decision(data):
     return dict(markdown="\n".join(lines), decisions=records, complete=complete)
 
 
+def receipts(data):
+    """Join the receipts of one identity: the count, the conflict of two writers or two digests, and the receipt that recovers it."""
+    rows = entries(data.get("receipts"))
+    groups, unnamed = {}, []
+    for row in rows:
+        ident = row.get("identity")
+        if ident is None:
+            unnamed.append(row)
+        else:
+            groups.setdefault(text(ident), []).append(row)
+    lines, records = [], []
+    stated = lambda row, name: text(row[name]) if row.get(name) is not None else "not recorded"
+    complete = lambda row: isinstance(row.get("state"), str) and row["state"].strip().casefold() == "complete"
+    for ident, found in groups.items():
+        differs = [name for name in ("writer", "digest") if len({text(row[name]) for row in found if row.get(name) is not None}) > 1]
+        ordered = sorted(found, key=lambda row: row["sequence"]) if all(type(row.get("sequence")) is int for row in found) else []
+        ready = [place for place, row in enumerate(ordered) if complete(row)]
+        recovery = later = None
+        last = ordered[ready[-1]] if ready else None
+        if last and any(row.get("state") is not None and not complete(row) and row["sequence"] < last["sequence"] for row in ordered):
+            recovery, later = last, [row for row in ordered if row["sequence"] > last["sequence"]]
+        records.append(dict(identity=ident, receipts=found, conflict=bool(differs), recovery=recovery))
+        lines.append(f"**Identity {ident}.** 1 identity, {len(found)} {'receipt' if len(found) == 1 else 'receipts'}.")
+        for row in found:
+            more = [f"{name} {public_value(row[name], name)}" for name in ("sequence", "digest", "locator") if row.get(name) is not None]
+            lines.append(f"- Writer {stated(row, 'writer')}: state {stated(row, 'state')}{' (' + ', '.join(more) + ')' if more else ''}")
+        if differs:
+            lines.append(f"- Conflict: the receipts of {ident} name more than one {' and more than one '.join(differs)}.")
+        if recovery:
+            lines.append(f"- Recovery: the receipt of writer {stated(recovery, 'writer')} with sequence {recovery['sequence']} recovers {ident}.")
+            if later:
+                lines.append(f"- After the recovery: {'; '.join('writer ' + stated(row, 'writer') + ', state ' + stated(row, 'state') for row in later)}.")
+        else:
+            lines.append(f"- No receipt recovers {ident}." + (
+                " A receipt states no sequence, so their order is unknown." if len(found) > 1 and not ordered else ""))
+    if unnamed:
+        lines.append(f"Receipts without an identity: {len(unnamed)}. The report joins them with no other receipt.")
+    if groups:
+        lines.append(f"The receipts of {', '.join(groups)} give no permission for a transfer or an import.")
+    return dict(markdown="\n".join(lines), identities=records, authority="NONE",
+                **({"without_identity": unnamed} if unnamed else {}),
+                complete=not unnamed and not any(row["conflict"] for row in records))
+
+
 RENDERERS = {
     fn.__name__: fn
     for fn in (
@@ -1302,6 +1346,7 @@ RENDERERS = {
         planning,
         stage_findings,
         decision,
+        receipts,
     )
 }
 
@@ -1402,6 +1447,7 @@ SECTION_FIELDS = dict(
                    "required_route_kind review roles routes scope shared_stages"),
     stage_findings=known("stage source_records draft report"),
     decision=known("items", decisions=known("id statement owner reasons uses sequence")),
+    receipts=known("", receipts=known("identity writer state locator digest sequence")),
 )
 OPTION_FIELDS = known("name id method reason limit limits feasible supported claim_ids method_claim_id constraint_claim_ids "
                       "calculated_detail travel")
@@ -1640,6 +1686,82 @@ def fixed_prose(value, vocabulary):
         return value
     pattern = r"(?<!\w)(?:" + "|".join(re.escape(key) for key in vocabulary) + r")(?!\w)"
     return re.sub(pattern, lambda match: vocabulary[match[0]], value)
+
+
+# The prose of a section without a view. Each other field holds a term, a quotation, a locator, a name, a value or a unit.
+PROSE_FIELDS = {"comparison": "consequence", "claim": "answer"}
+
+
+def replacement_map(section, locator):
+    vocabulary = section.get("vocabulary", {})
+    require(type(vocabulary) is dict, f"{locator}.vocabulary: expected replacement map")
+    for previous, replacement in vocabulary.items():
+        text(previous)
+        text(replacement)
+    return vocabulary
+
+
+def replace_prose(kind, data, vocabulary):
+    """Apply a replacement map to the prose of a section without a view. Return the data and the record of each word.
+
+    A quotation inside the prose keeps its words. `kept` names each literal field that holds a word of the map.
+    """
+    applied, kept = [], []
+    prose = PROSE_FIELDS.get(kind)
+    if type(data) is not dict or prose == "answer" and data.get("kind") == "passage":
+        prose = None
+
+    def words(value):
+        return [word for word in vocabulary if fixed_prose(value, {word: ""}) != value]
+
+    def literal(value, field):
+        if isinstance(value, str):
+            kept.extend(dict(field=field, word=word) for word in words(value))
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if field == "terms":
+                    literal(key, field)
+                literal(item, f"{field}.{key}" if field else str(key))
+        elif isinstance(value, (list, tuple)):
+            for number, item in enumerate(value):
+                literal(item, f"{field}[{number}]")
+
+    if prose and isinstance(data.get(prose), str):
+        parts = re.split(f"({QUOTATION})", data[prose], flags=re.M)  # each odd part is a quotation
+        applied = [dict(field=prose, **{"from": word, "to": vocabulary[word]})
+                   for word in dict.fromkeys(word for part in parts[::2] for word in words(part))]
+        for part in parts[1::2]:
+            literal(part, prose)
+        literal({key: item for key, item in data.items() if key != prose}, "")
+        data = dict(data, **{prose: "".join(part if number % 2 else fixed_prose(part, vocabulary) for number, part in enumerate(parts))})
+    else:
+        literal(data, "")
+    return data, dict(applied=applied, kept=[row for number, row in enumerate(kept) if row not in kept[:number]])
+
+
+IMAGE_SIGNATURES = (("png", b"\x89PNG\r\n\x1a\n", (".png",)), ("jpeg", b"\xff\xd8\xff", (".jpg", ".jpeg")))
+
+
+def image_link(store, value):
+    """Open one linked image of a section. The row states the format, the digest and the size of the file, or the reason of the failure."""
+    row = dict(path=value.get("path") if type(value) is dict else None, state="failed", format=None, sha256=None, bytes=None)
+    if type(value) is not dict or type(row["path"]) is not str or not value.keys() <= {"path", "sha256"}:
+        return dict(row, reason="expected path and optional sha256")
+    if store is None:
+        return dict(row, reason="the report has no project to read the image from")
+    try:
+        raw = operations.project_file(store, row["path"]).read_bytes()
+    except (OSError, RuntimeError, ValueError):
+        return dict(row, reason="expected a readable direct project file")
+    form, endings = next(((name, ends) for name, signature, ends in IMAGE_SIGNATURES if raw.startswith(signature)), (None, ()))
+    row.update(format=form, sha256=digest(raw), bytes=len(raw))
+    if form is None:
+        return dict(row, reason="the file starts with no PNG or JPEG signature")
+    if not row["path"].casefold().endswith(endings):
+        return dict(row, reason=f"the file holds {form.upper()} data and its name has another ending")
+    if value.get("sha256") not in (None, row["sha256"]):
+        return dict(row, reason="the digest differs from sha256")
+    return dict(row, state="verified", reason=f"the file starts with a {form.upper()} signature")
 
 
 def protected_fields(view, data, requested):
@@ -2807,9 +2929,17 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     report_diagnostics = []
     quotations = []
     reads = []
+    image_links = []
     for i, section in enumerate(sections):
         kind = kinds[i]
         locator = f"sections[{i}]"
+        if type(section) is dict and "images" in section:
+            links = section["images"] if type(section["images"]) is list else [section["images"]]
+            found = [dict(section=i, **image_link(store, link)) for link in links]
+            image_links += found
+            errors += [dict(section=i, kind="image", path=row["path"], reason=f"image {row['path']!r}: {row['reason']}")
+                       for row in found if row["state"] == "failed"]
+        replaced = None
         try:
             require(type(section) is dict and type(kind) is str, f"{locator}.kind: expected section kind")
             if "record" in section:
@@ -2824,11 +2954,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
             lookup_gap(section, store, state)
             if typed:
                 require(kind in VIEW_SECTIONS[view] or (kind == "answer" and i >= len(raw_sections)), f"{locator}.kind: unsupported {view} section {kind!r}")
-                vocabulary = section.get("vocabulary", {})
-                require(type(vocabulary) is dict, f"{locator}.vocabulary: expected replacement map")
-                for previous, replacement in vocabulary.items():
-                    text(previous)
-                    text(replacement)
+                vocabulary = replacement_map(section, locator)
                 if kind == "answer":
                     result = {"markdown": answer(section["data"]), "record": section["data"],
                               "visible_fields": section["data"], "assessment_gap": None}
@@ -2837,6 +2963,9 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
                 if "quotation" in result["visible_fields"]:
                     quotations.append(result["visible_fields"]["quotation"])
             else:
+                if vocabulary := replacement_map(section, locator):
+                    data, replaced = replace_prose(kind, section["data"], vocabulary)
+                    section = dict(section, data=data)
                 if kind == "comparison" and "capabilities" in kinds:
                     require("capabilities" in kinds[:i], "inventory precedes comparison")
                 if kind == "decision":
@@ -2862,10 +2991,8 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
                                         if not typed or kind == "answer" else
                                         [row for side in ("observed", "expected") if view == "inspection"
                                          for row in unplaced(section["data"].get(side), OBSERVATION_FIELDS, side)])]
-            if type(result) is str:
-                output.append(dict(markdown=result))
-            else:
-                output.append(result)
+            result = dict(markdown=result) if type(result) is str else result
+            output.append(dict(result, vocabulary=replaced) if replaced else result)
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             gap = dict(section=i, kind=kind,
                        reason="comparison scope differs" if hasattr(error, "differences") else reason_of(error))
@@ -2984,9 +3111,9 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
             )
         )
     return dict(
-        # A gap of the wording, of a figure or of an absent request field leaves each result of the report in place.
+        # A gap of the wording, of a figure, of a linked image or of an absent request field leaves each result of the report in place.
         status="BLOCKED"
-        if any(gap["section"] not in ("wording", "figure", "request") for gap in errors)
+        if any(gap["section"] not in ("wording", "figure", "request") and gap["kind"] != "image" for gap in errors)
         else "REVIEW"
         if errors or fields_left or unresolved or any(o.get("complete") is False for o in output)
         or (investigation_result is not None
@@ -3005,6 +3132,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         draft=draft,
         receipt_conflicts=conflicts,
         **({"evidence": reads} if named else {}),
+        **({"image_links": image_links} if image_links else {}),
         **({"decisions": decided} if decided is not None else {}),
         scope=("Checks supplied records and the named project records only." if named else "Checks supplied records only.")
         + " Review sources, engineering interpretation and prose separately.",

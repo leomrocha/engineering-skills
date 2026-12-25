@@ -115,7 +115,8 @@ of the check.
 Defect lists of closure, coverage, structure and sql-checks: the command writes every record of each list to the JSON file of
 --defects FILE (required). The output prints the count of each
 list and the path of the file under the key defects_file. Key 'lists' of the file: list name to records; the lists
-of the key 'review' of structure get the names 'review.NAME'.
+of the key 'review' of structure get the names 'review.NAME'. A check without a date gives the key 'dated': the records
+with a start or an end date, which are no defects.
 """
 import argparse
 from contextlib import closing, contextmanager
@@ -3057,10 +3058,12 @@ def split_defects(result, prefix=''):
 
 def write_defects(result, path, check, as_of):
     """Write every record of each defect list of a check result to the JSON file path. Result: the counts of
-    split_defects with the key defects_file (the path)."""
+    split_defects with the key defects_file (the path). A record with a date is no defect: the file holds the records of
+    dated under its own key dated, beside lists."""
     counts, lists = split_defects(result)
+    dated = {name: lists.pop(name) for name in ('dated',) if name in lists}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(paths.dumps(dict(check=check, as_of=as_of, lists=lists), indent=1, sort_keys=True,
+    path.write_text(paths.dumps(dict(check=check, as_of=as_of, lists=lists, **dated), indent=1, sort_keys=True,
                                ensure_ascii=False) + '\n')
     counts['defects_file'] = str(path)
     return counts
@@ -3816,6 +3819,18 @@ def cq_levels(path):
     return dict(CQ_LEVEL.findall(Path(path).read_text()))
 
 
+def cq_without_level(path):
+    """The question IDs of a questions file whose row gives no level of the form of cq_levels. A table holds questions when
+    the second column has the title Level or when one of its rows gives a level."""
+    found = set()
+    for table in re.findall(r'(?:^\|.*(?:\n|\Z))+', Path(path).read_text(), re.M):
+        rows = [[cell.strip() for cell in line.split('|')[1:3]] for line in table.splitlines()]
+        header = len(rows) > 1 and not rows[1][0].strip(':-')
+        if header and rows[0][-1].casefold() == 'level' or CQ_LEVEL.search(table):
+            found |= {row[0] for row in rows[header:] if re.fullmatch(r'\w[\w.:-]*', row[0]) and not re.fullmatch(r'L\d', row[-1])}
+    return found - cq_levels(path).keys()
+
+
 def cq_expect_entries(path):
     """The entries of an expectation file (a JSON list) with the key id: question ID to the entry."""
     entries = json.loads(Path(path).read_text())
@@ -3877,9 +3892,9 @@ def gate_cq(db, checks_file, keys, level, inputs):
     (cq_expect_levels; a level of the expectation file replaces the level of the questions file). Status PASS when each block of
     the level has the status PASS, UNDETERMINED when the SQL file holds no block of the level, else FAIL. A block without an
     expectation counts as status NONE.
-    no_level: each block without a level, with its status. without_block: each question of the level, or without a level,
-    that has no block. accepted_absence: each question without a block whose entry of the expectation file gives a reason
-    in the key accepted_absence, with the reason. information is INCOMPLETE when no_level or without_block holds a row, and
+    no_level: each block without a level, with its status. without_block: each question of the level, or without a level
+    (cq_without_level), that has no block. accepted_absence: each question without a block whose entry of the expectation
+    file gives a reason in the key accepted_absence, with the reason. information is INCOMPLETE when no_level or without_block holds a row, and
     reason then names each of them. The parameter --cq-expect names the expectation file; cq of
     this code reads the expectations from the '-- expect:' lines of the SQL file, and gate reports the path only."""
     if not inputs.get('cq_file'):
@@ -3904,7 +3919,8 @@ def gate_cq(db, checks_file, keys, level, inputs):
         by_status[status] = by_status.get(status, 0) + 1
         if status != 'PASS':
             not_passed.append([result['id'], status])
-    unread = sorted(q for q in levels.keys() | entries.keys() if q not in seen and levels.get(q, level) == level)
+    unread = sorted(q for q in levels.keys() | entries.keys() | cq_without_level(questions)
+                    if q not in seen and levels.get(q, level) == level)
     absence = [[q, entries[q]['accepted_absence']] for q in unread if entries.get(q, {}).get('accepted_absence')]
     without_block = [[q] for q in unread if not entries.get(q, {}).get('accepted_absence')]
     out = dict(status='FAIL' if not_passed else 'PASS' if blocks else 'UNDETERMINED', level=level, blocks=blocks,

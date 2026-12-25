@@ -92,20 +92,20 @@ class DiscoveryIndexTests(TestCase):
         with sqlite3.connect(self.db_path) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 2)
 
-    def test_import_batch_missing_or_invalid_as_of_fails_before_schema_writes(self):
-        batch = self._batch()
-        checks = self._ontology_view_target()
-        for value in (None, 'not-a-date'):
-            with self.subTest(as_of=value):
-                if value is None:
-                    checks.unlink()
-                else:
-                    checks.write_text(json.dumps({'as_of': value}), encoding='utf-8')
-                with self.assertRaises(ValueError):
-                    discovery.import_batch(self.db_path, batch)
-                with sqlite3.connect(self.db_path) as db:
-                    self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                                                  "AND name='discovery_record'").fetchone())
+    def test_import_batch_with_an_invalid_as_of_fails_before_schema_writes(self):
+        self._ontology_view_target().write_text(json.dumps({'as_of': 'not-a-date'}), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            discovery.import_batch(self.db_path, self._batch())
+        with sqlite3.connect(self.db_path) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                         "AND name='discovery_record'").fetchone())
+
+    def test_import_batch_without_an_as_of_date_stores_the_records(self):
+        batch, checks = self._batch(), self._ontology_view_target()
+        checks.unlink()
+        discovery.import_batch(self.db_path, batch)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertGreater(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 0)
 
     def test_import_failed_http_metadata_retains_attempt_evidence_and_replay_has_no_duplicates(self):
         with sqlite3.connect(self.db_path) as db:

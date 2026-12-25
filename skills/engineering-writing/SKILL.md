@@ -103,6 +103,8 @@ Pass the existing task or request reference, its current revision and only the c
 3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
 4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Stop on missing authority or a blocked dependency.
 
+`eng_sk delegate` reads `request`, `task`, `inputs` and `outputs` and gives these fields. Keep the `receipt`, and send only the `assignment`. Run `eng_sk delegate --check` on the return before you use its result.
+
 Do not repeat unchanged task history. For a script-determined next action, run the script instead of creating a worker handoff.
 
 ## Write research findings or an engineering report
