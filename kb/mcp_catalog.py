@@ -22,7 +22,7 @@ from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHE
                           validate_arguments)
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
 import rule_search
-from search_index import _normalize, language_condition, register_normalized
+from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
 STATEMENTS = """
@@ -92,7 +92,7 @@ CATALOG_TOOLS = {
                    'A reply holds 1000 matches by default; page_size sets another count, and 0 gives every match. page.total '
                    'counts all matches, and page.next_offset with page.snapshot leads to every one of them. Read index, reason and action of each '
                    'source state. words of a source state gives each word rule that ran with its count of records: all typed words, '
-                   'all subject words, word beginnings, any subject word, and the rules of the pages. '
+                   'all subject words, word beginnings, any subject word, beginning of any subject word, and the rules of the pages. '
                    'subject_words_omitted names the words to search one by one when records with only some of '
                    'them exist. A language also takes its regions (en finds en-US); language_unknown counts the matches '
                    'without a recorded language, which the language und selects. kinds ["rule"] gives every active text rule in the reading order for term; '
@@ -180,7 +180,8 @@ ARGUMENTS.update({
                         'Example: "Ball_bearing".',
     'page_size': 'Count of matches per page, with no upper limit; 0 gives every match. Default 1000, or 100 with detail '
                  'references. Example: 10.',
-    'time_limit': 'Seconds for the search of the sources; 0 means no limit. Default 30. A state with the reason '
+    'time_limit': 'Seconds for the search of the sources; 0 means no limit. Default 30, with 6 for each of several sources, and no limit '
+                  'for a source list without page_size and detail references. A state with the reason '
                   '"search deadline reached" can have more matches than the reply counts. Example: 120.',
     'reply_bytes': 'Size limit of a compact reply in bytes; 0 means no limit. A larger page ends earlier and '
                    'page.next_offset leads on. Example: 500000.',
@@ -208,7 +209,7 @@ LIST_ARGUMENTS = {
 TOOL_ARGUMENTS.update({
     'find_rules': rule_search.ARGUMENTS,
     'search_kbs': {
-        'term': 'Search text; an empty text with annotation_filters selects by filter only. Example: "reuse".',
+        'term': 'Search text; without a text the filters alone select the records. Example: "reuse".',
         'kind': 'One record kind: statement, passage, fact, resource, private, media, discovery or rule. Example: "passage".',
         'offset': 'Match offset of the page, from 0 with no upper limit; take it from page.next_offset, with '
                   'page.snapshot in snapshot. Example: 10.',
@@ -502,6 +503,8 @@ def meanings(db, args, *, probe=False, count=False):
     filters = ['normalized(f.written_form) = ?']
     params = [_normalize(term)]
     if 'language' in args:
+        if not re.fullmatch(LANGUAGE_TAG, args['language']):
+            raise ValueError('language must be a BCP 47 language tag')
         condition, values = language_condition('f.language', args['language'])
         filters.append(condition)
         params.extend(values)

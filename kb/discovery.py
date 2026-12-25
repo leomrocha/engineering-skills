@@ -1739,6 +1739,7 @@ EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
 # The word rule of a page, beside its tier.
 RECORD_RULE, TYPED_RULE, FORM_RULE, SUBJECT_RULE, PART_RULE, ANY_RULE = (
     'record or source ID', 'typed text', 'other written form', 'subject words together', 'part of a word', 'any subject word')
+ANY_BEGINNING_RULE = 'beginning of any subject word'
 # A search with fewer rows than QUESTION_ROWS adds every row with any subject word of the question. Another search names
 # the words in subject_words_omitted when a row holds only some of them.
 QUESTION_ROWS = 10
@@ -1886,15 +1887,18 @@ def expand_query(db, query, tables, as_of=None):
 
     The comparison ignores case, diacritics and the characters between words. Each item holds entity_id, label (the
     canonical form) and forms (form, language, form_type). as_of selects the meanings that are current on a date. Without a
-    date every meaning counts, and a form then shows the validity dates of its meaning.
+    date every meaning counts. A form then shows the validity dates that its meaning and its entity have in common.
     """
     wanted = _words(query)
     if not wanted or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
         return []
     from passages import current_filter
     condition, dates = current_filter(db, as_of) if as_of else ('', ())
-    known = {row[1] for row in db.execute('PRAGMA table_info(kb_meaning)')}
-    period = [name if name in known and not as_of else 'NULL' for name in ('valid_from', 'valid_until')]
+    period = []
+    for alias, table in (('m', 'kb_meaning'), ('e', 'kb_entity')):
+        known = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+        period += [f'{alias}.{name}' if name in known and not as_of else 'NULL' for name in ('valid_from', 'valid_until')]
+    entity_row = 'LEFT JOIN kb_entity e ON e.entity_id=m.entity_id' if period[2:] != ['NULL', 'NULL'] else ''
     current = ' AND ' + condition if condition else ''
     same = file_value(db, 'form_words', _form_words).get(wanted, [])
     if not same:
@@ -1910,14 +1914,15 @@ def expand_query(db, query, tables, as_of=None):
     by_entity = file_value(db, 'entity_meanings', entity_meanings)
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
-    for entity, form, language, form_type, start, end in db.execute(
-            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{'m.' * (period[0] != 'NULL') + period[0]},
-                       {'m.' * (period[1] != 'NULL') + period[1]} FROM kb_meaning m
-                CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id)
+    for entity, form, language, form_type, start, end, entity_start, entity_end in db.execute(
+            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{','.join(period)} FROM kb_meaning m
+                CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id) {entity_row}
                 WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
                 ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
                          WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
             (json.dumps(meanings), *dates)):
+        start = max(filter(None, (start, entity_start)), default=None)
+        end = min(filter(None, (end, entity_end)), default=None)
         found[entity].append({'form': form, 'language': language, 'form_type': form_type,
                               **{name: value for name, value in (('valid_from', start), ('valid_until', end)) if value}})
     groups = []
@@ -2123,6 +2128,7 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
         if not {'discovery_record', 'discovery_fts'} <= tables:
             return None, {'index': 'missing', 'count': 0, 'has_more': False, 'offset': 0,
                           'outcome': 'unavailable', 'reason': 'discovery index tables are absent'}
+        from search_index import ANY_BEGINNING, _fts_groups, word_steps
         words, substring = _match_query(query)
         typed = [word for word in query.split() if re.search(r'[^\W_]', word)]
         first_words = _match_query(' '.join(typed[:LONG_QUERY_WORDS]).rstrip('*')) if len(typed) > LONG_QUERY_WORDS else None
@@ -2157,6 +2163,8 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                               (query, query, *params)):
             found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
             rules[row[0]] = RECORD_RULE
+        if not query:       # without a text, the filters alone select the records
+            found.update((row[0], (0.0, *row[1:])) for row in db.execute(f'SELECT {fields} FROM discovery_record r WHERE {where}', params))
         automatic = args.get('mode', 'auto') == 'auto' and not query.endswith('*')
 
         def search_text(text, words, substring, tier, rule):
@@ -2196,10 +2204,14 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                 known = {group['entity_id'] for group in groups}
                 groups += [group for group in search_text(together, *parts, FORM_TIER, SUBJECT_RULE)
                            if group['entity_id'] not in known]
+            beginnings = _fts_groups(dict(word_steps(query.replace('"', ' '))).get(ANY_BEGINNING, ()))
             if match and len(found) < QUESTION_ROWS and (len(subject) > 1 or '"' in query):
                 question = subject
                 keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER, ANY_RULE)
-            elif len(subject) > 1 and any(row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({match})', '0.0')):
+                if beginnings and not found:
+                    keep(matching(f'{WORD_COLUMNS} : ({beginnings})'), QUESTION_TIER, ANY_BEGINNING_RULE)
+            if len(subject) > 1 and (beginnings or not question) and any(
+                    row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({beginnings or match})', '0.0')):
                 omitted = subject
 
         order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
@@ -2213,9 +2225,10 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                     or score == 1.0):
                 rows.append((rowid, score, ident))
         for rowid, _, _ in rows:
-            counts[rules[rowid]] = counts.get(rules[rowid], 0) + 1
+            if rowid in rules:
+                counts[rules[rowid]] = counts.get(rules[rowid], 0) + 1
         state = {'index': 'ready', 'count': len(rows), 'has_more': False, 'offset': 0, 'outcome': 'complete',
-                 'words': counts}
+                 **({'words': counts} if query else {})}
         if question:
             state['subject_words'] = question
         if omitted:
@@ -2224,9 +2237,6 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             state['added_forms'] = groups
         return dict(rows=rows, groups=groups, question=question, query=query, rules=rules), state
 
-    if not query:
-        return dict(rows=[], groups=[], question=[], query=''), {
-            'index': 'ready', 'count': 0, 'has_more': False, 'offset': 0, 'outcome': 'complete'}
     try:
         return _guarded(db, args, deadline, 0, work)
     except ValueError as error:

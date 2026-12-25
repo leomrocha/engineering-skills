@@ -412,7 +412,7 @@ async function search(args, options={}) {
     // The records changed after the first page. A new list starts at its first page, and the shown page stays.
     if (serial === searchSerial&&args.snapshot&&e.message.includes('search snapshot mismatch')) {
       const {snapshot,...restart}=args;
-      $('notice').replaceChildren(document.createTextNode('The knowledge base changed. Restart the search. '),
+      $('notice').replaceChildren(document.createTextNode('The knowledge base changed after the first page. The results below come from the earlier state. '),
         button('Restart search',()=>search({...restart,offset:0},{trail:[]})));
     } else if (serial === searchSerial&&e.name!=='AbortError') $('notice').replaceChildren(
       document.createTextNode(e.message+' Previous results remain available. '),

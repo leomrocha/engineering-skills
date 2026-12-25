@@ -19,7 +19,7 @@ class MultiSourceTests(unittest.TestCase):
         with client('mcp') as send:
             response = send('tools/call', {
                 'name': 'search_kbs',
-                'arguments': {'sources': ['engineering'], 'term': 'R-SEH-VERIFY-READY', 'access': 'local'},
+                'arguments': {'sources': ['engineering'], 'term': 'R-SEH-VERIFY-READY', 'access': 'local', 'mode': 'auto'},
             })
         self.assertFalse(response['isError'])
         result = response['structuredContent']['result']

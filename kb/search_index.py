@@ -46,8 +46,10 @@ def register_normalized(db):
 
 
 WORD = re.compile(r"[^\W_]+")
+LANGUAGE_TAG = r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*"      # BCP 47
 # The word rules of the mode auto, in their order. A match keeps the first rule that it satisfies.
 TYPED, SUBJECT, BEGINNINGS, ANY = 'all typed words', 'all subject words', 'word beginnings', 'any subject word'
+ANY_BEGINNING = 'beginning of any subject word'
 # A longer text first looks for the beginnings of this number of its words.
 FIRST_WORDS = 32
 
@@ -60,8 +62,8 @@ def _unspaced(word):
 def word_steps(term: str) -> list:
     """Return the word rules of a search as (rule, groups). A record needs one word of each group.
 
-    A group holds (word, True for each word that begins with it). The rule "any subject word" is the last one. A text
-    with a quotation mark and a text without a subject word have the rule "all typed words" only.
+    A group holds (word, True for each word that begins with it). Each of the last two rules, "any subject word" and
+    "beginning of any subject word", gives records only when no earlier rule does. A text with a quotation mark and a text without a subject word have the rule "all typed words" only.
     """
     from discovery import QUESTION_WORDS
     typed = list(dict.fromkeys(WORD.findall(_normalize(term.replace('\0', ' ')))))
@@ -85,13 +87,17 @@ def word_steps(term: str) -> list:
         steps.append((BEGINNINGS, groups))
     if len(subject) > 1:
         steps.append((ANY, [[(word, False) for word in subject]]))
+        if any(begins for group in groups for _, begins in group):
+            steps.append((ANY_BEGINNING, [[item for group in groups for item in group]]))
     return steps
 
 
-def question_groups(term: str) -> list:
-    """The groups for any subject word of a text, or for its typed words when it has no subject word."""
+def question_steps(term: str) -> list:
+    """The word rules of the mode question: any subject word, or the typed words of a text without one, then the beginnings."""
     steps = dict(word_steps(term.replace('"', ' ')))
-    return steps.get(ANY) or steps.get(SUBJECT) or steps[TYPED]
+    rules = [(ANY, steps.get(ANY) or steps.get(SUBJECT) or steps[TYPED])]
+    beginnings = steps.get(ANY_BEGINNING) or steps.get(BEGINNINGS)
+    return rules + [(ANY_BEGINNING, beginnings)] if beginnings else rules
 
 
 def _fts_groups(groups):
@@ -466,7 +472,7 @@ def _fts_query(term: str, mode: str):
     term=term.replace('\0',' ')        # SQLite reads a query text up to its first NUL character
     if mode=='question':
         # Any subject word of a question. BM25 puts the records with more of the words first.
-        groups=question_groups(term)
+        groups=question_steps(term)[0][1]
         return ('fts' if groups else 'none'),_fts_groups(groups)
     # The index stores normalized text. A query word needs the same form, for example without a voiced sound mark.
     raw=_normalize(term)
@@ -883,7 +889,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
         if kinds and any(k not in KINDS for k in kinds): raise ValueError('unsupported search kind')
         language=(args.get('language') or '').casefold();subject=args.get('subject') or ''
-        if language and not re.fullmatch(r'[a-z]{2,3}(?:-[a-z0-9]{2,8})*',language):
+        if language and not re.fullmatch(LANGUAGE_TAG,language):
             raise ValueError('language must be a BCP 47 language tag')
         if len(subject)>256: raise ValueError('subject must be at most 256 characters')
         steps=word_steps(term) if mode=='auto' else []
@@ -906,17 +912,17 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         if stopped(): return failed()
         filters,params=_conditions(args,kinds,language,subject)
         annotation_filters=args.get('annotation_filters') or {}
-        annotation_only=not term.strip() and bool(annotation_filters)
+        filter_only=not term.strip()        # without a term, the filters alone select the records
         table='search_tri' if channel=='trigram' else 'search_fts'
         ranked=False;scan=None
-        if mode=='exact' and not annotation_only:
+        if mode=='exact' and not filter_only:
             clause=''.join(' AND '+item for item in filters)
             sql=('SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM search_meta m WHERE m.ident=?'+clause+
                  ' UNION SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM search_alias AS a INDEXED BY search_alias_exact '
                  'JOIN search_meta m ON m.kind=a.kind AND m.ident=a.ident AND m.revision IS a.revision '
                  'WHERE a.normalized=?'+clause)
             values=[term.strip(),*params,query,*params]
-        elif annotation_only:
+        elif filter_only:
             sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m'
             if filters: sql+=' WHERE '+' AND '.join(filters)
             values=params
@@ -1014,18 +1020,20 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                 if state['index'] not in {'ready','stale-with-changes'}: return None
                 gathered+=found.rows
             return gathered
-        if mode=='question': steps=[(ANY,question_groups(term))]
-        if steps and channel=='fts' and not annotation_only:
+        if mode=='question': steps=question_steps(term)
+        if steps and channel=='fts' and not filter_only:
             first,rows=rows,[]
             for number,(rule,groups) in enumerate(steps):
                 if stopped(): return failed()
-                if rule==ANY and mode=='auto' and (rows or annotation_filters):
+                if rule==ANY_BEGINNING and mode=='question' and rows: break
+                if rule in (ANY,ANY_BEGINNING) and mode=='auto' and (rows or annotation_filters):
                     # The records with only some of the words stay outside. The state names the words.
+                    if omitted: continue
                     more=bool(rows) and others(groups)
                     inside=runs(groups) if rows and more is False else []
                     if more is None or inside is None: return failed()
                     more=more or any(row[2:5] not in rules for row in inside)
-                    if more: omitted=[word for word,_ in groups[0]]
+                    if more: omitted=[word for word,_ in dict(steps)[ANY][0]]
                     continue
                 if rule==BEGINNINGS and len(groups)>FIRST_WORDS and not words(groups[:FIRST_WORDS]):
                     if stopped(): return failed()
@@ -1133,6 +1141,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
     The scan reads the documents of the index and applies its word rules, so both give the same records."""
     term=args.get('term','');mode=args.get('mode','auto')
     if not isinstance(term,str): raise ValueError('term must be a string')
+    term=term if term.strip() else ''
     needle=_normalize(term.strip('"'));started=time.monotonic();cancel_event=args.get('_cancel_event')
     if mode=='auto' and term.strip().startswith('"') and term.strip().endswith('"'): mode='phrase'
     kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
@@ -1145,7 +1154,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     has_more=cap is not None and count>=cap,elapsed_ms=(time.monotonic()-started)*1000,reason=reason,**more)
     if stopped():
         return [],state('incomplete',0,'search cancelled' if cancelled() else 'search deadline reached')
-    steps=[] if not term else word_steps(term) if mode=='auto' else [(ANY,question_groups(term))] if mode=='question' else []
+    steps=[] if not term else word_steps(term) if mode=='auto' else question_steps(term) if mode=='question' else []
     unknown=0
     def allowed(document):
         """Apply the filters. A record without a recorded language counts apart when a language is asked."""
@@ -1194,14 +1203,17 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
         return row
     docs=[]
     def result(outcome,reason):
-        """The rows and the state. The rule "any subject word" gives rows only when no earlier rule does."""
+        """The rows and the state. Each rule for some of the words gives rows only when no earlier rule does."""
         more={}
         if steps:
             counts=dict.fromkeys((rule for rule,_ in steps),0)
             for _,place in docs: counts[steps[place][0]]+=1
-            if mode=='auto' and len(docs)>counts.get(ANY,len(docs)):
-                if counts.pop(ANY): more['subject_words_omitted']=[word for word,_ in steps[-1][1][0]]
-                docs[:]=[row for row in docs if steps[row[1]][0]!=ANY]
+            for late in (ANY,ANY_BEGINNING):
+                place=next((number for number,(rule,_) in enumerate(steps) if rule==late),0)
+                if place and any(row[1]<place for row in docs):
+                    if counts.pop(late) and mode=='auto':
+                        more['subject_words_omitted']=[word for word,_ in dict(steps)[ANY][0]]
+                    docs[:]=[row for row in docs if row[1]!=place]
             more['words']=counts
         if unknown: more['language_unknown']=unknown
         return [shown(*row) for row in docs],state(outcome,len(docs),reason,**more)

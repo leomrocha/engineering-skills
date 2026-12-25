@@ -225,7 +225,7 @@ def main():
             assert result['first']['highlight'].casefold()=='bridge' and result['first']['preview']==8 and result['first']['explanation'] and not result['first']['hybridScore'] and result['first']['semanticState'] and result['first']['graphButton'] and result['first']['recent']>0,result
             assert result['next']['pdf'] and result['next']['title']=='Drawing PDF',result
             assert result['nextCall']['snapshot']=='snapshot-1' and result['nextCall']['offset']==2 and ' of 3' in result['pageText'],result
-            assert 'The knowledge base changed. Restart the search.' in result['changed']['notice'] and result['changed']['oldResults']>0,result
+            assert 'The knowledge base changed after the first page.' in result['changed']['notice'] and result['changed']['oldResults']>0,result
             assert result['restarted']['term']=='changed' and result['restarted']['offset']==0 and 'snapshot' not in result['restarted'],result
             assert result['graphCalls']>0 and result['vectorModes']==['semantic','hybrid'] and result['stale']=='fast',result
             assert {'name':'search_kbs','term':'slow'} in result['aborted'],result

@@ -338,6 +338,25 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual({row['id']: row.get('valid_until_passed') for row in dated['dependents']},
                          {'P': None, 'F': '2000-01-01', 'G': None})
 
+    def test_a_compact_page_gives_the_dates_of_its_dependents(self):
+        row = ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id,valid_until) "
+               "VALUES(?,'x:s','x:p',?,'entity','asserted','P',?)")
+        self.write(*[(row, (f'N{number:04}', f'x:o{number}', '2001-01-01' if number else None)) for number in range(90)])
+        whole = self.impact(kind='passage', id='P', relations=['asserted-passage'], limit=0)
+        for limit in (80, 0):
+            seen, more = [], {}
+            while True:
+                reply = self.impact(kind='passage', id='P', relations=['asserted-passage'], detail='references', limit=limit,
+                                    reply_bytes=30000, **more)
+                shown = [item['id'] for item in reply['dependents']]
+                self.assertTrue(shown, reply.get('diagnostic'))
+                self.assertEqual([item['id'] for item in reply['dated']], [name for name in shown if name != 'N0000'])
+                seen += shown
+                if not reply['page']['has_more']:
+                    break
+                more = dict(offset=reply['page']['next_offset'], snapshot=reply['page']['snapshot'])
+            self.assertEqual(seen, [item['id'] for item in whole['dependents']])
+
     def test_missing_media_and_completeness_keep_independent_facts(self):
         result = self.impact(kind='passage', id='P', relations=['media-source-passage','asserted-passage'])
         self.assertEqual(self.ids(result), [('F',1)])

@@ -23,7 +23,8 @@ Result (JSON):
               for another size, and --page-size all gives everything in one page.
   vectors     on, or the reason why the ranking used words only
   as_of       the date of the request, or null. Without a date the result holds the ended rules too. dated then gives the
-              start and end dates of the shown rules, and dated_text says that the question gives no date.
+              start and end dates of the shown rules, and dated_text says that the question gives no date. With a date,
+              rules_outside_date counts the active rules that are not valid on it.
 --conditions lists the conditions without an answer in place of the entries, the condition with the most rules first.
 --show selects states. Without it the result shows all states.
 --order special numbers the shown entries again and puts the general conditions last ("A team develops software."). It
@@ -89,6 +90,15 @@ def read_rules(db, as_of=None):
     names = ('rule_id', 'version', 'condition', 'action', 'passage_id', 'locator', 'document_id', 'source', 'url')
     return [dict(zip(names, row), condition_id=condition_id(row[2]), **{
         name: value for name, value in zip(('valid_from', 'valid_until'), row[9:]) if value}) for row in rows]
+
+
+def outside_date(db, rules, as_of):
+    """The count of the active rules that a date leaves out, with a sentence about them. Empty when it leaves out none."""
+    total = db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'").fetchone()[0] if as_of else 0
+    left = total - len(rules)
+    return dict(rules_outside_date=left, rules_outside_date_text=(
+        f'{left} of {total} active rules are not valid on {as_of} and are absent from this reply. '
+        'A request without a date holds them with their dates.')) if left > 0 else {}
 
 
 def sentences(task):
@@ -345,8 +355,8 @@ ARGUMENTS = {
                '"Code needs a secret.", "answer": true, "evidence": "the source code holds the database password"}].',
     'show': 'States of the returned rules: applies, open, not_judged, excluded. Default: all. Example: ["applies", "open"].',
     'order': 'task (the best match first) or special (general conditions last, for the rules that apply). Example: "special".',
-    'as_of': 'Date in the form YYYY-MM-DD: the reply holds the rules that are valid on it. Without a date it holds every '
-             'active rule, and dated gives the start and end dates. Example: "2026-12-20".',
+    'as_of': 'Date in the form YYYY-MM-DD: the reply holds the rules that are valid on it, and rules_outside_date counts the '
+             'others. Without a date it holds every active rule, and dated gives the start and end dates. Example: "2026-12-20".',
     'limit': f'Count of entries in a page; 0 gives every entry. Default {TOOL_PAGE}. Example: 1000.',
     'offset': 'Entry offset of the page; take it from page.next_offset. Example: 200.',
     'snapshot': 'Continuation from page.snapshot, with the same other arguments. Example: "92ce...".',
@@ -434,7 +444,7 @@ def tool_query(db, args, revision):
     entries = [dict(position=row['position'], state=row['state'], rules=[
         {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]
     dates = dated_fields([dict(rule, id=rule['rule_id']) for row in entries for rule in row['rules']], day)
-    return dict(as_of=day, **dates, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
+    return dict(as_of=day, **dates, **outside_date(db, rules, day), rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
                 page=dict(total=result['total'], offset=offset, limit=limit or 0, has_more=following is not None,
                           next_offset=following and following - 1, snapshot=snapshot))
 
@@ -460,6 +470,7 @@ def main(argv=None):
     a = parser.parse_args(argv)
     with closing(open_db(a.db, 'read')) as db:
         rules = read_rules(db, a.as_of)
+        outside = outside_date(db, rules, a.as_of)
     if a.build_vectors:
         result = build_vectors(a.db, rules)
     elif a.task is None:
@@ -480,7 +491,7 @@ def main(argv=None):
             parser.exit(2, f'{error}\n')
         result['vectors'] = reason
         shown = [dict(rule, id=rule['rule_id']) for row in result.get('entries', ()) for rule in row['rules']]
-        result = dict(as_of=a.as_of, **dated_fields(shown, a.as_of), **result)
+        result = dict(as_of=a.as_of, **dated_fields(shown, a.as_of), **outside, **result)
     json.dump(result, sys.stdout, ensure_ascii=False, indent=1)
     print()
 

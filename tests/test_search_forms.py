@@ -132,6 +132,37 @@ class Forms(Case):
             self.assertTrue(full['reason'])
             self.assertEqual(compact['reason'], full['reason'])
 
+    def test_a_source_without_an_index_gives_the_reason_too(self):
+        self.fill((statement, 's', 'pump'), (page, 'd', 'pump', 1))
+        for term, args, cause in (('???', {}, 'query must be plain text'), ('pump', dict(mode='typo'), 'discovery search accepts'),
+                                  ('pump', dict(subject='x'), 'page records hold no subject'),
+                                  ('pump', dict(mode='hybrid'), 'vector search is OFF')):
+            state, = self.call('scanned', term, detail='references', **args)['sources']
+            self.assertEqual(state['outcome'], 'incomplete')
+            self.assertTrue(state['reason'].startswith(cause), state['reason'])
+            self.assertIn('search index is missing', state['reason'])
+        state, = self.call('scanned', 'pump', detail='references')['sources']
+        self.assertEqual((state['outcome'], state['reason']),
+                         ('complete_with_results', 'search index is missing; bounded read-only fallback used'))
+
+    def test_a_compact_page_of_rules_gives_the_dates_of_its_rules(self):
+        rule = ("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id,valid_until) "
+                "VALUES(?,1,'case',?,'act','p',?)")
+        self.fill(*[(rule, f'case-{number:04}', f'A team tests part {number}', '2021-01-01' if number else None) for number in range(1000)])
+        for size in (700, 0):
+            seen, args = [], {}
+            while True:
+                reply = self.call('indexed', 'tests', kinds=['rule'], detail='references', page_size=size, **args)
+                shown = [row['id'] for row in reply['matches']]
+                self.assertTrue(shown)
+                self.assertEqual([row['id'] for row in reply['dated']], [name for name in shown if name != 'case-0000'])
+                self.assertIn(f"of the {len(shown)} records of this reply", reply['dated_text'])
+                seen += shown
+                if not reply['page']['has_more']:
+                    break
+                args = dict(offset=reply['page']['next_offset'], snapshot=reply['page']['snapshot'])
+            self.assertEqual((len(seen), len(set(seen))), (1000, 1000))
+
     def test_a_count_limit(self):
         self.assertEqual([count_limit(value, 7) for value in (None, 0, 5)], [7, None, 5])
         for value in (-1, True, 2.5, '3'):
@@ -205,6 +236,15 @@ class Providers(Case):
         paged = self.dispatch(self.databases, 'search_kbs', dict(term='pump', page_size=5))
         self.assertEqual((paged['page']['total'], [row['kb'] for row in paged['skipped']]), (1, ['wikipedia']))
         self.assertIn('sources names a provider', paged['skipped'][0]['reason'])
+
+    def test_a_local_edition_names_the_filters_without_an_effect(self):
+        item = dict(edition='e', source_url='https://fixture.invalid', attribution='a', path=Path('x'))
+        found = dict(kb='wikipedia', queried=True, outcome='complete_with_results', match_count=1, edition='e'), [dict(title='Pump')]
+        for args, ignored in (({}, None), (dict(mode='auto'), None), (dict(kinds=['fact'], language='fr'), ['kinds', 'language'])):
+            with patch.object(catalog_search, 'query_edition', return_value=(dict(found[0]), found[1])):
+                state, rows = catalog_search.provider_matches('wikipedia', item, dict(args, term='pump'), None, lambda: False)
+            self.assertEqual((len(rows), state.get('filters_not_applied')), (1, ignored))
+            self.assertEqual('its matches ignore kinds, language' in state.get('reason', ''), bool(ignored))
 
     def test_the_time_limit_stops_the_read_of_an_edition(self):
         item = self.edition(20000)

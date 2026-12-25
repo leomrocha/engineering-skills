@@ -70,13 +70,20 @@ The mode `auto` applies these rules in this order. A record keeps the first rule
 1. `all typed words`: the record holds each word of the query.
 2. `all subject words`: the record holds each word that names a subject. Words such as `how` or `comment` name none. This rule runs when the query holds such a word.
 3. `word beginnings`: the record holds, for each subject word of three letters or more, a word that begins with it. `requirement` finds `requirements`. A word that ends in `s` also matches its form without the last letter or the last two letters, when four letters remain: `requirements` finds `requirement`. A unit symbol and a word that ends in a digit stay whole words.
-4. `any subject word`: the record holds one of the subject words. This rule runs only when no earlier rule gives a record. In the other case, `subject_words_omitted` of the source state names the words when a record outside the result holds one of them.
+4. `any subject word`: the record holds one of the subject words. This rule runs only when no earlier rule gives a record.
+5. `beginning of any subject word`: the record holds a word that rule 3 accepts for one of the subject words. `bearing zirconium` finds `bearings`. This rule runs only when no earlier rule gives a record.
 
-Pages of documents have their own rules: `record or source ID`, `typed text`, `other written form`, `subject words together`, `part of a word` and `any subject word`. The last one runs when the earlier rules give fewer than 10 pages.
+When rule 4 or rule 5 does not run, `subject_words_omitted` of the source state names the subject words when a record outside the result holds one of them or a word that begins with one of them.
+
+Pages of documents have their own rules: `record or source ID`, `typed text`, `other written form`, `subject words together`, `part of a word`, `any subject word` and `beginning of any subject word`. `any subject word` runs when the earlier rules give fewer than 10 pages, and `beginning of any subject word` when they give none.
 
 `words` in the state of a source gives each rule that ran with its count of records, also in the compact reply. `match_explanation.words` gives the rule of one match. A query with a quotation mark inside and a query without a subject word use the first rule only.
 
-A source without a usable index gives the same records with the same rules. The server then reads the search documents of the source itself.
+A request without a term gives every record that its filters select, with an index and without one.
+
+The search of a local provider edition compares the text only. `filters_not_applied` of its state names the arguments without an effect, for example `kinds` or `language`.
+
+A source without a usable index gives the same records with the same rules. The server then reads the search documents of the source itself. In its state, `reason` gives the cause of an incomplete part first, and then the state of the index.
 
 The filter `language` compares without case and takes the regions of a language: `en` also finds `en-US`. A record without a recorded language does not match, `language_unknown` of the source state counts these records, and the language `und` selects them. The filter `subject` ignores case and accents, and reads `%` and `_` as text. The filter `annotation_filters.unresolved` selects among the facts that record `unresolved` or `verification_status`.
 

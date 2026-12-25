@@ -127,6 +127,7 @@ class WordRules(Case):
         reply = self.both('gasket zirconium', kinds=['statement'])
         self.assertEqual([row['id'] for row in reply['matches']], ['g'])
         self.assertEqual(reply['sources'][0]['words'], {'all typed words': 0, 'word beginnings': 0, 'any subject word': 1})
+        self.assertNotIn('subject_words_omitted', reply['sources'][0])
         self.assertEqual(reply['matches'][0]['match_explanation']['words'], 'any subject word')
         compact = self.call('indexed', 'gasket zirconium', kinds=['statement'], detail='references', page_size=5)
         self.assertEqual(compact['sources'][0]['words'], reply['sources'][0]['words'])
@@ -136,6 +137,29 @@ class WordRules(Case):
         self.assertEqual(state['subject_words_omitted'], ['mutation', 'testing'])
         self.assertNotIn('any subject word', state['words'])
         self.assertIn('outside this result', self.call('indexed', 'mutation testing', kinds=['statement'])['sources'][0]['action'])
+
+    def test_a_singular_word_beside_an_absent_word_finds_the_plural(self):
+        self.fill((statement, 'r', 'The requirements of the pump'), (statement, 'b', 'Bearings need oil'), (statement, 'x', 'A valve'))
+        for term, ident in (('requirement zirconium', 'r'), ('bearing zirconium', 'b'), ('What is a bearing failure?', 'b')):
+            reply = self.both(term)
+            self.assertEqual([row['id'] for row in reply['matches']], [ident], term)
+            self.assertEqual(reply['sources'][0]['words']['beginning of any subject word'], 1)
+            self.assertEqual(reply['matches'][0]['match_explanation']['words'], 'beginning of any subject word')
+        self.assertEqual(self.ids('zirconium ladle'), [])
+        # A record with one whole word comes alone, and the state names the words of the records outside.
+        state = self.both('valve bearing', kinds=['statement'])['sources'][0]
+        self.assertEqual((state['words'], state['subject_words_omitted']),
+                         ({'all typed words': 0, 'word beginnings': 0, 'any subject word': 1}, ['valve', 'bearing']))
+        # The word search beside the vectors uses the same rules.
+        for alias in self.databases:
+            reply = self.call(alias, 'What is a bearing failure?', mode='hybrid')
+            self.assertEqual([row['id'] for row in reply['matches']], ['b'])
+
+    def test_a_request_without_a_term_selects_by_its_filters(self):
+        self.fill((statement, 'a', 'pump', 'fr'), (statement, 'b', 'valve', 'en'), (page, 'd', 'pump', 1, 'fr'), (page, 'e', 'oil', 2, 'en'))
+        for term in ('', '  '):
+            self.assertEqual(set(self.ids(term, language='fr')), {'a', 'd'})
+            self.assertEqual(set(self.ids(term, kinds=['statement'])), {'a', 'b'})
 
     def test_a_unit_and_a_number_stay_whole_words(self):
         self.assertEqual(dict(word_steps('bolt M8 5 bar'))['word beginnings'],

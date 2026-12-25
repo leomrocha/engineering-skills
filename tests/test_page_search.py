@@ -124,6 +124,27 @@ class PageSearch(unittest.TestCase):
         self.assertEqual([group['entity_id'] for group in discovery.expand_query(self.db, 'snapshot', tables, '2020-01-01')],
                          ['x:Checkpoint', 'x:Snapshot'])
 
+    def test_a_form_shows_the_end_of_its_entity(self):
+        self.entity('x:Ended', [('zorkel', 'en', 'canonical'), ('blimpet', 'en', 'synonym')])
+        self.entity('x:Both', [('grommet', 'en', 'canonical'), ('eyelet', 'en', 'synonym')], '2012-01-01')
+        self.db.execute("UPDATE kb_entity SET valid_from='2001-01-01',valid_until='2015-01-01'")
+        self.source('A', {1: 'The blimpet turns.', 2: 'The eyelet holds.'})
+        for term, end in (('zorkel', '2015-01-01'), ('grommet', '2012-01-01')):
+            rows, state = self.search(term)
+            form, = state['added_forms'][0]['forms']
+            self.assertEqual((form['valid_from'], form['valid_until']), ('2001-01-01', end))
+            self.assertEqual(rows[0]['added_forms'][0]['valid_until'], end)
+
+    def test_a_singular_word_beside_an_absent_word_finds_the_plural(self):
+        self.source('A', {1: 'Gearboxes turn.', 2: 'A pump.'})
+        rows, state = self.search('gearbox zirconium')
+        self.assertEqual([row['page_number'] for row in rows], [1])
+        self.assertEqual(state['words']['beginning of any subject word'], 1)
+        self.source('B', {1: 'Zirconium is hard.'})
+        rows, state = self.search('gearbox zirconium')
+        self.assertEqual([(row['source_id'], row['page_number']) for row in rows], [('B', 1)])
+        self.assertEqual(state['subject_words_omitted'], ['gearbox', 'zirconium'])
+
     def test_uppercase_form_compares_with_case(self):
         self.entity('x:Technology', [('information technology', 'en', 'canonical'), ('IT', 'en', 'abbreviation')])
         self.source('A', {1: 'When it rains, it stops.', 2: 'The IT department.', 3: 'Information technology.'})

@@ -259,6 +259,12 @@ class RuleSearch(unittest.TestCase):
                 self.assertFalse({'valid_from', 'valid_until'} & shown['now'].keys())
             dated = self.tool(copy, as_of='2020-01-01')
             self.assertEqual((dated['as_of'], sorted(names(dated)), 'dated' in dated), ('2020-01-01', ['ended', 'now'], False))
+            self.assertEqual(dated['rules_outside_date'], 1)
+            self.assertIn('1 of 3 active rules are not valid on 2020-01-01', dated['rules_outside_date_text'])
+            self.assertNotIn('rules_outside_date', self.tool(copy))
+            done = subprocess.run([sys.executable, '-B', ROOT / 'kb/rule_search.py', path, task, '--vectors', 'off', '--as-of', '2026-01-01'],
+                                  capture_output=True, text=True)
+            self.assertEqual(json.loads(done.stdout)['rules_outside_date'], 2)
 
 
 if __name__ == '__main__':

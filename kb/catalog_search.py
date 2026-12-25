@@ -22,7 +22,7 @@ from external_sources import PROVIDERS, query_edition
 from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
-from search_index import _normalize, language_condition, register_normalized
+from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -217,6 +217,7 @@ SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
     'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason',
+    'filters_not_applied',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
@@ -298,8 +299,20 @@ def reference_state(state):
     return row
 
 
-def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None):
-    """Emit the longest entire prefix permitted by the final serialized tool result."""
+def shown_dates(result, rows):
+    """Take the validity of the complete page out of a result. Return the function for the validity of its shown references."""
+    from rule_search import dated_fields
+    if not [result.pop(name) for name in ('validity', 'dated', 'dated_text') if name in result]:
+        return None
+    records = [{'id': row['id'], **{name: row.get(name) or row.get('metadata', {}).get(name)
+                                    for name in ('valid_from', 'valid_until')}} for row in rows]
+    return lambda count: dated_fields(records[:count])
+
+
+def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None, dates=None):
+    """Emit the longest entire prefix permitted by the final serialized tool result.
+
+    dates gives the fields about the validity dates of the first references, for a reply that shows this number of them."""
     from resource_mcp import result_bytes
 
     def measured(value):
@@ -309,7 +322,7 @@ def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None
     offset = prior['offset']
     def reply(count):
         more = count < len(rows) or prior.get('has_more', False)
-        return dict(base, **{key: rows[:count]},
+        return dict(base, **(dates(count) if dates else {}), **{key: rows[:count]},
                     page=dict(prior, has_more=more, next_offset=offset + count if count and more else None))
 
     def fits(count):
@@ -359,7 +372,8 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
     result.pop('link_page', None)
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
-    return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs')
+    return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
+                        dates=shown_dates(result, rows))
 
 
 def kinds_of(args):
@@ -526,6 +540,11 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     return compact_search_result(result, wire_limit) if compact else result
 
 
+# The arguments of a search that the text comparison in a local provider edition does not use.
+PROVIDER_IGNORES = ('mode', 'kind', 'kinds', 'language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id',
+                    'source_kind', 'discovery_status', 'text_status')
+
+
 def provider_matches(alias, item, args, observe, stopped):
     """Read the registered edition of one provider. Return its state and its matches."""
     if args.get('access') == 'live':
@@ -538,6 +557,10 @@ def provider_matches(alias, item, args, observe, stopped):
         'search deadline reached' if stopped() else None))
     if observe:
         observe('Local edition outcome', **state)
+    ignored = sorted(name for name in PROVIDER_IGNORES if args.get(name) and (name, args[name]) != ('mode', 'auto'))
+    if ignored and state.get('queried'):
+        state.update(filters_not_applied=ignored, reason='; '.join(filter(None, (state.get('reason'), (
+            'the search of a local edition compares text only, so its matches ignore ' + ', '.join(ignored))))))
     matches = [dict(kb=alias, kind='provider_record', record=row, edition=state['edition']) for row in rows]
     rank(matches, args.get('term', ''))
     return dict(state, _repeatable=state['outcome'].startswith('complete')), matches
@@ -608,7 +631,7 @@ def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
             {'image','audio','video','document','drawing','transcript','other'} for t in media_types)):
         raise ValueError('unsupported media type filter')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
-            not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
+            not re.fullmatch(LANGUAGE_TAG,language)):
         raise ValueError('language must be a BCP 47 language tag')
     filters=[];params=[]
     if media_types:
@@ -1035,7 +1058,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         raise ValueError('structured annotation filters require fact records')
     language=args.get('language')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
-            not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
+            not re.fullmatch(LANGUAGE_TAG,language)):
         raise ValueError('language must be a BCP 47 language tag')
     if args.get('subject') is not None and (not isinstance(args['subject'],str) or len(args['subject'])>256):
         raise ValueError('subject must be a string of at most 256 characters')
@@ -1206,19 +1229,23 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if semantic_state is not None:
             state['semantic']=semantic_state
             if mode=='hybrid':state['lexical']=lexical_state
-        for name,reason in reasons.items():
-            state['reason']=reason
+        complete=all(outcome=='complete' for _,outcome in parts)
+        if reasons:
+            state['reason']='; '.join(dict.fromkeys(filter(None,(
+                state.get('reason'),*(reason for name,reason in reasons.items() if complete or (name,'incomplete') in parts)))))
         if 'cancelled' in names:
             state['reason']='search cancelled'
         if 'deadline-exceeded' in names:
             state['reason']='search deadline reached'
+        # The cause of an incomplete part stands before the text on the index.
+        cause='' if complete or not state.get('reason') else state['reason']+'; '
         if 'stale-with-changes' in names:
-            state['reason']=(f"the search index is older than the source; {lexical_state['changed_records']} changed records "
+            state['reason']=cause+(f"the search index is older than the source; {lexical_state['changed_records']} changed records "
                              'come from the source'+('' if lexical_state['changes_exact'] else
                              '. A removed alias, subject or written form, and a row that was written with an earlier time, '
                              'stay as they were until the next build'))
         elif causes:
-            state['reason']=f'search index is {causes[0]}; bounded read-only fallback used'
+            state['reason']=cause+f'search index is {causes[0]}; bounded read-only fallback used'
             if fallback_reasons:
                 state['fallback_reason']=fallback_reasons[0]
         omitted=list(dict.fromkeys([*(discovery_state or {}).get('subject_words_omitted',()),
@@ -1236,7 +1263,6 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         rules=count_rules(db)
         if rules!=0:
             state['rules']=rules
-        complete=all(outcome=='complete' for _,outcome in parts)
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
                      _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'},
@@ -1414,7 +1440,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if interrupted_page:
                 state['_repeatable']=False
         action=index_action(state)
-        if state.get('index')=='deadline-exceeded' or 'search deadline reached' in (state.get('reason'),state.get('fallback_reason')):
+        if state.get('index')=='deadline-exceeded' or 'search deadline reached' in f"{state.get('reason')} {state.get('fallback_reason')}":
             action=' '.join(filter(None,(action,f"The time limit ended the search of this source after {state.get('match_count',0)} "
                                                 f"matches. The same query with sources [\"{state['kb']}\"] and time_limit 0 has no "
                                                 'time limit.')))
@@ -1915,7 +1941,7 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         rows = [reference_row(row, versions) for row in result['dependents']]
         result.update(detail='references', root=reference_row(result['root'], versions), dependents=[])
         return compact_page(result, rows, 'dependents', wire_limit=wire_limit,
-                            diagnostic_tool='impact', wrap=wrap)
+                            diagnostic_tool='impact', wrap=wrap, dates=shown_dates(result, rows))
     return result
 
 

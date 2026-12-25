@@ -94,6 +94,8 @@ class Lists(Case):
     def test_a_language_of_a_meaning_takes_its_regions(self):
         self.fill((meaning, 'm', 'lift', 'en-GB'), (meaning, 'n', 'lift', 'de'))
         self.assertEqual([row['meaning_id'] for row in self.tool('meanings', term='lift', language='EN')['result']], ['m'])
+        with self.assertRaisesRegex(ValueError, 'BCP 47'):
+            self.tool('meanings', term='lift', language='%')
 
 
 class Sources(Case):

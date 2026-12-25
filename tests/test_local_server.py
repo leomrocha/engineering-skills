@@ -41,7 +41,7 @@ class LocalServer(unittest.IsolatedAsyncioTestCase):
     async def test_a_further_page_sends_the_snapshot_of_the_first_page(self):
         script = (await self.get('/app.js')).text
         self.assertIn('snapshot', re.search(r'function searchPage\(.*?\n}', script, re.S)[0])
-        self.assertIn('The knowledge base changed. Restart the search.', re.search(r'async function search\(.*?\n}', script, re.S)[0])
+        self.assertIn('The knowledge base changed after the first page. The results below come from the earlier state.', re.search(r'async function search\(.*?\n}', script, re.S)[0])
         self.assertNotRegex(script, r'delete args\.(page_size|offset)')
 
     async def test_a_dropped_search_without_a_page_size_frees_the_worker(self):
