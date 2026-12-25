@@ -6,8 +6,28 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'kb'))
+
+
+class OpenedFiles(unittest.TestCase):
+    def test_a_lookup_opens_its_own_file_only(self):
+        import mcp_catalog
+        import writing_profile
+        opened, original = [], mcp_catalog.open_collection
+        path = ROOT/'kb/controlled-language/ontology.sqlite3'
+        if not path.is_file():
+            self.skipTest('the controlled-language file is absent')
+
+        def follow(name, *args, **options):
+            opened.append(Path(name))
+            return original(name, *args, **options)
+
+        with patch.object(mcp_catalog, 'open_collection', follow):
+            self.assertEqual(writing_profile.lookup_evidence('imperative')['outcome'], 'checked')
+        self.assertEqual(opened, [path])
 
 
 class WritingProfile(unittest.TestCase):
