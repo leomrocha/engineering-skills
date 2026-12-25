@@ -131,7 +131,7 @@ def merge(data, index, source_id=None, fixed=()):
     for record in data.get('entities') or ():
         entity, kind = record['entity_id'], record['kind']
         if entity in index.kinds:
-            if index.kinds[entity] != kind:
+            if index.kinds[entity] is not None and index.kinds[entity] != kind:
                 note('different_kind', entity, [entity], kind=kind, stored_kind=index.kinds[entity])
                 record = dict(record, kind=index.kinds[entity])
             entities.append(record)
@@ -154,7 +154,10 @@ def merge(data, index, source_id=None, fixed=()):
             entities.append(record)
             continue
         mapping[entity] = target
-        if index.kinds[target] != kind:
+        if index.kinds[target] is None:
+            if kind is not None:        # the stored entity has no recorded kind, and the new record states one
+                entities.append(dict(entity_id=target, kind=kind))
+        elif index.kinds[target] != kind:
             note('different_kind', entity, [target], kind=kind, stored_kind=index.kinds[target], merged=True)
     result = dict(data)
     if 'entities' in data:

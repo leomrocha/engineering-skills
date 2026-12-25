@@ -118,6 +118,12 @@ class CheckRecords(unittest.TestCase):
         self.assertEqual([e['list'] for e in waiting], ['meanings', 'forms', 'facts'])
         self.assertEqual([(e['list'], e['field'], e['status']) for e in rejected], [('entities', 'kind', 'refused')])
 
+    def test_an_entity_without_a_kind_enters_and_the_result_names_the_field(self):
+        for given in (dict(entity_id='ex:Gear'), dict(entity_id='ex:Gear', kind='')):
+            accepted, waiting, rejected = self.check(entities=[given])
+            self.assertEqual((accepted['entities'][0]['kind'], waiting), (None, []))
+            self.assertEqual([(e['list'], e['field'], e['status']) for e in rejected], [('entities', 'kind', 'field_removed')])
+
     def test_unknown_and_expected_entity(self):
         facts = [dict(triple=['ex:Wheel', 'ex:partOf', 'ex:Other'], passage_id=P)]
         _, waiting, rejected = self.check(facts=facts)

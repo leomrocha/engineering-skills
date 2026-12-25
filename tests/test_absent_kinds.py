@@ -12,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 sys.path.insert(1, str(ROOT / 'tools' / 'kb-identity'))
 import ontology  # noqa: E402
+import merge_labels  # noqa: E402
 import relational  # noqa: E402
+import update_kbs  # noqa: E402
 
 # The kind columns in the present form and in the form of an earlier version.
 EARLIER = {
@@ -123,6 +125,30 @@ class AbsentKindTest(unittest.TestCase):
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
             self.assertEqual(db.execute('SELECT statement_kind FROM citation_path').fetchall()[0][0], 'definition')
+
+    def test_an_update_of_an_earlier_database_takes_each_package_row_without_a_kind(self):
+        earlier_database(self.path)
+        package = self.path.with_name('package.sqlite3')
+        with closing(ontology.open_db(package, 'init')) as db:
+            ontology.load(db, dict(
+                domains=[dict(domain_id='general', label='general')],
+                entities=[dict(entity_id='x:new', kind=None), dict(entity_id='x:k', kind='class')],
+                meanings=[dict(MEANING, meaning_id=f'm:{name}', entity_id=f'x:{name}', definition='A valve.',
+                               definitions=[{'@value': 'A valve.', '@language': 'en'}]) for name in ('new', 'k')]))
+        result = update_kbs.update(self.path, package, '2030-01-01T00:00:00Z', package_time='2000-01-01T00:00:00Z')
+        self.assertEqual((result['conflicts'], result['foreign_key_problems']), ([], []))
+        with closing(sqlite3.connect(self.path)) as db:
+            stored = kinds(db)
+        self.assertEqual(stored['kb_entity'], {'x:old': 'class', 'x:new': None, 'x:k': 'class'})
+        self.assertEqual(stored['kb_meaning'], {'m:old': 'textual', 'm:new': None, 'm:k': None})
+
+    def test_a_stated_kind_enters_an_entity_without_a_kind(self):
+        index = merge_labels.EntityIndex([dict(entity_id='x:a', kind=None, iri='https://example.org/a')])
+        same, _, unclear = merge_labels.merge(dict(entities=[dict(entity_id='x:a', kind='class')]), index)
+        self.assertEqual((same['entities'], unclear), ([dict(entity_id='x:a', kind='class')], []))
+        other, mapping, unclear = merge_labels.merge(
+            dict(entities=[dict(entity_id='x:b', kind='class', iri='https://example.org/a')]), index)
+        self.assertEqual((other['entities'], mapping, unclear), ([dict(entity_id='x:a', kind='class')], {'x:b': 'x:a'}, []))
 
     def test_the_change_keeps_a_wrong_kind_out_and_stays_inside_an_open_transaction(self):
         earlier_database(self.path)

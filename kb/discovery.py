@@ -1187,10 +1187,7 @@ def _prepare_import(db, db_path):
 
         checks_path = passages.kb_checks(db_path)
         try:
-            as_of = passages.checks_as_of(checks_path)
-            if as_of is None:
-                raise ValueError(f'{checks_path}: missing as_of')
-            ontology.use_as_of(db, as_of)
+            ontology.use_as_of(db, passages.checks_as_of(checks_path))
         except ValueError as error:
             detail = str(error)
             raise ValueError(detail if str(checks_path) in detail else f'{checks_path}: {detail}') from error
