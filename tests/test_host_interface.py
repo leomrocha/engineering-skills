@@ -292,7 +292,11 @@ class SearchToolTests(Host):
         for work in WORK:
             with self.subTest(work[0]):
                 found = self.tool("eng_sk_recall", text=work[7], source=["tasks", "procedures"])
-                self.assertEqual(found, self.terminal("recall", work[7], "--source", "tasks", "--source", "procedures")[1])
+                shown = self.terminal("recall", work[7], "--source", "tasks", "--source", "procedures")[1]
+                # No task matches. Each interface names its own call that lists every task, and the rest is equal.
+                self.assertEqual([row["searched"].pop("every_task") for row in (found, shown)],
+                                 ["eng_sk_recall without a text", "eng_sk recall"])
+                self.assertEqual(found, shown)
                 self.assertIn(work[0], json.dumps(found["references"]))
                 found = self.tool("eng_sk_procedure_find", goal=work[7])
                 self.assertEqual((found["status"], found["search"], found["selection"]), ("FOUND", None, None))

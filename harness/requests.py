@@ -9,6 +9,8 @@ too few cues gives no suggestion.
 
 import re
 
+from .state import FUNCTION_WORDS, GENERIC_WORDS, names_object
+
 # A strong term occurs in one discipline only and counts 2. A weak term has other senses and counts 1.
 # A term ends with * when other endings are permitted.
 DISCIPLINES = {
@@ -682,3 +684,18 @@ def engineering_subject(text):
         return False
     return bool(_TECHNICAL_DOCUMENT.search(text) or _NAMED.search(text)) or any(
         not _EVERYDAY.fullmatch(term) for patterns in _DISCIPLINES.values() for pattern in patterns for term in _found(pattern, text))
+
+
+# Verbs of a review, and objects of ordinary conversation that a review can name: "check the time", "relis ma lettre".
+_PERSONAL = frozenset("""
+actualites courrier courriers cv email emails game games heure inbox jeu jeux letter letters lettre lettres ma mail mails mes mon news nos notre orthographe
+photo photos picture pictures resume score spelling time watch
+controle controler controlez double everything examine examiner inspecte inspecter proofread relire relis relisez revoir revois verifie verifier verifiez
+""".split())
+
+
+def reviews_object(kinds, clauses):
+    """True when a request asks for a review and names its object, also a short one: "review the shim"."""
+    text = ". ".join(clauses).replace("’", "'")
+    return "review" in kinds and names_object(clauses, FUNCTION_WORDS | GENERIC_WORDS | _PERSONAL) and not (
+        _ORDINARY.search(text) or _PRIVATE_LIFE.search(text))

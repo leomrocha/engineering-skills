@@ -996,6 +996,96 @@ class RelatedWorkTests(RecallProject):
 
 
 
+class NamedTaskTests(RecallProject):
+    """The exact name of an operation or of a request finds its task, also without an object."""
+
+    def journal_of(self, **operations_of):
+        state = self.store.empty()
+        for number, (ident, operation) in enumerate(operations_of.items()):
+            ident = ident.replace("_", "-")
+            state["active"][operation] = "method-A"
+            state["jobs"][ident] = dict(self.job(ident, scope={}, clock=10 + number), operation=operation)
+        self.write(state)
+        return state
+
+    def found(self, text, *options):
+        page = self.cli("recall", text, *options)
+        return page, {row["reference"]["id"]: row["match"]["reason"] for row in page["references"]}
+
+    def test_the_operation_name_finds_its_tasks_in_a_text_and_alone(self):
+        self.journal_of(run_7="shaft-balance", run_8="shaft-balance", run_9="shaft-balance-2")
+        for text in ("shaft-balance", "Shaft-Balance", "Continue the shaft-balance work.", "Why did `shaft-balance` stop?"):
+            with self.subTest(text=text):
+                page, rows = self.found(text)
+                self.assertEqual((page["status"], rows), ("FOUND", dict.fromkeys(("run-7", "run-8"), "the request names the operation shaft-balance")))
+                self.assertEqual({(row["eligibility"], row["authority"]) for row in page["references"]}, {("UNKNOWN", "NONE")})
+                context = page["context"]
+                self.assertEqual((context["subject"]["state"], context["subject"]["tasks"]), ("named", ["run-7", "run-8"]))
+                self.assertEqual({row["task"] for row in context["unconfirmed_work"]["items"]}, {"run-7", "run-8"})
+                self.assertNotIn("compared", page["searched"])
+
+    def test_a_request_id_finds_its_task(self):
+        self.journal_of(run_7="shaft-balance", run_70="shaft-balance", mill_test="grind")
+        self.assertEqual(self.found("run-7")[1], {"run-7": "the request names the request ID"})
+        self.assertEqual(self.found("Give the result of MILL-TEST")[1], {"mill-test": "the request names the request ID"})
+        self.assertEqual(self.found("run-7.2")[1], {})
+
+    def test_a_failed_and_an_open_task_stand_in_their_lists(self):
+        state = self.journal_of(run_7="shaft-balance", run_8="shaft-balance")
+        state["jobs"]["run-7"].update(status="FAILED", gap="the scale has no zero")
+        state["jobs"]["run-8"].update(status="PENDING")
+        self.write(state)
+        context = self.found("Continue shaft-balance")[0]["context"]
+        self.assertEqual([(row["task"], row["cause"]) for row in context["failures"]["items"]], [("run-7", "the scale has no zero")])
+        self.assertEqual([row["task"] for row in context["unfinished"]["items"]], ["run-8"])
+
+    def test_a_name_in_a_restriction_is_no_subject(self):
+        self.journal_of(run_7="shaft-balance", run_8="rotor-check")
+        page, rows = self.found("Continue rotor-check. Do not touch shaft-balance.")
+        self.assertEqual(rows, {"run-8": "the request names the operation rotor-check",
+                                "run-7": "the request names the operation shaft-balance only in a restriction"})
+        self.assertEqual(page["context"]["subject"]["tasks"], ["run-8"])
+
+    def test_a_name_of_one_plain_word_matches_as_the_whole_text_only(self):
+        self.journal_of(run_7="audit", **{"12": "weigh"})
+        for text in ("Audit the pump.", "Report the audit of the 12 pumps", "run"):
+            self.assertEqual(self.found(text)[1], {}, text)
+        self.assertEqual(self.found("audit.")[1], {"run-7": "the request names the operation audit"})
+        self.assertEqual(self.found("12")[1], {"12": "the request names the request ID"})
+
+    def test_an_empty_reply_names_what_it_compared(self):
+        self.journal_of(run_7="shaft-balance")
+        page = self.found("propeller-balance")[0]
+        self.assertEqual((page["status"], page["searched"]), ("EMPTY", dict(
+            tasks=1, without_object=1, compared=["object", "operation", "request ID"], every_task="eng_sk recall")))
+        self.assertEqual({row["reference"]["id"] for row in self.cli("recall")["references"]}, {"run-7"})
+        found = operations.recall_page(self.store, self.store.snapshot(), "propeller-balance", tool="eng_sk_recall")
+        self.assertEqual(found["searched"]["every_task"], "eng_sk_recall without a text")
+
+    def test_an_object_match_keeps_its_reason(self):
+        state = self.journal_of(run_7="shaft-balance")
+        state["jobs"]["run-7"]["request"]["conditions"] = dict(SCOPE, object="Rotor R4")
+        self.write(state)
+        self.assertEqual(self.found("Continue shaft-balance of rotor R4")[1], {"run-7": "the request names the object"})
+        self.assertEqual(self.found("Continue shaft-balance")[1], {"run-7": "the request names the operation shaft-balance"})
+
+    def test_the_hook_gives_the_named_task(self):
+        self.journal_of(run_7="shaft-balance")
+        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt="Continue the shaft-balance work."))
+        self.assertIn("the request names the operation shaft-balance", reply["hookSpecificOutput"]["additionalContext"])
+
+    def test_another_user_and_another_session(self):
+        state = self.journal_of(run_7="shaft-balance", run_8="shaft-balance")
+        state["jobs"]["run-7"]["session"] = "night"
+        state["jobs"]["run-8"]["actor"] = "0"
+        self.write(state)
+        page, rows = self.found("shaft-balance")
+        self.assertEqual((rows, page["other_sessions"]["count"]), ({}, 1))
+        self.assertEqual(page["other_sessions_next"][0]["session"], "night")
+        self.assertNotIn("run-7", json.dumps(page))
+        self.assertNotIn("run-8", json.dumps(page))
+
+
 class SourceRecallTests(RecallProject):
     """Search every source of a project, and give the owner rules and the conflicts in each reply."""
 

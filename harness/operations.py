@@ -1881,36 +1881,53 @@ def required_pins(contract, result, form=2):
     return digest(evidence_pins(contract, result, form))
 
 
-def evidence_records(contract, result, *, every=False):
-    """Return {(kind, ID, source): [[text, record digest, state]]} for each record that a result depends on.
+def depended_records(contract, result, *, every=False):
+    """Give ((kind, ID, source), content, state of its source, record digest) for each record that a result depends on.
 
     `every` adds the provisions that a requirement only compares with its named record.
     """
-    rows = {}
-
-    def add(kind, ident, source, content, state=None, record=None):
-        rows.setdefault((kind, ident, source), []).append([digest(without(content, "record_state")), record, digest(state)])
-
     if contract.get("require_search"):
         for row in result.get("search", {}).get("matches") or ():
             if {"kind", "id", "kb"} <= row.keys():
-                state = row.get("record_state")
-                add(row["kind"], row["id"], row["kb"], match_pin(without(row, "record_state")), state)
+                yield (row["kind"], row["id"], row["kb"]), match_pin(without(row, "record_state")), row.get("record_state"), None
     if obligations_needed(contract):
         for item in result.get("required_evidence") or ():
             for row in item.get("provisions", ()) if every else named_provisions(contract, item):
-                add(row["pin"]["kind"], row["pin"]["id"], row["pin"]["kb"], provision_pin(without(row, "record_sha256")),
-                    row.get("record_state"), row.get("record_sha256"))
+                yield ((row["pin"]["kind"], row["pin"]["id"], row["pin"]["kb"]), provision_pin(without(row, "record_sha256")),
+                       row.get("record_state"), row.get("record_sha256"))
     if contract.get("retrieval"):
         for row in result.get("relevance", {}).get("records", ()):
             if row["source"] == "catalogue":
-                add("resource", row["id"], row["kb"], content_pins(row), (row.get("procedure_source") or {}).get("record_state"))
+                yield (("resource", row["id"], row["kb"]), content_pins(row), (row.get("procedure_source") or {}).get("record_state"),
+                       None)
         for row in result.get("project_documents") or ():
-            add("project document", row["path"], None, row)
+            yield ("project document", row["path"], None), row, None, None
     if contract.get("resource") and result.get("resource"):
-        add("resource", contract["resource"]["id"], contract["resource"]["kb"], content_pins(
-            [result["resource"], result.get("evaluation"), result.get("resource_source")]), result.get("resource_state"))
+        yield (("resource", contract["resource"]["id"], contract["resource"]["kb"]), content_pins(
+            [result["resource"], result.get("evaluation"), result.get("resource_source")]), result.get("resource_state"), None)
+
+
+def evidence_records(contract, result, *, every=False):
+    """Return {(kind, ID, source): [[text, record digest, state]]} for each record that a result depends on."""
+    rows = {}
+    for key, content, state, record in depended_records(contract, result, every=every):
+        rows.setdefault(key, []).append([digest(without(content, "record_state")), record, digest(state)])
     return {key: sorted(values, key=digest) for key, values in rows.items()}
+
+
+def source_state(contract, result):
+    """Name each used record that a later statement supersedes, whose edition has a successor, or whose edition ended.
+
+    The knowledge file states this. The result stays usable, and the status stays as it is.
+    """
+    rows, today = {}, time.strftime("%Y-%m-%d")
+    for (kind, ident, source), _, state, _ in depended_records(contract, result):
+        for part in state if isinstance(state, list) else [state]:
+            for name in ("superseded_by", "replaced_by_editions", "edition_applicable_until"):
+                value = (part or {}).get(name)
+                if value and (name != "edition_applicable_until" or str(value) < today[:len(str(value))]):
+                    rows.setdefault((kind, ident, source), dict(kind=kind, id=ident, kb=source))[name] = value
+    return [rows[key] for key in sorted(rows, key=str)]
 
 
 def record_change(before, after):
@@ -3281,7 +3298,7 @@ def cause_order(rows, causes):
 
 def suggestion_route(store, prompt):
     """Give the hook a suggestion and the earlier work for a request that no pattern routes. It selects nothing."""
-    from .requests import engineering_subject, suggest
+    from .requests import engineering_subject, reviews_object, suggest
 
     state, related, found = None, None, request_work(prompt)
     # A restriction alone asks for no work. Ordinary conversation reads no journal.
@@ -3307,7 +3324,8 @@ def suggestion_route(store, prompt):
         response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
         return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
 
-    if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")):
+    if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
+                                       or reviews_object(found["kinds"], request_names(prompt)[0])):
         response = fit_work(work_forms(found, route_obligations(None, found), prompt), answer)
         if response is not None:
             return response
@@ -7063,6 +7081,8 @@ def prepare(store, op, request):
                 f"{op}: register or extend a reviewed helper before creating another"
             )
         job.update(evidence_digest=required_pins(contract, job["evidence"]), evidence_pins=2)
+        if later := source_state(contract, job["evidence"]):
+            job["source_state"] = later
         require(
             encode(contract["conditions"]) == encode(effective_conditions),
             "check units, frames and source applicability",
@@ -9878,7 +9898,7 @@ def compact_job(job, *, control=None):
         missing.extend(safe_missing(gap) for gap in job["evidence"].get("catalog_gaps", ()))
     if result_waits(job):
         summary["technical_status"] = job["technical_status"]
-    for name in ("evidence_check", "verdict_missing", "effects_without_value_check", "open_subjects", "level", "level_set_by", "blockers", "open_points", "claim_state", "published_output",
+    for name in ("source_state", "evidence_check", "verdict_missing", "effects_without_value_check", "open_subjects", "level", "level_set_by", "blockers", "open_points", "claim_state", "published_output",
                  "removed_candidate", "open_effects", "output_reading", *PROCEDURE_RECORD):
         if job.get(name):
             summary[name] = job[name]
@@ -10069,8 +10089,6 @@ def result_recall(store, state, job, scope, *, observations=None):
         return metadata, "UNKNOWN", "missing artifact, method or comparison pin"
     if rejected_result(job, state):
         return metadata, "STALE", "recorded engineering verdict rejects result reuse"
-    if not all(scope.values()):
-        return metadata, "UNKNOWN", "missing task identity pin"
     if state["active"].get(job.get("operation")) != job["revision"]:
         return metadata, "STALE", "active method revision differs"
     if "input" not in request or digest(request["input"]) != job.get("input_digest"):
@@ -10107,6 +10125,9 @@ def result_recall(store, state, job, scope, *, observations=None):
                 return metadata, "UNKNOWN", "missing stage dependency pins"
         except (KeyError, OSError, TypeError, ValueError):
             return metadata, "UNKNOWN", "stage dependency verification unavailable"
+    # A changed method, input or artifact has its own reason, also in a task without a complete identity.
+    if absent := [name for name, value in scope.items() if not value]:
+        return metadata, "UNKNOWN", "missing task identity pin: " + ", ".join(absent)
     return metadata, "ELIGIBLE", "method, input and artifact pins verified"
 
 
@@ -10271,10 +10292,47 @@ def own_job(store, job):
             and job.get("actor", store.actor) == store.actor)
 
 
-def other_session_tasks(store, state, matches):
-    """Return the session, the status and the time of each task of the same project and actor in another session."""
+def named_tasks(state, goals, limits):
+    """Return the match of each task whose operation or request ID the request writes exactly. The letter case is free.
+
+    The name stands alone: no letter, digit, `_` or `-` touches it. A name of one plain word, such as `audit`, matches as
+    the whole text only, because it is also a word of an ordinary request. A match gives no permission.
+    """
+    goal, limit = (" \n ".join(rows).casefold() for rows in (goals, limits))
+    whole = goal.strip(" \t\r\n.,:;!?\"'`")
+    read = {}
+
+    def place(name):
+        """The rank of a name in the request, or None."""
+        name = name.casefold() if isinstance(name, str) else ""
+        if not name.strip():
+            return None
+        if name not in read:
+            alone = re.compile(rf"(?<![\w-])(?<!\w[.:]){re.escape(name)}(?![\w-])(?![.:]\w)")
+            word = name.isalnum() and not (len(name) > 7 and not name.isalpha() and not name.isdecimal())
+            read[name] = (0 if whole == name else None if word else 1 if name in goal and alone.search(goal) else
+                          RESTRICTED if name in limit and alone.search(limit) else None)
+        return read[name]
+
+    found = {}
+    for ident, job in state["jobs"].items():
+        operation = job.get("operation") if isinstance(job, dict) else None
+        for name, label in ((ident, "request ID"), (operation, "operation " + str(operation))):
+            rank = place(name)
+            if rank is not None:
+                found[ident] = dict(rank=rank, terms=[name], reason=f"the request names the {label}" + (
+                    " only in a restriction" if rank == RESTRICTED else ""))
+                break
+    return found
+
+
+def other_session_tasks(store, state, matches, named=()):
+    """Return the session, the status and the time of each task of the same project and actor in another session.
+
+    `matches` reads the object of a task, and `named` holds the IDs of the tasks that the request names.
+    """
     found = []
-    for job in readable_journal(store, state)["jobs"].values():
+    for ident, job in readable_journal(store, state)["jobs"].items():
         if (not isinstance(job, dict) or job.get("session") == store.session or job.get("project", store.key) != store.key
                 or job.get("actor", store.actor) != store.actor):
             continue
@@ -10282,7 +10340,7 @@ def other_session_tasks(store, state, matches):
             name = job_recall_scope(job)["object"]
         except (AttributeError, KeyError, TypeError):
             continue
-        if matches(name):
+        if matches(name) or ident in named:
             found.append((job.get("session"), job.get("status", "UNKNOWN"), job_clock(job)))
     return found
 
@@ -10663,11 +10721,12 @@ MANDATORY_KINDS = ("decision-rule", "conflict")
 
 
 def recall_projection(store, state, scope, *, bounds=None, excluded=None, current_request=None,
-                      only=None, observations=None, operation=None, objects=None):
+                      only=None, observations=None, operation=None, objects=None, tasks=()):
     """Project typed references from one journal and the caller's session.
 
     `objects` gives the match of each recorded object with a request. A record then belongs to the projection
-    when its object matches, for each purpose, stage and input revision.
+    when its object matches, for each purpose, stage and input revision. `tasks` gives the match of each task that the
+    request names by its operation or its ID. Its records belong to the projection too.
     """
     from .policy import resolve_decision_rule, rule_applicability
 
@@ -10688,7 +10747,9 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             if outside(original_scope):
                 return
         elif kind != "decision-rule":
-            match = objects[original_scope.get("object")] or fields.get("match")
+            match = objects[original_scope.get("object")]
+            if match is None or match["rank"] == RESTRICTED:
+                match = fields.get("match") or match
             if match is None:
                 return
             fields = dict(fields, match=match)
@@ -10719,30 +10780,31 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             original_scope = job_recall_scope(job)
             # A record with a number that JSON does not permit has no digest, so no reference can name it.
             digest(original_scope)
-            if outside(original_scope):
+            if outside(original_scope) and ident not in tasks:
                 continue
             record = state["unreadable"]["jobs"].get(ident, job)
             digest(record)
         except RECORD_ERRORS:
             diagnostics.append("malformed task record")
             continue
+        direct = {"match": tasks[ident]} if ident in tasks else {}
         if reported_work.is_view(job):
             # Only a search for earlier work reads a record. The recall of one task compares stored results.
             if objects is not None:
                 stated = reported_work.result_text(job["reported"], PRIVATE_TEXT)
-                fields = dict(status=reported_work.STATUS, task=ident, **(
+                fields = dict(status=reported_work.STATUS, task=ident, **direct, **(
                     {"reported_result": shortened(stated)} if stated else {}))
                 add("reported-work", ident, job["revision"], job["entry"], original_scope, "reported_work", fields,
                     reason=reported_work.REASON, timestamp=job["recorded_at"])
                 if attempts := attempt_causes(ident, job):
                     add("failure", ident, job["revision"], job["entry"], original_scope, "reported_work",
-                        dict(status=reported_work.STATUS, task=ident, cause=attempts[-1]["cause"]),
+                        dict(status=reported_work.STATUS, task=ident, cause=attempts[-1]["cause"], **direct),
                         reason=reported_work.REASON, timestamp=job["recorded_at"])
             continue
         status = job.get("status", "UNKNOWN")
         revision = job.get("receipt_revision", job.get("revision") or 1)
         fields = recall_metadata(job, ("operation", "status", "input_digest"))
-        related = {} if objects is None else {"task": ident}
+        related = {} if objects is None else {"task": ident, **direct}
         try:
             if objects is not None and (issue := open_issue(ident, job)):
                 fields["unresolved"] = issue
@@ -10826,7 +10888,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             if not own_job(store, event):
                 continue
             ident = event["request_id"]
-            named = objects and objects[event.get("object")]
+            named = objects and objects[event.get("object")] or (tasks[ident] if ident in tasks else None)
             conflict_scope = (job_recall_scope(jobs[ident]) if ident in jobs else
                               recall_scope(event, purpose=event.get("operation"), stage=event.get("stage")))
             if only is not None and ident != only or only is None and outside(conflict_scope) and not named and not (
@@ -11049,6 +11111,8 @@ RECALL_PAGE = 200
 # A reader looks at the first 3 to 5 references of a search by words. The default gives about ten times as many.
 PASSAGE_PAGE = 40
 PASSAGE_SOURCES = ("documents", "helpers")
+# The words near one absent word that a page shows. `--limit all` gives each one.
+NEAR_WORDS = 100
 EVERY_MATCH = 10**9
 RECALL_INPUT = "supply the complete text of the request on standard input"
 RECALL_SOURCES = ("tasks", "documents", "helpers", "procedures", "preferences", "knowledge")
@@ -11147,10 +11211,12 @@ def related_recall(store, state, text, *, operation=None, task=None):
     """
     state = readable_journal(store, state)
     objects = EveryObject() if text is None else RelatedObjects(*request_names(text))
+    parts = ([], []) if text is None else request_parts(text)
+    tasks = named_tasks(state, *parts)
     job = state["jobs"][task] if task else {}
     scope = job_recall_scope(job) if task else recall_scope({}, purpose=operation)
     projection = recall_projection(store, state, scope, current_request=job.get("request"), observations={},
-                                   operation=job.get("operation") or operation, objects=objects)
+                                   operation=job.get("operation") or operation, objects=objects, tasks=tasks)
     merged = {}
     newest = sorted(projection["references"], key=lambda row: -(row["recorded_at"] or 0))
     for row in sorted(newest, key=lambda row: row.get("match", {}).get("rank", 0)):
@@ -11178,18 +11244,21 @@ def related_recall(store, state, text, *, operation=None, task=None):
         # Offer a shorter text only when it finds the same objects.
         again = RelatedObjects(*request_names(candidate))
         found = {name: match["rank"] == RESTRICTED for name in objects if (match := again[name])}
-        if candidate and candidate.isprintable() and found == matched:
+        if candidate and candidate.isprintable() and found == matched and (
+                not tasks or named_tasks(state, *request_parts(candidate)).keys() == tasks.keys()):
             commands.insert(0, recall_command(store, candidate, operation=operation, task=task))
     named = None if text is None else RelatedObjects(*request_names(text))
     others = other_session_tasks(store, state, lambda name: named is None or isinstance(name, str) and name.strip() and (
-        named[name] or {}).get("rank", RESTRICTED) != RESTRICTED)
+        named[name] or {}).get("rank", RESTRICTED) != RESTRICTED, {
+            ident for ident, match in tasks.items() if match["rank"] != RESTRICTED})
     related = dict(references=rows, diagnostics=projection["diagnostics"], objects=objects, commands=commands,
                    other_sessions=other_sessions(others), other_sessions_next=other_sessions_next(
                        store, others, None if text is None else text.strip()))
-    parts = ([], []) if text is None else request_parts(text)
     asked = asked_objects(objects, *parts)
+    related.update(asked=asked, tasks={
+        ident for ident, match in tasks.items() if match["rank"] != RESTRICTED and own_job(store, state["jobs"][ident])})
     exclusions, unread, omitted = [], [], 0
-    for ident, row in task_rows(state, related, asked).items():
+    for ident, row in task_rows(state, related).items():
         found, fields, withheld = recorded_exclusions(state["jobs"][ident].get("request", {}).get("conditions"))
         exclusions += [dict(text=value, origin="task", memory=row["memory"], reference=row["reference"], task=ident,
                             object=row["scope"].get("object"), scope=item_scope(row)) for value in found]
@@ -11199,10 +11268,10 @@ def related_recall(store, state, text, *, operation=None, task=None):
                     for key in dict.fromkeys(withheld)]
         unread += [dict(field="exclusions", reason=reason, search=task_status_command(store, ident)) for reason in reasons]
     attempts = {ident: attempt_causes(ident, state["jobs"][ident]) for row in rows
-                if row["reference"]["kind"] == "failure" and row["scope"].get("object") in asked
+                if row["reference"]["kind"] == "failure" and asked_row(related, row)
                 and (ident := row["reference"]["id"]) in state["jobs"]}
-    refuted, gaps, malformed = recorded_counterexamples(store, state, task_rows(state, related, asked))
-    return dict(related, parts=parts, asked=asked, exclusions=exclusions, unread_exclusions=unread,
+    refuted, gaps, malformed = recorded_counterexamples(store, state, task_rows(state, related))
+    return dict(related, parts=parts, exclusions=exclusions, unread_exclusions=unread,
                 withheld_exclusions=omitted, attempts=attempts, causes=failure_groups(store, state["jobs"], attempts),
                 counterexamples=refuted, counterexample_gaps=gaps,
                 diagnostics=sorted({*projection["diagnostics"], *malformed}))
@@ -11224,12 +11293,17 @@ def asked_objects(objects, goals, limits):
             and (goal is None or not names_object(goals, FUNCTION_WORDS | GENERIC_WORDS) or goal[name])}
 
 
-def task_rows(state, related, asked):
-    """Return one reference for each earlier task of the asked objects: the outcome when one exists."""
+def asked_row(related, row):
+    """True when a record belongs to an object or to a task that the goal of the request names."""
+    return row["scope"].get("object") in related["asked"] or row.get("task") in related["tasks"]
+
+
+def task_rows(state, related):
+    """Return one reference for each earlier task that the request asks for: the outcome when one exists."""
     order, found = ("case-memory", "failure", "working-state", "reported-work"), {}
     for row in related["references"]:
         kind, ident = row["reference"]["kind"], row["reference"]["id"]
-        if kind in order and ident in state["jobs"] and row["scope"].get("object") in asked:
+        if kind in order and ident in state["jobs"] and asked_row(related, row):
             if ident not in found or order.index(kind) < order.index(found[ident]["reference"]["kind"]):
                 found[ident] = row
     return found
@@ -11304,6 +11378,8 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         subject_state, gaps, occurrences = "not_named", [dict(field="subject", reason="the command names no object; it gives each task")], {}
     else:
         subject_state, gaps = named_subject(goals, asked, dict.fromkeys(name for name in recorded if type(name) is str))
+    if related["tasks"] and not asked:
+        subject_state, gaps = "named", [dict(field="subject", reason="the request names a task by its operation or its ID, and no recorded object")]
     words = {term.text for clause in goals for term in object_terms(clause)}
     for name, values in occurrences.items():
         if len(values) > 1 and not any((terms := {term.text for term in object_terms(value)}) and terms <= words for value in values):
@@ -11336,10 +11412,10 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
                                      origin="decision-rule", memory=row["memory"], reference=row["reference"],
                                      eligibility=row["eligibility"], reason=row["reason"]))
 
-    failures, earlier, changed = [], [], []
+    failures, earlier, changed, unconfirmed = [], [], [], []
     for row in related["references"]:
         kind, ident = row["reference"]["kind"], row["reference"]["id"]
-        if kind not in {"failure", "case-memory"} or ident not in jobs or row["scope"].get("object") not in asked:
+        if kind not in {"failure", "case-memory"} or ident not in jobs or not asked_row(related, row):
             continue
         job = jobs[ident]
         item = dict(task=ident, object=row["scope"].get("object"), scope=item_scope(row), memory=row["memory"],
@@ -11384,7 +11460,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
             earlier.append(dict(item, authority="NONE",
                                 reason="method, input and artifact pins agree now; check the scope before reuse"))
         else:
-            changed.append(dict(item, state=row["pins"], reason=row["reason"]))
+            (changed if row["pins"] == "changed" else unconfirmed).append(dict(item, state=row["pins"], reason=row["reason"]))
 
     from .requests import obligation_rows
 
@@ -11399,7 +11475,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
     reported = []
     for row in related["references"]:
         ident = row["reference"]["id"]
-        if row["reference"]["kind"] != "reported-work" or ident not in jobs or row["scope"].get("object") not in asked:
+        if row["reference"]["kind"] != "reported-work" or ident not in jobs or not asked_row(related, row):
             continue
         job = jobs[ident]
         stated, withheld, nested = reported_work.readable_parts(job["reported"], PRIVATE_TEXT)
@@ -11421,7 +11497,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
     gaps += related["counterexample_gaps"]
     unfinished, open_gaps = unfinished_work(store, state, {
         ident: row for row in related["references"] if row["reference"]["kind"] == "working-state"
-        and (ident := row["reference"]["id"]) in jobs and row["scope"].get("object") in asked})
+        and (ident := row["reference"]["id"]) in jobs and asked_row(related, row)})
     gaps += open_gaps
     read = ", ".join(row["source"] for row in sources if row["outcome"] != "not_searched" or row["source"] == "tasks")
 
@@ -11436,13 +11512,14 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
 
     groups = failure_groups(store, jobs, related["attempts"], {row["task"]: row["object"] for row in failures})
     result = dict(subject=dict(text=selected.get("subject") or goal["text"], state=subject_state,
-                               objects=[name for name in asked if name is not None]), goal=goal, work=work,
+                               objects=[name for name in asked if name is not None],
+                               **({"tasks": sorted(related["tasks"])} if related["tasks"] else {})), goal=goal, work=work,
                   exclusions=listed("exclusions", exclusions), instructions=listed("instructions", instructions, len(files)),
                   decisions=listed("decisions", decisions),
                   failures=dict(listed("failures", failures), groups=part(groups)),
                   counterexamples=part(related["counterexamples"]), unfinished=part(unfinished), earlier_work=listed("earlier_work", earlier),
                   reported_work=part(reported),
-                  changed_sources=listed("changed_sources", changed))
+                  changed_sources=listed("changed_sources", changed), unconfirmed_work=part(unconfirmed))
     for row in sources:
         # The context reads the journal for each search, also when the caller selects another source.
         if row["outcome"] in {"not_searched", "incomplete", "unavailable"} and (
@@ -11460,12 +11537,12 @@ def found_row(source, kind, ident, revision, original, match, reason, **fields):
 
 
 def passage_rows(store, source, ask, shape):
-    """Return a row for each passage of the project files that agrees with a request, the unread files and the absent words.
+    """Return a row for each passage of the project files that agrees with a request, the unread files and the state of its words.
 
     `shape` gives the reference ID and the fields of one hit. `passages.complete` writes the text of the shown rows.
     """
     index = passages.Passages(store, source)
-    hits, absent = passages.search(index, ask)
+    hits, words = passages.search(index, ask)
     rows, kind = [], {"documents": "document", "helpers": "helper"}[source]
     for hit in hits:
         place, lines = f"{hit.name}#L{hit.first}", f"L{hit.first}" + (f"-L{hit.last}" if hit.last > hit.first else "")
@@ -11473,7 +11550,7 @@ def passage_rows(store, source, ask, shape):
         if folder := index.tests.get(hit.name):
             fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
         rows.append(found_row(source, kind, ident, hit.pin, hit.pin, hit.match, reason, hit=hit, **fields))
-    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], absent
+    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], words
 
 
 def find_documents(store, state, ask, objects=()):
@@ -11794,16 +11871,24 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
                                tool=tool, retry=False)
         for name in {row["source"] for row in page if "hit" in row and row["hit"].name in changed}:
             outcome(name, len(matches[name]), [*pins[name][1], *(f"{file} (changed during the search)" for file in sorted(changed))])
+    repeat = text if text is None or len(text) <= MAX_HOOK_BYTES and "\0" not in text else "-"
     for name, row in states.items():
         if name in names and row["outcome"] != "not_searched":
             row["shown"] = given[name]
         if name in absent:
-            row["absent_words"] = absent[name]
+            row["absent_words"], near = absent[name]["absent"], absent[name]["near"]
+            if near:
+                row["near_words"] = {word: dict(
+                    words=found if limit == "all" else found[:NEAR_WORDS], total=len(found),
+                    **({"more": recall_command(store, repeat, operation=operation, task=task, sources=(name,), limit="all")}
+                       if limit != "all" and len(found) > NEAR_WORDS else {})) for word, found in near.items()}
+            if main := absent[name]["main"]:
+                row["main_words"] = main if main["together"] else dict(main, note="no match holds these words together" + (
+                    f"; matches with fewer of them: {main['fewer']}" if main["fewer"] else ""))
         if few := sum(found["hit"].few for found in matches.get(name, ()) if "hit" in found):
             row["few_words"] = few
     receipt = digest([store.key, store.session, operation, task, digest(text), names, snapshot, required,
                       [row["reference"] for row in (*head, *tail)], pins])
-    repeat = text if text is None or len(text) <= MAX_HOOK_BYTES and "\0" not in text else "-"
 
     def command(**options):
         return recall_command(store, repeat, operation=operation, task=task, limit=limit, **options)
@@ -11825,7 +11910,10 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     result = dict(
         **({key: related[key] for key in ("other_sessions", "other_sessions_next")} if related["other_sessions"] else {}),
         total=total, diagnostics=related["diagnostics"],
-        searched=dict(tasks=len(own) if searched else 0, without_object=without if searched else 0),
+        searched=dict(tasks=len(own) if searched else 0, without_object=without if searched else 0, **(
+            dict(compared=["object", "operation", "request ID"], every_task=f"{tool} without a text" if tool else recall_command(store, None))
+            if searched and text is not None and not any(
+                "match" in row and row["reference"]["kind"] != "decision-rule" for row in journal) else {})),
         objects=[dict(object=name, match=match["reason"], tasks=counts.get(name, 0)) for name, match in
                  sorted(related["objects"].items(), key=lambda item: (item[1] or {}).get("rank", 0))
                  if match and name in recorded],
