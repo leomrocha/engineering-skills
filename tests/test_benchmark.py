@@ -706,11 +706,8 @@ class BuildTargetsTests(unittest.TestCase):
         db = self.dir / 'kb' / 'ontolgy.sqlite3'
         profile = benchmark.load_profile(None, name='g', targets=[str(self.target)], db=str(db), agents=False,
                                          seed='s')
-        try:
-            result = benchmark.run(profile, self.dir / 'out')
-        except Exception as error:  # a run on a missing database may stop; it builds nothing in both cases
-            result = dict(error=str(error))
-        self.assertNotIn('build', result)
+        with self.assertRaisesRegex(ValueError, 'no such file'):
+            benchmark.run(profile, self.dir / 'out')
         self.assertFalse(db.exists())
         self.assertFalse((self.dir / 'out' / 'sources.jsonl').exists())
         self.assertFalse((self.dir / 'out' / 'build').exists())

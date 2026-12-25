@@ -211,9 +211,9 @@ class ChecksTest(unittest.TestCase):
             db.executescript((ROOT / "kb" / name).read_text())
         ontology.use_as_of(db, "2026-12-09")
         db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('ex:A','class')")
-        for check in self.checks["checks"]:
-            if check["kind"] == "oops":
-                db.execute(check["sql"]).fetchall()
+        found = {check["id"]: len(db.execute(check["sql"]).fetchall()) for check in self.checks["checks"] if check["kind"] == "oops"}
+        # The class has no relation and no label. No other pitfall concerns it.
+        self.assertEqual({ident: count for ident, count in found.items() if count}, {"oops.P04": 1, "oops.P08": 1})
 
     def test_oops_sql_finds_matching_rows(self):
         db = sqlite3.connect(":memory:")
