@@ -116,8 +116,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 schema of ClaML, .tabs and SSSOM, or with the map file of step maps. A SQLite file of an
                 engineering-skills knowledge base (schema knowledge_base) gets no import and no merge. The key
                 imported of the build state holds {source id: digest}, outside the key records, so that rerun_from
-                keeps it. The digest is the source_sha256 of the manifest entry, and for a source with a map
-                "SOURCE_SHA256 map MAP_SHA256". The step imports a source when imported holds no equal digest for its
+                keeps it. The digest is the source_sha256 of the manifest entry, with " rows ROWS_SHA256" for a source
+                with a row file and " map MAP_SHA256" for a source with a map. The step imports a source when imported holds no equal digest for its
                 id, or when the named step of the newest rerun is import. After each import the step sets the
                 digest. A map with a status that stops the import (kb/table_import.py map_blocks) or a failed RDF
                 import (kb/rdfimport.py write) gives no import and one line in the error document OUT/errors.jsonl
@@ -760,9 +760,12 @@ def import_entries(out, source_list):
 
 def import_digest(item, schema, kb_folder, language=None):
     """The digest of the key imported of a structured source (module text, step import): the source_sha256 of the
-    manifest entry, and for a source with a map file "SOURCE_SHA256 map MAP_SHA256". A source with a language
+    manifest entry, for a source with a row file " rows ROWS_SHA256", and for a source with a map file " map
+    MAP_SHA256". Another row file of an equal source then gives a new import. A source with a language
     (source_language) adds " language TAG": a new language gives a new import."""
     digest = item.get('source_sha256')
+    if item.get('rows_sha256'):
+        digest = f"{digest} rows {item['rows_sha256']}"
     if schema == 'map' and table_import.map_path(kb_folder, item['id']).is_file():
         digest = f"{digest} map {table_import.map_digest(kb_folder, item['id'])}"
     return f'{digest} language {language}' if language else digest
@@ -905,8 +908,10 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         folder = ['--extractions', extractions] if extractions is not None else []
         run_program('extract.py', 'extract', '--source-list', source_list, '--out', out, *folder)
         manifest = extract.read_manifest(out)
-        return {'database_gaps': database_gaps(out), 'extracted': manifest.get('extracted', []),
-                'kept': manifest.get('kept', [])}
+        record = {'database_gaps': database_gaps(out), 'extracted': manifest.get('extracted', []),
+                  'kept': manifest.get('kept', [])}
+        report = extract.report_lines(manifest)
+        return dict(record, report=report) if report else record
     elif step == 'plan':
         return json.loads(run_program('extract.py', 'plan', '--out', out, '--short-pdf-pages', short_pdf_pages))
     elif step == 'pdf-stitch':
@@ -915,8 +920,11 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
                 for source_id in pdf_work(out, state)[0]}
     elif step == 'pdf-assemble':
         ids, entries = pdf_work(out, state)
-        gaps = {source_id: extract.assemble(out, source_id, source_list, extractions) if source_id in ids
-                else entries[source_id].get('pdf_gaps') for source_id in entries}
+        gaps = {}
+        for source_id, entry in entries.items():
+            difference = extract.state_difference(out, entry) if source_id in ids else None
+            gaps[source_id] = (dict(other_file=difference) if difference else entry.get('pdf_gaps')
+                               if source_id not in ids else extract.assemble(out, source_id, source_list, extractions))
         log_pdf_gaps(out, gaps)
         return gaps
     elif step == 'seed':
@@ -1093,6 +1101,10 @@ def log_pdf_gaps(out, gaps):
         failures += [(f"pages {min(overlap['pages'])}-{max(overlap['pages'])}" if overlap.get('pages') else 'pages',
                       f"unresolved overlap of the outputs {overlap.get('before')} and {overlap.get('after')}")
                      for overlap in value.get('unresolved_overlaps') or []]
+        failures += [(f"page {item['page']}", 'the recovery gave an item for a page that is no gap; the document keeps the '
+                      'accepted text of the page, without this item: ' + json.dumps(item, ensure_ascii=False))
+                     for item in value.get('outside_gap') or []]
+        failures += [('page texts', value[key]) for key in ('unknown_file', 'other_file') if value.get(key)]
         count += error_document.append(out, 'pdf-assemble', source_id, failures)
     return count
 

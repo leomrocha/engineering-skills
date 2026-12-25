@@ -59,7 +59,7 @@ An item that starts on a page before the gap page keeps its part on the gap page
 
 6. **Neighbour pages**
 
-Write no `prov` on a neighbour page, with one exception: an item that starts on a gap page and continues on the page after. Write that item with one `prov` per page. The code then removes each extraction item whose first page is that page after, so also write each item that starts on that page after. When that page after is a gap page of another entry, write its items in the treatment of that other entry, once. When one of these items continues past the last page of the window file, write instead only the part on the gap page and a `not_found` point on the page after that names the cut item.
+Write no `prov` on a neighbour page. The code keeps the accepted extraction items of each page that is no gap page and leaves out each recovery item that starts there. When an item starts on a gap page and continues on a neighbour page, write only the part on the gap page: the extraction items of the neighbour page hold the rest. When the page after is a gap page of another entry, write the item once, with one `prov` per page. When such an item continues past the last page of the window file, write only the part on the pages of the window file and a `not_found` point on its last page that names the cut item.
 
 
 7. **Overlap entry**

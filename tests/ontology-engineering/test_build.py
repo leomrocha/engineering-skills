@@ -1107,8 +1107,24 @@ class BuildTest(unittest.TestCase):
                          ('structured', None, None, None, build.IMPORT_REASON))
         self.assertIn(dict(edition_id='ed:s', file='s.sqlite3', reason=build.ROW_FILE_REASON, **{'class': 'structured'}),
                       state['records']['verify-extraction']['without_text'])
-        self.assertEqual(state['records']['extract'], {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'],
-                                                       'kept': []})
+        record = state['records']['extract']
+        self.assertEqual({key: record[key] for key in ('database_gaps', 'extracted', 'kept')},
+                         {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'], 'kept': []})
+        self.assertIn('no publisher in the file or in the source list', record['report'][-1])
+
+    def test_extract_record_reports_an_open_point_of_a_source_and_another_row_file_gives_another_import(self):
+        folder = self.tmp / 'reader'
+        folder.mkdir()
+        (folder / 'r.csv').write_bytes(b'code,d\nA,20 \xb5m\n')
+        listing = folder / 'sources.jsonl'
+        acquire.write_source_list(listing, [dict(id='r', path='r.csv', publisher='Org')])
+        record = build.run_step('extract', self.db, listing, folder / 'out', 'd', extractions=folder / 'x')
+        self.assertEqual(len(record['report']), 1)
+        self.assertIn('source r, content: the file holds bytes that are no UTF-8', record['report'][0])
+        entry = extract.read_manifest(folder / 'out')['files'][0]
+        digest = build.import_digest(entry, 'map', folder)
+        self.assertEqual(digest, f"{entry['source_sha256']} rows {entry['rows_sha256']}")
+        self.assertNotEqual(build.import_digest(dict(entry, rows_sha256='0' * 64), 'map', folder), digest)
 
     def test_build_stores_every_row_across_the_former_limit_in_the_row_file(self):
         rows = 10001

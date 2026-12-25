@@ -193,6 +193,66 @@ class ExtractDatabaseTest(unittest.TestCase):
                 self.assertEqual(folder_state(self.src), files)
                 self.assertEqual(manifest["files"][0]["class"], "structured")
 
+    def logged_database(self, name="w.db", tables=("t",)):
+        """A database src/NAME with one row of the table t in the file and two committed rows in its log."""
+        connection = sqlite3.connect(self.src / name)
+        self.addCleanup(connection.close)
+        connection.execute("PRAGMA journal_mode=WAL")
+        for table in tables:
+            connection.execute(f"CREATE TABLE {table} (a TEXT PRIMARY KEY)")
+        connection.execute("INSERT INTO t VALUES ('1')")
+        connection.commit()
+        connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        connection.execute("PRAGMA wal_autocheckpoint=0")
+        connection.executemany("INSERT INTO t VALUES (?)", [("2",), ("3",)])
+        connection.commit()
+        return connection
+
+    def test_rows_of_the_write_ahead_log_enter_the_row_file(self):
+        connection = self.logged_database()
+        listing, out = write_list(self.tmp, [dict(id="w", path="src/w.db")]), self.tmp / "out"
+        files = folder_state(self.src)
+        for refuse, link in ((False, extract.os.link), (True, mock.Mock(side_effect=OSError("no link")))):
+            with self.subTest(refuse=refuse), mock.patch.object(extract.os, "link", link):
+                entry = extract.main(listing, self.tmp / f"out-{refuse}")["files"][0]
+                self.assertEqual([(t["rows"], t["read"]) for t in entry["database"]["tables"]], [(3, 3)])
+                self.assertEqual(entry["log_sha256"], extract.sha256_file(self.src / "w.db-wal"))
+                self.assertNotIn("source_gaps", entry)
+                self.assertEqual([p.name for p in (self.tmp / f"out-{refuse}" / "rows").iterdir()], ["w.jsonl"])
+        self.assertEqual(folder_state(self.src), files)
+        extract.main(listing, out)
+        self.assertEqual(extract.main(listing, out)["kept"], ["w"])
+        connection.execute("INSERT INTO t VALUES ('4')")
+        connection.commit()
+        again = extract.main(listing, out)
+        self.assertEqual((again["extracted"], again["files"][0]["database"]["tables"][0]["read"]), (["w"], 4))
+
+    def test_log_that_changes_during_the_read_gives_a_gap(self):
+        self.logged_database()
+        listing = write_list(self.tmp, [dict(id="w", path="src/w.db")])
+        digests = iter(["a", "a", "b"])
+        with mock.patch.object(extract, "log_digest", lambda src: next(digests)):
+            manifest = extract.main(listing, self.tmp / "out")
+        self.assertIn("another program changed the file w.db-wal", "\n".join(extract.report_lines(manifest)))
+
+    def test_unfinished_write_gives_the_rows_and_a_gap(self):
+        make_database(FIXTURE_A, self.src / "a.db")
+        journal = self.src / "a.db-journal"
+        journal.write_bytes(extract.JOURNAL_HEADER + b"\0" * 512)
+        manifest, _ = self.run_one(FIXTURE_A, "a.db")
+        self.assertEqual(manifest["files"][0]["class"], "structured")
+        self.assertIn("a.db-journal holds an unfinished write", "\n".join(extract.report_lines(manifest)))
+        journal.write_bytes(b"\0" * 512)
+        self.assertEqual(extract._journal_gaps(self.src / "a.db"), [])
+
+    def test_knowledge_base_tables_in_the_log_name_a_knowledge_base(self):
+        connection = self.logged_database()
+        self.assertFalse(extract.is_knowledge_base(self.src / "w.db"))
+        for table in extract.KB_TABLES:
+            connection.execute(f"CREATE TABLE {table} (a)")
+        connection.commit()
+        self.assertTrue(extract.is_knowledge_base(self.src / "w.db"))
+
     def test_two_runs_give_the_same_row_file(self):
         first, _ = self.run_one(FIXTURE_A, out="out1")
         second, _ = self.run_one(FIXTURE_A, out="out2")

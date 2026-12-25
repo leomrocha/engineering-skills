@@ -183,6 +183,22 @@ class ExtractKeepTest(unittest.TestCase):
         self.assertEqual(kept["kept"], ["a", "b", "c", "D"])
         self.assertNotEqual(comparable_files(kept, kept_root), comparable_files(fresh, fresh_root))
 
+    def test_entry_of_an_earlier_metadata_reader_gets_new_metadata_and_no_conversion(self):
+        listing, out = make_sources(self.tmp)
+        extract.main(listing, out)
+        manifest = extract.read_manifest(out)
+        for entry in manifest["files"]:
+            if entry["id"] in ("b", "scan"):
+                del entry["metadata_reader"]
+                entry["source_metadata"]["publisher"] = "Writer"
+        extract.write_json(out / "manifest.json", manifest, 2)
+        second, converted = self.run_main(listing, out)
+        self.assertEqual((converted, second["extracted"]), ([], []))
+        entries = {entry["id"]: entry for entry in second["files"]}
+        for source_id in ("b", "scan"):
+            self.assertNotEqual(entries[source_id]["metadata"]["publisher"], "Writer")
+            self.assertEqual(entries[source_id]["metadata_reader"], extract.METADATA_REVISION)
+
     def test_kept_pdf_keeps_its_assembled_document_until_the_file_moves_aside(self):
         listing, out = make_sources(self.tmp)
         extract.main(listing, out)
