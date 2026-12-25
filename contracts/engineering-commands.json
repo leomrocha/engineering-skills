@@ -1290,7 +1290,7 @@
       "authorization": "The local user who owns the session file and the project state. The reply holds a digest in place of each private text.",
       "inputs": [
         {"name": "session_file", "type": "text", "required": true, "argument": true, "note": "a JSONL file of the session folder of Pi"},
-        {"name": "with_text", "type": "flag", "required": false, "option": "--with-text", "note": "adds the prompts, the texts before the calls and the error texts"}
+        {"name": "with_text", "type": "flag", "required": false, "option": "--with-text", "note": "adds the prompts, the texts before the calls, the error texts and the withheld names"}
       ],
       "reply": {"fields": ["status", "host", "session", "runs", "controls", "withheld", "gaps"]},
       "refusals": [

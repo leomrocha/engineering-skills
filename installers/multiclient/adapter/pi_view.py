@@ -6,6 +6,7 @@ Run it in the project folder. The view reads the session file and the journal of
 file and calls no model. The reply holds a digest and a length in place of each private text.
 """
 import argparse
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -58,10 +59,13 @@ def plain(message):
 
 class View:
     def __init__(self, with_text):
-        self.with_text, self.gaps = with_text, []
+        self.with_text, self.gaps, self.withheld = with_text, [], [] if with_text else list(PRIVATE)
         self.runs, self.controls, self.calls, self.settled, self.own = [], [], {}, False, False
+        self.summaries = dict(compaction=0, branch_summary=0)
+        self.compactions, self.foreign = 0, 0  # Started compactions, and those with a summary of another extension.
         self.purposes = {tool: interface.form(interface.find(name), "action_service").get("summary") or interface.find(name).get("summary")
                          for tool, name in interface.tools().items()}
+        self.offered = set(self.purposes)  # The names that the project or the host offered to the model.
 
     def private(self, text):
         """Return the digest and the length of a text, or nothing for an absent text."""
@@ -69,6 +73,14 @@ class View:
             return None
         row = dict(digest=hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(), characters=len(text))
         return dict(row, text=text) if self.with_text else row
+
+    def stated(self, field, text, known):
+        """Return a name that the model wrote, or its digest when no record of the host or the journal holds it."""
+        if known or text is None:
+            return text
+        if not self.with_text and field not in self.withheld:
+            self.withheld.append(field)
+        return self.private(text)
 
     def start(self, prompt, queued):
         self.settled = False
@@ -94,8 +106,13 @@ class View:
             self.controls.append({key: data.get(key) for key in ("digest", "characters")})
         elif event == "request":
             self.current()["requests"].append(tuple(data.get(key) for key in ("provider", "model", "endpoint")))
+            self.offered.update(name for name in data.get("tools") or () if type(name) is str)
+        elif event == "compaction":
+            self.compactions += 1
         elif event == "instructions":
-            run = next((run for run in reversed(self.runs) if table(run["prompt"]).get("digest") == data.get("prompt")), None)
+            # Equal prompts can wait together. The context belongs to one that runs and has none yet.
+            same = [run for run in reversed(self.runs) if table(run["prompt"]).get("digest") == data.get("prompt")]
+            run = next((run for run in same if run["begun"] and not run["instructions"]), None) or next(iter(same), None)
             (run or self.current())["instructions"].append(self.instructions(data))
         elif event == "session_settled":
             self.settled = True
@@ -117,8 +134,9 @@ class View:
         for part in content(message):
             if part.get("type") != "toolCall":
                 continue
-            ident = table(part.get("arguments")).get("request_id")
-            call = dict(tool=part.get("name"), request_id=ident if type(ident) is str else None, purpose=self.purposes.get(part.get("name")),
+            name = part.get("name") if type(part.get("name")) is str else None
+            ident = table(part.get("arguments")).get("request_id") if name in self.purposes else None
+            call = dict(tool=name, request_id=ident if type(ident) is str else None, purpose=self.purposes.get(name),
                         reason=reason, result="interrupted", status=None)
             run["calls"].append(call)
             self.calls[part.get("id")] = call
@@ -144,6 +162,9 @@ class View:
                 self.own, details = True, table(row.get("details"))
                 if details.get("event", "instructions") == "instructions" and "digest" in details:
                     self.current()["instructions"].append(self.instructions(details))
+            elif kind in self.summaries:
+                self.summaries[kind] += not row.get("fromHook")
+                self.foreign += kind == "compaction" and bool(row.get("fromHook"))
             elif kind == "message" and message.get("role") in ("user", "assistant", "toolResult"):
                 {"user": self.user, "assistant": self.answer, "toolResult": self.result}[message["role"]](message)
 
@@ -159,8 +180,21 @@ class View:
         run["models"] = [dict(provider=provider, model=model, endpoint=endpoint, requests=requests.count((provider, model, endpoint)))
                          for provider, model, endpoint in dict.fromkeys(requests)]
         idents = dict.fromkeys(call["request_id"] for call in run["calls"] if call["purpose"] is not None and call["request_id"])
-        run["engineering"] = [engineering(ident) for ident in idents]
+        states = {ident: engineering(ident) for ident in idents}
+        shown = {ident: self.stated("request_id", ident, row["status"] != "UNKNOWN") for ident, row in states.items()}
+        run["engineering"] = [dict(row, request_id=shown[ident]) for ident, row in states.items()]
+        for call in run["calls"]:
+            call["request_id"] = shown.get(call["request_id"], call["request_id"])
+            call["tool"] = self.stated("tool", call["tool"], call["tool"] in self.offered)
         run["cost"] = self.cost(run["run"], answers)
+
+    def summary_gaps(self):
+        """Name the summaries of Pi. Their model requests leave no record of a model, a count or a usage."""
+        counts = dict(self.summaries, compaction=max(self.summaries["compaction"], self.compactions - self.foreign))
+        for kind, name in (("compaction", "compaction"), ("branch_summary", "branch summary")):
+            if counts[kind]:
+                self.gaps.append(f"Pi started a {name} {counts[kind]} time{'s' * (counts[kind] > 1)}. The session holds no count and no usage "
+                                 "of the model requests for it, and models and cost leave them out")
 
     def cost(self, number, answers):
         """Return the sums of the usage records. Pi writes zeros for an answer without a record of the provider."""
@@ -183,6 +217,8 @@ def journal(header):
     store, problem = None, None
     try:
         store = Store()
+        # Each request of the view reads the same revision of the journal, and one time only.
+        store.read_state = lru_cache(maxsize=None)(store.read_state)
         folder = Path(header["cwd"]).resolve()
         binding = project_binding(folder) if folder.is_dir() else None
         require((binding.parent.parent if binding else folder) == store.project,
@@ -212,12 +248,13 @@ def view(path, with_text=False):
     found.read(rows)
     if not found.own:
         found.gaps.append("the session holds no entry of the extension, so the settled state, the instructions and the endpoints are unknown")
+    found.summary_gaps()
     engineering = journal(header)
     for run in found.runs:
         found.finish(run, engineering)
     result = dict(status="FOUND", host="pi", session=dict(id=header["id"], settled=found.settled if found.own else None), runs=found.runs,
                   controls=found.controls)
-    return dict(result, withheld=dict(fields=[] if with_text else list(PRIVATE), command=COMMAND), gaps=found.gaps)
+    return dict(result, withheld=dict(fields=found.withheld, command=COMMAND), gaps=found.gaps)
 
 
 def command_parser():

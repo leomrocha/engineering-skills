@@ -411,7 +411,8 @@ def _workflow_usage(store, given, side):
 
 def _recall(store, given, side):
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
-                                  after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"))
+                                  after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
+                                  tool=form(find("recall"), side).get("tool"))
 
 
 def _delegate(store, given, side):

@@ -7,7 +7,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def arguments(operation, remaining, cwd):
+def arguments(operation, remaining, cwd, selected=None):
+    """Return the command of one operation.
+
+    `selected` is the runtime that the caller approved: the SHA-256 of a binding file, or `none` for this package. Without it,
+    the binding of the project selects the runtime.
+    """
     paths = {
         'mcp': ('kb/resources.py', 'mcp'),
         'actions': ('scripts/eng_sk.py', 'mcp'),
@@ -18,12 +23,17 @@ def arguments(operation, remaining, cwd):
     sys.path.insert(0, str(ROOT))
     from harness.state import digest, project_binding
 
-    candidate = project_binding(cwd)
+    candidate = None if selected == 'none' else project_binding(cwd)
+    if selected not in (None, 'none') and candidate is None:
+        raise ValueError('the approved project binding is absent')
     if candidate:
         import json
 
         runner = candidate.with_name('run.py')
-        binding = json.loads(candidate.read_bytes())
+        data = candidate.read_bytes()
+        if selected is not None and digest(data) != selected:
+            raise ValueError('the project binding changed after its approval')
+        binding = json.loads(data)
         if (runner.resolve() != runner or not runner.is_file()
                 or digest(runner.read_bytes()) != binding.get("runtime_helper_sha256")):
             raise ValueError('project Engineering Skills binding is unavailable')
@@ -35,13 +45,15 @@ def arguments(operation, remaining, cwd):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('operation', choices=('mcp', 'route', 'writing-brief', 'actions', 'harness'))
+    parser.add_argument('--binding', metavar='SHA256',
+                        help='run the runtime of the binding file with this SHA-256 only, or this package for the value none')
     args, remaining = parser.parse_known_args()
     if args.operation in ('mcp', 'actions') and remaining:
         parser.error('MCP accepts no path or command overrides')
     try:
-        argv = arguments(args.operation, remaining, Path.cwd().resolve())
+        argv = arguments(args.operation, remaining, Path.cwd().resolve(), args.binding)
         env = dict(os.environ)
         env.pop("ENGINEERING_SKILLS_BINDING", None)
         env.pop("ENGINEERING_SKILLS_RUNTIME", None)

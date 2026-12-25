@@ -96,9 +96,9 @@ Pi `0.75.5`, Node `26.4.0`, macOS. The host had its own home, configuration and 
 |---|---|---|---|
 | Tools of the action service | The contract gives the name and the schema of each tool. | Tool calls to the service without Pi | Pi sends the 8 tools to the model and runs an inspection, 3 calculations and a recovered request. |
 | Conditional context | None | `eng_sk hook` without Pi | The outgoing request holds the context after its prompt. Ordinary conversation holds none. |
-| Trust of a project runtime | None | None | No approval: no code of the project runtime ran. Approval: one run only. The RPC mode asks the user. |
+| Trust of a project runtime | None | `launch.py --binding` without Pi | No approval: no code of the project runtime ran. Approval: one run only. The RPC mode asks the user. A binding that the model wrote after the start did not run, also with `--engineering-trust`. An approved runtime did not run after a change of its runner or of one of its files. |
 | Trust of `.pi/extensions` and `.agents/skills` | None | None | Pi `0.75.5` loads both without a question. `--no-extensions --no-skills` stops both. |
-| States, calls and cost in the view | None | Invented session files | Complete, cut, refused, stopped and waiting prompts |
+| States, calls and cost in the view | None | Invented session files | Complete, cut, refused, stopped, waiting and equal prompts, and one compaction |
 | Model selection | None | None | 2 synthetic models. The view names the model of each request. |
 | Real model, another Pi version, Linux, the terminal screen of Pi | None | None | Not run |
 

@@ -162,16 +162,23 @@ class Host:
         """Give the request the state that a killed process leaves."""
         assert self.python("-c", CLAIM, self.source, ident).returncode == 0
 
-    def bind(self, runtime=".engineering-skills/runtime/invented"):
+    def binding(self, runtime=".engineering-skills/runtime/invented", mark="project-code-ran"):
+        """Return the file that a run of a project runtime leaves, and the text of each file of that runtime by its path."""
+        mark = self.place / mark
+        runner = RUNNER.format(mark=str(mark), root=str(self.source))
+        return mark, {
+            ".engineering-skills/runtime/invented/engineering-package.json": '{"version": "1"}',
+            ".engineering-skills/run.py": runner,
+            ".engineering-skills/binding.json": json.dumps(dict(
+                scope="project", code_binding_version=1, runtime_path=runtime, package_version="1",
+                runtime_helper_sha256=hashlib.sha256(runner.encode()).hexdigest()))}
+
+    def bind(self, *words):
         """Let the project select its own runtime. The returned file exists after a run of that runtime."""
-        folder, mark = self.project / ".engineering-skills", self.place / "project-code-ran"
-        (folder / "runtime/invented").mkdir(parents=True, exist_ok=True)
-        (folder / "runtime/invented/engineering-package.json").write_text('{"version": "1"}')
-        runner = RUNNER.format(mark=str(mark), root=str(self.source)).encode()
-        (folder / "run.py").write_bytes(runner)
-        (folder / "binding.json").write_text(json.dumps(dict(
-            scope="project", code_binding_version=1, runtime_path=runtime, package_version="1",
-            runtime_helper_sha256=hashlib.sha256(runner).hexdigest())))
+        mark, files = self.binding(*words)
+        for name, text in files.items():
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / name).write_text(text)
         return mark
 
     def files(self):
@@ -199,9 +206,9 @@ def results(events):
 class Rpc:
     """One Pi process that takes commands on its standard input."""
 
-    def __init__(self, host, *, confirm=None, **options):
+    def __init__(self, host, *, confirm=None, extra=(), **options):
         self.events, self.asked, self.confirm = [], [], confirm
-        self.process = subprocess.Popen(host.command(mode="rpc", **options), cwd=host.project, env=host.env, stdin=subprocess.PIPE,
+        self.process = subprocess.Popen(host.command(*extra, mode="rpc", **options), cwd=host.project, env=host.env, stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         threading.Thread(target=self.read, daemon=True).start()
 
@@ -219,16 +226,18 @@ class Rpc:
         self.process.stdin.write(json.dumps(row) + "\n")
         self.process.stdin.flush()
 
-    def wait(self, kind, count=1, limit=60):
-        """Wait until `count` events of one type arrived."""
+    def wait(self, kind, count=1, limit=60, **fields):
+        """Wait until `count` events of one type with these fields arrived."""
         end = time.monotonic() + limit
-        while sum(row["type"] == kind for row in self.events) < count:
+        while sum(row["type"] == kind and fields.items() <= row.items() for row in self.events) < count:
             if time.monotonic() > end or self.process.poll() is not None:
                 raise AssertionError(f"no event {kind}: {[row['type'] for row in self.events]}")
             time.sleep(0.02)
 
     def close(self):
         """End the input. Pi then ends the session."""
+        if self.process.stdin.closed:
+            return
         self.process.stdin.close()
         self.process.wait(60)
         self.process.stdout.close()

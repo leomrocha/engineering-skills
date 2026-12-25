@@ -904,8 +904,7 @@ def page(count, revision, command, limit, after, *, option="--after", listed="th
     following = None
     if end < count:
         cursor = f"{revision}:{end}"
-        following = (f"{tool} with the same inputs and "
-                     + json.dumps({"limit": limit, option.removeprefix("--").replace("-", "_"): cursor}) if tool
+        following = (operations.next_call(tool, limit=limit, **{option.removeprefix("--").replace("-", "_"): cursor}) if tool
                      else shlex.join([*command, "--limit", str(limit), option, cursor]))
     return start, end, following
 
@@ -1310,10 +1309,11 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
             request["answers"], {row["condition"] for row in request["answers"]}).items())]
         search = digest([store.session, *(request[name] for name in SEARCH_FIELDS)])[:16]
     command, stored = command_line(store.session, "find", "--search", search), stored_searches(store, state).get(search)
-    if not record and stored is None:
+    if not record:
         from .interface import find as contract_row, form
 
-        search, command = None, form(contract_row("procedure.find"), "action_service")["tool"]
+        # The caller has a tool and no terminal.
+        search, command = search if stored else None, form(contract_row("procedure.find"), "action_service")["tool"]
     start, end, following = page(len(rows), revision, command, limit, after)
     partial = partial_page(partial_matches(store, state, request["goal"], base, rows), command, limit, partial_after)
     result, policy = search_result(rows, revision), resolve(store, state)

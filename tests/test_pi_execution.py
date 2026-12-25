@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -148,6 +149,54 @@ class ViewTests(unittest.TestCase):
         expanded = self.view(queued("/skill:x"), message("user", "the long text of the skill"), answer("1"))
         self.assertEqual(len(expanded["runs"]), 1)
 
+    def test_equal_waiting_prompts_get_one_context_each(self):
+        context = custom("instructions", prompt=sha("a"), digest="late", characters=4, obligation_ids=[], skill_references=[])
+        found = self.view(queued("first"), message("user", "first"), queued("a", "busy"), queued("a", "busy"), answer("1"), message("user", "a"),
+                          context, answer("2"), message("user", "a"), context, answer("3"))
+        self.assertEqual([len(run["instructions"]) for run in found["runs"]], [0, 1, 1])
+
+    def test_the_gaps_name_each_summary_of_pi(self):
+        rows = (message("user", "a"), answer("done"), custom("session_settled"))
+        summary = dict(type="compaction", summary="Private summary", firstKeptEntryId="x", tokensBefore=9)
+        for more, expected in (
+                ((custom("compaction"), summary), ["compaction 1 time."]), ((summary, summary), ["compaction 2 times."]),
+                ((custom("compaction"),), ["compaction 1 time."]), ((custom("compaction"), dict(summary, fromHook=True)), []),
+                ((dict(type="branch_summary", summary="Private summary", fromId="x"),), ["branch summary 1 time."]),
+                ((dict(type="branch_summary", summary="Private summary", fromId="x", fromHook=True),), [])):
+            with self.subTest(expected):
+                found = self.view(*rows, *more)
+                self.assertEqual(len(found["gaps"]), len(expected), found["gaps"])
+                for text, gap in zip(expected, found["gaps"]):
+                    self.assertIn(text, gap)
+                self.assertNotIn("Private summary", json.dumps(found))
+
+    def test_a_name_that_only_the_model_wrote_stays_private(self):
+        self.job("r1", "VERIFIED")
+        rows = (custom("request", provider="p", model="m", endpoint="loopback", tools=["bash", "eng_sk_status"]), message("user", "a"), answer(
+            "", ("c1", "eng_sk_status", dict(request_id=SECRET)), ("c2", SECRET, dict(request_id=SECRET)), ("c3", "bash", dict(request_id=SECRET)),
+            ("c4", "eng_sk_status", dict(request_id="r1"))))
+        found = self.view(*rows)
+        self.assertNotIn(SECRET, json.dumps(found))
+        private = dict(digest=sha(SECRET), characters=len(SECRET))
+        self.assertEqual([(call["tool"], call["request_id"]) for call in found["runs"][-1]["calls"]],
+                         [("eng_sk_status", private), (private, None), ("bash", None), ("eng_sk_status", "r1")])
+        self.assertEqual([row["request_id"] for row in found["runs"][-1]["engineering"]], [private, "r1"])
+        self.assertLess({"tool", "request_id"}, set(found["withheld"]["fields"]))
+        found = self.view(*rows, with_text=True)
+        self.assertEqual((found["runs"][-1]["engineering"][0]["request_id"]["text"], found["withheld"]["fields"]), (SECRET, []))
+        found = self.view(message("user", "a"), answer("", ("c1", "eng_sk_status", dict(request_id="r1"))))
+        self.assertEqual(found["withheld"]["fields"], ["prompt", "reason", "error"])
+
+    def test_one_view_reads_the_journal_one_time(self):
+        idents = [f"r{number}" for number in range(300)]
+        for ident in idents[:3]:
+            self.job(ident, "VERIFIED")
+        rows = [message("user", "a"), *(answer("", ("c", "eng_sk_status", dict(request_id=ident))) for ident in idents)]
+        with patch.object(Store, "read_state", autospec=True, side_effect=Store.read_state) as read:
+            found = self.view(*rows)
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual([row["verified"] for row in found["runs"][0]["engineering"]], [True] * 3 + [False] * 297)
+
     def test_an_earlier_file_and_a_killed_process(self):
         found = self.view(message("user", "a"), answer("done"), tail='{"type":"message","mess')
         self.assertIsNone(found["session"]["settled"])
@@ -210,6 +259,33 @@ class ViewTests(unittest.TestCase):
                 code, found = self.command(other)
                 self.assertEqual((code, found["status"]), (2, "BLOCKED"))
                 self.assertIn(expected, found["reason"])
+
+
+class LauncherTests(unittest.TestCase):
+    """Simulated part. The launcher of the package runs without Pi."""
+
+    def test_the_launcher_runs_the_approved_runtime_only(self):
+        host = pi_host.Host(type("NoModel", (), dict(port=9)))
+        self.addCleanup(host.close)
+
+        def launch(*words):
+            done = subprocess.run([sys.executable, "-B", str(ROOT / "installers/native/launch.py"), *words, "harness", "/eng_sk_status"],
+                                  cwd=host.project, env=host.env, capture_output=True, text=True, timeout=100)
+            ran = mark.exists()
+            mark.unlink(missing_ok=True)
+            return done.returncode, ran, done.stderr
+
+        mark = host.place / "project-code-ran"
+        code, ran, error = launch("--binding", "0" * 64)
+        self.assertEqual((code, ran), (2, False))
+        self.assertIn("approved project binding is absent", error)
+        self.assertEqual(launch("--binding", "none")[:2], (0, False))
+        host.bind()
+        approved = sha((host.project / ".engineering-skills/binding.json").read_text())
+        self.assertEqual([launch(*words)[:2] for words in ((), ("--binding", approved), ("--binding", "none"))], [(0, True), (0, True), (0, False)])
+        code, ran, error = launch("--binding", "0" * 64)
+        self.assertEqual((code, ran), (2, False))
+        self.assertIn("changed after its approval", error)
 
 
 @unittest.skipIf(pi_host.ABSENT, f"the installed Pi host is absent: {pi_host.ABSENT}")
@@ -366,6 +442,57 @@ class TrustTests(PiTests):
                 session.close()
                 self.assertEqual((len(session.asked), bool(self.eng_sk(self.model.seen[-1])), mark.exists()), (1, confirm, confirm))
 
+    def writes(self, files):
+        return say("", *(("write", dict(path=name, content=text)) for name, text in files.items()))
+
+    def test_a_binding_that_the_model_writes_runs_no_code(self):
+        mark, files = self.host.binding()
+        for words in ((), ("--engineering-trust",)):
+            with self.subTest(words):
+                shutil.rmtree(self.host.project / ".engineering-skills", ignore_errors=True)
+                self.model.answers = [self.writes(files), say("ok"), say("", ("eng_sk_inspect", {})), say("ok")]
+                done = self.host.pi("write it", WORK[0][4], *words)
+                self.assertEqual([row["error"] for row in done["calls"]], [False] * 4, done["calls"])
+                self.assertFalse(mark.exists())
+                self.assertIn("--engineering-trust", done["error"])
+                # The package of the start still gives its context and its tools.
+                self.assertIn("leave-named-object-unchanged", json.dumps(self.model.seen[-1]))
+
+    def test_a_runtime_that_changes_after_its_approval_does_not_run(self):
+        other, files = self.host.binding(mark="other-code-ran")
+        module = ".engineering-skills/runtime/invented/harness/later.py"
+        for name, change in (("runner", files), ("file of the runtime", {module: "changed = True\n"}),
+                             ("other package text", {".engineering-skills/runtime/invented/engineering-package.json": '{"version": "1" }'})):
+            with self.subTest(name):
+                mark = self.host.bind()
+                self.model.answers = [self.writes(change), say("", ("eng_sk_inspect", {})), say("ok"), say("ok")]
+                done = self.host.pi("write it", "hello", "--engineering-trust")
+                self.assertEqual(done["calls"][-1]["error"], True)
+                self.assertIn("changed after its approval", done["calls"][-1]["text"])
+                self.assertIn("did not get this call", done["calls"][-1]["text"])
+                self.assertEqual(self.run_view()["runs"][0]["calls"][-1]["result"], "refused")
+                self.assertIn("context unavailable", done["error"])
+                # The service and no prompt hook after the change ran: the start, and the hook of the first prompt.
+                self.assertEqual((mark.read_text().count("run"), other.exists()), (2, False))
+                mark.unlink()
+
+    def test_an_approval_holds_for_the_same_code_in_a_new_session(self):
+        mark, module = self.host.bind(), self.host.project / ".engineering-skills/runtime/invented/later.py"
+        session = self.host.rpc(confirm=False, extra=("--engineering-trust",))
+        self.addCleanup(session.close)
+        seen = []
+        for number in range(1, 4):
+            session.send(type="prompt", message="hello")
+            session.wait("agent_end", number)
+            seen.append((len(self.eng_sk(self.model.seen[-1])), len(session.asked)))
+            if number == 2:
+                module.write_text("changed = True\n")
+            session.send(type="new_session")
+            session.wait("response", number, command="new_session")
+        self.assertEqual(seen, [(8, 0), (8, 0), (0, 1)])
+        # Two sessions ran the code: one service and one prompt hook each.
+        self.assertEqual(mark.read_text().count("run"), 4)
+
     def test_an_absent_service_leaves_the_session(self):
         self.host.env["ENGINEERING_SKILLS_PYTHON"] = str(self.host.place / "nothing")
         done = self.host.pi("hello")
@@ -414,6 +541,44 @@ class StateTests(PiTests):
         found = self.run_view()
         self.assertEqual([(run["completed"], len(run["instructions"])) for run in found["runs"]], [(True, 0), (True, 1)])
         self.assertTrue(found["session"]["settled"])
+
+    def test_equal_prompts_get_one_context_each(self):
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        prompt = WORK[0][4]
+        self.model.answers = [say("first", gate=gate)]
+        session = self.host.rpc()
+        self.addCleanup(session.close)
+        session.send(type="prompt", message=prompt)
+        session.wait("agent_start")
+        for number in (1, 2):
+            session.send(type="prompt", message=prompt, streamingBehavior="followUp")
+            session.wait("queue_update", number)
+        gate.set()
+        session.wait("agent_end")
+        session.send(type="prompt", message=prompt)
+        session.wait("agent_end", 2)
+        session.close()
+        rows = [text for role, text in pi_host.texts(self.model.seen[-1]) if role == "user"]
+        self.assertEqual([text == prompt for text in rows], [True, False] * 4)
+        self.assertEqual([len(run["instructions"]) for run in self.run_view()["runs"]], [1] * 4)
+
+    def test_the_view_names_the_requests_of_a_compaction(self):
+        self.model.answers = [*[say("word " * 3000)] * 2, say("word " * 30000)]
+        session = self.host.rpc()
+        self.addCleanup(session.close)
+        for number in range(1, 4):
+            session.send(type="prompt", message="hello " + "text " * 2000)
+            session.wait("agent_end", number)
+        before = len(self.model.seen)
+        session.send(type="compact")
+        session.wait("compaction_end")
+        session.close()
+        self.assertGreater(len(self.model.seen), before)
+        found = self.run_view()
+        self.assertEqual(sum(row["requests"] for run in found["runs"] for row in run["models"]), before)
+        self.assertEqual(len(found["gaps"]), 1)
+        self.assertIn("compaction 1 time.", found["gaps"][0])
 
     def test_a_waiting_prompt_that_never_ran(self):
         gate = threading.Event()

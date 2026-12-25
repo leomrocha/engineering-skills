@@ -3,7 +3,7 @@
 // contracts/engineering-commands.json states each tool. The action service gives the list, and this file names no input.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -14,13 +14,19 @@ const START_LIMIT = 120_000; // Milliseconds for the start of the service and fo
 const SELF = realpathSync(fileURLToPath(import.meta.url));
 const PACKAGE = resolve(dirname(SELF), "../../../..");
 
-const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 const measure = (text: string) => ({ digest: digest(text), characters: [...text].length });
 const reasonOf = (error: any) => String(error?.message ?? error);
 const within = (path: string, folder: string) => path.startsWith(folder + sep);
+// Pi loads this file again for each new session. The approvals belong to the process.
+const run: { started: boolean; approved: Set<string> } = ((globalThis as any)[Symbol.for(NAME)] ??= { started: false, approved: new Set() });
 
-function start(operation: string[], cwd: string) {
-  const launcher = [join(PACKAGE, "installers/native/launch.py"), ...operation];
+/** The runtime of a project: its binding file, the digest of that file and the digest of all code that the binding selects. */
+type Runtime = { binding: string; file: string; code: string };
+
+/** Start the launcher with the runtime that the user approved, or with this package. A later binding file changes neither. */
+function start(operation: string[], cwd: string, runtime: Runtime | null) {
+  const launcher = [join(PACKAGE, "installers/native/launch.py"), "--binding", runtime?.file ?? "none", ...operation];
   const python = process.env.ENGINEERING_SKILLS_PYTHON;
   return python
     ? spawn(python, ["-B", ...launcher], { cwd })
@@ -38,6 +44,44 @@ function findBinding(cwd: string) {
       if (folder === dirname(folder)) return null;
     }
   }
+}
+
+const read = new Map<string, any>();
+
+/** Return the SHA-256 of a file. A file with the same identity, size and times is not read again. */
+function fileDigest(path: string) {
+  const { dev, ino, size, mtimeNs, ctimeNs } = statSync(path, { bigint: true });
+  const stamp = [dev, ino, size, mtimeNs, ctimeNs].join();
+  if (read.get(path)?.stamp !== stamp) read.set(path, { stamp, value: digest(readFileSync(path)) });
+  return read.get(path).value;
+}
+
+/** Return the runtime that a binding file selects. The digest covers the binding, the runner and each file of the runtime folder. */
+function runtimeOf(binding: string): Runtime {
+  const folder = dirname(binding), project = dirname(folder);
+  const runtime = realpathSync(join(project, JSON.parse(readFileSync(binding, "utf8")).runtime_path));
+  if (!within(runtime, project)) throw new Error("the folder of the runtime does not stand below the project folder");
+  const rows: string[] = [];
+  const visit = (path: string) => {
+    for (const entry of readdirSync(path, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const child = join(path, entry.name);
+      if (entry.isDirectory()) visit(child);
+      else if (entry.isFile()) rows.push(child, fileDigest(child));
+      else if (entry.isSymbolicLink()) rows.push(child, readlinkSync(child), statSync(child, { throwIfNoEntry: false })?.isFile() ? fileDigest(child) : "");
+    }
+  };
+  visit(runtime);
+  const file = fileDigest(binding);
+  return { binding, file, code: digest(JSON.stringify([binding, file, fileDigest(join(folder, "run.py")), ...rows])) };
+}
+
+/** Refuse a runtime that differs from the approved one. This package needs no approval: the user selected it with -e. */
+function checkRuntime(runtime: Runtime | null, cwd: string) {
+  if (!runtime) return;
+  let present: string | null = null;
+  try { present = runtimeOf(findBinding(cwd)!).code; } catch { /* An absent or unreadable runtime is not the approved one. */ }
+  if (present !== runtime.code) throw Object.assign(new Error(`the runtime of ${runtime.binding} changed after its approval, and its present code does not run. `
+    + "A new session asks for an approval of the present code"), { refused: true });
 }
 
 /** True when the user started this file from the runtime of the binding. The runtime must stand beside the binding file. */
@@ -60,9 +104,9 @@ function selected(pi: any, binding: string) {
 }
 
 /** Run the prompt hook of the launcher for one prompt. */
-function promptHook(prompt: string, cwd: string) {
+function promptHook(prompt: string, cwd: string, runtime: Runtime | null) {
   return new Promise<any>((done, fail) => {
-    const child = start(["harness", "hook"], cwd);
+    const child = start(["harness", "hook"], cwd, runtime);
     let out = "", error = "";
     const timer = setTimeout(() => { child.kill(); fail(new Error("the prompt hook gave no reply in 120 seconds")); }, START_LIMIT);
     child.on("error", (cause) => { clearTimeout(timer); fail(cause); });
@@ -89,9 +133,9 @@ class Service {
   ended: string | null = null;
   child: any;
 
-  constructor(cwd: string) {
+  constructor(cwd: string, runtime: Runtime | null) {
     let error = "";
-    this.child = start(["actions"], cwd);
+    this.child = start(["actions"], cwd, runtime);
     this.child.stdin.on("error", () => {});
     this.child.stderr.setEncoding("utf8").on("data", (text: string) => (error = (error + text).slice(-10_000)));
     this.child.on("error", (cause: any) => this.stop(reasonOf(cause)));
@@ -172,9 +216,10 @@ function endpoint(address: any) {
 
 export default function (pi: any) {
   let service: Service | null = null, active = false, last: Promise<any> = Promise.resolve(), ready: Promise<any> = last;
-  let context: any = null;
-  const late = new Map<string, any>(); // Context of a prompt that waits behind a run, by the digest of the prompt.
-  const noted = new Set<string>(), names = new Set<string>();
+  let context: any = null, runtime: Runtime | null = null, named = false, begun = false;
+  // Context of each prompt that waited behind a run. `at` is the time of its own user message, and null before that message.
+  let late: { prompt: string; since: number; at: number | null; message: any }[] = [];
+  const names = new Set<string>();
   const note = (event: string, data: any = {}) => pi.appendEntry(NAME, { event, ...data });
 
   /** Show a text to the user. Pi has no output for a message in the print modes, so the standard error gets it too. */
@@ -191,8 +236,9 @@ export default function (pi: any) {
       : "The action service did not get this call.");
     const turn = last.then(async () => {
       if (signal?.aborted) throw new Error("the user stopped it");
+      checkRuntime(runtime, cwd); // A running service can still load a file of its runtime.
       if (!service || service.ended) {
-        service = new Service(cwd);
+        service = new Service(cwd, runtime);
         await service.open();
       }
       sent = true;
@@ -204,8 +250,8 @@ export default function (pi: any) {
     let row: any;
     try {
       row = await Promise.race([turn, stopped]);
-    } catch (error) {
-      return { content: [{ type: "text", text: unknown(reasonOf(error)) }], details: { ...details, outcome: "interrupted" } };
+    } catch (error: any) {
+      return { content: [{ type: "text", text: unknown(reasonOf(error)) }], details: { ...details, outcome: error?.refused ? "refused" : "interrupted" } };
     }
     const content = row.error ? [{ type: "text", text: row.error.message }] : row.result.content;
     const value = row.error ? row.error.data : row.result.structuredContent;
@@ -215,16 +261,20 @@ export default function (pi: any) {
 
   pi.registerFlag(TRUST, { description: "Run the Engineering Skills runtime that the project selects, for this run", type: "boolean", default: false });
 
-  async function begin(ctx: any, binding: string | null) {
-    const ask = () => ctx.hasUI && ctx.ui.confirm("Engineering Skills", `The project selects its own runtime in ${binding}. Run this code in this session?`);
-    if (binding && !(await ask())) {
-      tell(ctx, "absent", `Engineering Skills did not start. The project selects its own runtime in ${binding}, and this session has no approval for it. Start Pi with --${TRUST} at the end of the command to run this code for one run.`);
+  async function begin(ctx: any, found: Runtime | null, approved: boolean) {
+    const ask = () => ctx.hasUI && ctx.ui.confirm("Engineering Skills", `The project selects its own runtime in ${found!.binding}. Run this code in this session?`);
+    if (found && !approved && !(await ask())) {
+      tell(ctx, "absent", `Engineering Skills did not start. The project selects its own runtime in ${found.binding}, and this session has no approval for it. Start Pi with --${TRUST} at the end of the command to run this code for one run.`);
       return;
     }
+    runtime = found;
     active = true;
     try {
-      service = new Service(ctx.cwd);
+      checkRuntime(runtime, ctx.cwd);
+      service = new Service(ctx.cwd, runtime);
       const tools = await service.open();
+      // The first start can add files, for example the environment of uv. No prompt ran before this line.
+      if (runtime) run.approved.add((runtime = runtimeOf(runtime.binding)).code);
       for (const { name, description, inputSchema } of tools) {
         names.add(name);
         pi.registerTool({ name, label: name, description, parameters: inputSchema,
@@ -237,11 +287,22 @@ export default function (pi: any) {
   }
 
   pi.on("session_start", async (_event: any, ctx: any) => {
-    const binding = findBinding(ctx.cwd);
-    const unknown = binding && !selected(pi, binding) ? binding : null;
-    ready = begin(ctx, unknown);
+    if (begun) return; // The RPC mode of Pi gives this event two times for a new session.
+    begun = true;
+    // The words of the start command approve the code that is present at the start of the process.
+    const binding = findBinding(ctx.cwd), first = !run.started;
+    run.started = true;
+    let found: Runtime | null = null;
+    try {
+      if (binding) found = runtimeOf(binding);
+    } catch (error) {
+      tell(ctx, "absent", `Engineering Skills did not start. The project selects its own runtime in ${binding}, and this runtime is not usable: ${reasonOf(error)}`);
+      return;
+    }
+    const approved = !found || run.approved.has(found.code) || (first && selected(pi, found.binding));
+    ready = begin(ctx, found, approved);
     // The RPC mode of Pi reads the answer of the user after this event. The first prompt waits for the answer.
-    if (!unknown || !ctx.hasUI) await ready;
+    if (approved || !ctx.hasUI) await ready;
   });
 
   // The value that `execute` returns keeps the details. A thrown error loses them.
@@ -254,8 +315,13 @@ export default function (pi: any) {
     await ready;
     context = null;
     if (active) {
+      if (!runtime && !named && findBinding(ctx.cwd)) {
+        named = true;
+        tell(ctx, "binding", `The project selects its own runtime since the start of this session. This session keeps the package of its start. A new session asks for an approval of the runtime of the project, or takes --${TRUST} at the end of the command.`);
+      }
       try {
-        const reply = await promptHook(event.text, ctx.cwd);
+        checkRuntime(runtime, ctx.cwd);
+        const reply = await promptHook(event.text, ctx.cwd, runtime);
         if (reply.decision === "block") {
           note("control", prompt);
           tell(ctx, "control", reply.reason);
@@ -268,8 +334,10 @@ export default function (pi: any) {
     }
     const idle = ctx.isIdle();
     note("queued", { ...prompt, state: idle ? "idle" : "busy" });
+    // Without a waiting prompt, a context that found no message belongs to a prompt that the user took back.
+    if (idle && !ctx.hasPendingMessages()) late = late.filter((row) => row.at !== null);
     if (content && idle) context = contextMessage(content);
-    else if (content) late.set(prompt.digest, contextMessage(content));
+    else if (content) late.push({ prompt: prompt.digest, since: Date.now(), at: null, message: contextMessage(content) });
   });
 
   pi.on("before_agent_start", () => {
@@ -284,12 +352,14 @@ export default function (pi: any) {
     for (const message of event.messages) {
       if (message.customType === NAME && message.details?.event === "control") continue;
       messages.push(message);
-      const prompt = late.size && message.role === "user" ? digest(userText(message)) : "";
-      const added = late.get(prompt);
-      if (!added) continue;
-      messages.push({ role: "custom", timestamp: message.timestamp, ...added });
-      if (!noted.has(prompt)) note("instructions", { ...added.details, prompt });
-      noted.add(prompt);
+      if (!late.length || message.role !== "user") continue;
+      const prompt = digest(userText(message)), same = late.filter((row) => row.prompt === prompt);
+      let added = same.find((row) => row.at === message.timestamp);
+      if (!added && (added = same.find((row) => row.at === null && row.since <= message.timestamp))) {
+        added.at = message.timestamp;
+        note("instructions", { ...added.message.details, prompt });
+      }
+      if (added) messages.push({ role: "custom", timestamp: message.timestamp, ...added.message });
     }
     return { messages };
   });
@@ -300,6 +370,8 @@ export default function (pi: any) {
       ...measure(JSON.stringify(event.payload)), tools });
   });
   pi.on("after_provider_response", (event: any) => note("response", { status: event.status }));
+  // Pi gives no event for the requests of a compaction. A compaction that fails leaves no other entry.
+  pi.on("session_before_compact", () => note("compaction"));
   pi.on("agent_end", (event: any) => note("run_completed", {
     stopReason: event.messages.filter((message: any) => message.role === "assistant").pop()?.stopReason ?? null }));
   pi.on("session_shutdown", (_event: any, ctx: any) => {

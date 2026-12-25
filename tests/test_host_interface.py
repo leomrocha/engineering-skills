@@ -303,21 +303,45 @@ class SearchToolTests(Host):
         same = self.tool("eng_sk_procedure_find", goal=WORK[0][7])
         self.assertEqual({**same, "candidates": 0}, {**stored, "candidates": 0})
         self.assertEqual(self.tool("eng_sk_procedure_find", search=stored["search"])["search"], stored["search"])
+        # A stored search gives the terminal its command and the tool its next call.
+        self.assertTrue(self.procedure("find", "--search", stored["search"], "--limit", "1")[1]["next"].startswith("eng_sk_procedure find "))
+        for given in (dict(goal=WORK[0][7]), dict(search=stored["search"])):
+            self.pages("eng_sk_procedure_find", dict(given, limit=1), "candidates", stored["candidates"])
+
+    def pages(self, tool, given, field, expected):
+        """Follow `next` to the last page and compare the rows. Return the inputs of the last page."""
+        rows = []
+        while True:
+            page = self.tool(tool, **given)
+            rows += page[field]
+            if page["next"] is None:
+                break
+            name, _, more = page["next"].partition(" with the same inputs and ")
+            self.assertEqual(name, tool)
+            given.update(json.loads(more))
+        self.assertEqual(rows, expected)
+        self.assertIn("after", given)
+        return given
+
+    def test_the_pages_of_a_recall(self):
+        for number in range(5):
+            (self.project / f"note-{number}.md").write_text(f"# Shim note {number}\nThe shim thickness {number} holds.\n")
+        words = dict(text="shim thickness", source=["documents"])
+        whole = self.tool("eng_sk_recall", **words)
+        self.assertGreater(whole["total"], 2)
+        given = self.pages("eng_sk_recall", dict(words, limit=2), "references", whole["references"])
+        self.assertTrue(self.terminal("recall", words["text"], "--source", "documents", "--limit", "2")[1]["next"].startswith("eng_sk recall "))
+        (self.project / "note-9.md").write_text("# Shim note 9\nThe shim thickness 9 holds.\n")
+        late = self.tool("eng_sk_recall", **given)
+        self.assertEqual((late["status"], late["next"]), ("UNKNOWN", "eng_sk_recall without the cursor"))
+        long = self.tool("eng_sk_recall", text="shim thickness " * 1000, source=["documents"], limit=2)
+        self.assertNotIn("next_input", long)
 
     def test_the_pages_of_a_search_without_a_record(self):
         for work in WORK:
             self.install(work)
-        given, rows = dict(goal="delay of a queue", limit=2), []
         whole = self.tool("eng_sk_procedure_find", goal="delay of a queue")
-        while True:
-            page = self.tool("eng_sk_procedure_find", **given)
-            rows += page["candidates"]
-            if page["next"] is None:
-                break
-            name, _, more = page["next"].partition(" with the same inputs and ")
-            self.assertEqual(name, "eng_sk_procedure_find")
-            given.update(json.loads(more))
-        self.assertEqual(rows, whole["candidates"])
+        given = self.pages("eng_sk_procedure_find", dict(goal="delay of a queue", limit=2), "candidates", whole["candidates"])
         self.install(("late-one", *WORK[0][1:]))
         self.assertIn("eng_sk_procedure_find without the cursor", self.tool("eng_sk_procedure_find", **given))
 
