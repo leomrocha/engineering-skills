@@ -64,6 +64,20 @@ def temporary_folder():
     raise ValueError('each temporary folder lies inside a bound project; TMPDIR names no other folder')
 
 
+def own_cache(folder):
+    """A cache folder with links to the entries of the user cache, without the folder of the shared model process.
+
+    A server that starts with the cache of the user can end that process. The models and the indexes stay usable."""
+    base = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache').absolute()
+    package = folder / 'engineering-skills'
+    package.mkdir(parents=True)
+    for source, target in ((base, folder), (base / package.name, package)):
+        for entry in source.iterdir() if source.is_dir() else ():
+            if entry not in (base / package.name, base / package.name / 'worker'):
+                (target / entry.name).symlink_to(entry)
+    return folder
+
+
 def execute(path, work, timeout):
     """Run one module in a new process with its own state and settings."""
     started = time.monotonic()
@@ -74,6 +88,7 @@ def execute(path, work, timeout):
     for name in ('TMPDIR', 'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'):
         environment[name] = str(folder / name.lower())
         Path(environment[name]).mkdir()
+    environment['XDG_CACHE_HOME'] = str(own_cache(folder / 'xdg_cache_home'))
     problem = None
     with (folder / 'output.txt').open('w+', encoding='utf-8', errors='replace') as output:
         try:

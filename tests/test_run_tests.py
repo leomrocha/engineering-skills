@@ -94,12 +94,30 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(list(folder.iterdir()), [])
             self.assertFalse(any((up / '.engineering-skills/binding.json').exists() for up in folder.parents), folder)
         self.assertNotIn('ENGINEERING_SKILLS_BINDING', os.environ)
+        cache = Path(os.environ['XDG_CACHE_HOME'])
+        self.assertEqual((cache / 'engineering-skills/models/one').read_text(), 'model')
+        self.assertEqual((cache / 'other/file').read_text(), 'other')
+        self.assertFalse((cache / 'engineering-skills/worker').exists())
+        (cache / 'engineering-skills/worker').mkdir()
 ''')
+        cache = self.folder.parent / 'cache'
+        for name, text in (('engineering-skills/models/one', 'model'), ('other/file', 'other'),
+                           ('engineering-skills/worker/vectors.sock', 'live')):
+            (cache / name).parent.mkdir(parents=True, exist_ok=True)
+            (cache / name).write_text(text)
         bound = self.folder.parent / 'bound'
         (bound / '.engineering-skills').mkdir(parents=True)
         (bound / '.engineering-skills/binding.json').write_text('{}')
         (bound / 'tmp').mkdir()
-        self.run_suite(code=0, TMPDIR=str(bound / 'tmp'), ENGINEERING_SKILLS_BINDING=str(bound))
+        self.run_suite(code=0, TMPDIR=str(bound / 'tmp'), ENGINEERING_SKILLS_BINDING=str(bound),
+                       XDG_CACHE_HOME=str(cache))
+        # The files of the user stay after the tests, and the shared process keeps its folder.
+        self.assertEqual({path.relative_to(cache).as_posix() for path in cache.rglob('*') if path.is_file()},
+                         {'engineering-skills/models/one', 'other/file', 'engineering-skills/worker/vectors.sock'})
+
+    def test_an_absent_cache_folder_runs_the_module(self):
+        self.module('cache', "    def test_a(self): self.assertTrue(Path(os.environ['XDG_CACHE_HOME']).is_dir())\n")
+        self.run_suite(code=0, XDG_CACHE_HOME=str(self.folder / 'gone'))
 
 
 if __name__ == '__main__':
