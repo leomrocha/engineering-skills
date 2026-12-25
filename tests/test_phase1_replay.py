@@ -103,6 +103,26 @@ class Phase1ReplayTests(unittest.TestCase):
         forged = dict(case, input=dict(case["input"], reads={"failure": "prior.receipts"}))
         self.assertEqual(replay.replay_case(forged, expected["G03-C12"], REVISION)["failure_kind"], "case-error")
 
+    def test_a_reuse_label_needs_a_result_without_a_second_run(self):
+        cases, expected = replay.load_manifest(FIXTURE)
+        case = next(case for case in cases if case["case_id"] == "G06")
+
+        def scores():
+            return replay.replay_case(case, expected["G06"], REVISION)["scores"]
+
+        self.assertEqual({name: row["missing"] for name, row in scores().items() if row["missing"]},
+                         {"obligations": ["reconcile.worker"]})
+        with patch.object(replay.operations, "calculation_source", return_value=None):
+            self.assertEqual(scores()["obligations"]["O"], ["check.compatibility", "preserve.order"])
+        original = replay.operations.finish_local
+
+        def change(store, state, job, *arguments):
+            original(store, state, job, *arguments)
+            state["jobs"]["difference-1"]["changed"] = len(state["jobs"])
+
+        with patch.object(replay.operations, "finish_local", side_effect=change):
+            self.assertEqual(scores()["obligations"]["O"], ["check.compatibility"])
+
     def test_hook_route_observer_reads_json_and_preserves_failures(self):
         cases, expected = replay.load_manifest(FIXTURE)
         p01 = next(case for case in cases if case["case_id"] == "P01")

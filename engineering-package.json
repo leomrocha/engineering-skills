@@ -106,6 +106,7 @@
     "tests/test_procedure_catalogue.py",
     "tests/test_method_selection.py",
     "tests/test_partial_reuse.py",
+    "tests/test_result_reuse.py",
     "installers/codex-cli/CANDIDATE.json",
     "installers/codex-cli/DESIGN-CONTRACT.md",
     "installers/codex-cli/README.md",
