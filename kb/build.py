@@ -341,11 +341,13 @@ the lines of its earlier run. The lines come from:
                       unsupported, each metadata error (an RDF file that no syntax parses: an error of the whole
                       file) and each truncated table or table without a row key of a database source (kb/extract.py
                       entry_errors).
+  load                each refused source (an error of the whole file) and each note on a stored edition
+                      (kb/load_sources.py load). The record of the step holds the result of the program.
   pdf-assemble        each failed page, point not found and unresolved overlap of a PDF (log_pdf_gaps).
   verify-extraction   each edition with an error (an error of the whole file: record null).
   import              each map status that stops the import, each failed RDF import and each row that fails.
-A later step gives no work to a source with an error of the whole file of step extract or verify-extraction
-(FILE_ERROR_STEPS): steps verify-extraction (for an error of step extract), language-check, terms, maps, import and
+A later step gives no work to a source with an error of the whole file of step extract, load or verify-extraction
+(FILE_ERROR_STEPS): steps verify-extraction (for an error of step extract or load), language-check, terms, maps, import and
 link leave it out. The build continues to step gate. After step
 gate, the command writes the report OUT/errors.md (kb/error_document.py write_report) and the key errors of the build
 state (file, lines, sources). The user reviews the report. With --recovery, the command then stops at the agent step
@@ -466,7 +468,7 @@ AUTOMATED_LANGUAGE_REASON = 'automated build without a user: no language check'
 # Error document (module text, Error document): the steps whose errors of the whole file stop the work of each later
 # step on that file (kb/error_document.py failed_files), the agent step recovery that runs only on a request of the
 # user (--recovery), its prompt file and the steps with a marker file outside AGENT_STEPS.
-FILE_ERROR_STEPS = ('extract', 'verify-extraction')
+FILE_ERROR_STEPS = ('extract', 'load', 'verify-extraction')
 RECOVERY_STEP = 'recovery'
 RECOVERY_PROMPT = settings.value('ERROR_RECOVERY_PROMPT', 'skills/knowledge-curation/agents/recovery.md')
 RECOVERY_DESCRIPTION = ('Read the error document and try to recover each failed file and to link each record, one by '
@@ -932,7 +934,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, '--domain', domain,
                     *label, step)
     elif step in ('spans', 'load'):
-        run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step)
+        return json.loads(run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step))
     elif step == 'verify-extraction':
         return verify_extractions(db, out, source_list)
     elif step == 'import':
@@ -1030,7 +1032,7 @@ def rdf_text(out, source_id, source):
 def verify_extractions(db, out, source_list, on=None):
     """Step verify-extraction (module text). on: the date of extracted_on and verified_on, else the date of today.
     Result: dict(editions, without_text), with the key failed_files ({edition: reason}) when it holds a value. An
-    edition of a source with an error of the whole file of step extract (kb/error_document.py failed_files) gets no
+    edition of a source with an error of the whole file of step extract or load (kb/error_document.py failed_files) gets no
     check. The step first removes its lines of the error document and appends one line of an error of the whole file
     (record null) for each edition with an error. The step then finishes: a later step leaves the source out
     (FILE_ERROR_STEPS)."""
@@ -1104,6 +1106,9 @@ def log_pdf_gaps(out, gaps):
         failures += [(f"page {item['page']}", 'the recovery gave an item for a page that is no gap; the document keeps the '
                       'accepted text of the page, without this item: ' + json.dumps(item, ensure_ascii=False))
                      for item in value.get('outside_gap') or []]
+        failures += [(f"pages {', '.join(map(str, item['pages']))}", 'an item covers a page that the recovery gives and a '
+                      'page with an accepted text; the document keeps both, so a text of these pages can occur two times: '
+                      + json.dumps(item, ensure_ascii=False)) for item in value.get('shared_pages') or []]
         failures += [('page texts', value[key]) for key in ('unknown_file', 'other_file') if value.get(key)]
         count += error_document.append(out, 'pdf-assemble', source_id, failures)
     return count

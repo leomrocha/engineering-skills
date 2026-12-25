@@ -288,11 +288,50 @@ class LoadSources(unittest.TestCase):
             [refused] = result['refused']
             new = acquire.sha256_file(self.sources / 'a.html')
             for part in (f'edition ed:a with revision v1 and file SHA-256 {digest}',
-                         f'revision {edition}, file SHA-256 {new}', 'passages that the database does not hold',
+                         f'revision {edition}, file SHA-256 {new}', 'of the source are absent from the database, for example psg:a:',
                          'an edition of its own'):
                 self.assertIn(part, refused['reason'])
             self.assertEqual(self.rows(self.A_ROWS), before)
             self.assertEqual(self.errors(), [('a', None, refused['reason'])])
+
+    def test_another_file_with_fewer_passages_stays_out_in_each_mode(self):
+        self.edit('</body>', '<h2>Last</h2><p>relief at 16 bar</p></body>')
+        self.run_all()
+        before = self.rows(self.A_ROWS)
+        self.edit('<h2>Last</h2><p>relief at 16 bar</p>', '')
+        self.edit('content="v1"', 'content="v2"')
+        for mode in ('load', 'update'):
+            [refused] = self.run_all(('load',), mode=mode)['refused']
+            self.assertIn('revision v2, file SHA-256', refused['reason'])
+            self.assertIn('1 passages of the database are absent from the source', refused['reason'])
+            self.assertEqual(self.rows(self.A_ROWS), before)
+            self.assertEqual(self.errors(), [('a', None, refused['reason'])])
+
+    def test_another_file_with_equal_passages_gives_a_note_and_another_revision_stays_out(self):
+        self.run_all()
+        self.edit('</html>', '</html><!-- new bytes -->')
+        [note] = self.run_all(('load',), mode='update')['notes']
+        self.assertIn('are equal to the passages of edition ed:a', note['note'])
+        self.assertIn(acquire.sha256_file(self.sources / 'a.html'), note['note'])
+        self.edit('content="v1"', 'content="v2"')
+        [refused] = self.run_all(('load',), mode='update')['refused']
+        self.assertIn('the passages are equal', refused['reason'])
+        self.assertEqual({row[2] for row in self.rows(self.A_ROWS)}, {'v1'})
+
+    def test_another_text_of_the_same_file_names_the_reader(self):
+        self.run_all()
+        path = self.out / 'spans' / 'a.json.spans.json'
+        record = json.loads(path.read_text())
+        record['spans'][0]['span_sha256'] = 'f' * 64
+        path.write_text(json.dumps(record))
+        [refused] = self.run_all(('load',), mode='load')['refused']
+        self.assertIn('The file is the same file', refused['reason'])
+        self.assertNotIn('of another file', refused['reason'])
+        # Without a stored digest, the equality of the files is unknown.
+        with sqlite3.connect(self.db) as db:
+            db.execute('DELETE FROM src_edition_evidence')
+        [refused] = self.run_all(('load',), mode='load')['refused']
+        self.assertIn('It is unknown if the stored text comes from this file', refused['reason'])
 
     def test_another_edition_label_of_one_file_keeps_the_source(self):
         self.run_all()

@@ -40,11 +40,12 @@ Steps (all run by default, in this order):
                 - a stored passage of the same ID holds another span SHA-256: the span map then gives that ID to
                   another text (for example after a new assembly of the DoclingDocument file of a PDF from the
                   agent outputs, kb/extract.py assemble).
-                - the source has new passages for a stored edition, and its file has another SHA-256 (without a
-                  stored SHA-256: another stated edition).
+                - its file has another SHA-256 than the stored edition (without a stored SHA-256: another stated
+                  edition), and the source has new passages or lacks stored ones. With a stored SHA-256, another
+                  stated edition with equal passages is refused too.
               Each refused source gives an entry of the key refused and one line of OUT/errors.jsonl with step load
               and record null. The other sources load. New passages of a stored edition without a stored SHA-256
-              load; the key notes, OUT/errors.jsonl and src_edition_evidence.acquisition_json name the unknown.
+              load, and another file with equal passages changes no passage; the key notes, OUT/errors.jsonl and src_edition_evidence.acquisition_json name the unknown (the last one for new passages only).
 
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
@@ -815,11 +816,11 @@ def inspect_batch(batch, *, corrected=False):
                 or acquire.sha256_file(locations) != manifest['source_locations']['sha256']):
             raise ValueError('original source locations changed after preparation')
         result['source_locations'] = manifest['source_locations']
-        if extracted.get('source_gaps'):
-            result['extraction_status'] = 'partial' if span_count else 'unavailable'
-            result['extraction_errors'] = result['extraction_errors'] + [
-                {'step': 'extract', 'source': extracted['id'], 'record': None, 'reason': gap}
-                for gap in extracted['source_gaps']]
+    if extracted.get('source_gaps'):
+        result['extraction_status'] = 'partial' if span_count or extracted.get('rows') else 'unavailable'
+        result['extraction_errors'] = result['extraction_errors'] + [
+            {'step': 'extract', 'source': extracted['id'], 'record': None, 'reason': gap}
+            for gap in extracted['source_gaps']]
     rejected_recovery = (pdf_progress or {}).get('recovery') or {}
     retry_state = manifest.get('pdf_recovery_retry') or {}
     if (manifest.get('phase') == 'prepared' and manifest.get('status') == 'prepared' and
@@ -2110,33 +2111,47 @@ def seed(db, paths, domain, label=None, add_domain=False):
     return dict(domain=domain, namespaces_added=sorted(added), namespaces_skipped=skipped)
 
 
-def _edition_check(db, edition, revision, digest, spans):
-    """(error, note) of the new passages of a stored edition.
+def _edition_digests(db, edition):
+    """The file SHA-256 values that the database holds for the edition."""
+    return [row[0] for row in db.execute('SELECT DISTINCT source_sha256 FROM src_edition_evidence WHERE edition_id=? '
+                                         'AND source_sha256 IS NOT NULL ORDER BY 1', (edition,))
+            ] if ontology._columns(db, 'src_edition_evidence') else []
 
-    error: the stored edition is another file than the new one. digest is absent from the stored digests of
-    src_edition_evidence, or the database holds no digest and the two stated revisions differ.
-    note: the database holds passages of the edition and no digest, so their file is unknown."""
+
+def _edition_check(db, edition, revision, digest, spans):
+    """(error, note) of the passages spans of a source whose edition is stored.
+
+    error: the stored edition is another file than the new one, and the passages or the stated revisions differ. digest
+    is absent from the stored digests of src_edition_evidence, or the database holds no digest, the two stated revisions
+    differ and the passages differ.
+    note: another file gives the same passages, or the database holds passages of the edition and no digest, so their
+    file is unknown."""
     stored = db.execute('SELECT revision FROM document_edition WHERE edition_id=?', (edition,)).fetchone()
     if not stored:
         return None, None
     held = {row[0] for row in db.execute('SELECT p.passage_id FROM src_source_passage p JOIN document_section s '
                                          'USING(section_id) WHERE s.edition_id=?', (edition,))}
     new = [span['passage_id'] for span in spans if span['passage_id'] not in held]
-    if not new:
-        return None, None
-    digests = [row[0] for row in db.execute('SELECT DISTINCT source_sha256 FROM src_edition_evidence '
-                                            'WHERE edition_id=? ORDER BY 1', (edition,))
-               ] if ontology._columns(db, 'src_edition_evidence') else []
+    missing = held - {span['passage_id'] for span in spans}
+    revised = UNKNOWN not in (stored[0], revision) and stored[0] != revision
+    digests = _edition_digests(db, edition)
     if digests and digest:
-        other = digest not in digests
+        other = bool(held) and digest not in digests
+        differs = new or missing or revised
     else:
-        other = UNKNOWN not in (stored[0], revision) and stored[0] != revision
-    if other:
+        other, differs = revised, new or missing
+    if other and differs:
+        passages_text = '; '.join(
+            f'{len(ids)} passages {text}, for example {min(ids)}' for ids, text in (
+                (new, 'of the source are absent from the database'),
+                (missing, 'of the database are absent from the source')) if ids) or 'the passages are equal'
         return (f"the database holds edition {edition} with revision {stored[0]} and file SHA-256 "
                 f"{', '.join(digests) or 'not recorded'}. The source has revision {revision}, file SHA-256 "
-                f"{digest or 'not recorded'} and {len(new)} passages that the database does not hold, for example "
-                f"{new[0]}. {REFUSED_SOURCE}"), None
-    if held and not (digests and digest):
+                f"{digest or 'not recorded'}: {passages_text}. {REFUSED_SOURCE}"), None
+    if other and digests and digest:
+        return None, (f"the passages of the source are equal to the passages of edition {edition}. The database holds the "
+                      f"file SHA-256 {', '.join(digests)} for them, and the file of the source has {digest}.")
+    if new and held and not (digests and digest):
         return None, (f'{len(new)} new passages entered under edition {edition} with revision {stored[0]}. The database '
                       f'held {len(held)} passages of this edition and no file SHA-256 for them. It is unknown if the '
                       'earlier and the new passages come from one file.')
@@ -2145,6 +2160,21 @@ def _edition_check(db, edition, revision, digest, spans):
 
 REFUSED_SOURCE = ('The load wrote no row of this source, so no citation names the edition of another file. An entry '
                   'with a new source ID gives the file an edition of its own.')
+
+
+def _other_text(db, edition, digest):
+    """The text on the file of a source whose passages have another text than the passages of the stored edition."""
+    digests = _edition_digests(db, edition)
+    if digest and digest in digests:
+        return (f'The file is the same file: the database holds its SHA-256 {digest} for edition {edition}. The present '
+                'reader or the stated encoding reads another text from it. The load wrote no row of this source, and the '
+                'database keeps the earlier text. An entry with a new source ID gives the present text an edition of its '
+                'own.')
+    if not (digest and digests):
+        return (f'It is unknown if the stored text comes from this file: the database holds the file SHA-256 '
+                f"{', '.join(digests) or 'not recorded'} for edition {edition}, and the source has "
+                f"{digest or 'not recorded'}. {REFUSED_SOURCE}")
+    return REFUSED_SOURCE
 
 
 def _load_source(db, out, item, file, text, registration):
@@ -2166,7 +2196,7 @@ def _load_source(db, out, item, file, text, registration):
             if stored and stored[0] and stored[0] != span['span_sha256']:
                 raise ValueError(f"passage {span['passage_id']}: the database holds span SHA-256 {stored[0]}, the span "
                                  f"map gives {span['span_sha256']}; the span map gives this passage ID to another text. "
-                                 f'{REFUSED_SOURCE}')
+                                 + _other_text(db, edition, digest))
         error, note = _edition_check(db, edition, revision, digest, record['spans'])
         if error:
             raise ValueError(error)

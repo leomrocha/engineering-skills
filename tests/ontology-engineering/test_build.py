@@ -1,6 +1,7 @@
 """Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, with one PDF, and with
 one SQLite database file."""
 import contextlib
+import io
 from contextlib import closing
 from datetime import date
 import json
@@ -261,7 +262,9 @@ class BuildTest(unittest.TestCase):
                 docling = self.out / 'docling' / 'a.json'
                 docling.write_bytes(docling.read_bytes() + b' ')
             return result
-        with mock.patch.object(build, 'run_step', side_effect=change_after_load), mock.patch('sys.stdout'):
+        # A library that the step imports needs a text stream at sys.stdout.
+        with mock.patch.object(build, 'run_step', side_effect=change_after_load), \
+                contextlib.redirect_stdout(io.StringIO()):
             build.main(['--db', str(self.db), '--source-list', str(self.listing), '--out', str(self.out),
                         '--max-ocr-agents', '3'])
         state = json.loads((self.out / 'build-state.json').read_text())
@@ -273,6 +276,21 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((documents['a']['text'], documents['a']['map']), (None, None))
         self.assertTrue(documents['a']['reason'].startswith('error document: step verify-extraction: ed:a: '))
         self.assertEqual(documents['b']['format'], 'docling')
+
+    def test_a_source_that_step_load_refuses_gets_no_later_work_and_the_state_names_it(self):
+        self.build()
+        path = self.tmp / 'src' / 'b.md'
+        path.write_text(path.read_text().replace('Body text.', 'Other text.'), encoding='utf-8')
+        state = build.build(self.db, self.listing, self.out, 3, rerun='extract')
+        [refused] = state['records']['load']['refused']
+        self.assertEqual(refused['source'], 'b')
+        self.assertIn('to another text', refused['reason'])
+        self.assertEqual(state['records']['verify-extraction']['failed_files'],
+                         {'ed:b': f"step load: {refused['reason']}"})
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        self.assertIsNone(documents['b']['text'])
+        self.assertEqual(documents['a']['format'], 'docling')
+        self.assertEqual([e['step'] for e in error_document.read(self.out) if e['source'] == 'b'], ['load'])
 
     def test_second_run_repeats_no_finished_step(self):
         self.build()

@@ -26,6 +26,10 @@ import test_extract  # noqa: E402
 
 class SourceBatchTest(unittest.TestCase):
     def setUp(self):
+        # These tests give the window files to an agent.
+        route = mock.patch.dict(os.environ, {'ENG_SK_PDF_ROUTE': 'windows'})
+        route.start()
+        self.addCleanup(route.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -405,6 +409,19 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(done['status'], 'complete')
         self.assertEqual(done['evidence_differs'], dict(language=dict(stored='und', batch='fr')))
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
+    def test_inspection_names_the_open_points_of_a_text_and_of_a_table(self):
+        (self.sources / 'alpha.txt').write_bytes(b'Bore 20 \xb5m\n')
+        (self.sources / 'beta.csv').write_text('code,desc,n\nB,"3/4 in,2\nC,y,3\n')
+        entries = acquire.read_source_list(self.register)
+        entries[1]['path'] = 'sources/beta.csv'
+        acquire.write_source_list(self.register, entries)
+        for source_id, text in (('alpha', 'bytes that are no UTF-8'), ('beta', 'a quotation mark opens a cell')):
+            with self.subTest(source_id=source_id):
+                result = load_sources.inspect_batch(self.prepare(source_id))
+                self.assertEqual(result['extraction_status'], 'partial')
+                [error] = [e for e in result['extraction_errors'] if e['step'] == 'extract']
+                self.assertIn(text, error['reason'])
 
     def test_a_source_without_a_title_imports_and_the_reply_names_it(self):
         entries = acquire.read_source_list(self.register)
