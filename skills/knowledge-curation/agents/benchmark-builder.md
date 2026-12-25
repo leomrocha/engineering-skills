@@ -22,7 +22,7 @@ The code (`build_kb` of `kb/benchmark.py`) gives you one JSON packet after this 
 
 ## Output
 
-- The database file at `out_db`. Create it with `uv run python -B kb/ontology.py --db OUT_DB init`.
+- The database file at `out_db`. Create it with `RUN kb/ontology.py --db OUT_DB init`. `RUN` is the start of each command: `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`.
 - One JSON object only, no other text, in the reply: `{"db": OUT_DB}`. The code keeps the path when the file exists.
 
 ## Stop rule

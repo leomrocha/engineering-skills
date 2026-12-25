@@ -96,7 +96,7 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         for name in ('decision-review.md', 'cq-writer.md'):
             self.assertIn(f'`skills/knowledge-curation/agents/{name}`', skill)
             text = (AGENTS / name).read_text(encoding='utf-8')
-            commands = [line for line in text.splitlines() if 'uv run' in line and 'kb/ontology.py' in line]
+            commands = [line for line in text.splitlines() if 'RUN kb/ontology.py' in line]
             self.assertTrue(commands, name)
             for line in commands:
                 self.assertIn('--db DB ', line)

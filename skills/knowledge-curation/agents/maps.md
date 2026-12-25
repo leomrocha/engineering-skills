@@ -52,11 +52,11 @@ Use a template name `{NAME}` only for the `name` of a column of the same table. 
 
 5. **Source without a map**
 
-A source that you cannot map, for example a source whose columns hold no term, or a source of an unknown schema: write no map file. Write one entry `{"id": ID, "reason": TEXT}` into the list `open_work` of the marker file. The build then waits no more for that source. Step `import` writes one line of the error document for it, with your reason.
+A source that you cannot map, for example a source whose columns hold no term, or a source of an unknown schema: write no map file. Write one entry `{"id": ID, "reason": TEXT}` into the list `open_work` of the marker file. The build then waits no more for that source. Step `import` writes one line of the error document for it, with the reason of this entry.
 
 ## Output
 
-The map file of each source of item 2. `kb/build.py` reads the map files at its next run. Write the marker file only for a source of item 5: a JSON object with the keys `step` (`maps`), `producer` (your model ID) and `open_work` (the entries of item 5). Each run of the step adds its entries to the entries of an existing marker file.
+The map file of each source of item 2. `kb/build.py` reads the map files at its next run. Write the marker file only for a source of item 5: a JSON object with the keys `step` (`maps`), `producer` (the ID of the model that did the work) and `open_work` (the entries of item 5). Each run of the step adds its entries to the entries of an existing marker file.
 
 ```json
 {"@context": ["http://www.w3.org/ns/csvw", {"dc": "http://purl.org/dc/terms/", "kb": "urn:engineering-skills:kb:"}],
@@ -71,7 +71,7 @@ The map file of each source of item 2. `kb/build.py` reads the map files at its 
 
 ## Producer
 
-Write your model ID into the key `dc:contributor` of each map file that you write.
+Write the ID of the model that did the work into the key `dc:contributor` of each map file that you write.
 
 ## Exclusions
 

@@ -30,7 +30,7 @@ For a paired-observation diagnostic, use `R-SPEC-25-SCATTER` with the paired rec
 
 3. For next-phase plans, distinguish the preparation phase from the target phase. PSS-05-04 §2.6, printed p. 30, describes the project management plan as being for AD beside the label SPMP/DD. The surrounding paragraph and §6.2 identify DD as the target. Report the discrepancy beside the selected interpretation. The integration test plan and the four DD management plans are separate deliverables.
 
-For a NASA requirement containing a provisional value, follow the encoded Appendix C checklist. Return the estimate basis, responsible owner, closure action and target date. At the next product layer identify its stakeholders and confirm the agreed expectation baseline before using it as a design input.
+For a NASA requirement containing an estimated value that is still open, follow the encoded Appendix C checklist. Return the estimate basis, responsible owner, closure action and target date. At the next product layer identify its stakeholders and confirm the agreed expectation baseline before using it as a design input.
 
 For ESA phase concepts, read the indexed explanation first. A concept supplies context. Select a separately applicable procedure when the question requires a decision. To inspect the original PDF, call `source` with the resource revision and snapshot. Match `original_url` to the exact URL in `citation.representations` and use that row’s SHA-256 and page locator. A different copy of the same edition can have different page numbering.
 

@@ -49,7 +49,7 @@ Electrical, electronics and building construction use the same discussion and sk
 
 ## Source and project boundaries
 
-The existing modeling implementation supplies reusable CAD operations. Its catalogue and selection procedure describe the available operations and reuse order. [CAD skill catalogue](../../3dmodeling/skills/README.md) · [Modeling operation selection](../../3dmodeling/docs/modeling-operation-selection.md).
+The existing modeling implementation supplies reusable CAD operations. Its catalogue and selection procedure describe the available operations and reuse order. CAD skill catalogue (`3dmodeling/skills/README.md`) · Modeling operation selection (`3dmodeling/docs/modeling-operation-selection.md`). The paths that start with `3dmodeling/` belong to an external repository beside the project. This package does not hold these files. When the repository is absent, name the missing procedure in the reply, and write no replacement under its name.
 
 The supplied BMAD documentation is a design reference for the idea of role-based profiles. The procedures in this catalogue are proposals for the engineering skill set. [BMAD documentation](https://docs.bmad-method.org/).
 

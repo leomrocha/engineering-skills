@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "32430187b75a314c12ac1ae01e5b24aa6b2d99e238e388d977cea86fc812041b"
+    "sha256": "25320f50dbe7fcc33b2c95f3a5b9a4227a1a0578b4fdceb947a9caf25f48fe17"
   },
   "files": [
     ".env",
@@ -2748,6 +2748,7 @@
     "harness/local_models.py",
     "tests/test_incidents.py",
     "tests/test_engineering_format.py",
+    "tests/test_skill_texts.py",
     "tests/test_execution_incidents.py",
     "tests/test_workflow_usage.py",
     "harness/incidents.py"

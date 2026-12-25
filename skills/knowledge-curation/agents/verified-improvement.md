@@ -13,7 +13,7 @@ Terms:
 - Handoff: the JSON object that `logbook.py STORE improvement-start BATCH` prints. Keys: `classification`, `store`, `new`, `prior`, `reader_accounting`, `sources_and_versions`, `prior_decisions_tests`, `originals_needed`, `skill_candidates`, `knowledge_candidates`, `signals`, `receipts` and the archive counts.
 - Candidate: one entry of `skill_candidates` or `knowledge_candidates`, with its `ref` (form `segment:ordinal`).
 - Skill candidate: a candidate with `candidate` `skill` and `replay_tests`.
-- Knowledge candidate: a candidate with `candidate` `knowledge`, `sources` (statement IDs), `versions` (edition IDs) and `resolution` (`state` `verified` when the pinned sources resolve).
+- Knowledge candidate: a candidate with `candidate` `knowledge`, `sources` (statement IDs), `versions` (edition IDs) and `resolution` (`state` `resolved` when each cited statement exists in a named edition; a handoff of an earlier version names this state `verified`).
 - Disposition: `pending`, `open`, `accepted` or `rejected`, one per candidate ref.
 
 ## Inputs
@@ -31,7 +31,7 @@ The coordinator gives you:
 ## Work
 
 1. For each skill candidate, run each case of `replay_tests` (the failure case and the earlier successful cases). Record each command and its result.
-2. For each knowledge candidate, read `resolution`. A candidate with a `state` other than `verified` stays unresolved: give it the disposition `open`.
+2. For each knowledge candidate, read `resolution`. A candidate with a `state` other than `resolved` or `verified` stays unresolved: give it the disposition `open`. For the state `resolved`, compare the claim with `statement_text` of each citation, and name in `outcome` each difference and each edition of `versions_without_source`.
 3. Read an original input with `logbook.py STORE original REF` only for a ref of `originals_needed`.
 4. Write the result file.
 
@@ -43,6 +43,7 @@ One JSON object, UTF-8, at the path `output`. The coordinator pipes it to `logbo
 - `owner`: the value of `owner`.
 - `outcome`: the result of the replay cases in one or more sentences.
 - `test_ref`: the ref or the path of the replay record.
+- `evidence`: optional list of objects with `path` and `sha256` of each file that holds a replay record.
 - `status`: `open` or `failure`. `failure` when a replay case of a skill candidate fails.
 - `dispositions`: one entry per candidate ref of the handoff: `pending` or `open`.
 
@@ -56,7 +57,7 @@ A candidate whose replay case or source pin you cannot run or resolve gets the d
 
 ## Producer
 
-Name your model ID in `outcome`. The result format of `logbook.py` holds no producer key.
+Name the ID of the model that did the work in `outcome`. The result format of `logbook.py` holds no producer key.
 
 ## Exclusions
 
