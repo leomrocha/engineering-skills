@@ -66,7 +66,7 @@
    }
    ```
 
-3. Inspect the JSON `inventory`, `checks` and `handoff`. The checker locates spans and preserves the original request in the handoff. Each wording check names its searched forms in `reason` and its expression in `pattern`. The check `project.quantity_anchor` lists each quantity in digits that no evidence text and no request text holds. A match is a text comparison and proves no meaning. Without evidence, this check reports `did_not_run` and names the quantities. The drafting agent decides the meaning from the drawing and selected noun sense. The answer is “The sample clip is at the test port.” Exit 2 reports invalid input. Check execution and findings are recorded separately in the JSON.
+3. Inspect the JSON `inventory`, `checks` and `handoff`. The checker locates spans and preserves the original request in the handoff. Each wording check names its searched forms in `reason` and its expression in `pattern`. The check `project.quantity_anchor` lists each quantity in digits that no evidence text and no request text holds. A match is a text comparison and proves no meaning. Without evidence, this check reports `did_not_run` and names the quantities. It compares no digits in code, in a quotation, in protected text or in a word such as `M8`, and its reason says so. The drafting agent decides the meaning from the drawing and selected noun sense. The answer is “The sample clip is at the test port.” Exit 2 reports invalid input. Check execution and findings are recorded separately in the JSON.
 4. If the project binding is unavailable, the installed helper exits 3 with `project runtime binding unavailable`. Writing and Discussion can use their embedded drafting procedure and the supplied project evidence. With a fixture drawing explicitly identifying the sample clip, the answer can still name the sample clip. Describe the unavailable dependency when local assurance is part of the request.
 
 ## Verify an authorized revision through the installed checker
@@ -103,7 +103,7 @@ uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-c
 uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < stale-proposal.json
 ```
 
-The first invocation returns `verified_revision` with `recheck_can_correct: false`. The second returns `unresolved` with `revision_receipt_required`. Both replies hold `guards`: the negation words and the number words that the checker compares between the two texts, and the limit of this comparison. `cannot` and a short form with `n't` count as `not`. Both read stdin and leave `original-review.json` unchanged. The basis covers the full original request object except the transport fields `operation` and `proposal`, plus the digest of the proposed UTF-8 bytes.
+The first invocation returns `verified_revision` with `recheck_can_correct: false`. The second returns `unresolved` with `revision_receipt_required`. Both replies hold `guards`: the negation words, the forms of a quantity and the number words that the checker compares between the two texts, and the limit of this comparison. `cannot` and a short form with `n't` count as `not`. Both read stdin and leave `original-review.json` unchanged. The basis covers the full original request object except the transport fields `operation` and `proposal`, plus the digest of the proposed UTF-8 bytes.
 
 ## Build, select, retrieve and roll back a private snapshot
 

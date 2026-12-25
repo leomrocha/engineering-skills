@@ -38,7 +38,7 @@ NUMBER = re.compile(
 )
 NEGATIONS = (
     "not never unless without no none neither nor nobody nothing nowhere cannot "
-    "ne pas jamais aucun aucune sans ni"
+    "non ne pas jamais aucun aucune sans ni personne rien nul nulle"
 ).split()
 NEGATION = re.compile(
     r"\b(?:" + "|".join(NEGATIONS) + r"|\w+n['’]t|n(?=['’]\w))\b", re.I
@@ -54,9 +54,11 @@ NUMBER_WORDS = (
 NUMBER_WORD = re.compile(r"\b(?:" + "|".join(NUMBER_WORDS) + r")\b", re.I)
 GUARDS = {
     "negation": [*NEGATIONS, "n't", "n'"],
-    "quantity": ["digits with the word or the unit after them", *NUMBER_WORDS],
+    "quantity": ["digits with the word or the unit after them", "each word that holds a digit, for example M8",
+                 *NUMBER_WORDS],
     "limit": "meaning beyond these forms: not checked",
 }
+DIGIT_WORD = re.compile(r"\w*\d\w*")
 OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 PREFIX = re.compile(r"^(\s*)(#{1,6}\s+|[-+*]\s+|\d+[.)]\s+|>\s+)")
 # Match a dollar pair only when it encloses non-space content. A closing
@@ -80,8 +82,11 @@ def negations(text):
 
 
 def quantities(text):
-    """The digits with their unit and the number words, in the order of the text."""
-    found = [*NUMBER.finditer(text), *NUMBER_WORD.finditer(text)]
+    """The digits with their unit, each other word with a digit and the number words, in the order of the text."""
+    found = list(NUMBER.finditer(text))
+    covered = {i for m in found for i in range(*m.span())}
+    found += [m for m in DIGIT_WORD.finditer(text) if not covered.issuperset(range(*m.span()))]
+    found += NUMBER_WORD.finditer(text)
     return [m.group().lower() if m.re is NUMBER_WORD else m.group()
             for m in sorted(found, key=lambda m: m.start())]
 
@@ -110,13 +115,14 @@ def quantity_anchors(request, regions):
     def result(execution, finding, applicability, reason, region="document", *span):
         return verdict("project.quantity_anchor", region, execution, finding, applicability, reason, *span)
 
+    left_out = "; no comparison of digits in code, in a quotation, in protected text or in a word such as M8"
     if not drafts:
         return [result("ran", "none_within_checked_scope", "inapplicable",
-                       "the draft holds no quantity in digits")]
+                       "the compared text holds no quantity in digits" + left_out)]
     if not request.get("evidence"):
         return [result("did_not_run", "review_required", "undetermined",
                        "the request holds no evidence, so no comparison ran for these quantities of the draft: "
-                       + ", ".join(dict.fromkeys(m.group() for _, m in drafts)))]
+                       + ", ".join(dict.fromkeys(m.group() for _, m in drafts)) + left_out)]
     known = {
         plain_quantity(m.group())
         for text in strings([request[k] for k in ("evidence", "original_request", "amendments") if k in request])
@@ -130,11 +136,11 @@ def quantity_anchors(request, regions):
             missing.append(result(
                 "ran", "review_required", "applicable",
                 f"the draft states {m.group()}, and no evidence text and no request text holds it; "
-                "text comparison, a match proves no meaning", region["id"],
+                "text comparison, a match proves no meaning" + left_out, region["id"],
                 region["mapping"][m.start()][0], region["mapping"][m.end() - 1][1]))
     return missing or [result("ran", "none_within_checked_scope", "applicable",
-                              "an evidence text or a request text holds each quantity in digits; "
-                              "text comparison, a match proves no meaning")]
+                              "an evidence text or a request text holds each compared quantity; "
+                              "text comparison, a match proves no meaning" + left_out)]
 
 
 def inventory(request):

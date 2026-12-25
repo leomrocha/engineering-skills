@@ -794,6 +794,13 @@ class LocatedChecks(unittest.TestCase):
                 ("The valve isn't open.", "The valve is open.", "negation_changed"),
                 ("N'ouvrez pas la vanne.", "Ouvrez la vanne.", "negation_changed"),
                 ("Aucun opérateur ici.", "Un opérateur ici.", "negation_changed"),
+                ("Le montage est non conforme.", "Le montage est conforme.", "negation_changed"),
+                ("The cable is non-conductive.", "The cable is conductive.", "negation_changed"),
+                ("Personne ouvre la vanne.", "On ouvre la vanne.", "negation_changed"),
+                ("Rien bouge.", "Tout bouge.", "negation_changed"),
+                ("Use M8 bolts.", "Use M10 bolts.", "fact_or_quantity_changed"),
+                ("Use an M8x1.25 thread.", "Use an M8x1.5 thread.", "fact_or_quantity_changed"),
+                ("Cut a 2x4 beam.", "Cut a 2x6 beam.", "fact_or_quantity_changed"),
                 ("Close five valves.", "Close nine valves.", "fact_or_quantity_changed"),
                 ("Fermez cinq vannes.", "Fermez deux vannes.", "fact_or_quantity_changed"),
                 ("Open 12 vents and five taps.", "Open five taps and 12 vents.", "fact_or_quantity_changed")):
@@ -801,6 +808,7 @@ class LocatedChecks(unittest.TestCase):
                 answer = revise(old, new)
                 self.assertEqual((answer["status"], answer["reason"]), ("rejected", reason))
                 self.assertIn("cannot", answer["guards"]["negation"])
+                self.assertIn("each word that holds a digit, for example M8", answer["guards"]["quantity"])
         for old, new in (("Do not open the valve.", "Don't open the valve."),
                          ("The valve cannot open.", "The valve can not open."),
                          ("Close five valves now.", "Close five valves."),
@@ -846,6 +854,12 @@ class LocatedChecks(unittest.TestCase):
                 rows = anchors(text, source, **fields)
                 self.assertEqual([(r["execution"], r["finding"]) for r in rows],
                                  [("ran", "none_within_checked_scope")])
+        # The text names what the comparison leaves out: code, quotations, protected text and words such as M8.
+        for text in ("Use M8 bolts and `7 mm`.", "The bore is round.", "Use M8 bolts and a bore of 50.064 mm."):
+            reason = anchors(text, evidence)[0]["reason"]
+            self.assertIn("no comparison of digits in code, in a quotation, in protected text or in a word such as M8",
+                          reason)
+            self.assertNotIn("the draft holds no quantity", reason)
         rows = anchors("The bore measures 50.064 kPa.", evidence)
         self.assertEqual(rows[0]["finding"], "review_required")
         rows = anchors(draft, {})
