@@ -735,7 +735,7 @@ def owner_sees_the_choice_before_the_confirmation():
     """The preview names the choice, the recommendation, the reasons and the option that is not chosen."""
     from harness.decisions import choice_preview
     text = ' '.join(choice_preview(dict(question=QUESTION, option_id='direct', reasons=['It is simple.'])))
-    return all(word in text for word in ('Your choice: direct', 'Recommendation: queue', 'It is simple.', 'Not chosen: queue'))
+    return all(word in text for word in ('Choice: direct', 'Recommendation: queue', 'It is simple.', 'Not chosen: queue'))
 
 
 @case('record')
