@@ -591,10 +591,11 @@ def apply_stage(args) -> None:
         raise
     if helper_replaced:
         log_info('runtime helper replaced with the current version')
-    report_applied(project, plan)
+    report_applied(project, plan, getattr(args, 'data_project', None))
 
-def report_applied(project: Path, plan: dict) -> None:
-    data = data_root_state(project, project / plan['runtime_relative'])
+def report_applied(project: Path, plan: dict, data_project=None) -> None:
+    """Print the result. data_project is the project of the owner when project is the preparation folder of an update."""
+    data = data_root_state(Path(data_project or project), project / plan['runtime_relative'])
     print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
                       'command_skill_conflicts': plan.get('command_skill_conflicts', []),
                       'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data}, indent=2))
@@ -612,7 +613,7 @@ def apply_or_resume(args) -> None:
     if journal and plan['status'] == 'APPLIED':
         # The stop came after the last managed write.
         (project / JOURNAL).unlink()
-        report_applied(project, plan)
+        report_applied(project, plan, getattr(args, 'data_project', None))
         return
     if journal:
         report_recovery(project, journal, roll_back(project, journal))
