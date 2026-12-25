@@ -16,7 +16,9 @@ class Units(unittest.TestCase):
                 (1, 'inch', 'mm', '25.4'), (1, 'ft', 'm', '0.3048'), (212, 'degF', 'degC', '100'), (32, '°F', 'K', '273.15'),
                 (-40, 'degF', 'degC', '-40'), (0, 'K', 'degC', '-273.15'), (1, 'h', 's', '3600'), (1, 'd', 'h', '24'),
                 (1, 'bar', 'kPa', '100'), (1, 'KiB', 'B', '1024'), (1, 'MB', 'kB', '1000'), (8, 'Mbit/s', 'MB/s', '1'),
-                (1, 'kWh', 'MJ', '3.6'), (50, '%', '1', '0.5'), (1, 'µm', 'nm', '1000'), (1, 'μm', 'um', '1'), (1, 'lb', 'g', '453.59237')):
+                (1, 'kWh', 'MJ', '3.6'), (50, '%', '1', '0.5'), (1, 'µm', 'nm', '1000'), (1, 'μm', 'um', '1'), (1, 'lb', 'g', '453.59237'),
+                (1, 'in', 'mm', '25.4'), (1, 'L', 'mL', '1000'), (1, 'L', 'cm³', '1000'), (1, 'N/mm²', 'MPa', '1'), (1, 'kN·m', 'N·m', '1000'),
+                (1, 'Nm', 'N·mm', '1000'), (1, 'ksi', 'psi', '1000'), (1, 'm²', 'cm2', '10000')):
             with self.subTest(value=value, unit=unit, target=target):
                 self.assertEqual(units.convert(value, unit, target), Fraction(expected))
 
@@ -70,6 +72,33 @@ class Units(unittest.TestCase):
 
     def test_two_values_that_differ_by_rounding_stay_different(self):
         self.assertIs(units.compare('1 inch', '=', '25 mm'), False)
+
+    def test_the_pound_per_square_inch_follows_from_its_units(self):
+        self.assertAlmostEqual(float(units.convert(1, 'psi', 'Pa')), 6894.757293168361, 9)
+        self.assertIsNone(units.convert(1, 'N·m', 'J'))
+        self.assertNotIn('kgf/cm2', units.UNITS)
+
+    def test_a_temperature_can_stand_for_a_difference(self):
+        self.assertEqual(units.convert(10, 'K', 'degC', difference=True), 10)
+        self.assertEqual(units.convert(18, '°F', '°C', difference=True), 10)
+        self.assertEqual(units.convert(18, 'degF', 'delta K', difference=True), 10)
+        self.assertIsNone(units.convert(10, 'mm', 'degC', difference=True))
+        self.assertEqual(units.convert(1, 'm', 'mm', difference=True), 1000)
+
+    def test_equal_condition_values(self):
+        size = lambda value, unit: dict(value=value, unit=unit)
+        for first, second in ((20, 20.0), (0.1, 0.1), ('a', 'a'), (True, True), (size(5, 'kN'), size(5000, 'N')), ([1], [1]),
+                              (size(5, 'widget'), size(5.0, 'widget')), (None, None)):
+            with self.subTest(first=first, second=second):
+                self.assertTrue(units.equal_values(first, second) and units.equal_values(second, first))
+        for first, second in ((True, 1), (20, '20'), ('007', '7'), (size(5, 'kN'), size(8, 'kN')), (size(5, 'kN'), 5), ([1], [2]),
+                              (size(5, 'kN'), size(5, 'kg')), (None, 0)):
+            with self.subTest(first=first, second=second):
+                self.assertFalse(units.equal_values(first, second) or units.equal_values(second, first))
+        for first, second, expected in ((20, '20', True), ('20.0', '20', True), ('20 degC', '293.15 K', True), (True, 1, False),
+                                        ('20 degC', '60 degC', False), ('20', '20 degC', False), ('dry', 'wet', False)):
+            with self.subTest(first=first, second=second, numeric_text=True):
+                self.assertIs(units.equal_values(first, second, numeric_text=True), expected)
 
     def test_a_large_number_gives_no_error(self):
         self.assertIsNone(units.plain(Fraction(10**400 + 1, 3)))

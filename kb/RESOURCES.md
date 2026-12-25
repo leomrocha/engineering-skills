@@ -10,7 +10,16 @@
 
 3. Pass `{"id":"R-FHWA-METHOD","rev":1}` to `get` for the encoded scope, indexed statement, required inputs, checks, ordered steps, checklist and branches. Pass the ID with a snapshot instead for replay. Pass `{"id":"R-FHWA-METHOD","rev":1,"scope":"intelligent transportation system requirements","facts":{"verification_method":"inspection","parent_requirement_or_need_id":"NEED-12"}}` to `evaluate`. Removing a field yields UNKNOWN with a named missing input. Distinct observations for one field can yield CONFLICT. A known different scope yields NOT_APPLICABLE. Each mapped step has its own result and next_step identifies the earliest incomplete step. Unmapped step criteria require manual review. A nonempty method name proves presence only. The reviewer judges adequacy.
 
-4. `select` takes kind, exact goal, scope and facts. Supply a quantity as {"value":5,"unit":"mm"}. Compare like units. Unknown units, missing values and explicitly requested constraints without criteria keep the selection open. Multiple observations can be passed as an array. Calculations support a scaled product or one positive-input reciprocal with exact encoded input and output units. Independent condition checks gate computation. The reader never launches a technical provider. Review the input facts, conditions and explicit owner approval separately.
+4. `select` takes kind, exact goal, scope and facts. Supply a quantity as {"value":5,"unit":"mm"}. The reader converts another unit of the same dimension with the table of `kb/units.py`. Unknown units, missing values and explicitly requested constraints without criteria keep the selection open. Multiple observations can be passed as an array. Calculations support a scaled product or one positive-input reciprocal with exact encoded input and output units. Independent condition checks gate computation. The reader never launches a technical provider. Review the input facts, conditions and explicit owner approval separately.
+
+   `evaluate` gives these fields beside the outcome:
+
+   - `information` is `INCOMPLETE` when one item is missing, and `missing` and `text` name each item. The outcome does not change.
+   - `missing_facts` names a field without a value. `unusable_facts` names a supplied value that the check cannot read, with its unit, the unit of the check and the reason.
+   - `unmodeled_constraints` names each supplied fact that no check reads.
+   - `open_steps` and `open_checklist` name the manual steps and the checklist items. No field records their result.
+   - `conversions` names each converted value. A product and a reciprocal in °C or °F, and a tolerance, read a temperature as a difference: 10 K is 10 °C. An input in K is an absolute temperature. A sum in °C does not state which of the two it reads, so another temperature unit gives `UNKNOWN`.
+   - `readings` of a comparison gives the outcome of each reading when the readings differ, and `spread` gives the lowest and the highest value. The outcome is then `CONFLICT`.
 
 5. `source` takes the same pin as get. It returns the indexed paraphrase, edition, locator and original publisher URL without accessing the network. Use it when the encoded record leaves an engineering question unresolved. To generate readable files from every checklist or tool version, use `uv run python -B kb/resources.py --db RESOURCE_DB markdown NEW_DIRECTORY`.
 
