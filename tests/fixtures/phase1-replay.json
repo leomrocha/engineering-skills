@@ -356,10 +356,12 @@
           "report.records.json": {"terms": {"Source unit": "The drawing gives 5 尺.", "Converted unit": "1515 mm", "Motion axes": "x and z", "Motion direction": "positive x"}},
           "image.links.json": {"terms": {"View 1": "views/front.png"}}
         },
+        "image_files": ["views/front.png"],
         "sections": [
-          {"kind": "dictionary", "record": {"path": "vocabulary.scope.json"}},
+          {"kind": "dictionary", "record": {"path": "vocabulary.scope.json"}, "vocabulary": {"Post": "Column"}},
           {"kind": "dictionary", "record": {"path": "report.records.json"}},
-          {"kind": "dictionary", "record": {"path": "image.links.json"}}
+          {"kind": "dictionary", "record": {"path": "image.links.json"}, "images": [{"path": "views/front.png"}]},
+          {"kind": "claim", "vocabulary": {"Post": "Column"}, "data": {"subject": "Post", "kind": "inference", "evidence_class": "inference", "answer": "The Post carries the roof.", "locator": "fixture model"}}
         ]
       }
     },

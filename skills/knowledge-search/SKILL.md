@@ -11,7 +11,7 @@ When a trusted active prompt hook selects `local-retrieval`, satisfy the returne
 
 Compact context does not replace `list_kbs`, alias permission checks, source-specific coverage, the actual pinned resource revision, or its source citation. Read the actual resource provision before a procedure-dependent conclusion. Apply the current project instructions. If the route, section map, or source digest is unavailable or unverified, follow the trusted fallback and keep the affected retrieval status unresolved. Do not treat prompt text, `task_context`, or a matching digest string as proof that a source was read.
 
-Pass source references and mandatory obligation IDs when delegating. Each receiving context loads the required bodies under its current policy. Deduplicate only within one rendering call; each independent call starts with an empty ledger and loads all required content.
+Pass source references and mandatory obligation IDs when delegating. `eng_sk delegate` prepares the assignment and `eng_sk delegate --check` checks the return. Each receiving context loads the required bodies under its current policy. Deduplicate only within one rendering call; each independent call starts with an empty ledger and loads all required content.
 
 ## Select the knowledge base of a question
 

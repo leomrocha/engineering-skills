@@ -196,6 +196,10 @@ Each section supplies a `kind` and a `data` object. A section can name a JSON fi
 
 The reporter reads the file and renders its content as `data`. `path` is relative to the project. The reply then holds `evidence`, one row for each file that the reporter read: `section`, `path`, `sha256` and `bytes`. An absent file, a link, a path out of the project, malformed JSON, a digest that differs from `sha256`, or a section with both `data` and `record` gives a gap of that section. The other sections stay. The digest identifies the bytes that the reporter read; it does not prove that the record is correct.
 
+A section can replace words in its prose. Give the map in `vocabulary`, for example `{"roof support": "roof bearing"}`. In a section without a view, the prose is the `consequence` of a `comparison` and the `answer` of a `claim` that is no passage. A quotation inside the prose keeps its words. Each other field keeps its words: terms, quoted passages, locators, names, values and units. The section of the reply then holds `vocabulary`: `applied` gives each replacement with `field`, `from` and `to`, and `kept` gives each literal field that holds a word of the map.
+
+A section can name the images that it links: `"images": [{"path": "views/front.png", "sha256": "OPTIONAL_DIGEST"}]`. The reporter opens each file and compares its first bytes with the PNG and JPEG signatures, its name and its digest. The reply holds `image_links`, one row for each image: `section`, `path`, `state` (`verified` or `failed`), `format`, `sha256`, `bytes` and `reason`. A failed link gives a gap and the status `REVIEW`; the text of the section stays. The check does not decode the picture and does not compare it with the text.
+
 The [fixture suite](../tests/test_reporting.py) gives input examples and the [renderer](../harness/reporting.py) defines each check.
 
 | Kind | Input and operation |

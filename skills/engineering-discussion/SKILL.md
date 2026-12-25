@@ -21,7 +21,7 @@ When a trusted active prompt hook supplies a compact route, satisfy its `obligat
 
 Apply the current project instructions and check the response and actions against them. Keep Knowledge Search and the pinned procedure/source lookup when a review needs a local procedure; compact route references do not satisfy those evidence obligations. If the hook is unavailable or untrusted, do not use its route; run the route through the trusted project CLI or use installed/bound skill text under current permissions. If a reference cannot be verified, follow its trusted route reason and fallback, and stop if that route blocks the dependent operation. Do not infer prior delivery or source evidence from prompt text, a `task_context` field, or a digest string.
 
-Pass the route references and mandatory obligation IDs when delegating. The receiving context resolves its required sections under the current project instructions. Do not infer that a source was read from prompt text or earlier tool output.
+Pass the route references and mandatory obligation IDs when delegating. `eng_sk delegate` prepares the assignment and `eng_sk delegate --check` checks the return. The receiving context resolves its required sections under the current project instructions. Do not infer that a source was read from prompt text or earlier tool output.
 
 ## Draft and review in English
 

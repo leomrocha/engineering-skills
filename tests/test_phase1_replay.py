@@ -50,6 +50,20 @@ class Phase1ReplayTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(canonical(rows)).hexdigest(),
                          "52738b98c1fdbc4ea6523f649af6707bfb50a2f6a8f3565db80fc95bb3c06957")
 
+    def test_an_image_label_and_a_vocabulary_label_need_the_reply_of_the_command(self):
+        def labels(images, answer):
+            return observe({"case_id": "links", "adapter": "report", "input": {
+                "request_id": "links", "original_request": "Show the view.", "image_files": ["views/front.png"], "sections": [
+                    {"kind": "dictionary", "images": images, "data": {"terms": {"View": "views/front.png"}}},
+                    {"kind": "claim", "vocabulary": {"Post": "Column"}, "data": {
+                        "subject": "Post", "kind": "inference", "evidence_class": "inference", "answer": answer, "locator": "model"}}]}})[
+                            "scores"]["obligations"]["O"]
+
+        front, side = {"path": "views/front.png"}, {"path": "views/side.png"}
+        self.assertEqual(labels([front], "The Post carries the roof."), ["validate.image-links", "vocabulary.prose-only"])
+        self.assertEqual(labels([front, side], "The roof is flat."), [])
+        self.assertEqual(labels([], "The Post carries the roof."), ["vocabulary.prose-only"])
+
     def test_an_evidence_label_needs_a_read_of_the_named_record(self):
         def case(records, *sections):
             return observe({"case_id": "reads", "adapter": "report", "input": {

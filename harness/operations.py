@@ -2318,6 +2318,33 @@ def request_parts(prompt):
                     " ,;:.()-\u2013\u2014"))
 
 
+def request_work(prompt, parts=None):
+    """Return the kinds of work and the permissions that a request states. It selects no route and grants no permission."""
+    from .requests import work
+
+    def pair(value):
+        value = re.sub(r"\s{2,}", " ", value)  # a pattern reads a long run of spaces again from each space
+        return INACTIVE_TEXT.sub(lambda found: "\ufff0" * len(found[0]), value), value
+
+    goals, limits = request_parts(prompt) if parts is None else parts
+    stops, clauses = [], []
+    for goal in goals:
+        for part in stop_parts(pair(goal)[1]):
+            masked, part = pair(part)
+            if STOP_ALONE.fullmatch(masked.strip()):
+                stops.append((masked, part))
+                continue
+            if stop_request(masked):
+                following = STOP_THEN.search(masked)
+                end = following.start() if following else len(part)
+                stops.append((masked[:end], part[:end]))
+                if not following:
+                    continue
+                masked, part = masked[following.end():], part[following.end():]
+            clauses.append((masked, part))
+    return work(clauses, [pair(value) for value in limits], stops)
+
+
 def restriction_line(line):
     """True when a line of a document states a restriction by the words that this module lists."""
     line = re.sub(r"^\s*(?:(?:[-*+>#]+|\d+[.)])\s+)+", "", line).replace("**", "").replace("__", "")
@@ -2651,9 +2678,17 @@ MAX_HOOK_BYTES = 4096
 MAX_HOOK_REFERENCES = 8
 
 
-def route_obligations(selected):
-    obligations = ["apply-project-instructions", "preserve-trusted-authorization"]
-    if selected["operation"] == RECONSTRUCTION and selected["mode"] == "authority-check":
+BASE_OBLIGATIONS = ("apply-project-instructions", "preserve-trusted-authorization")
+
+
+def route_obligations(selected, found=None):
+    """Return the obligation IDs of a route, then those of the kinds and permissions that `request_work` found."""
+    from .requests import condition_obligations
+
+    obligations = list(BASE_OBLIGATIONS)
+    if not selected:
+        pass
+    elif selected["operation"] == RECONSTRUCTION and selected["mode"] == "authority-check":
         obligations.extend(("verify-required-context", "satisfy-evidence-obligation", "use-permitted-local-evidence"))
     elif selected["mode"] == "wait":
         obligations.append("acknowledge-role-and-wait")
@@ -2665,10 +2700,65 @@ def route_obligations(selected):
             obligations.append("use-permitted-local-evidence")
         if selected["owner_profile"] == "software-engineer":
             obligations.extend(("load-engineering-discussion", "load-knowledge-search-for-methods"))
-    return obligations
+    return obligations + (condition_obligations(**found) if found else [])
 
 
-def compact_route(selected, *, store=None, state=None):
+def work_forms(found, idents, prompt, *, listed=False):
+    """Return the forms of the field `work` for the hook, the longest first. A shorter form names the command for the texts.
+
+    `listed` states that the reply gives each ID in `obligation_ids`. Then a shorter form repeats no ID.
+    """
+    from .requests import obligation_rows
+
+    stated = {name: row for name, row in found["permissions"].items() if row["state"] != "not_stated"}
+    rows = obligation_rows(idents)
+    # A quoted line and the last point change no instruction, so they change no command.
+    text = re.sub(r"(?m)^\s*>.*$", "", prompt).strip().rstrip(".")
+    text = text if text and text.isprintable() and len(text.encode()) <= 300 and not text.startswith("-") else "-"
+    more = dict(more=shlex.join(["eng_sk", "recall", text]), **({"input": RECALL_INPUT} if text == "-" else {}))
+
+    def form(permissions, obligations, **further):
+        return dict(kinds=found["kinds"], permissions=permissions, obligations=obligations, authority="NONE", **further)
+
+    def stating(row):
+        return dict(state=row["state"], **{name: [shortened(value, 120) for value in row[name]] for name in ("requested", "refused") if row[name]})
+
+    cut = any(len(value) > 120 for row in stated.values() for name in ("requested", "refused") for value in row[name])
+    shown, states = ({name: call(row) for name, row in stated.items()} for call in (stating, lambda row: {"state": row["state"]}))
+    if listed:
+        conditional = [row for row in rows if row["applies"] != "route"]
+        return [form(shown, rows, **(more if cut else {})), form(shown, conditional, **more), form(states, conditional, **more),
+                form(states, [], **more)]
+    conditional = [row if row["applies"] != "route" else dict(id=row["id"]) for row in rows]
+    return [form(shown, rows, **(more if cut else {})), form(shown, conditional, **more), form(states, conditional, **more),
+            form(states, [dict(id=row["id"]) for row in rows], **more),
+            form(states, [], obligation_total=len(rows), **more)]
+
+
+def fit_work(forms, build):
+    """Return the reply with the longest form that fits. An owner rule, a conflict, an exclusion and one
+    reference of each named object come before the texts of `work`.
+
+    `build(form)` returns the reply, or None when it does not fit, and the count of each kind of reference that it leaves out.
+    """
+    built = [(*build(form), "obligation_total" in form) for form in forms]
+    fitting = [row for row in built if row[0] is not None]
+    # The form without the obligation IDs comes in only for an owner rule or a conflict, and when no other form fits.
+    named = [row for row in fitting if not row[2]]
+    if named and min(row[1][:1] for row in named) <= min(row[1][:1] for row in fitting):
+        fitting = named
+    if not fitting:
+        return None
+    least = tuple(map(min, zip(*(omitted[:3] for _, omitted, _ in fitting))))
+    chosen = [row for row in fitting if row[1][:3] == least] or fitting[-1:]
+    # The first three forms hold the texts of the conditions. Their other parts give way to a further reference.
+    equal = [row for row in chosen if any(row is item for item in built[:3])] or chosen[:1]
+    return min(equal, key=lambda row: row[1][3:])[0]
+
+
+def compact_route(selected, *, store=None, state=None, found=None):
+    from .requests import obligation_rows
+
     m = package.manifest()
     role, mode = selected["owner_profile"], selected["mode"]
     skills = package.route_skill_ids(m, role, mode, selected["skills"])
@@ -2680,8 +2770,9 @@ def compact_route(selected, *, store=None, state=None):
     references = package.compact_references(
         m, role, mode, skills, operation=selected["operation"], subject=selected["subject"],
     )
-    payload = dict(selected, detail="compact", package_version=m["version"],
-                   obligation_ids=route_obligations(selected),
+    idents = route_obligations(selected, found)
+    payload = dict(selected, detail="compact", package_version=m["version"], obligation_ids=idents,
+                   work=dict(**(found or dict(kinds=[], permissions={})), obligations=obligation_rows(idents), authority="NONE"),
                    skills=[] if mode == "wait" else list(skills), skill_references=references)
     return dict(payload, digest=digest(payload))
 
@@ -2728,10 +2819,11 @@ def hook_fallback(selected, reason, *, permitted):
         fallback = "Use Knowledge Search for permitted local evidence retrieval."
     else:
         fallback = "Resolve the blocked requirement before routing the affected request."
-    obligations = route_obligations(selected)
+    obligations = selected.get("obligation_ids") or route_obligations(selected)
     route = dict(mode="blocked", requested_mode=mode, owner_profile=owner,
                  intent=selected["intent"], operation=selected["operation"],
-                 reason=reason, obligation_ids=obligations, fallback=fallback)
+                 reason=reason, obligation_ids=obligations, fallback=fallback,
+                 **({"work": selected["work"]} if "work" in selected else {}))
     return dict(decision="block", reason=encode({
         "status": "BLOCKED", "reason": reason, "route": route,
     }).decode())
@@ -2776,11 +2868,17 @@ def shortened(value, length=300):
 
 
 def fit_recall(payload, related, render):
+    """Return the reply of `recall_fit` without its counts."""
+    return recall_fit(payload, related, render)[0]
+
+
+def recall_fit(payload, related, render):
     """Add earlier work to a hook reply: the total, the command for every further reference, then the rows that fit.
 
     The exclusions of the earlier tasks come after the owner rules and the conflicts, before each other reference.
 
-    Return the reply, or None when the total and the command do not fit.
+    Return the reply, or None when the total and the command do not fit. Then return four values for what stays out: the count
+    of the owner rules and conflicts, the count of the exclusions, the count of the recorded objects without a reference, and the count of the references.
     """
     # One reference of each task comes before a second reference of the same task.
     first, repeated, tasks = [], [], set()
@@ -2795,6 +2893,7 @@ def fit_recall(payload, related, render):
              **({"differing_fields": row["differing_fields"]} if "differing_fields" in row else {}),
              **({"cause": shortened(row["cause"])} if row.get("cause") else {}), "memory": row["memory"]}
             for row in (*first, *repeated)]
+    names = [row.get("scope", {}).get("object") for row in (*first, *repeated)]
     rules, conflicts = (sum(row["reference"]["kind"] == kind for row in rows) for kind in MANDATORY_KINDS)
     limits = list(dict.fromkeys(row["text"] for row in related["exclusions"]))
     withheld = related["withheld_exclusions"]
@@ -2824,25 +2923,29 @@ def fit_recall(payload, related, render):
 
     command = next((item for item in related["commands"] if fits(reply(0, item))), None)
     if command is None:
-        return None
-    best, given = reply(0, command), []
+        return None, ()
+    best, given, placed = reply(0, command), [], 0
     for shown in range(len(rows) + 1):
         candidate = reply(shown, command, given)
         if not fits(candidate):
             break
-        best = candidate
+        best, placed = candidate, shown
         if shown == rules + conflicts:
             # An exclusion limits the work, so it comes before the references that only inform.
             for limit in limits:
                 if fits(candidate := reply(shown, command, [*given, limit])):
                     given.append(limit)
                     best = candidate
-    return best
+    return best, (max(rules + conflicts - placed, 0), len(limits) - len(given), len(set(names)) - len(set(names[:placed])), len(rows) - placed)
 
 
 def suggestion_route(store, prompt):
     """Give the hook a suggestion and the earlier work for a request that no pattern routes. It selects nothing."""
-    state, related = None, None
+    from .requests import engineering_subject, suggest
+
+    state, related, found = None, None, request_work(prompt)
+    # A restriction alone asks for no work. Ordinary conversation reads no journal.
+    asks = bool(found["kinds"]) or any(row["requested"] for row in found["permissions"].values())
     if names_object(request_names(prompt)[0]):
         # Ordinary conversation continues when the journal is unreadable.
         try:
@@ -2854,10 +2957,21 @@ def suggestion_route(store, prompt):
             related = None
     suggestion = request_suggestion(store, prompt, state)
     # A rule alone does not make conversation a task. A rule on a named object has a match.
-    if not related or not any("match" in row for row in related["references"]):
-        return hook_context(suggestion) if suggestion else {}
-    lead = suggestion + " " if suggestion else ""
-    return fit_recall({}, related, lambda payload: hook_context(lead + "Earlier work: " + encode(payload).decode()))
+    matched = bool(related) and any("match" in row for row in related["references"])
+
+    def answer(work=None):
+        lead = "Work instructions: " + encode(work).decode() + "\n" if work else ""
+        if matched:
+            lead += suggestion + " " if suggestion else ""
+            return recall_fit({}, related, lambda payload: hook_context(lead + "Earlier work: " + encode(payload).decode()))
+        response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
+        return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
+
+    if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")):
+        response = fit_work(work_forms(found, route_obligations(None, found), prompt), answer)
+        if response is not None:
+            return response
+    return answer()[0] or {}
 
 
 LANGUAGE_NOTICE = ("The stop patterns read English and French. They know no first word and fewer than one of four words of this "
@@ -2946,18 +3060,34 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         return {}
     role = selected["owner_profile"]
     mode = selected["mode"]
+    request = selected.get("subject") or "" if prompt is None else prompt
+    found = request_work(request)
     if mode == "local-retrieval" and any(
         RETRIEVAL_CONSTRAINT.match(action) for action in constraint_actions(selected["constraints"])
     ):
         mode = "blocked"
         selected.update(mode=mode, reason="retrieval-conflicts-with-constraint",
                         next_action="Identify an evidence source allowed by the stated constraint.")
+    obligations = route_obligations(selected, found)
+    forms = work_forms(found, obligations, request, listed=True)
+    # A reply that keeps the selected route without texts names the command that gives them.
+    selected["work"] = forms[-1]
+
+    def blocked(reason):
+        def build(work):
+            response = dict(decision="block", reason=encode({
+                "status": "BLOCKED", "reason": reason, "route": dict(selected, work=work, obligation_ids=obligations),
+            }).decode())
+            return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
+
+        return fit_work(forms, build) or hook_fallback(dict(selected, work=forms[-1]), "compact-byte-limit", permitted=False)
+
     try:
         if mode in package.ROUTE_MODES:
-            selected = compact_route(selected, store=store, state=state)
+            selected = compact_route(selected, store=store, state=state, found=found)
         else:
+            selected["obligation_ids"] = route_obligations(selected, found)
             components.require_skills(store, state, components.ROUTER, *selected["skills"])
-            selected["obligation_ids"] = route_obligations(selected)
             if mode == "authority-check" and selected["operation"] == RECONSTRUCTION:
                 require("local" in effective["locations"], "local harness unavailable")
                 manifest = package.manifest()
@@ -2970,7 +3100,7 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                         raise package.RouteSourceError("reconstruction section changed")
                     references.append(reference)
                 selected.update(detail="compact", package_version=manifest["version"], skill_references=references)
-                selected["digest"] = digest(selected)
+                selected["digest"] = digest(selected)  # `render` computes it again with the final form of `work`
     except package.RouteSourceError:
         return hook_fallback(selected, "compact-source-unverified", permitted=False)
     except package.RouteSectionError:
@@ -2978,43 +3108,38 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     except (ValueError, KeyError) as error:
         selected.update(mode="blocked", reason="required-component-unavailable",
                         next_action="Restore the required component before resuming the affected operation.")
-        response = dict(decision="block", reason=encode({
-            "status": "BLOCKED", "reason": str(error), "route": selected,
-        }).decode())
-        return response if hook_size(response) <= MAX_HOOK_BYTES else hook_fallback(
-            selected, "compact-byte-limit", permitted=False,
-        )
+        return blocked(str(error))
     if mode == "blocked":
-        response = dict(decision="block", reason=encode({
-            "status": "BLOCKED", "reason": selected["reason"], "route": selected,
-        }).decode())
-        return response if hook_size(response) <= MAX_HOOK_BYTES else hook_fallback(
-            selected, "compact-byte-limit", permitted=False,
-        )
+        return blocked(selected["reason"])
+    fallback = dict(selected, work=forms[-1])
     if len(selected.get("skill_references", ())) > MAX_HOOK_REFERENCES:
-        return hook_fallback(selected, "compact-reference-limit", permitted=True)
+        return hook_fallback(fallback, "compact-reference-limit", permitted=True)
+
+    def render(payload):
+        payload = dict(payload)
+        refresh_route_digest(payload)
+        return hook_context("Routing decision: " + encode(payload).decode())
+
     if mode in {"discussion", "local-retrieval", "planning", "authority-check"} and selected.get("subject"):
         # A continuation names no object in its words; the verified task context supplies it.
         text = selected["subject"] if prompt is None or selected["intent"] == "continuation" else prompt
         related = related_recall(store, state, text, operation=selected["operation"],
                                  task=current_recall_task(store, state, selected, context))
         if related["references"] or related["diagnostics"]:
-            def render(payload):
-                refresh_route_digest(payload)
-                return hook_context("Routing decision: " + encode(payload).decode())
-            response = fit_recall(selected, related, render)
-            if response is None and len(selected["subject"]) > 400 and hook_size(render(dict(selected))) <= MAX_HOOK_BYTES:
+            response = fit_work(forms, lambda work: recall_fit(dict(selected, work=work), related, render))
+            if response is None and len(selected["subject"]) > 400 and hook_size(render(fallback)) <= MAX_HOOK_BYTES:
                 # The client holds the request. Shorten its copy before the total and the command get lost.
-                response = fit_recall(dict(selected, subject=selected["subject"][:-300] + "..."), related, render)
+                response = fit_recall(dict(fallback, subject=selected["subject"][:-300] + "..."), related, render)
             if response or related["references"]:
-                return response or hook_fallback(selected, "compact-byte-limit", permitted=mode in package.ROUTE_MODES)
+                return response or hook_fallback(fallback, "compact-byte-limit", permitted=mode in package.ROUTE_MODES)
         elif related["other_sessions"]:
             selected = dict(selected, other_sessions=related["other_sessions"])
-            refresh_route_digest(selected)
-    response = hook_context("Routing decision: " + encode(selected).decode())
-    return response if hook_size(response) <= MAX_HOOK_BYTES else hook_fallback(
-        selected, "compact-byte-limit", permitted=mode in package.ROUTE_MODES,
-    )
+
+    def build(work):
+        response = render(dict(selected, work=work))
+        return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
+
+    return fit_work(forms, build) or hook_fallback(fallback, "compact-byte-limit", permitted=mode in package.ROUTE_MODES)
 
 
 def target(store, name):
@@ -9513,7 +9638,7 @@ def named_subject(goals, asked, recorded):
 
 
 def project_context(store, state, text, related, rows, sources, *, operation=None, limit=RECALL_PAGE, more=None):
-    """Group the references of one request: subject, goal, limits, instructions, failures, earlier work and gaps.
+    """Group the references of one request: subject, goal, kinds of work, permissions, limits, instructions, failures, earlier work and gaps.
 
     The function reads the journal snapshot and the rows of the searched sources. It fills no gap.
     """
@@ -9608,6 +9733,16 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         else:
             changed.append(dict(item, state=row["pins"], reason=row["reason"]))
 
+    from .requests import obligation_rows
+
+    work = request_work(text, related["parts"])
+    if not work["kinds"]:
+        gaps.append(dict(field="work.kinds", reason="the English and French words of the request name no kind of work; read the request"))
+    if silent := [name for name, row in work["permissions"].items() if row["state"] == "not_stated"]:
+        gaps.append(dict(field="work.permissions", reason=f"no word of the request states {', '.join(silent)}; a synonym, another "
+                                                          "language or an implicit wish gives not_stated"))
+    work.update(obligations=obligation_rows(route_obligations(selected, work)), authority="NONE")
+
     decisions, unread = object_decisions(store, state, asked, PRIVATE_TEXT)
     gaps += [dict(field="decisions", reason=reason) for reason in unread]
     read = ", ".join(row["source"] for row in sources if row["outcome"] != "not_searched" or row["source"] == "tasks")
@@ -9618,7 +9753,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         shown = items[:max(limit, least)]
         return dict(total=len(items), items=shown, **({"more": more} if len(shown) < len(items) else {}))
 
-    result = dict(subject=dict(text=selected.get("subject") or goal["text"], state=subject_state, objects=list(asked)), goal=goal,
+    result = dict(subject=dict(text=selected.get("subject") or goal["text"], state=subject_state, objects=list(asked)), goal=goal, work=work,
                   exclusions=listed("exclusions", exclusions), instructions=listed("instructions", instructions, len(files)),
                   decisions=listed("decisions", decisions),
                   failures=listed("failures", failures), earlier_work=listed("earlier_work", earlier),

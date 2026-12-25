@@ -675,6 +675,10 @@ def invoke(store, args):
                 if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
                     return operations.prepare(store, data["operation"], data["request"])
         return job
+    if action == "delegate":
+        from .delegation import check_delegation, delegate
+
+        return (check_delegation if args.check else delegate)(store, read())
     if action == "recall":
         return operations.recall_page(store, store.snapshot(), sys.stdin.read() if args.text == "-" else args.text,
                                       operation=args.operation, task=args.task, after=args.after,
@@ -702,6 +706,8 @@ def slash_arguments(argv):
 def exit_code(action, value):
     """Return 1 for a request without a usable result, and for a status of such a request."""
     status = value.get("status")
+    if action == "delegate":
+        return int("READY" != status and value.get("result") != "PASS")
     if action == "recover" and status == "INTERRUPTED":
         return 0  # The command reached its goal.
     return int(operations.lacks_result(value) or value.get("claim_state") == "ENDED"
@@ -796,6 +802,9 @@ def main(argv=None):
     recall.add_argument("--limit", type=reference_count, default=operations.RECALL_PAGE,
                         help="number of references of one page, or all. The default is %(default)s")
     recall.add_argument("--after", help="cursor of the previous page")
+    delegate = commands.add_parser("delegate", help="prepare a part of a request for another agent from JSON on stdin")
+    delegate.add_argument("--check", action="store_true",
+                          help="compare the return of the agent with its receipt from JSON on stdin")
     for action in ("resume", "recover", "cancel"):
         cmd = commands.add_parser(action)
         cmd.add_argument("request_id")
