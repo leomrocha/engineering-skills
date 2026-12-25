@@ -293,6 +293,163 @@ class ExactOrder(Case):
         self.assertEqual([row['id'] for row in page['matches']], words)
 
 
+class NamedOrder(Case):
+    """The record that the request names, the tie of a page and a record, and the pages of one order."""
+
+    def concept(self, alias, entity, *forms, facts=()):
+        self.write(alias, ("INSERT OR IGNORE INTO kb_domain(domain_id,label) VALUES('dom','Domain')",),
+                   ("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'class')", (entity,)),
+                   ("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES(?,?,'dom','x','domain_passage','p')",
+                    ('m-' + entity, entity)))
+        for number, form in enumerate(forms):
+            ident = f'{entity}-{number}'
+            self.write(alias, ('INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,?,?)', (ident, form, 'en', form.casefold())),
+                       ("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES(?,?,'canonical')", ('m-' + entity, ident)))
+        for ident, subject, predicate, value, kind in facts:
+            self.write(alias, ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                               "VALUES(?,?,?,?,?,'en','asserted','p')", (ident, subject, predicate, value, kind)))
+
+    def pages(self, alias, *texts):
+        for number, text in enumerate(texts, 1):
+            self.write(alias, ("INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,page_number,locator,"
+                               "title,content,ngram_text,discovery_status,text_status,ocr_status,created_at) VALUES(?,'manual','ed',?,"
+                               "'pdf',?,?,'',?,?,'ready','extracted_text','not_applicable','t')",
+                               (f'page-{number}', 'a' * 64, number, f'page {number}', text, discovery._ngram_text(text))))
+
+    def ids(self, term, **args):
+        return [row['id'] for row in self.call(term, **args)['matches']]
+
+    def test_the_fact_of_the_named_subject_comes_before_the_pages(self):
+        for number, name in enumerate(('Error budget', 'Presión de diseño', '安全率')):
+            with self.subTest(name=name):
+                alias = f'kb{number}'
+                self.add(alias, index=False, facts=0, pages=0)
+                self.concept(alias, 'x:thing', name, facts=[('a-link', 'x:other', 'x:uses', 'x:thing', 'entity'),
+                                                             ('b-own', 'x:thing', 'x:hasNote', 'A long note on the use of the thing in the plant', 'literal')])
+                self.pages(alias, f'{name} {name} {name}', f'the {name} of the plant')
+                search_index.build_index(self.paths[alias])
+                page = self.call(name.casefold(), sources=[alias])
+                self.assertEqual(page['matches'][0]['id'], 'b-own')
+                self.assertEqual(page['matches'][0]['match_explanation']['request'], 'name equals the request')
+                self.assertEqual({row['id'] for row in page['matches']}, {'a-link', 'b-own', 'page-1', 'page-2'})
+
+    def test_the_equal_text_comes_before_a_longer_text(self):
+        self.add('one', index=False, facts=0, pages=0)
+        for number, text in enumerate(('Close the inlet valve first', 'Drain', 'The tank has a relief path.')):
+            self.write('one', ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                               "VALUES(?,'part','hasNote',?,'literal','en','asserted','p')", (f'equal-{number}', text)))
+            self.pages('one') if number else self.pages('one', 'Close the inlet valve first', 'Drain drain drain', 'The tank has a relief path. The tank has a relief path.')
+        search_index.build_index(self.paths['one'])
+        for number, term in enumerate(('close the inlet valve first', 'Drain', '"The tank has a relief path."')):
+            with self.subTest(term=term):
+                first = self.call(term)['matches'][0]
+                self.assertEqual((first['id'], first['match_explanation']['request']), (f'equal-{number}', 'text equals the request'))
+
+    def test_one_named_record_takes_the_first_place_and_the_others_keep_their_points(self):
+        self.add('one', index=False, facts=0, pages=0)
+        self.concept('one', 'x:pump', 'Pump', facts=[(f'own-{n}', 'x:pump', 'x:hasNote', 'note' + ' word' * n, 'literal') for n in range(4)])
+        self.pages('one', 'pump pump', 'the pump')
+        search_index.build_index(self.paths['one'])
+        rows = self.ids('pump')
+        self.assertEqual([ident.split('-')[0] for ident in rows], ['own', 'page', 'own', 'page', 'own', 'own'])
+
+    def test_an_exact_quantity_stays_before_a_name(self):
+        self.add('one', index=False, facts=0, pages=0)
+        self.concept('one', 'x:value', '7 mΩ', facts=[('a-name', 'x:value', 'x:hasNote', 'grade', 'literal'),
+                                                       ('b-exact', 'x:part', 'x:hasNote', 'the winding has 7 MΩ after the bake', 'literal')])
+        search_index.build_index(self.paths['one'])
+        self.assertEqual(self.ids('7 MΩ'), ['b-exact', 'a-name'])
+        self.assertEqual(self.ids('7 mΩ'), ['a-name', 'b-exact'])
+
+    def test_the_greater_share_of_the_request_words_decides_a_tie(self):
+        for number, (fact, text, first) in enumerate((
+                ('gasket torque sequence', 'gasket', 'fact'), ('gasket', 'gasket torque sequence', 'discovery'), ('gasket torque', 'gasket torque', 'discovery'))):
+            with self.subTest(fact=fact, text=text):
+                alias = f'kb{number}'
+                self.add(alias, index=False, facts=0, pages=0)
+                self.write(alias, ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                                   "VALUES('f','part','hasNote',?,'literal','en','asserted','p')", (fact + ' x',)))
+                self.pages(alias, text)
+                search_index.build_index(self.paths[alias])
+                self.assertEqual(self.call('gasket torque sequence colour', sources=[alias])['matches'][0]['kind'], first)
+
+    def test_a_figure_has_no_share(self):
+        share = catalog_search.request_share('pump seal')
+        keys = [('media', 'm', None), ('fact', 'f', None)]
+        hits = type('Hits', (), {'fields': lambda self, db, rows: {key: (dict(title='pump seal'), []) for key in keys}})()
+        ranking = type('Ranking', (), dict(words={key: (0, key) for key in keys}, hits=hits, pages={}))()
+        with patch.object(catalog_search, 'word_weights', lambda db, words: dict.fromkeys(words, 1.0)):
+            self.assertEqual(share(ranking, None, keys), {('fact', 'f', None): 2.0})
+        self.assertIsNone(catalog_search.request_share('what is the'))
+
+    def test_each_step_of_the_order_gives_the_complete_order(self):
+        points = {('fact', f'f{n:03}', None): 1 / (60 + n // 6) for n in range(500)}
+        shares = {key: int(key[1][1:]) * 7 % 5 for key in points}
+        asked_for = []
+
+        def share(db, keys):
+            asked_for.append(len(keys))
+            return shares
+        whole, steps = (catalog_search.Ranking(points, {}, share=share) for _ in range(2))
+        whole.advance(None, 500)
+        asked_for.clear()
+        steps.advance(None, 3)
+        self.assertLess(sum(asked_for), 100)         # a page reads the texts of its own ties only
+        steps.share = lambda db, keys: (_ for _ in ()).throw(sqlite3.OperationalError('interrupted'))
+        with self.assertRaises(sqlite3.OperationalError):
+            steps.advance(None, 400)
+        steps.share = share
+        for count in range(1, 501, 7):
+            steps.advance(None, count)
+        steps.advance(None, 500)
+        self.assertEqual(steps.final, whole.final)
+        self.assertEqual([row[4] for row in whole.final], sorted(points, key=lambda key: (-points[key], -shares[key], key[1])))
+
+    def test_the_pages_of_a_search_hold_each_match_once(self):
+        self.add('one', index=False, facts=0, pages=0)
+        self.concept('one', 'x:pump', 'Pump', facts=[(f'own-{n:02}', 'x:pump', 'x:hasNote', f'pump row {n}', 'literal') for n in range(45)])
+        self.pages('one', *(f'pump page {n}' + ' pump' * (n % 4) for n in range(45)))
+        search_index.build_index(self.paths['one'])
+        rows = self.union('pump', page_size=7)
+        self.assertEqual(len(rows), 90)
+        catalog_search.RANKINGS.clear()
+        self.assertEqual(rows, self.union('pump', page_size=100))
+
+    def test_an_older_index_and_an_absent_index(self):
+        self.add('one', index=False, facts=0, pages=0)
+        self.concept('one', 'x:pump', 'Pump', facts=[('a', 'x:pump', 'x:hasNote', 'pump of the plant', 'literal')])
+        self.pages('one', 'relief path relief path', 'pump pump')
+        self.assertEqual(set(self.ids('pump')), {'a', 'page-2'})
+        search_index.build_index(self.paths['one'])
+        self.write('one', ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                           "VALUES('late','part','hasNote','Relief path','literal','en','asserted','p')",))
+        first = self.call('relief path')['matches'][0]
+        self.assertEqual((first['id'], first['match_explanation']['request']), ('late', 'text equals the request'))
+
+    def test_a_filter_leaves_out_the_named_record(self):
+        self.add('one', index=False, facts=0, pages=0)
+        self.concept('one', 'x:pump', 'Pump', facts=[('a', 'x:pump', 'x:hasNote', 'pump', 'literal')])
+        self.pages('one', 'pump')
+        search_index.build_index(self.paths['one'])
+        self.assertEqual(self.ids('pump', kinds=['discovery']), ['page-1'])
+
+    def test_a_reached_time_limit_and_an_earlier_order(self):
+        self.add('one', index=False, facts=0, pages=0)
+        self.pages('one', 'pump', 'pump pump')
+        self.write('one', ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                           "VALUES('a','part','hasNote','pump','literal','en','asserted','p')",))
+        search_index.build_index(self.paths['one'])
+        with patch.object(catalog_search, 'MATCH_ORDER', 'match order 1'):
+            earlier = self.call('pump', page_size=1)['page']['snapshot']
+        with self.assertRaisesRegex(ValueError, 'snapshot'):
+            self.call('pump', page_size=1, offset=1, snapshot=earlier)
+        catalog_search.RANKINGS.clear()
+        with patch.object(catalog_search, 'named_records', side_effect=sqlite3.OperationalError('interrupted')):
+            page = self.call('pump')
+        self.assertEqual(({row['id'] for row in page['matches']}, page['outcome'], page['page']['snapshot']), ({'a', 'page-1', 'page-2'}, 'incomplete', None))
+        self.assertIn('name-order-incomplete', page['sources'][0]['indexes'])
+
+
 class RequestedForms(Case):
     def test_the_documents_of_requested_facts_equal_the_documents_of_all_facts(self):
         self.add('one', index=False, facts=5, pages=0)

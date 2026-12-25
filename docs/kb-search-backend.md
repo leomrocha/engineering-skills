@@ -98,7 +98,20 @@ The matches that hold each corrected word come first, and each match of the type
 `uv run --offline --no-sync python -B benchmarks/search_replies.py` shows a corrected search, the text of each reference and two refusals with invented records.
 
 
-SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. Pages of documents (`discovery`) have an index in the source file with its own BM25 scale. The server joins the two lists of a source by their ranks: each list adds `1/(60+rank)` for a record (`joined_points` in `kb/catalog_ranking.py`). A contents page or an index page of a document gets a quarter of its points. The server compares no BM25 magnitudes of separate indexes. Sources alternate by the rank in each source. Ties sort by points, source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
+SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. Pages of documents (`discovery`) have an index in the source file with its own BM25 scale. The server joins the two lists of a source by their ranks: each list adds `1/(60+rank)` for a record (`joined_points` in `kb/catalog_ranking.py`). A contents page or an index page of a document gets a quarter of its points. The server compares no BM25 magnitudes of separate indexes. Sources alternate by the rank in each source. "Order of the matches" gives the order inside one source. At one rank, the sources stand in the order of their points and their alias. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
+
+### Order of the matches
+
+`Ranking` in `kb/catalog_search.py` orders the matches of one source by these levels:
+
+1. The count of the exact quantities of the request ("Numbers and units" gives the rule).
+2. One record that the request names. The name of the record or its complete text equals the request, without case and diacritics. A fact about the named subject, a statement, a passage and a resource come before a fact with another name and before a figure. Among several named records, the one with the most points takes the place.
+3. The joined points of the two lists, and of the vectors when the user turned them on.
+4. At equal points, another record that the request names.
+5. At equal points, the record that holds the greater share of the request words. A rare word has a greater weight, a question word has none, and a figure has the share 0. The server reads the texts of the tied matches of the asked pages only.
+6. The record kind, the identifier and the revision.
+
+`match_explanation.request` states `name equals the request` or `text equals the request` for each named record. The names come from the word index and the texts from the source (`named_records`). Without a ready index, the levels 2, 4 and 5 stay empty for the records. The comparison of the names uses at most half of the time that remains for the source. When it stops, the state holds `name-order-incomplete`, the outcome is `incomplete`, and the matches keep the other levels. A collection of a PostgreSQL server keeps the levels 1 and 3.
 
 The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (no upper limit) and `offset`. It returns vocabulary-prefix suggestions, the state of each source index, and `page` with `total` and `next_offset`. `documents` adds the counts of the sources. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
 

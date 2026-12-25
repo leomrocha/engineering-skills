@@ -2,7 +2,7 @@
 from array import array
 from base64 import b64decode
 from collections import OrderedDict, deque
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from decimal import Decimal
 from fractions import Fraction
 from heapq import heappop, heappush
@@ -26,7 +26,7 @@ from external_sources import PROVIDERS, query_edition
 from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
-from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
+from search_index import LANGUAGE_TAG, WORD, _normalize, _open_layers, language_condition, register_normalized
 import search_recovery
 from settings import count_limit
 
@@ -215,7 +215,7 @@ def _page_receipt(result, databases, catalog, args, before):
             ['weight'] if number else []))] for number, row in enumerate(used))))
     term = query.get('term')
     # The order of these requests depends on the source text, so a page of an earlier order does not continue.
-    order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
+    order = [MATCH_ORDER, *([EXACT_ORDER] if isinstance(term, str) and exact_first(term) else [])]
     asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'excerpt_size', 'time_limit', 'related_limit', 'recovery_limit')}
     snapshot = _token([asked_for, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
@@ -1241,6 +1241,8 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
 
 # The version of the order that puts the matches with an exact quantity or with the typed sound marks first.
 EXACT_ORDER = 'exact order 2'
+# A change of the levels of Ranking gets a new number, so that no page of an earlier order continues.
+MATCH_ORDER = 'match order 2'
 SUPERSCRIPTS = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 # Kana, Thai, Lao, Burmese and Khmer have marks that change the word. The word index removes them, so the source text decides.
 SOUND_MARKS = re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff]')
@@ -1375,17 +1377,26 @@ class Ranking:
     keys holds (kind, ID, revision) in the order of the points. The role of a page needs its text, so the class reads
     the roles only as far as a caller asks. A contents page or an index page then gets a quarter of its points.
     exact holds (count, entries of match_explanation) by key. A match with a higher count of exact quantities comes first.
+    named holds (level, text of match_explanation) by key of the records that the request names. The first of them with the
+    highest level comes before the other matches with the same count, and the others win a tie.
+    share(db, keys) gives the part of the request words that each match holds. It decides the other ties, also as far as a
+    caller asks. Without it, the kind and the ID decide.
     """
 
-    def __init__(self, points, pages, private=(), exact=None):
-        self.explained = exact or {}
-        if self.explained:
-            count = lambda key: self.explained.get(key, (0,))[0]
-            self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
-        else:
-            self.order = sorted([((0, -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items()])
+    def __init__(self, points, pages, private=(), exact=None, named=None, share=None):
+        self.explained, self.named, self.share, self.settled = exact or {}, named or {}, share, 0
+        count = lambda key: self.explained.get(key, (0,))[0]
+        level = lambda key: self.named.get(key, (0,))[0]
+        place = lambda key, value: (((-count(key) if self.explained else 0), -value, -level(key)), key[0], str(key[1]), key[2] or 0, key)
+        self.order = sorted([place(key, value) for key, value in points.items()])
+        chosen = [row for row in self.order if row[4] in self.named] if self.named else ()
+        if chosen:
+            best = min(chosen, key=lambda row: (row[0][0], row[0][2], row))
+            self.order.remove(best)
+            self.order.append(place(best[4], max(points.values()) + 1))
+            self.order.sort()
         self.first = sum(row[0][0] < 0 for row in self.order) if self.explained else 0      # the matches with an exact quantity
-        self.order += [((0, 0.0), 'private', str(key[1]), key[2] or 0, key) for key in private]
+        self.order += [((0, 0.0, 0), 'private', str(key[1]), key[2] or 0, key) for key in private]
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
@@ -1403,12 +1414,26 @@ class Ranking:
     def movable(self, row):
         return row[1] == 'discovery' and self.pages[row[4][1]][1] != 1.0
 
+    def settle(self, db, count):
+        """Put the matches with equal points in the order of their share, to the end of the tie that holds the place count."""
+        start = end = self.settled
+        while end < len(self.order) and (end < count or end > start and self.order[end][0] == self.order[end - 1][0]):
+            end += 1
+        rows = self.order[start:end]
+        tied = [row[4] for row, *near in zip(rows, [None, *rows], [*rows[1:], None]) if any(other and other[0] == row[0] for other in near)]
+        if tied:
+            share = self.share(db, tied)        # an interruption here leaves the ranking as it is
+            self.order[start:end] = sorted(rows, key=lambda row: (row[0], -share.get(row[4], 0), row[1:4]))
+        self.settled = end
+
     def advance(self, db, count):
         """Fix the first count places."""
         from discovery import ROLE_TEXT, page_roles
         with self.lock:
             count = min(count, len(self.order))
             while len(self.final) < count:
+                if self.share and self.settled <= self.position < len(self.order):
+                    self.settle(db, self.position + max(20, min(200, count - len(self.final))))
                 row = self.order[self.position] if self.position < len(self.order) else None
                 if row is None or self.later and self.later[0] < row:
                     self.final.append(heappop(self.later))
@@ -1421,7 +1446,7 @@ class Ranking:
                         found = page_roles(db, rowids, (self.match or {}).get('role_text', ROLE_TEXT))      # an interruption here leaves the ranking as it is
                         self.roles.update(dict.fromkeys(rowids, '') | found)
                     if self.roles[rowid]:
-                        heappush(self.later, ((row[0][0], row[0][1] * 0.25), *row[1:]))
+                        heappush(self.later, ((row[0][0], row[0][1] * 0.25, *row[0][2:]), *row[1:]))
                         self.position += 1
                         continue
                 self.final.append(row)
@@ -1478,7 +1503,119 @@ def record_key(kind, ident, revision):
     return kind, ident, None if kind == 'media' else revision
 
 
-def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=None):
+NAME, TEXT = 'name equals the request', 'text equals the request'
+
+
+def named_records(db, term, stopped=lambda: False):
+    """The records whose name or complete text equals the request: {key: (level, text of match_explanation)}.
+
+    Level 2: the name of a statement, a passage or a resource, a name of the subject of a fact, and an equal text. Level 1:
+    another name of a fact, and the title of a figure. The names come from the search index, and the texts from the source.
+    """
+    from discovery import form_entities
+    text = _normalize(term.replace('\0', ' ').strip().strip('"'))
+    words = WORD.findall(text)
+    index, _, changes = _open_layers(db) if words else (None, None, None)
+    if index is None:
+        return {}
+    # The phrase of one frequent word stands in many texts, so a text with one word has to begin with it.
+    phrase = '{title body} : ' + ('^' if len(words) == 1 else '') + '"' + ' '.join(words) + '"'
+    named, found = set(), {}
+    try:
+        index.set_progress_handler(lambda: int(stopped()), 1000)
+        for number in (0, 1) if changes is not None else (0,):
+            with changes.reader(stopped) if number else nullcontext(index) as layer:
+                if layer is None:
+                    raise sqlite3.OperationalError('interrupted')
+                gone = changes.gone if changes is not None and not number else ()
+                named.update(row for row in map(tuple, layer.execute(
+                    'SELECT DISTINCT kind,ident,revision FROM search_alias WHERE normalized=?', (text,))) if row not in gone)
+                for row in layer.execute('SELECT m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
+                                         'WHERE search_fts MATCH ?', (phrase,)):
+                    if tuple(row) not in gone:
+                        found.setdefault(row[0], set()).add(row[1])
+    finally:
+        index.close()
+    register_normalized(db)
+    tables, result = _tables(db), {}
+    if len(words) == 1 and 'kb_fact' in tables:
+        written = ' '.join(term.split()).strip('"')
+        found['fact'] = {row[0] for row in db.execute('SELECT fact_id FROM kb_fact WHERE object IN (SELECT value FROM json_each(?))', (
+            json.dumps(sorted({written, written.lower(), written.capitalize()})),))}
+    for kind, (table, key, column, level) in dict(
+            statement=('source_statement', 'statement_id', 'statement_text', 2), passage=('src_source_passage', 'passage_id', 'summary', 2),
+            fact=('kb_fact', 'fact_id', 'object', 2), media=('media_reference', 'media_reference_id', 'title', 1)).items():
+        if found.get(kind) and table in tables:
+            literal = " AND object_kind='literal'" if kind == 'fact' else ''
+            for ident, in db.execute(f'SELECT {key} FROM {table} WHERE {key} IN (SELECT value FROM json_each(?)) AND normalized({column})=?{literal}',
+                                     (json.dumps(sorted(found[kind])), text)):
+                result[kind, ident, None] = level, TEXT
+    if found.get('resource') and 'resource_revision' in tables:
+        for ident, revision, name in db.execute(
+                'SELECT resource_id,revision,normalized(title)=?1 FROM resource_revision LEFT JOIN source_statement USING(statement_id) '
+                'WHERE resource_id IN (SELECT value FROM json_each(?2)) AND (normalized(title)=?1 OR normalized(statement_text)=?1)',
+                (text, json.dumps(sorted(found['resource'])))):
+            result['resource', ident, revision] = 2, NAME if name else TEXT
+    facts = [ident for kind, ident, _ in named if kind == 'fact']
+    entities = form_entities(db, text, tables) if facts else ()
+    subjects = {row[0] for row in db.execute(
+        'SELECT fact_id FROM kb_fact WHERE fact_id IN (SELECT value FROM json_each(?)) AND subject IN (SELECT value FROM json_each(?))',
+        (json.dumps(facts), json.dumps(sorted(entities))))} if entities else set()
+    for kind, ident, revision in named:
+        level = 2 if kind != 'fact' or ident in subjects else 1
+        if level > result.get(record_key(kind, ident, revision), (0,))[0]:
+            result[record_key(kind, ident, revision)] = level, NAME
+    return result
+
+
+def request_share(term):
+    """The function share(ranking, db, keys) for the words of a request, or None for a request without a subject word.
+
+    The share of a match is the sum of the weights of the request words that begin a word of its text. A rare word has a
+    greater weight. A figure has the share 0, because its text is a short caption."""
+    from discovery import QUESTION_WORDS
+    words = [word for word in dict.fromkeys(WORD.findall(_normalize(term.replace('\0', ' ')))) if word not in QUESTION_WORDS]
+    if not words:
+        return None
+
+    def share(ranking, db, keys):
+        texts, rows = {}, {}
+        for key in keys:
+            if key[0] == 'discovery':
+                rows[ranking.pages[key[1]][0]] = key
+            elif key in ranking.words and ranking.hits is not None:
+                rows[key] = ranking.words[key][1]
+        hits = {key: row for key, row in rows.items() if type(key) is tuple}
+        if hits:
+            texts = {record_key(*key): ' '.join((*fields.values(), str(key[1]))) for key, (fields, _) in ranking.hits.fields(db, hits.values()).items()}
+        pages = [rowid for rowid in rows if type(rowid) is not tuple]
+        for rowid, *fields in db.execute('SELECT rowid,title,metadata_text,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
+                                         (json.dumps(pages),)) if pages else ():
+            texts[rows[rowid]] = ' '.join(filter(None, fields))
+        weights = word_weights(db, words)
+        result = {}
+        for key, text in texts.items():
+            if key[0] != 'media':
+                text = ' ' + ' '.join(WORD.findall(_normalize(text)))
+                result[key] = sum(weight for word, weight in weights.items() if ' ' + word in text)
+        return result
+    return share
+
+
+def word_weights(db, words):
+    """The inverse document frequency of each word in the word index. A word that the index lacks has the greatest weight."""
+    index, _, _ = _open_layers(db)
+    if index is None:
+        return dict.fromkeys(words, 1.0)
+    try:
+        count = index.execute('SELECT max(rowid) FROM search_meta').fetchone()[0] or 1
+        known = {word: index.execute('SELECT documents FROM search_term WHERE term=?', (word,)).fetchone() for word in words}
+        return {word: math.log1p((max(0, count - (row[0] if row else 0)) + .5) / ((row[0] if row else 0) + .5)) for word, row in known.items()}
+    finally:
+        index.close()
+
+
+def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=None, named=None, share=None):
     """Join the ordered lists of one source. Each list has its own ranks, because the scales of the scores differ.
 
     lexical holds (key, score, detail), match the pages of the word search, vectors (kind, ID, revision, similarity) or
@@ -1490,6 +1627,8 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
     models holds (label, weight, kinds, vectors) of each answering model of a search with further models, the model of the
     knowledge base first. The models that hold vectors of one kind share the weight 1 in the ratio of their weights. Only
     the places count, because the similarities of two models have no common scale.
+
+    named comes from named_records and share from request_share. Without them, the order holds the points, the kind and the ID.
     """
     pages, words, copies = {}, {}, {}
     answers = models or ([(None, 1, None, vectors)] if vectors is not None else [])
@@ -1543,7 +1682,8 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
         values = sorted(points.values(), reverse=True)
         order = sorted(points, key=lambda key: (first.get(key, 2), -points[key], key[0], str(key[1]), key[2] or 0))
         points = {key: value - place * 1e-15 for place, (key, value) in enumerate(zip(order, values))}
-    ranking = Ranking(points, pages, private, exact)
+    named = {key: value for key, value in (named or {}).items() if key in points}
+    ranking = Ranking(points, pages, private, exact, named, share and (lambda source, keys: share(ranking, source, keys)))
     ranking.words, ranking.word_places = words, places
     # A record that only a further model finds has no similarity of the model of the knowledge base.
     ranking.similarity = found[0][1] if vectors is not None else {}
@@ -1928,8 +2068,20 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                         raise
                     skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
+            named=None
+            if term.strip() and not first and (lexical or near):
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                late=lambda:source_stopped() or time.monotonic()>=step_end
+                db.set_progress_handler(lambda:int(late()),1000)
+                try:
+                    named=named_records(db,term,late)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
             ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
-                                exact,answers,first)
+                                exact,answers,first,named,request_share(term))
         if not vector_models and args.get('mode') in {None,'','hybrid'} and re.search(r'[^\W_]',term) and not (
                 language or args.get('subject') or annotation_filters):
             # The reply names the further models when the search finds little without them.
@@ -2204,6 +2356,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     parts=[record.get(name) for name in ('subject','predicate','object')] if kind=='fact' else _texts(record)
                     notes=explain(item,wanted,[*map(str,parts),*annotation_texts(record.get('annotations'))])[1]
                 item['match_explanation'].update(notes or {})
+                if found in ranking.named:
+                    item['match_explanation']['request']=ranking.named[found][1]
                 if found in ranking.corrected:
                     item['match_explanation']['corrected']=next(row['corrected']['searched'] for row in states if row['kb']==alias)
                 if kind=='discovery' and record.get('added_forms'):
