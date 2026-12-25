@@ -223,6 +223,10 @@ class MediaReferenceTests(unittest.TestCase):
         self.assertEqual(byte_range(10), (200,0,9,None))
         self.assertEqual(byte_range(10,'bytes=2-5'),(206,2,5,'bytes 2-5/10'))
         self.assertEqual(byte_range(10,'bytes=-3'),(206,7,9,'bytes 7-9/10'))
+        # The end of a range after the file is the last byte. A start after the file has no byte.
+        self.assertEqual(byte_range(1024,'bytes=0-5000'),(206,0,1023,'bytes 0-1023/1024'))
+        self.assertEqual(byte_range(1024,'bytes=0-'),(206,0,1023,'bytes 0-1023/1024'))
+        with self.assertRaises(ValueError):byte_range(1024,'bytes=2000-3000')
         for value in ('bytes=10-11','bytes=8-2','bytes=0-1,4-5'):
             with self.subTest(value=value),self.assertRaises(ValueError):byte_range(10,value)
 

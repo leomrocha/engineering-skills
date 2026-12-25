@@ -48,6 +48,7 @@ def byte_range(size,header=None):
         start=int(left);end=int(right) if right else size-1
     elif right:
         suffix=int(right);start=max(0,size-suffix);end=size-1
-    if start>end or start>=size or end>=size:
+    end=min(end,size-1)          # RFC 9110: the server cuts the end of a range to the file
+    if start>end:
         raise ValueError('invalid byte range')
     return 206,start,end,f'bytes {start}-{end}/{size}'

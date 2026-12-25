@@ -232,6 +232,14 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             await page.set_viewport_size({'width':390,'height':844})
             self.assertTrue(await page.evaluate('document.body.scrollWidth <= innerWidth'))
 
+    async def test_only_a_media_file_may_stand_in_a_frame_of_the_page(self):
+        app = application(8765)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://127.0.0.1:8765') as client:
+            for path, value in (('/media', "'self'"), ('/', "'none'"), ('/app.js', "'none'")):
+                policy = (await client.get(path)).headers['content-security-policy']
+                self.assertIn(f"frame-ancestors {value};", policy, path)
+                self.assertIn("default-src 'self'; object-src 'none';", policy)
+
     async def test_cancelled_browser_search_stops_its_query_and_keeps_other_calls(self):
         started=threading.Event()
         real=search_index.search

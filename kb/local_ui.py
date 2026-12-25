@@ -98,7 +98,9 @@ class LocalOnly:
                     (b'cache-control', b'no-store'), (b'x-content-type-options', b'nosniff'),
                     (b'referrer-policy', b'no-referrer'),
                     (b'content-security-policy', b"default-src 'self'; object-src 'none'; "
-                     b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
+                     # The page shows a PDF of /media in a frame. No other response stands in a frame.
+                     b"frame-ancestors " + (b"'self'" if scope['path'] == '/media' else b"'none'") +
+                     b"; base-uri 'none'; form-action 'self'")])
             await send(message)
         await self.app(scope, receive, protected)
 
