@@ -504,6 +504,17 @@ class Quantities(unittest.TestCase):
         return found["disposition"], render(investigation=dict(
             id="I1", required_groups=[], children=[], missing_groups=[], typed_values=found["typed_values"], disposition=found["disposition"]))["markdown"]
 
+    def test_a_web_address_stays_as_a_locator_and_a_private_path_does_not(self):
+        address = "https://example.org/standard/5.2"
+        for locator, shown in ((address, address), ("C:/data/s.pdf", "locator withheld"), ("/Users/someone/s.pdf", "locator withheld")):
+            with self.subTest(locator=locator):
+                rows = [dict(claim=value, unit="mm", pin=dict(edition_id=name, locator=place))
+                        for value, name, place in ((12, "A", locator), (14, "B", "t1"))]
+                result = render(questions=[dict(id="Q1", question="Which gap?", evidence_requirement="gap")],
+                                required_evidence=[dict(id="gap", status="PASS", provisions=rows)])
+                self.assertIn(f"12 mm (edition A, {shown})", result["markdown"])
+                self.assertNotIn("someone", result["markdown"])
+
     def test_an_investigation_shows_the_basis_of_two_values_that_agree(self):
         _, markdown = self.text(dict(value=12.0, uncertainty=0.6, edition="2015", datum="A"), dict(value=12.5, uncertainty=0.5, edition="2020", datum="A"))
         for part in ("c1: gap = 12.0 mm (uncertainty 0.6 mm; datum A; edition 2015)", "c2: gap = 12.5 mm (uncertainty 0.5 mm; datum A; edition 2020)",
