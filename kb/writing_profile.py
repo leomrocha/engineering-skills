@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
+from collection_store import Storage, StoreFault
 from mcp_catalog import launch_paths, open_catalog, records
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,11 +75,17 @@ def defaults(locations):
                 **{'global': read_default(locations['global'], 'common', PROFILES)})
 
 
-def lookup_evidence(term):
+def lookup_evidence(term, project=None):
     cfg, root = launch_paths(None, None)
     with ExitStack() as stack:
-        catalog, databases = open_catalog(cfg, stack, root)
+        if Storage(project):
+            catalog, databases = open_catalog(cfg, stack, root, project=project, selected={'controlled-language'})
+        else:
+            catalog, databases = open_catalog(cfg, stack, root)
         if 'controlled-language' not in databases:
+            info = catalog.get('controlled-language', {})
+            if info.get('_remote'):
+                raise StoreFault('server', info.get('error') or 'The copy postgresql of controlled-language does not support this lookup.')
             raise ValueError(catalog.get('controlled-language', {}).get('error', 'controlled-language KB unavailable'))
         db = databases['controlled-language']
         editions = [dict(row) for row in db.execute(
@@ -102,6 +109,8 @@ def digest(value):
 def lookup_diagnostic(error):
     """Expose recovery guidance without returning paths, SQL or exception details."""
     message = str(error)
+    if isinstance(error, StoreFault):       # its text names no host, user or path
+        return 'lookup_failed', message
     if message == 'project has no designated canonical data root':
         return 'missing_data_root', 'Set data_root in .engineering-skills/data.json to the canonical data checkout.'
     if message == 'designated data root lacks a Git checkout marker':
@@ -146,7 +155,7 @@ def brief(args, locations):
         unavailable.append(dict(operation='formal-check', outcome='unable_to_run',
                                 reason='use the edition-specific audit with applicability and review receipts'))
     try:
-        lookup = lookup_evidence(args.term)
+        lookup = lookup_evidence(args.term, locations['project'].parent.parent)
     except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         code, reason = lookup_diagnostic(exc)
         failure = dict(outcome='unable_to_run', code=code, reason=reason)

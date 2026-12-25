@@ -33,6 +33,10 @@ The command stores a reference in the project's `.engineering-skills/data.json`.
 
 Owner-only private files inside an authorized project directory can offer `private_records`. This operation returns matching records and their stored resource links. The catalog rejects private paths outside the project and rechecks access before reading. Keep private receipts with their project.
 
+### Read which copy answers
+
+A project can hold `.engineering-skills/storage.json`. Each reply then holds `copy`: the complete file, the sample file, the PostgreSQL collection or the offline copy, with its revision and the reason. Name the copy in the answer when it is a sample or an offline copy: an empty result of a sample tells nothing about the complete collection. A `copy` with a null `name` means that the collection did not answer. Report its `cause`. Read another collection in its place only when the answer names this change. `kb/resources.py storage show` lists the choice of each alias.
+
 ### Use compact inventory and search references
 
 The catalog keeps the full `list_kbs` inventory as the default. Use `list_kbs` with `detail: "references"` when a caller needs a bounded inventory. The compact response contains alias availability, supported record kinds and tools, source revision, impact kinds, coverage counts and a page. An omitted `aliases` list selects the configured catalog aliases; an explicit list selects those exact aliases. `limit` defaults to 80 and has no upper limit, and 0 selects each alias. Continue with the returned `page.next_offset` and `page.snapshot`. Restart at offset 0 without the snapshot after an inventory snapshot error. The result envelope has a default limit of 81,920 UTF-8 bytes, so a response can contain fewer aliases than `limit`. `reply_bytes` sets another limit, and 0 means no limit. Keep `coverage.requested`, `coverage.probed`, `coverage.available` and `coverage.opened` with the page; these counts describe inventory coverage, not search matches.

@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 
+from collection_store import Storage, StoreFault, open_collection, refusal_cause, storage_file
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
@@ -22,7 +23,7 @@ from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, qu
 import settings
 from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
-from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
+from resource_store import BASE_TABLES, parse_json, public_only, verify_common
 import rule_search
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
@@ -731,7 +732,9 @@ def installed_file(path):
     return mini_file(path) if not os.path.lexists(path) and mini_file(path).is_file() else path
 
 
-def catalog_metadata(config, data_root=None, *, project=None, compact=False):
+def catalog_metadata(config, data_root=None, *, project=None, compact=False, storage=None):
+    """The aliases, files and discovered files of a project. storage gets the route of each alias (collection_store.Storage)."""
+    storage = Storage(project) if storage is None else storage
     canonical = read_config(CANONICAL_FILE)
     extra = read_config(config) if config else {}
     extensions = read_annotation_extensions(config)
@@ -754,6 +757,9 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
                 raise ValueError('ambiguous discovered source identity')
             discoveries[alias] = path,group,error
         paths.update({alias: row[0] for alias,row in discoveries.items()})
+    if storage:
+        storage.plan([*canonical, *extra], paths, discoveries,
+                     {name: data_root / rel for name, rel in canonical.items()} if data_root else {})
     return canonical, paths, extensions, discoveries, settings_record
 
 
@@ -804,7 +810,7 @@ def store_file_check(path):
     """
     path = Path(path).resolve()
     stamp = catalog_file_stamp(path)
-    with closing(dbopen(path)) as db:
+    with closing(open_collection(path, 'check')) as db:
         check_file(db)
         sealed = seal_passes(db)
         rule_search.store_general_rules(db)
@@ -843,7 +849,7 @@ class FileChecks:
         stamp = catalog_file_stamp(path)
         reason = None
         try:
-            with closing(dbopen(path)) as db:
+            with closing(open_collection(path, 'check')) as db:
                 check_file(db, foreign_keys=foreign_keys)
         except sqlite3.OperationalError:
             return      # a locked or replaced file: the next call starts a new check
@@ -898,20 +904,40 @@ def checked_capabilities(db, path):
     return layers, ops
 
 
-def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None):
+def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None):
+    """Open each selected alias. Return {alias: description} and {alias: SQLite connection}.
+
+    storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
+    the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
+    A server collection stands in the description as _server and has no connection in the second dictionary."""
     if metadata is None:
-        metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None)
+        storage = Storage(project) if storage is None else storage
+        metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None, storage=storage)
     canonical, paths, extensions, discoveries, _ = metadata
     catalog = {}
     connections = {}
-    identities = {}
+    identities = {row['_identity']: alias for alias, row in (opened or {}).items() if '_identity' in row}
     for alias, path in paths.items():
         if selected is not None and alias not in selected:
             continue
         info = catalog[alias] = {'kb': alias}
         if alias in extensions:
             info['_annotation_extensions'] = extensions[alias]
+        copy = None
         try:
+            if storage:
+                remote = not storage.routes[alias].local
+                info['_remote'] = remote
+                if remote and selected is None:
+                    continue
+                copy = info['_copy'] = storage.resolve(alias, path)
+                if copy.server is not None:
+                    stack.callback(copy.server.close)
+                    info.update(layers=list(copy.server.layers), tools=copy.server.tools, _server=copy.server, _opened=True)
+                    continue
+                if copy.fault is not None:
+                    raise copy.fault
+                path = copy.path
             if alias in discoveries:
                 _,group,error = discoveries[alias]
                 info.update(group=group,locations=[locator(project,path)])
@@ -919,7 +945,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     raise ValueError(error)
             if path is None:
                 raise ValueError('project has no designated canonical data root')
-            if alias in canonical and not (data_root / '.git').exists():
+            offline = copy is not None and copy.name == 'offline_copy'
+            if alias in canonical and not offline and not (data_root / '.git').exists():
                 raise ValueError('designated data root lacks a Git checkout marker')
             if not path.is_file():
                 raise ValueError('missing file or not a regular file')
@@ -929,7 +956,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             identity = (file_stat.st_dev, file_stat.st_ino)
             existing = identities.get(identity)
             if existing is not None:
-                if alias in discoveries:
+                if alias in discoveries and existing in catalog:
                     catalog[existing].setdefault('locations',[])
                     ref = locator(project,path)
                     if ref not in catalog[existing]['locations']:
@@ -938,11 +965,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     continue
                 raise ValueError('file is already designated by another alias')
             with ExitStack() as opening:
-                db = opening.enter_context(closing(dbopen(path)))
+                db = opening.enter_context(closing(open_collection(path)))
                 if selected is not None:
                     info['_opened'] = True
-                db.execute('PRAGMA query_only=ON')
-                db.execute('PRAGMA trusted_schema=OFF')
                 if {'private_record','private_reference'} == {n for n in table_names(db) if not n.startswith('sqlite_')}:
                     if access is None or not authorized_private(project,path):
                         info['_availability'] = 'denied'
@@ -962,12 +987,18 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             connections[alias] = db
             identities[identity] = alias
             info.update(layers=layers, tools=ops, _identity=identity)
-            if alias in canonical and path == mini_file(data_root / canonical[alias]):
+            if alias in canonical and not offline and path == mini_file(data_root / canonical[alias]):
                 info['subset'] = SUBSET.format(file=path.relative_to(data_root).as_posix())
-        except OSError:
+        except OSError as exc:
             info.update(error='cannot access designated KB file', tools=[])
+            if copy is not None:
+                copy.refuse(info['error'], refusal_cause(exc))
         except (ValueError, sqlite3.Error) as exc:
             info.update(error=str(exc), tools=[])
+            if copy is not None and copy.fault is None:
+                if copy.name == 'offline_copy':     # the server gives no answer, and the file does not pass
+                    info['error'] = f'{copy.reason.partition(". The offline")[0]}. Offline copy: {exc}'
+                copy.refuse(info['error'], refusal_cause(exc, info.get('_availability') == 'denied'))
     return catalog, connections
 
 
@@ -1021,6 +1052,59 @@ def unavailable_action(reason):
     return 'correct the cause that reason names'
 
 
+def published_copy(info, databases):
+    """{'copy': ...} for the reply about one alias, or {} for a project without a storage setting."""
+    copy = (info or {}).get('_copy')
+    if copy is None:
+        return {}
+    db = databases.get(info['kb'])
+    if db is None:
+        return {'copy': copy.public()}
+    from catalog_search import catalog_revision
+    try:
+        return {'copy': copy.public(catalog_revision(db, info)[0])}
+    except ValueError:
+        return {'copy': copy.public()}      # another file replaced the open one
+
+
+def storage_report(config, data_root, project, *, kb=None, check=False):
+    """The storage settings of a project and the copy of each alias. Without check the call opens no connection.
+
+    check opens each selected collection as a call of the server does."""
+    storage = Storage(project, report=True)
+    configured, official = launch_paths(config, data_root)
+    metadata = catalog_metadata(configured, official, project=project, compact=True, storage=storage)
+    paths = metadata[1]
+    if check and storage.needs_list(None if kb is None else [kb], paths):
+        storage.list_all(paths)
+    if kb is not None and kb not in paths:
+        raise ValueError('unknown KB alias: ' + kb + ''.join('; ' + text for text in storage.unlisted))
+    rows = []
+    with ExitStack() as stack:
+        chosen = [alias for alias in paths if kb in (None, alias)]
+        copies = {}
+        if check:
+            opened, connections = open_catalog(None, stack, official, project=project, access={}, selected=set(chosen),
+                                               metadata=metadata, storage=storage)
+            copies = {alias: published_copy(opened[alias], connections)['copy'] for alias in opened}
+        for alias in chosen:
+            route = storage.routes[alias]
+            if alias in copies:
+                public, passed_over = copies[alias], opened[alias]['_copy'].passed_over
+            elif not check:
+                copy = storage.resolve(alias, paths[alias], connect=False)
+                if route.local and (paths[alias] is None or not paths[alias].is_file()):
+                    copy.refuse('missing file or not a regular file' if paths[alias] else 'project has no designated canonical data root', 'absent')
+                public, passed_over = copy.public(), copy.passed_over
+            else:
+                continue        # the file of another alias
+            rows.append(dict(kb=alias, collection=route.collection, route=route.route, profile=route.profile, source=route.source,
+                             copy=public, passed_over=passed_over))
+    text = storage.settings.get('all_from')
+    return dict(settings=str(storage_file(project)) if storage.text is not None else None, collections=rows,
+                **({'all_from': text, 'listed': check} if text else {}))
+
+
 def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None):
     from catalog_search import TOOLS, catalog_revision, compact_page, impact_kinds
 
@@ -1038,14 +1122,19 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
             kinds.extend(kind for tool, kind in (('media_record', 'media'), ('discovery_record', 'discovery'))
                          if tool in tools)
             rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
-                             revision=revision, impact_kinds=impact_kinds(info),
+                             revision=revision, impact_kinds=impact_kinds(info), **published_copy(info, databases),
                              **({'subset': info['subset']} if 'subset' in info else {})))
+        elif info is not None and '_server' in info:
+            rows.append(dict(kb=alias, availability='available', kinds=info['_server'].kinds(), revision=info['_server'].token,
+                             tools=[*info['tools'], *(['fact_record'] if 'facts' in info['tools'] else [])], impact_kinds=[],
+                             **published_copy(info, databases)))
         else:
             status = 'absent' if info is None else info.get('_availability', 'unavailable')
             reason = 'unknown KB alias' if info is None else info.get('error', 'the source is unavailable')
             action = {'absent': 'check the exact alias', 'denied': 'obtain current project authorization',
                       'unavailable': unavailable_action(reason)}[status]
-            rows.append(dict(kb=alias, availability=status, kinds=[], tools=[], revision=None, reason=reason, action=action))
+            rows.append(dict(kb=alias, availability=status, kinds=[], tools=[], revision=None, reason=reason, action=action,
+                             **published_copy(info, databases)))
     base = dict(detail='references', outcome='complete', page=page, coverage=dict(
         requested=total, probed=len(aliases), available=sum(row['availability']=='available' for row in rows),
         opened=sum(bool(catalog.get(alias, {}).get('_opened', alias in databases)) for alias in aliases),
@@ -1114,6 +1203,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
     def published(alias, info, databases):
         from catalog_search import impact_kinds
         public = {key:value for key,value in info.items() if not key.startswith('_')}
+        public.update(published_copy(info, databases))
+        if 'copy' in public:
+            public['passed_over'] = info['_copy'].passed_over
         kinds = impact_kinds(info) if alias in databases else []
         if kinds:
             public['tools'] = list(dict.fromkeys([*info['tools'], 'impact']))
@@ -1147,6 +1239,12 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if pin is not None:
             from catalog_search import catalog_revision, record_digest, record_state
             alias = args['kb']
+            server = catalog.get(alias, {}).get('_server')
+            if server is not None:      # the transaction of the server reads one revision
+                if pin != server.token:
+                    raise ValueError('source revision changed, repeat the exact lookup under current access')
+                reply = execute(databases, name, {key: value for key, value in args.items() if key != 'source_revision'})
+                return dict(reply, source_revision=pin)
             if (not re.fullmatch(r'[0-9a-f]{64}', pin) or alias not in databases
                     or catalog_revision(databases[alias], catalog[alias])[0] != pin):
                 raise ValueError('source revision changed, repeat the exact lookup under current access')
@@ -1177,7 +1275,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             limit,offset=settings.count_limit(args.get('limit'),100),args.get('offset',0)
             if offset<0:
                 raise ValueError('offset must be nonnegative')
-            names=args.get('sources') or [a for a in catalog if a in databases]
+            names=args.get('sources') or [a for a in catalog if a in databases or catalog[a].get('_remote')]
             terms={};states=[]
             deadline=time.monotonic()+2
             from catalog_search import SNAPSHOT_MISMATCH, _token, catalog_revision
@@ -1185,6 +1283,10 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                                     else (None,None))) for kb in names]
             before=versions()
             for kb in names:
+                if '_server' in catalog.get(kb,{}):
+                    states.append(dict(kb=kb,outcome='incomplete',index='postgresql',
+                                       reason='the copy postgresql does not support search_autocomplete; search_kbs searches it'))
+                    continue
                 if kb not in databases:
                     states.append(dict(kb=kb,outcome='unavailable',reason=catalog.get(kb,{}).get('error','unknown KB')))
                     continue
@@ -1205,22 +1307,38 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                       if stable and before==versions() and all(row[1] for row in before if row[0] in databases) else None)
             if 'snapshot' in args and (not snapshot or args['snapshot']!=snapshot):
                 raise ValueError(SNAPSHOT_MISMATCH)
+            for state in states:
+                state.update(published_copy(catalog.get(state['kb']),databases))
             return dict(suggestions=[dict(term=term,documents=count) for term,count in ordered[offset:following]],
                         sources=states,page=dict(offset=offset,limit=limit or 0,total=len(ordered),snapshot=snapshot,
                                                  has_more=following<len(ordered),
                                                  next_offset=following if following<len(ordered) else None))
         alias = args['kb']
         if alias not in catalog:
-            available = sorted(name for name, entry in catalog.items() if 'error' not in entry)
+            available = sorted(name for name, entry in catalog.items() if 'error' not in entry or '_unopened' in entry)
             raise ValueError('unknown KB alias: ' + str(alias) + '; available aliases: ' + (', '.join(available) or 'none'))
         info = catalog[alias]
         if 'error' in info:
             raise ValueError(alias + ': ' + info['error'])
+        if '_server' in info:
+            server = info['_server']
+            if name not in server.supported:
+                raise ValueError(f'{alias} does not support {name}: the copy postgresql gives ' + ', '.join(server.supported) +
+                                 '. The route sqlite and an offline copy give the other tools')
+            params = {key: value for key, value in args.items() if key not in ('kb', 'source_revision')}
+            try:
+                found = server.reply(name, params, info.get('_annotation_extensions'))
+            except StoreFault as fault:
+                raise ValueError(f'{alias}: {fault}') from None
+            if 'page' in found:
+                found.update(recovered(databases, alias, name, params, found['page']), cache_identity=None,
+                             query={'tool': name, **{key: value for key, value in args.items() if not key.startswith('_')}})
+            return {'kb': alias, **found}
         if name == 'impact':
             if 'impact' not in published(alias, info, databases).get('tools', ()):
                 raise ValueError(alias + ' does not support impact')
             from catalog_search import impact
-            wrap = lambda value: {'kb': alias, 'result': value}
+            wrap = lambda value: {'kb': alias, 'result': value, **published_copy(info, databases)}
             return wrap(impact(databases, catalog, dispatch, read_records, args, observe, wrap=wrap))
         exact_fact = name == 'fact_record' and 'facts' in info['tools']
         if name not in info['tools'] and not exact_fact and not (
@@ -1351,14 +1469,50 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
         def refresh(configured, official):
             nonlocal session
             session.close()
-            active_access = {}
-            entries, readers = open_catalog(configured, session, official, project=project, access=active_access)
-            return entries, readers, active_access
-        catalog, connections, access = None, None, None
+            active_access, plan = {}, Storage(project)
+            details = catalog_metadata(configured, official, project=project, storage=plan)
+            entries, readers = open_catalog(configured, session, official, project=project, access=active_access, metadata=details,
+                                            storage=plan)
+            return entries, readers, active_access, details, plan
+        catalog, connections, access, metadata, storage = None, None, None, None, None
+
+        @contextmanager
+        def current(aliases, *, again=False):
+            """The catalogue for one call: the open files, and the server collections of aliases (None: each one).
+
+            A changed storage.json opens the files again. Each call opens its server collections itself and closes them."""
+            nonlocal catalog, connections, access, metadata, storage
+            if catalog is None or again or Storage(project).text != storage.text:
+                configured, official = launch_paths(config, data_root)
+                catalog = connections = access = metadata = storage = None      # refresh closes the readers, also when it fails
+                catalog, connections, access, metadata, storage = refresh(configured, official)
+            if not storage:
+                yield catalog, connections, access
+                return
+            plan, paths = storage.for_call(), dict(metadata[1])
+            if plan.needs_list(aliases, paths):
+                plan.list_all(paths)
+            wanted = {alias for alias, route in plan.routes.items() if not route.local and (aliases is None or alias in aliases)}
+            with ExitStack() as temporary:
+                entries, readers = open_catalog(None, temporary, launch_paths(config, data_root)[1], project=project, access={},
+                                                selected=wanted, metadata=(metadata[0], paths, *metadata[2:]), storage=plan, opened=catalog)
+                skipped = {} if aliases is None else {alias: dict(kb=alias, tools=[], _unopened=True, error='this call opens no copy of the collection')
+                                                      for alias, row in catalog.items() if row.get('_remote') and alias not in entries}
+                yield {**catalog, **skipped, **entries, **unlisted(plan, aliases, paths)}, {**connections, **readers}, access
+
+        def unlisted(plan, aliases, paths):
+            """A row for each unknown alias of a call when the list of a server profile is unavailable."""
+            return {alias: dict(kb=alias, tools=[], error='unknown KB alias; ' + '; '.join(plan.unlisted))
+                    for alias in aliases or () if plan.unlisted and alias not in paths}
+
         inventory_snapshots = {}
         from harness import local_models
         # The process of the optional local models loads its parts now, so that the first search finds them loaded.
-        local_models.warm(lambda: catalog_metadata(*launch_paths(config, data_root), project=project, compact=True)[1].values())
+        def local_files():
+            plan = Storage(project)
+            files = catalog_metadata(*launch_paths(config, data_root), project=project, compact=True, storage=plan)[1]
+            return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
+        local_models.warm(local_files)
 
         def compact_dispatch(name, args, observe):
             from catalog_search import compact_search_sources, compact_search_scope_gap
@@ -1366,7 +1520,11 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             validate_arguments(name, args, CATALOG_TOOLS)
             permitted = compact_permission()
             configured, official = launch_paths(config, data_root)
-            metadata = catalog_metadata(configured, official, project=project, compact=True)
+            plan = Storage(project)
+            metadata = catalog_metadata(configured, official, project=project, compact=True, storage=plan)
+            asked = called_aliases(name, args)
+            if plan.needs_list(asked, metadata[1]):
+                plan.list_all(metadata[1])
             if name == 'search_kbs' and compact_search_sources(args) is None:
                 return compact_search_scope_gap(args, metadata[1])
             _, paths, extensions, discoveries, settings_record = metadata
@@ -1380,6 +1538,8 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                     [(alias, str(paths.get(alias)), extensions.get(alias),
                       discoveries.get(alias, (None, None, None))[1:]) for alias in names],
                 ]
+                if plan:
+                    stamp.append([plan.identity, [plan.routes[alias].stamp() for alias in names if alias in plan.routes]])
                 supplied = args.get('snapshot')
                 receipt = inventory_snapshots.get(supplied)
                 if supplied is not None and receipt is None:
@@ -1400,8 +1560,9 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 scoped_access = {}
                 scoped_catalog, scoped_readers = open_catalog(
                     configured, temporary, official, project=project, access=scoped_access,
-                    selected=set(selected), metadata=metadata,
+                    selected=set(selected), metadata=metadata, storage=plan,
                 )
+                scoped_catalog.update(unlisted(plan, selected, paths))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
                 if name == 'list_kbs':
@@ -1420,21 +1581,29 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                                                          error='unknown KB alias', tools=[])
                 operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
                 result = operation(scoped_readers, name, args)
+                if 'kb' in args and isinstance(result, dict):
+                    result.update(published_copy(scoped_catalog.get(args['kb']), scoped_readers))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
                 return result
 
         def dispatch(_, name, args, observe=None):
-            nonlocal catalog, connections, access
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
             if compact or 'source_revision' in args:
                 return compact_dispatch(name, args, observe)
-            if catalog is None or name == 'list_kbs':
-                configured, official = launch_paths(config, data_root)
-                catalog, connections, access = None, None, None     # refresh closes the readers, also when it fails
-                catalog, connections, access = refresh(configured, official)
+            with current(called_aliases(name, args), again=name == 'list_kbs') as (entries, readers, permitted):
+                result = full_dispatch(entries, readers, permitted, name, args, observe)
+                if 'kb' in args and isinstance(result, dict):
+                    result.update(published_copy(entries.get(args['kb']), readers))
+                return result
+
+        def full_dispatch(catalog, connections, access, name, args, observe):
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
             operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
+            if name in LOCAL_VIEWS:
+                for alias in [args['kb']] if 'kb' in args else args.get('sources') or []:
+                    if '_server' in catalog.get(alias, {}):
+                        return operation(connections, name, dict(args, kb=alias))       # the refusal names the tools that work
             if name in {'graph_neighbors', 'random_graph_start'}:
                 from catalog_search import graph_neighbors, random_graph_start
                 function = graph_neighbors if name == 'graph_neighbors' else random_graph_start
@@ -1465,13 +1634,13 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return operation(connections, name, args)
 
         def proof(alias, identifier):
-            nonlocal catalog, connections, access
+            with current([alias]) as (entries, readers, _):
+                return proof_of(entries, readers, alias, identifier)
+
+        def proof_of(catalog, connections, alias, identifier):
             from reasoning import explain
 
-            if catalog is None:
-                configured, official = launch_paths(config, data_root)
-                catalog, connections, access = refresh(configured, official)
-            if 'facts' not in catalog.get(alias, {}).get('tools', ()):
+            if 'facts' not in catalog.get(alias, {}).get('tools', ()) or alias not in connections:
                 raise ValueError('No fact reader for this catalog')
             trace = explain(connections[alias], identifier)
             trace['citations'] = []
@@ -1486,10 +1655,22 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
         yield dispatch, proof
 
 
+# The operations of the local interface that read a file only.
+LOCAL_VIEWS = {'graph_neighbors', 'random_graph_start', 'browse', 'open_record'}
+
+
+def called_aliases(name, args):
+    """The aliases that a call names, or None for each one."""
+    if 'kb' in args:
+        return [args['kb']]
+    names = args.get('aliases') if name == 'list_kbs' else args.get('sources')
+    return [alias for alias in names if isinstance(alias, str)] if isinstance(names, list) and names else None
+
+
 # The modules that a call of the server loads. serve_catalog loads them before the first request, so that an update of the
 # package files changes no running server. A module that does not load refuses only the calls that need it: the call loads it
 # again, and its reply gives the error.
-CALL_MODULES = ('harness.local_models', 'harness.vector_models', 'harness.policy', 'harness.flags', 'catalog_search', 'catalog_ranking',
+CALL_MODULES = ('collection_store', 'harness.local_models', 'harness.vector_models', 'harness.policy', 'harness.flags', 'catalog_search', 'catalog_ranking',
                 'search_recovery', 'discovery', 'passages', 'ingestion', 'scoped_union', 'consult', 'explain', 'reasoning', 'lineage',
                 'embedding', 'vector_index', 'ontology')
 

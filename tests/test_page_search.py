@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'kb'))
 import discovery
 import mcp_catalog
+import resource_store
 import search_index
 from discovery import listing_role, search_discoveries
 
@@ -289,7 +290,7 @@ class PageSearch(unittest.TestCase):
             self.assertEqual(check.call_count, 2)
 
     def test_new_process_skips_the_check_of_a_file_that_the_index_build_checked(self):
-        with closing(mcp_catalog.dbopen(self.path)) as reader, tempfile.TemporaryDirectory() as cache, \
+        with closing(resource_store.dbopen(self.path)) as reader, tempfile.TemporaryDirectory() as cache, \
                 patch.dict(os.environ, XDG_CACHE_HOME=cache), \
                 patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check:
             def checks_of_a_new_process():

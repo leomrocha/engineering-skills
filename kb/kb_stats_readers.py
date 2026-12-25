@@ -24,6 +24,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+from collection_store import open_collection
 import mcp_catalog
 import search_index
 from harness import local_models
@@ -63,6 +64,12 @@ REASONS = {
     'unsupported': 'the SQLite library lacks the function that this count needs',
     'adapter': 'the catalog has no query adapter for this file format',
     'read_error': 'SQLite refuses the statement',
+}
+
+# The reasons of a project with a storage setting. The result of another project does not hold them.
+COPY_REASONS = {
+    'server_copy': 'the collection comes from PostgreSQL, and this count needs a file',
+    'no_copy': 'no copy of the collection answers; the key copy names the cause',
 }
 
 GROUPS = {'identity': 'Identity and status', 'storage': 'Storage', 'sources': 'Sources', 'knowledge': 'Knowledge',
@@ -400,7 +407,7 @@ def definitions():
 
 class StoreError(Exception):
     def __init__(self, code):
-        super().__init__(REASONS[code])
+        super().__init__({**REASONS, **COPY_REASONS}[code])
         self.code = code
 
 
@@ -513,17 +520,17 @@ class Reader:
     def __init__(self, path, *, as_of, deadline=None):
         self.path, self.deadline, self.as_of = Path(path), deadline, as_of
         self.code = self.descriptor = None
-        uri = self.path.resolve().as_uri() + '?mode=ro'
+        options = ''
         if read_header(path)['wal']:
             sides = side_files(path)
             if sides.get('-wal', [0])[0] == 0 and '-shm' not in sides:
-                uri += '&immutable=1'       # the main file holds all content, and SQLite writes no side file
+                options = '&immutable=1'       # the main file holds all content, and SQLite writes no side file
             elif '-shm' in sides and '-wal' in sides:
-                uri += '&readonly_shm=1'
+                options = '&readonly_shm=1'
             else:
                 raise StoreError('journal')
         try:
-            self.db = sqlite3.connect(uri, uri=True, timeout=BUSY_SECONDS)
+            self.db = open_collection(self.path, 'statistics', options=options, timeout=BUSY_SECONDS)
         except sqlite3.Error as error:
             raise StoreError(error_code(error)) from None
         self.db.row_factory = sqlite3.Row

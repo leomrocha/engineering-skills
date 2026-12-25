@@ -119,27 +119,20 @@ def authorized_private(project, path):
         for p,_,_ in references if p.resolve() == p)
 
 
-def add_path(project, candidate):
-    """Store a project path reference once. The caller owns project authorization."""
+def write_project_file(owner_file, change):
+    """Replace one JSON file of the project control directory in one step. The caller owns project authorization.
+
+    change() runs with the lock of the directory and returns (result, new content). Content None leaves the file unchanged.
+    The function returns this pair."""
     import fcntl
 
-    project = project.resolve(strict=True)
-    candidate = (project/candidate).absolute()
-    if candidate.resolve() != candidate or candidate.is_symlink():
-        raise ValueError('use a direct file or directory without symbolic links or ..')
-    if not (candidate.is_dir() or candidate.is_file()):
-        raise ValueError('source is not an existing regular file or directory')
-    owner_file = project_binding(project)
     owner_file.parent.mkdir(mode=0o700,exist_ok=True)
     lock = os.open(owner_file.parent/'catalog.lock',os.O_CREAT|os.O_NOFOLLOW|os.O_RDWR,0o600)
     with os.fdopen(lock,'w') as owned:
         fcntl.flock(owned,fcntl.LOCK_EX)
-        data = read_project_data(owner_file)
-        name = locator(project,candidate)
-        inputs = data.get('inputs', [])
-        if name in inputs:
-            return dict(path=name, added=False)
-        data['inputs'] = [*inputs,name]
+        result, data = change()
+        if data is None:
+            return result, data
         with NamedTemporaryFile(mode='w',dir=owner_file.parent,encoding='utf-8') as staging:
             json.dump(data,staging,indent=2,sort_keys=True)
             staging.write('\n')
@@ -156,4 +149,24 @@ def add_path(project, candidate):
             os.fsync(fd)
         finally:
             os.close(fd)
-        return dict(path=name, added=True)
+        return result, data
+
+
+def add_path(project, candidate):
+    """Store a project path reference once. The caller owns project authorization."""
+    project = project.resolve(strict=True)
+    candidate = (project/candidate).absolute()
+    if candidate.resolve() != candidate or candidate.is_symlink():
+        raise ValueError('use a direct file or directory without symbolic links or ..')
+    if not (candidate.is_dir() or candidate.is_file()):
+        raise ValueError('source is not an existing regular file or directory')
+    owner_file = project_binding(project)
+
+    def change():
+        data = read_project_data(owner_file)
+        name = locator(project,candidate)
+        inputs = data.get('inputs', [])
+        if name in inputs:
+            return dict(path=name, added=False), None
+        return dict(path=name, added=True), {**data, 'inputs': [*inputs,name]}
+    return write_project_file(owner_file,change)[0]
