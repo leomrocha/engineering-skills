@@ -204,7 +204,7 @@ class CommandCatalogue(unittest.TestCase):
                 self.assertFalse(local_models.settings()[family])
                 self.assertFalse(local_models.settings_path().exists())
         text = commands.FAMILIES["classifier"]["routes"][0]["summary"]
-        self.assertIn("another installation names it and changes no setting", text)
+        self.assertIn("Without this file, the command names the library and changes no setting.", text)
 
     def test_menu_previews_and_only_applies_after_explicit_confirmation(self):
         with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True):

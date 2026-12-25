@@ -81,7 +81,7 @@
           "suffix": "on",
           "aliases": ["ENGINEERING CLASSIFIER ON"],
           "effect": "write",
-          "summary": "Turn the classifier on and load it in the resident local process. spaCy comes from the uv environment of the package: a source checkout with uv.lock installs an absent library, and another installation names it and changes no setting."
+          "summary": "Turn the classifier on and load it in the resident local process. spaCy comes from the shared uv environment. With the file uv.lock of the package, uv installs an absent library. Without this file, the command names the library and changes no setting."
         },
         {
           "action": "off",
@@ -117,7 +117,7 @@
           "suffix": "on",
           "aliases": ["ENGINEERING VECTORS ON"],
           "effect": "write",
-          "summary": "Download the selected local model when it is absent, verify its digest and turn vector search on. The libraries come from the uv environment of the package: a source checkout with uv.lock installs an absent library, and another installation names it and changes no setting."
+          "summary": "Download the selected local model when it is absent, verify its digest and turn vector search on. The libraries come from the shared uv environment. With the file uv.lock of the package, uv installs an absent library. Without this file, the command names the library and changes no setting."
         },
         {
           "action": "off",
