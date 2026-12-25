@@ -7,6 +7,7 @@ import re
 import sqlite3
 
 from resource_model import KINDS, OUTCOMES, valid
+from settings import count_limit
 from row_write import add_time_columns, content_columns, write
 
 ROOT=Path(__file__).resolve().parent
@@ -460,7 +461,60 @@ def applicability_dates(dates,day):
     return 'inside' if start and end else 'unknown'
 
 
-def discover(db,args):
+class Hits(list):
+    """The rows of a search. search names the steps that ran with the total of each one, and the place of the rows."""
+    search=None
+
+
+# The default count of rows that hold only some words of the request. A caller can ask for any count, and 0 gives each one.
+WORD_ROWS=100
+
+
+def subject_words(text):
+    """The words of a text that name its subject, or all words when none does."""
+    from discovery import QUESTION_WORDS
+    words=list(dict.fromkeys(''.join(ch if ch.isalnum() else ' ' for ch in text.casefold()).split()))
+    return [word for word in words if word not in QUESTION_WORDS] or words
+
+
+def discover(db,args,all_words=True,any_word=True):
+    """The resources that match the request. When no resource holds all words of a keyword search, the rows hold any subject
+    word. all_words and any_word select the steps."""
+    page={k:args[k] for k in ('limit','offset') if k in args}
+    args={k:v for k,v in args.items() if k not in page}
+    offset=page.get('offset',0)
+    require(type(offset) is int and offset>=0,'offset must be a nonnegative integer')
+    steps=[]
+    term=args.get('term','').replace('\0',' ')
+    keyword=args.get('method','keyword')=='keyword'
+    if all_words:
+        sql,values=discover_sql(dict(args,term=term))
+        name='all words' if term and keyword else args['method'] if term else 'exact'
+        steps.append((name,sql,values,count_limit(page.get('limit'))))
+    words=subject_words(term) if keyword and any_word else []
+    if words and (len(words)>1 or not all_words or words!=term.casefold().split()):
+        steps.append(('any subject word',*discover_sql(dict(args,term=term),words),count_limit(page.get('limit'),WORD_ROWS)))
+    why={k:v for k,v in args.items() if k!='facts'}
+    hits,ran=Hits(),[]
+    for name,sql,values,limit in steps:
+        total=db.execute('SELECT count(*) FROM ('+sql+')',values).fetchone()[0] if sql else 0
+        ran.append(dict(match=name,total=total,**({'words':words} if name=='any subject word' else {})))
+        if total:
+            break
+    for row in db.execute(sql+' ORDER BY '+('score,' if 'AS score' in sql else '')+'r.resource_id,r.revision LIMIT ? OFFSET ?',
+                          (*values,-1 if limit is None else limit,offset)) if total else ():
+        item=dict(row,match=name,selected_because=why)
+        if 'as_of' in args:
+            dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
+            item['date_applicability']=applicability_dates(dates,args['as_of'])
+        hits.append(item)
+    following=offset+len(hits)
+    hits.search=dict(steps=ran,total=total,limit=limit or 0,offset=offset,next_offset=following if hits and following<total else None)
+    return hits
+
+
+def discover_sql(args,any_of=None):
+    """The statement of one step and its values, or None for a text without a word. any_of: one of these words is enough."""
     term=args.get('term','')
     mode=args.get('method','keyword')
     require(mode in ('keyword','phrase','exact'),'unsupported search method')
@@ -474,10 +528,10 @@ def discover(db,args):
     if bm:
         sql+=' JOIN resource_fts ON resource_fts.resource_id=r.resource_id AND resource_fts.revision=r.revision'
         parts=term.split() if mode=='keyword' else [term]
-        words=['"'+part.replace('"','""')+'"' for part in parts if any(ch.isalnum() for ch in part)]
-        if not words:return []
+        words=['"'+part.replace('"','""')+'"' for part in any_of or parts if any(ch.isalnum() for ch in part)]
+        if not words:return None,[]
         filters.append('resource_fts MATCH ?')
-        values.append(' AND '.join(words))
+        values.append((' OR ' if any_of else ' AND ').join(words))
     elif term:
         filters.append('(r.resource_id=? OR EXISTS(SELECT 1 FROM resource_rule pin WHERE pin.resource_id=r.resource_id AND pin.revision=r.revision AND pin.rule_id=?) OR c.statement_id=? OR c.edition_id=? OR c.document_id=? OR c.statement_id IN (SELECT statement_id FROM term_alias WHERE label=? COLLATE NOCASE))')
         values.extend([term]*6)
@@ -501,12 +555,4 @@ def discover(db,args):
            SELECT statement_id FROM statement_subject JOIN subjects ON subject_id=id)""")
         values.extend([args['subject']]*3)
     if filters:sql+=' WHERE '+' AND '.join(filters)
-    why={k:v for k,v in args.items() if k!='facts'}
-    hits=[]
-    for row in db.execute(sql+' ORDER BY '+('score,' if bm else '')+'r.resource_id,r.revision',values):
-        item=dict(row,selected_because=why)
-        if 'as_of' in args:
-            dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
-            item['date_applicability']=applicability_dates(dates,args['as_of'])
-        hits.append(item)
-    return hits
+    return sql,values

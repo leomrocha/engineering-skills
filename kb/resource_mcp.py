@@ -13,12 +13,16 @@ VERSION='2025-06-18'
 SCHEMAS={
     'discover':('Return the resource rows (ID, revision, kind, goal, scope, title, source statement, edition and locator) '
                 'that match a text, an ID, a kind, a subject, a source or an edition. Call it to find candidate methods. '
-                'Call select to compare candidates against a goal, a scope and facts; call get to read one resource.',
-                'term method kind goal scope publisher edition source subject snapshot history as_of',''),
+                'Call select to compare candidates against a goal, a scope and facts; call get to read one resource. '
+                'The first step takes the resources with all words of term. When none has them, the second step takes any '
+                'subject word, and match names the step of each row. search gives the total of each step and the next call. '
+                'A total of 0 says nothing about the other record kinds: call search_kbs for them.',
+                'term method kind goal scope publisher edition source subject snapshot history as_of limit offset',''),
     'select':('Return each candidate resource for one kind, goal and scope with its evaluation against the supplied '
               'facts. Call it to choose a method for a stated goal. Call discover for candidates with no evaluation; '
-              'call evaluate for one known resource ID.',
-              'kind goal scope facts term method publisher edition source subject snapshot history as_of','kind goal scope'),
+              'call evaluate for one known resource ID. When no resource has this goal and scope, the rows have the match '
+              '"words of goal and scope", the outcome UNKNOWN and no evaluation. search gives the total of each step.',
+              'kind goal scope facts term method publisher edition source subject snapshot history as_of limit offset','kind goal scope'),
     'get':('Return one encoded resource with its goal, scope, steps, checklist and source pins. Call it with a known '
            'resource ID. Call source for the indexed paraphrase and the locator of its source statement; call evaluate '
            'to test facts against it.',
@@ -95,7 +99,7 @@ ARGUMENTS = {
              'Example: {"available": true, "width": {"value": 25, "unit": "mm"}}.',
     'id': 'Resource ID. Example: "R-SEH-CHANGE-IMPACT".',
     'rev': 'Resource revision. Example: 1.',
-    'limit': 'Maximum count of returned rows. Example: 20.',
+    'limit': 'Maximum count of returned rows; 0 gives each one. Example: 20.',
     'offset': 'Count of rows to skip before the first returned row. Example: 0.',
     'triple': 'Subject, predicate and object of one statement. Example: ["my:outage", "rdf:type", "se:Incident"].',
     'observations': 'Observations of the task. Example: [{"id": "o1", "triple": ["my:outage", "rdf:type", "se:Incident"], '

@@ -43,7 +43,9 @@ With no Engineering Knowledge server, this skill reports the missing server and 
 
 Each procedure of this section selects its method with `discover` and `select` on the alias `engineering`. Check the scope of each record against the project baseline. Evaluate the selected record with `evaluate` and the project observations. Name no method with no record.
 
-A search that completes with no applicable record gives an absent method. Report "absent method" with the query, and continue with the discussion procedure. A search that stops at a limit gives an unresolved result. Report "unresolved" with the limit.
+Each row of both tools names in `match` the step that found it. `discover` takes the records with all words of `term` (`all words`), and records with any subject word only when no record holds all words (`any subject word`). `select` takes the records with the given goal and scope (`exact`). When none exists, its rows hold words of both texts: `match` is `words of goal and scope`, `outcome` is `UNKNOWN`, and the row has no evaluation. Read such a row as a candidate to check, and call `evaluate` for the candidate. `search` gives the steps, the total of each step and `next_offset`. Read the next rows with the call in `search.next_call`.
+
+Run `discover`, then `search_kbs` with the words of the goal. An absent method needs both searches: each one completes with no applicable record. Report "absent method" with both queries, and continue with the discussion procedure. A search that stops at a limit gives an unresolved result. Report "unresolved" with the limit.
 
 Each procedure lists candidate records of the alias `engineering`. A candidate record applies only when `select` confirms its scope for the project baseline. A record with the scope "Applicable project baseline adopts ECSS-E-ST-40C Rev.1" applies to a project that adopts that standard. A record of the ESA PSS-05 guides of 1995 has a historical scope. Report its content as historical practice.
 

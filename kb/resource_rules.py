@@ -1,23 +1,21 @@
 """Resolve immutable rule-backed resource dependencies and replay their original rules.
 
 With the ontology layer (ontology.sql), each replayed step also carries the source passage of its cited
-statement and the inference_rule record of the case rule. A withdrawn case rule cannot be replayed.
+statement and the kb_inference_rule record of the case rule. An earlier builder used the table name inference_rule. A withdrawn case rule cannot be replayed.
 """
 from knowledge import infer
 from resource_store import require
 
 
-def ontology_layer(db):
-    return db.execute("SELECT 1 FROM sqlite_schema WHERE name='inference_rule'").fetchone() is not None
-
-
 def case_rule_record(db, rule_id, version):
-    """Rule record of the ontology layer for one case rule version, or None without the layer."""
-    if not ontology_layer(db):
-        return None
-    row = db.execute("""SELECT r.kind,r.status,r.valid_from,r.valid_until,r.passage_id FROM inference_rule r
-        WHERE r.rule_id=? AND r.version=?""", (rule_id, version)).fetchone()
-    return None if row is None else dict(zip(('kind', 'status', 'valid_from', 'valid_until', 'passage_id'), row))
+    """Rule record of the ontology layer for one case rule version, or None without a record."""
+    names = ('kind', 'status', 'valid_from', 'valid_until', 'passage_id')
+    for table in ('kb_inference_rule', 'inference_rule'):
+        if db.execute('SELECT 1 FROM sqlite_schema WHERE name=?', (table,)).fetchone():
+            row = db.execute(f"SELECT {','.join(names)} FROM {table} WHERE rule_id=? AND version=?", (rule_id, version)).fetchone()
+            if row is not None:
+                return dict(zip(names, row))
+    return None
 
 
 def contract(db, resource):

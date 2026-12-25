@@ -58,6 +58,60 @@ class Resources(unittest.TestCase):
     def q(self,op,**args):
         return self.cli('resources',self.common,op,data=args)
 
+    def test_the_reply_names_the_step_that_found_each_method(self):
+        row=lambda i,**fields:dict(dict(id=i,rev=1,kind='protocol',title='Fixture '+i,scope='fixture',goal='plain goal',source='FHWA-TRACE'),**fields)
+        rows=[row('R-SW-MAINTENANCE-IMPACT',title='Analyze the maintenance problem',goal='assess a software modification',scope='software change')]
+        rows+=[row(f'Many{n:03}',title='Gauge '+str(n),goal='same goal') for n in range(101)]
+        db=self.folder/'methods.sqlite3';self.build(self.common,db,rows,'v2','v1')
+        sys.path.insert(0,str(KB))
+        from resources import query
+        from resource_store import dbopen
+        from mcp_catalog import catalog_dispatch
+        con=dbopen(db);self.addCleanup(con.close)
+        dispatch=catalog_dispatch({'fixture':dict(kb='fixture',tools=['discover','select'])},query)
+        ask=lambda name,**args:dispatch({'fixture':con},name,dict(args,kb='fixture'))
+
+        # No record holds all three words: the second step gives the records with some of them.
+        reply=ask('discover',term='software maintenance impact')
+        self.assertEqual([(hit['id'],hit['match']) for hit in reply['result']],[('R-SW-MAINTENANCE-IMPACT','any subject word')])
+        self.assertEqual([(step['match'],step['total']) for step in reply['search']['steps']],[('all words',0),('any subject word',1)])
+        # The same words without the one that no record holds need one step.
+        reply=ask('discover',term='software maintenance')
+        self.assertEqual([(hit['id'],hit['match']) for hit in reply['result']],[('R-SW-MAINTENANCE-IMPACT','all words')])
+        # A NUL character separates two words.
+        self.assertEqual(ask('discover',term='software\0maintenance')['result'][0]['id'],'R-SW-MAINTENANCE-IMPACT')
+
+        goal='assess a software change'
+        reply=ask('select',kind='protocol',goal=goal,scope='software',facts={'method':'inspection'})
+        candidate=next(hit for hit in reply['result'] if hit['id']=='R-SW-MAINTENANCE-IMPACT')
+        self.assertEqual(candidate,dict(id='R-SW-MAINTENANCE-IMPACT',rev=1,title='Analyze the maintenance problem',rank=1,
+            goal='assess a software modification',scope='software change',match='words of goal and scope',outcome='UNKNOWN'))
+        self.assertEqual([step['match'] for step in reply['search']['steps']],['exact','words of goal and scope'])
+        exact=ask('select',kind='protocol',goal='assess a software modification',scope='software change')
+        self.assertEqual([(hit['id'],hit['match']) for hit in exact['result']],[('R-SW-MAINTENANCE-IMPACT','exact')])
+        self.assertIn('comparisons',exact['result'][0])
+
+        for name,args in (('discover',dict(term='zirconium ladle')),('select',dict(kind='protocol',goal='zirconium',scope='ladle'))):
+            reply=ask(name,**args)
+            self.assertEqual((reply['result'],reply['search']['total'],len(reply['search']['steps'])),([],0,2))
+
+        first=ask('discover',term='gauge zirconium')
+        self.assertEqual((len(first['result']),first['search']['total'],first['search']['next_offset']),(100,101,100))
+        call=first['search']['next_call']
+        second=ask(call['tool'],**{k:v for k,v in call['arguments'].items() if k!='kb'})
+        self.assertEqual((len(second['result']),second['search']['next_offset']),(1,None))
+        self.assertEqual(len({hit['id'] for hit in first['result']+second['result']}),101)
+        self.assertEqual(len(ask('discover',term='gauge zirconium',limit=0)['result']),101)
+        self.assertEqual(len(ask('discover',term='gauge')['result']),101)
+        whole=ask('select',kind='protocol',goal='same goal',scope='fixture')
+        self.assertEqual((len(whole['result']),whole['search']['next_offset']),(101,None))
+        self.assertTrue(all('comparisons' in hit for hit in whole['result']))
+        part=ask('select',kind='protocol',goal='same goal',scope='fixture',limit=2,offset=100)
+        self.assertEqual((len(part['result']),part['search']['total']),(1,101))
+        for args in (dict(limit=-1),dict(offset=-1)):
+            with self.subTest(args=args),self.assertRaisesRegex(ValueError,'limit|offset'):
+                query(con,'discover',dict(term='gauge',**args))
+
     def test_append_reviewed_source_to_successor_only(self):
         old_digest=sha(self.common.read_bytes())
         new=self.folder/'successor.sqlite3'

@@ -1196,6 +1196,11 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                     'query': {'tool': name, **{k:v for k,v in args.items() if not k.startswith('_')}}}
         result = resource_query(db, name, params) if name in SCHEMAS else read_records(db, name, params, alias=alias)
         reply = {'kb': alias, 'result': result}
+        search = getattr(result, 'search', None)
+        if search:
+            reply['search'] = search
+            if search['next_offset'] is not None:
+                search['next_call'] = dict(tool=name, arguments=dict(args, offset=search['next_offset']))
         if name in SEARCH:
             reply['page'] = list_page(params, result, lambda: read_records(db, name, params, alias=alias, count=True))
         return reply

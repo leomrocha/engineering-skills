@@ -12,7 +12,7 @@ import tempfile
 from resource_rules import contract, replay
 from resource_model import evaluate
 from resource_private import run as private_run
-from resource_store import ROOT, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, verify_common, verify_provenance
+from resource_store import ROOT, Hits, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, subject_words, verify_common, verify_provenance
 
 
 def checked_args(args,allowed):
@@ -46,7 +46,7 @@ def decision(db,resource,args):
 
 def query(db,op,args):
     public_only(db)
-    search='term method kind goal scope publisher edition source subject snapshot history as_of'
+    search='term method kind goal scope publisher edition source subject snapshot history as_of limit offset'
     if op=='discover':
         checked_args(args,search)
         return discover(db,args)
@@ -54,8 +54,18 @@ def query(db,op,args):
         checked_args(args,search+' facts')
         require(all(isinstance(args.get(k),str) and args[k].strip() for k in ('kind','scope','goal')),'selection requires kind, scope and goal')
         filters={k:v for k,v in args.items() if k!='facts'}
-        comparisons=[]
-        for hit in discover(db,filters):
+        hits=discover(db,filters,any_word=False)
+        comparisons=Hits()
+        comparisons.search=hits.search
+        if not hits.search['total']:
+            # No resource has this goal and scope. The rows then hold words of both and are candidates without an evaluation.
+            words=subject_words(' '.join((args['goal'],args['scope'],args.get('term',''))))
+            found=discover(db,{k:v for k,v in filters.items() if k not in ('goal','scope','term','method')}|dict(term=' '.join(words)),all_words=False)
+            step=dict(found.search['steps'][0],match='words of goal and scope')
+            comparisons.search=dict(found.search,steps=[*hits.search['steps'],step])
+            comparisons.extend(dict({k:hit[k] for k in ('id','rev','title','goal','scope')},match=step['match'],rank=place,
+                                    outcome='UNKNOWN') for place,hit in enumerate(found,found.search['offset']+1))
+        for hit in hits:
             candidate=get(db,hit['id'],hit['rev'],args.get('snapshot'))
             result=decision(db,candidate,args)
             covered={name for check in result['comparisons'] for name in check['observations']}
@@ -67,7 +77,7 @@ def query(db,op,args):
             if unknown and result['outcome']=='PASS':
                 result['outcome']='UNKNOWN'
                 result['next_action']='obtain a criterion for each uncovered constraint'
-            comparisons.append(dict(result,selected_because=filters))
+            comparisons.append(dict(result,match=hit['match'],selected_because={k:v for k,v in filters.items() if k not in ('limit','offset')}))
         return comparisons
     checked_args(args,'id rev snapshot'+(' scope facts as_of' if op=='evaluate' else ''))
     r=get(db,args['id'],args.get('rev'),args.get('snapshot'))

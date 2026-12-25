@@ -1,7 +1,9 @@
 """Exercise the public CLI and MCP with a disposable two-step rule graph."""
+import contextlib
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -72,6 +74,26 @@ class PinnedRuleResources(unittest.TestCase):
         target=next(v for v in candidates if v['id']=='bridge-dates-v1')
         self.assertEqual(target['outcome'],'PASS')
         self.assertEqual(target['unmodeled_constraints'],[])
+
+    def test_a_withdrawn_rule_stops_the_replay_with_each_table_name(self):
+        case=dict(id='bridge-dates-v1',scope='event',facts=dict(start=True,end=True))
+        for table in ('kb_inference_rule','inference_rule'):
+            with self.subTest(table=table),tempfile.TemporaryDirectory() as folder:
+                path=Path(folder)/'rules.sqlite3'
+                with contextlib.closing(sqlite3.connect(self.database)) as source,contextlib.closing(sqlite3.connect(path)) as db:
+                    source.backup(db)
+                    db.execute(f'CREATE TABLE {table}(rule_id,version,kind,status,valid_from,valid_until,passage_id)')
+                    db.execute(f"INSERT INTO {table} VALUES('bridge-start',1,'case','active',NULL,NULL,'psg:one')")
+                    db.commit()
+                def evaluate():
+                    return subprocess.run([sys.executable,KB/'resources.py','--db',path,'evaluate'],input=json.dumps(case),
+                                          text=True,capture_output=True)
+                proof=json.loads(evaluate().stdout)['rule_proof']
+                self.assertEqual([step['citation'].get('passage_id') for step in proof['derivation']],['psg:one',None])
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    db.execute(f"UPDATE {table} SET status='withdrawn'")
+                    db.commit()
+                self.assertIn('withdrawn rule version: bridge-start',evaluate().stderr)
 
     def test_leaf_and_scope_states(self):
         result=self.evaluate({'end':True})
