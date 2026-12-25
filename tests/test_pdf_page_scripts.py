@@ -446,6 +446,19 @@ class DuplicatesTests(TestCase):
         self.assertEqual(result['same_file'], [{'sha256': '1', 'keep': 'A', 'skip': ['B']}])
         self.assertEqual(result['same_title'], [{'title': 'widget guide', 'keep': 'A', 'others': ['C'], 'similarity': 1.0}])
 
+    def test_the_source_with_passages_in_the_database_stays(self):
+        with contextlib.closing(sqlite3.connect(':memory:')) as db:
+            db.executescript('CREATE TABLE document_edition(edition_id, document_id);'
+                             'CREATE TABLE document_section(section_id, edition_id);'
+                             'CREATE TABLE src_source_passage(passage_id, section_id);'
+                             "INSERT INTO document_edition VALUES('ed:B', 'doc:B'), ('ed:A', 'doc:A'), ('ed:X', 'X');"
+                             "INSERT INTO document_section VALUES('sec:B', 'ed:B'), ('sec:X', 'ed:X');"
+                             "INSERT INTO src_source_passage VALUES('p1', 'sec:B'), ('p2', 'sec:X');")
+            used = find_duplicates.used_sources(db, None)
+        self.assertEqual(used, {'B', 'X'})
+        rows = [{'id': source_id, 'digest': '1'} for source_id in 'AB']
+        self.assertEqual(find_duplicates.find(rows, used, dict)['same_file'], [{'sha256': '1', 'keep': 'B', 'skip': ['A']}])
+
 
 class LanguageTests(Folder):
     def test_detection(self):

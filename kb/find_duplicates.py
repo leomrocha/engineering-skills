@@ -52,7 +52,7 @@ def used_sources(database, records):
     """Return the IDs of the sources with passages in the database or a record file."""
     used = {path.name.split('.records.json')[0] for path in Path(records).glob('*.records.json')} if records else set()
     if database:
-        used |= {source_id for source_id, in database.execute(
+        used |= {document_id.removeprefix('doc:') for document_id, in database.execute(
             'SELECT DISTINCT e.document_id FROM src_source_passage p JOIN document_section s USING(section_id) '
             'JOIN document_edition e USING(edition_id)')}
     return used

@@ -383,7 +383,8 @@ def build(root, req):
 def select(root, req, operation):
     cfg, grant = authorize(root, req, operation)
     pin = req["snapshot"]
-    name = cfg.get("snapshot_files", {}).get(pin)
+    names = cfg.get("snapshot_files", {})
+    name = names.get(pin)
     with contextlib.closing(connect(snapshot(root, pin, name))) as db:
         meta = metadata(db)
     check_scope(meta, req, cfg, grant)
@@ -397,14 +398,15 @@ def select(root, req, operation):
     elif previous and previous["snapshot"] != pin:
         # Authorize the pinned predecessor before hashing or opening its file.
         check_scope(previous, req, cfg, grant)
-        with contextlib.closing(connect(snapshot(root, previous["snapshot"]))) as old:
+        old_name = names.get(previous["snapshot"], previous.get("file"))
+        with contextlib.closing(connect(snapshot(root, previous["snapshot"], old_name))) as old:
             prior_meta = metadata(old)
             check_scope(prior_meta, req, cfg, grant)
             require(
                 all(previous.get(k) == v for k, v in prior_meta.items()),
                 "selection_conflict",
             )
-            with contextlib.closing(connect(snapshot(root, pin))) as new:
+            with contextlib.closing(connect(snapshot(root, pin, name))) as new:
                 for table in ("unit", "reference", "term"):
                     prior = set(old.execute("SELECT * FROM " + table))
                     require(
