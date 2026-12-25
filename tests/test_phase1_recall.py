@@ -1058,9 +1058,10 @@ class SourceRecallTests(RecallProject):
 
         found = rules("--operation", "audit")
         self.assertEqual({key: value[0] for key, value in found.items()}, {
-            "plain": "ELIGIBLE", "same-object": "ELIGIBLE", "purpose": "UNKNOWN", "phase": "UNKNOWN", "unless": "UNKNOWN"})
-        for name, field in (("purpose", "purpose"), ("phase", "phase"), ("unless", "phase")):
-            self.assertTrue(found[name][1].endswith("does not give: " + field), found[name])
+            "plain": "UNKNOWN", "same-object": "UNKNOWN", "purpose": "UNKNOWN", "phase": "UNKNOWN", "unless": "UNKNOWN"})
+        for name, fields in (("plain", "domain"), ("purpose", "domain, purpose"), ("phase", "domain, phase"),
+                             ("unless", "domain, phase")):
+            self.assertTrue(found[name][1].endswith("does not give: " + fields), found[name])
         found = rules()
         self.assertEqual(set(found), {"plain", "same-object", "purpose", "phase", "unless", "other-operation"})
         self.assertEqual({value[0] for value in found.values()}, {"UNKNOWN"})

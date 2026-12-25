@@ -42,7 +42,7 @@ uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.p
 uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py control 'VPN CHECK OFF'
 ```
 
-The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser recognizes common VPN confirmation phrases in instruction files. It cannot determine the meaning of arbitrary prose.
+The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the requirement. A negation, a free choice or a description sets none. A sentence that the parser cannot decide sets none: `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
 
 ```json
 {"require_vpn":true,"deny_llm":false,"require_harness":true,"locations":["local","host"]}
@@ -55,7 +55,7 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | Terminal command after `eng_sk` | Action |
 |---|---|
 | `/eng_sk_harness status` | Turn the harness on or off, or show status. |
-| `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. |
+| `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. `stop` keeps the saved permission. `any` removes the location preference. |
 | `/eng_sk_vpn status` | Set or show the VPN confirmation requirement. |
 | `/eng_sk_classifier status` | Turn the local request classifier on or off, or show status. |
 | `/eng_sk_vectors status` | Turn vector search on or off, select model or size, or show status. |
@@ -468,10 +468,15 @@ Financial reconciliation and result verification can use separate receipts in ei
 
 - the recommendation with its reasons, the reasons against it and the condition that changes it, or no recommendation and what the decision needs
 - the options that stay close, and each excluded option with the claim or the test that excludes it
-- the claims that disagree, and the absent evidence
+- the claims that disagree on one stated basis, and the absent evidence
+- `different_conditions`: the values that differ and stand on different stated `conditions`, `scope` or `datum`, each with its basis. These values are no contradiction.
+- `no_option_left`: for each option, the constraint or the test that excludes it with its claims, when no option stays open
+- `missing`: each absent input as `field`, `id` and the part of the result that it `affects`
 - for a cause, the next test that separates the open causes
 
 A claim can state its `origin` and its `source`. `origin` is one kind: `observation`, `measurement`, `assumption`, `calculation`, `inference`, `rationale`, `recommendation`, `owner_decision`, `effect`, `source`, `quotation`, `paraphrase` or `translation`. `source` holds `title`, `issuer` or `author`, `edition`, `revision`, `locator`, `document_id`, `sha256` and `derived_from`. For each option, `support` states the claims of each kind in `kinds`. `independent_sources` counts each original publication once: two editions, two revisions or a copy give no second source, and `repeated` names them with the reasons. An assumption, inference, rationale, recommendation, calculation or owner decision counts as no source. `lineage_unknown` lists the evidence IDs without a publication, and each of these IDs counts as one source. A `source` in another form, such as a text, names no publication. A group in `repeated` with `uncertain: true` holds records that can be different publications: [Report a multi-source investigation](reporting.md#report-a-multi-source-investigation) gives the cases. `kind_unknown` lists the claims whose `origin` is outside the list. Each of them counts as a source, also when its text means an assumption: write `assumption` for an assumption.
+
+An absent input keeps its place in the result, and no value replaces it. A criterion without `direction` ranks no option. A criterion without `kind` ranks as a goal, and a claim against it leaves its option undecided. A goal without `weight` beside goals with a weight can have each weight. A claim without `uncertainty` takes part with its stated value, and the reason says so. An absent `question_type` stays `null`. A selected option without a claim on a constraint stays selected, and the reason names the constraint. `next_test` uses `risk` and `cost` only between two tests that state the value. When an absent value leaves a tie, `test_id` is `null` and `equal_tests` names the tests.
 
 An option without evidence stays open. Two sources that give two values widen the range of the option, and `conflict_effect` states the recommendation for each value. A claim that `attacks` another claim defeats it only with `confirmed_by: "owner"`. Else both stay. An observation with the origin `assumption` excludes no cause. `without_proposals` states the result without each weight and grade that lacks `set_by: "owner"`. An option leads when it is worse on no permitted weighting and its advantage is above `margin` (default 0.05 on a score from 0 to 1). The system recommends and the owner decides.
 
@@ -479,7 +484,7 @@ An option without evidence stays open. Two sources that give two values widen th
 
 Diagnosis uses the test ID, result, origin and evidence ID of each observation. An assumption cannot exclude a cause. A single route with a contrary or disputed constraint still requires resolution.
 
-`expected_outcome` holds `quantity`, `value`, `unit`, `direction` (`at_least`, `at_most` or `equal`) and optionally `uncertainty` and `check_by`. The action `outcome` holds `event_id`, `decision_event_id`, `observed` (quantity, value, unit, uncertainty and any declared scope, conditions or datum) and `evidence_id`. The result is `met`, `not_met` or `unknown`. `not_met` marks the choice `reopen` and changes nothing else. The recall of a later task on the same `object` lists the choice and its state for the same user. These records grant no stage authority.
+`expected_outcome` holds `quantity`, `value`, `unit`, `direction` (`at_least`, `at_most` or `equal`) and optionally `uncertainty` and `check_by`. The action `outcome` holds `event_id`, `decision_event_id`, `observed` (quantity, value, unit, uncertainty and any declared scope, conditions or datum) and `evidence_id`. The result is `met`, `not_met` or `unknown`. `flags` states the result word, the completeness of the information with each missing item, and the validity of each source on the date of the question. `not_met` marks the choice `reopen` and changes nothing else. The recall of a later task on the same `object` lists the choice and its state for the same user. These records grant no stage authority.
 
 ## Receipt conflict notices and decisions
 

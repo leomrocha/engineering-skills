@@ -632,12 +632,13 @@ def procedure_routes(request, evidence):
 
 
 def criterion_records(values):
-    """Accept a criterion as a string or as a record with an id. lower_cost has the direction lower."""
+    """Accept a criterion as a string or as a record with an id. The name lower_cost states a goal and the direction lower."""
     require(type(values) is list, "expected an array of criteria")
     rows = [dict(id=text(value)) if isinstance(value, str) else dict(value) for value in values]
     for row in records(rows).values():
         if row["id"] == "lower_cost":
             row["direction"] = "lower"
+            row.setdefault("kind", "goal")
     return rows
 
 

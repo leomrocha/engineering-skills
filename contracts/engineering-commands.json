@@ -39,7 +39,8 @@
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING LLM STATUS"], "summary": "Show the model permission and outstanding work."},
         {"action": "local", "suffix": "local", "aliases": ["ENGINEERING LLM LOCAL ONLY"], "effect": "write", "summary": "Restrict eligible models to the local location."},
         {"action": "host", "suffix": "host", "aliases": ["ENGINEERING LLM HOST ONLY"], "effect": "write", "summary": "Restrict eligible models to the host location."},
-        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write", "summary": "Request cancellation of sent attempts and hold queued attempts."}
+        {"action": "any", "suffix": "any", "aliases": ["ENGINEERING LLM ANY"], "effect": "write", "summary": "Remove the location preference. A project policy that restricts the locations still applies."},
+        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write", "summary": "Request cancellation of sent attempts and hold queued attempts. The model permission stays."}
       ]
     },
     {

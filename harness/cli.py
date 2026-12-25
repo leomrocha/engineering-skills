@@ -71,7 +71,8 @@ def system_status(store, state):
             {"rule": item["rule"],
              "source": "system policy" if item["source"] == "/etc/engineering-skills/policy.json"
              else "project policy" if Path(item["source"]).name == "policy.json"
-             else "project or ancestor instructions"}
+             else "project or ancestor instructions",
+             **{key: item[key] for key in ("state", "text") if key in item}}
             for item in effective["restrictions"]
         ],
         handlers={"terminal": "ACTIVE", "prompt_hook": hook["mode"],
@@ -180,12 +181,15 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         if outcome is None and status == "OK":
             status = "RESTRICTED" if requested != effective else "RECORDED"
     elif command.handler == "policy" and "policy" in value:
-        key = "location" if action in {"host", "local"} else family
-        requested = action if key == "location" else action == "on"
+        key = "location" if action in {"host", "local", "any"} else family
         effective = value["policy"][key]
+        # A stop asks for no change of the permission.
+        requested = action if key == "location" else effective if action == "stop" else action == "on"
+        limited = key == "location" and not (set(value["policy"]["locations"]) >= {"local", "host", "lan", "external"}
+                                             if action == "any" else action in value["policy"]["locations"])
         restriction = {"harness": "require_harness", "llm": "deny_llm", "vpn": "require_vpn"}.get(family)
-        if requested != effective or (key == "location" and action not in value["policy"]["locations"]):
-            if key == "location" and action not in value["policy"]["locations"]:
+        if requested != effective or limited:
+            if limited:
                 effective = "restricted"
             if outcome is None:
                 status = "RESTRICTED"
@@ -358,7 +362,7 @@ def menu(store):
                 scope = status["scope"] if "session" in catalogue.FAMILIES[command.family]["scopes"] else "project"
                 print(f'Preview for {status["project"]}, {scope} scope: {line}')
                 key = (components.preference_key(command) if command.handler == "component"
-                       else "location" if command.action in {"host", "local"} else command.family)
+                       else "location" if command.action in {"host", "local", "any"} else command.family)
                 sessions = (components.affected_sessions(store, state, command.family, key)
                             if command.handler in {"policy", "component"} else [])
                 if sessions:

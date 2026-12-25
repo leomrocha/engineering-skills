@@ -181,6 +181,26 @@ class ComponentControls(unittest.TestCase):
         control(self.store, "/eng_sk_llm stop")
         self.assertEqual(self.store.snapshot()["generation"], generation)
 
+    def test_llm_stop_keeps_the_model_permission_and_names_the_command_that_sets_it(self):
+        for state, word in (("on", "on. The command /eng_sk_llm off"), ("off", "off.")):
+            control(self.store, f"/eng_sk_llm {state}")
+            reply = control(self.store, "/eng_sk_llm stop")
+            self.assertEqual(reply["policy"]["llm"], state == "on")
+            self.assertIn(f"The model permission stays {word}", reply["detail"])
+        control(self.store, "/eng_sk_llm on")
+        self.assertNotIn("detail", control(self.store, "/eng_sk_llm status"))
+
+    def test_llm_any_removes_the_location_preference_and_a_project_policy_stays(self):
+        control(self.store, "/eng_sk_llm host")
+        self.assertEqual(control(self.store, "/eng_sk_llm status")["policy"]["location"], "host")
+        reply = control(self.store, "/eng_sk_llm any")["policy"]
+        self.assertEqual((reply["location"], sorted(reply["locations"])), ("any", ["external", "host", "lan", "local"]))
+        path = self.project / ".engineering-skills" / "policy.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('{"locations": ["local", "host"]}', encoding="utf-8")
+        reply = control(self.store, "ENGINEERING LLM ANY")["policy"]
+        self.assertEqual((reply["location"], sorted(reply["locations"])), ("any", ["host", "local"]))
+
     def test_knowledge_connection_opens_on_permitted_call_closes_and_reopens(self):
         opens = []
         closes = []

@@ -3578,10 +3578,11 @@ def record_conflict_decision(store, record, *, origin="operator"):
         if action in {"select_option", "outcome"}:
             from .decisions import choice_states, compare_outcome, record_choice
 
-            choices = {row["question_id"]: row for row in choice_states(state["decision_events"], store.actor)}
+            choices = {(row["object"], row["question_id"]): row
+                       for row in choice_states(state["decision_events"], store.actor)}
             if action == "select_option":
                 extra["result"] = record_choice(record)
-                active = choices.get(extra["result"]["question_id"])
+                active = choices.get((extra["result"].get("object"), extra["result"]["question_id"]))
                 require(record.get("previous_decision_id") == (active["event_id"] if active else None),
                         "prior decision revision changed")
             else:
@@ -3695,10 +3696,10 @@ def conflict_projection(store, state, job, comparison=None, *, write=False):
     from .policy import resolve_decision_rule
     context = job.get("conditions") or job.get("request", {}).get("conditions", {})
     rule_result = resolve_decision_rule(
-        state, project=store.key, domain=text(context.get("domain", "engineering")),
+        state, project=store.key, domain=text(context["domain"]) if context.get("domain") is not None else None,
         operation=text(job.get("operation", "unknown")),
         field=text(conflict.get("field") or (comparison.get("differing_fields") or ["result"])[0]),
-        purpose=text(context.get("purpose", "unspecified")), conditions=context,
+        purpose=text(context["purpose"]) if context.get("purpose") is not None else None, conditions=context,
     )
     rule = rule_result.get("rule")
     rule_choice = None
@@ -3750,6 +3751,7 @@ def conflict_projection(store, state, job, comparison=None, *, write=False):
                 decision_revision=selected["sequence"] if selected else None,
                 decision_event_id=selected.get("record", {}).get("event_id") if selected else None,
                 preference=preference, rule=rule, rule_reason=rule_result.get("reason"),
+                rule_missing=rule_result.get("rule_missing", []),
                 rule_choice=rule_choice.get("outcome_digest") if rule_choice else None,
                 permitted_endpoint=endpoint,
                 decision_required=choice is None or unknown_limit or missing_endpoint,
@@ -7779,6 +7781,7 @@ def compact_conflict_projection(projection):
                 decision_event_id=projection.get("decision_event_id"),
                 decision_required=projection.get("decision_required"),
                 rule=projection.get("rule"), rule_reason=projection.get("rule_reason"),
+                rule_missing=projection.get("rule_missing", []),
                 permitted_endpoint=projection.get("permitted_endpoint"),
                 endpoint_stage_id=projection.get("endpoint_stage_id"),
                 endpoint_gap=projection.get("endpoint_gap"))
@@ -7807,7 +7810,9 @@ def conflict_notice(projection, job=None):
     rule_text = (f"Rule revision {rule.get('revision')} prioritizes "
                  f"{', '.join(rule.get('source_priority', []))}; scope "
                  f"{json.dumps({key: rule.get(key) for key in ('domain', 'operation', 'field', 'purpose', 'conditions', 'exclusions')}, ensure_ascii=False)}; "
-                 f"{rule.get('rationale', '')}" if rule else
+                 f"{rule.get('rationale', '')}"
+                 + (f"; the request does not give: {', '.join(projection['rule_missing'])}"
+                    if projection.get("rule_missing") else "") if rule else
                  projection.get("rule_reason") or "No applicable project rule")
     selected = projection.get("selected_outcome")
     if selected is None:
@@ -8386,9 +8391,9 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                 continue
             if rule["field"] not in resolved:
                 resolved[rule["field"]] = resolve_decision_rule(
-                    state, project=store.key, domain=context.get("domain", "engineering"),
+                    state, project=store.key, domain=context.get("domain"),
                     operation=operation or scope.get("purpose"), field=rule["field"],
-                    purpose=context.get("purpose", "unspecified"), conditions=context)
+                    purpose=context.get("purpose"), conditions=context)
             result = resolved[rule["field"]]
             if original not in result["matches"]:
                 continue
