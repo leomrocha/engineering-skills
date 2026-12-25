@@ -326,12 +326,12 @@ eng_sk recall "the function that reads the value of an energy meter" --source he
 The reply gives the best references first:
 
 1. A line or a function that names an identifier of the request, such as `M-20`. Another number after the same word is no match.
-2. A passage that holds words of the request. It holds two words with one third of the weight of all words of the request, or one word with this weight when the files hold no rarer word of the request. A word has a greater weight when fewer passages hold it. The headings above a passage, the first row of its table and its path count too.
+2. A passage that holds words of the request. It holds two words with one third of the weight of the request words that the files hold, or one word with this weight when the files hold no rarer word of the request. A word has a greater weight when fewer passages hold it. The headings above a passage, the first row of its table and its path count too.
 3. Test data after the project files of the same group, with `origin: "test data"`. A file is test data when a folder of its path has a word such as `test`, `fixtures` or `benchmark` in its name, a program lies below this folder, and no project document reaches the file through links.
 
 `reference.id` names the file and the first line, and `locator` gives the lines. `finding` holds the complete passage up to 600 characters. For a longer passage it holds the 600 characters around the sentence with the greatest weight, and `finding_characters` gives the length of the passage. Read the lines in the file for the complete text. For a function, `finding` gives the signature and the first sentence of the docstring.
 
-`absent_words` in `sources` gives the words of the request that no passage holds. Replace them by the words of the project: the command finds no synonym.
+`absent_words` in `sources` gives the words of the request that no passage holds. They remove no passage: `What is the maximum weight for the crane hook?` finds the passage on the crane hook when no file holds `maximum` and `weight`. A match then covers only the other words of the request, so read the passage before use. Replace them by the words of the project: the command finds no synonym.
 
 The first call reads each file. The words of the files stay in `$XDG_CACHE_HOME/engineering-skills/recall`, by default below `~/.cache`, in files that only the user can read. The next call reads the changed files only, and it reads each shown passage from its file again. You can delete this folder.
 
@@ -344,7 +344,7 @@ When the knowledge collections give no record, `recovery` names the cause for ea
 `sources` gives one row for each source with `total`, `shown` for the references of this page, and one `outcome`:
 
 - `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no passage or name agreed by these rules. It does not prove that the object is absent.
-- `incomplete`: the command did not read a part. `reason` names each part, such as a file with a syntax error or a collection without a search index.
+- `incomplete`: the command did not read a part. `reason` names each part, such as a file with a syntax error, a file or a folder without read permission, or a collection without a search index. A tracked file that is absent from the folder is no part of the source.
 - `unavailable`: the source gave no answer.
 - `not_searched`: the request did not select the source. `search` gives the command that searches it.
 

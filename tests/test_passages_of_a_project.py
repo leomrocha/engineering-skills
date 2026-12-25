@@ -88,6 +88,39 @@ class DocumentTests(PassageProject):
         page = self.ask("Clean the inlet filtre")
         self.assertIn("similar spelling only: filtre (filter)", page["references"][0]["match"]["reason"])
 
+    def test_a_word_that_no_file_holds_removes_no_passage(self):
+        self.put("docs/crane.md", "# Lifting\n\nThe crane hook carries 20 kN at most.\n")
+        self.put("docs/press.md", "# Press\n\nNever open the guard of the press.\n")
+        self.put("docs/drawing.md", "# Drawings\n\n| Drawing | Sheet |\n| --- | --- |\n| Housing | 4 |\n")
+        cases = (("What is the maximum weight for the crane hook?", "docs/crane.md#L3", ["maximum", "weight"]),
+                 ("Can an apprentice obtain clearance beyond the guard?", "docs/press.md#L3", ["apprentice", "obtain", "clearance", "beyond"]),
+                 ("Which folio illustrates the housing?", "docs/drawing.md#L5", ["folio", "illustrates"]))
+        for count in (0, 3, 30):
+            for number in range(count):
+                self.put(f"notes/n{number}.md", f"# Note {number}\n\nThe canteen serves soup on day {number}.\n")
+            for question, ident, absent in cases:
+                with self.subTest(question=question, files=count):
+                    page = self.ask(question)
+                    self.assertEqual((page["references"][0]["reference"]["id"], self.state(page, "documents")["absent_words"]),
+                                     (ident, absent))
+        self.put("tools/lift.py", "def hook_load():\n    '''Return the load of the crane hook.'''\n")
+        self.assertEqual(self.ids("estimate the maximum tonnage of a crane hook", source="helpers"), ["tools/lift.py#L1"])
+
+    def test_two_common_words_below_one_third_of_the_weight_give_no_match(self):
+        for number in range(30):
+            self.put(f"log/n{number}.md", f"The pump and the valve run in shift {number}.\n")
+        self.put("docs/seal.md", "The pump and the valve need a graphite gasket with a copper ring.\n")
+        question = "graphite gasket with a copper ring for the pump and the valve"
+        self.assertEqual(self.ids(question), ["docs/seal.md#L1"])
+        self.assertEqual(len(self.ids("the pump and the valve")), 31)
+
+    def test_a_named_file_stands_before_a_shorter_passage_of_another_file(self):
+        self.put("docs/two.md", "The rotor needs balance.\n")
+        self.put("docs/one.md", "The rotor needs balance after each repair of the shaft, the bearing, the coupling, the fan, the housing and the "
+                                "cover, and the crew writes the result of the balance into the log of the machine room.\n")
+        self.assertEqual(self.ids("rotor balance"), ["docs/two.md#L1", "docs/one.md#L1"])
+        self.assertEqual(self.ids("rotor balance in docs/one.md"), ["docs/one.md#L1", "docs/two.md#L1"])
+
     def test_a_common_word_of_a_heading_is_no_name(self):
         for number in range(1, 6):
             self.put(f"cards/JR-{number}.md", f"# Document JR-{number}\n\nWrench setting {number}.\n")
@@ -226,6 +259,81 @@ class FunctionTests(PassageProject):
         self.assertEqual(sorted(self.ids("weld the seam", source="helpers")), [".hidden/z.py#L1", "own/w.py#L1"])
 
 
+@unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "each folder is open for this user")
+class ClosedFolderTests(PassageProject):
+    def setUp(self):
+        super().setUp()
+        for name in ("a/x.md", "b/y.md", "c/z.md"):
+            self.put(name, "The kiln door has a seal.\n")
+
+    def close(self, name, mode=0):
+        path = self.project / name
+        path.chmod(mode)
+        self.addCleanup(path.chmod, 0o755)
+
+    def page(self, *names, source="documents"):
+        """Check the found files of an incomplete search, and return its reason."""
+        page = self.ask("kiln door seal", source=source)
+        self.assertEqual(sorted(row["reference"]["id"] for row in page["references"]), [name + "#L1" for name in names])
+        self.assertEqual(self.state(page, source)["outcome"], "incomplete")
+        return self.state(page, source)["reason"]
+
+    def test_a_tracked_file_in_a_closed_folder_is_named(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.close("b")
+        reason = self.page("a/x.md", "c/z.md")
+        self.assertIn("b/y.md (file unavailable)", reason)
+        self.assertIn("b (folder unavailable)", reason)
+
+    def test_a_closed_folder_with_new_files_is_named_from_the_project(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        self.put("d/\u00e9t\u00e9/w.md", "The kiln door has a seal.\n")
+        self.close("d/\u00e9t\u00e9")
+        reason = self.page("a/x.md", "b/y.md", "c/z.md")
+        self.assertIn("d/\u00e9t\u00e9 (folder unavailable)", reason)
+        self.assertNotIn(self.project.name + "/d", reason)
+
+    def test_a_folder_without_git_and_a_folder_that_only_lists_its_names(self):
+        self.close("b")
+        self.assertIn("b (folder unavailable)", self.page("a/x.md", "c/z.md"))
+        (self.project / "b").chmod(0o755)
+        self.put("b/deep/v.md", "The kiln door has a seal.\n")
+        (self.project / "b").chmod(0o444)
+        self.assertIn("b/y.md (file unavailable)", self.page("a/x.md", "c/z.md"))
+        self.put("scripts/kiln.py", "def kiln_door_seal(): pass\n")
+        self.put("own/kiln.py", "def kiln_door_seal(): pass\n")
+        self.close("scripts", 0o444)
+        self.assertEqual(self.page("own/kiln.py", source="helpers").count("scripts/kiln.py"), 1)
+        self.git("init", "-q")
+        self.put(".gitignore", "scripts/\n")
+        self.assertIn("scripts/kiln.py", self.page("own/kiln.py", source="helpers"))
+
+    def test_a_link_into_a_closed_folder_keeps_the_other_files(self):
+        (self.project / "a/link.md").symlink_to("../b/y.md")
+        (self.root / "far/near").mkdir(parents=True)
+        (self.root / "far/near/u.md").write_text("The kiln door has a seal.\n")
+        (self.project / "a/far.md").symlink_to(self.root / "far/near/u.md")
+        self.close("../far")
+        self.close("b")
+        for name in ("folder", "checkout"):
+            with self.subTest(name):
+                reason = self.page("a/x.md", "c/z.md")
+                self.assertIn("a/link.md", reason)
+                self.assertIn("a/far.md (link leaves the project)", reason)
+            self.git("init", "-q")
+
+    def test_an_absent_tracked_file_leaves_the_search_complete(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        shutil.rmtree(self.project / "b")
+        page = self.ask("kiln door seal")
+        self.assertEqual((page["total"], self.state(page, "documents")["outcome"]), (2, "complete_with_results"))
+        self.put("b", "a file in the place of the folder")
+        page = self.ask("kiln door seal")
+        self.assertEqual((page["total"], self.state(page, "documents")["outcome"]), (2, "complete_with_results"))
+
+
 class StoredWordsTests(PassageProject):
     def setUp(self):
         super().setUp()
@@ -329,6 +437,17 @@ class WordTests(unittest.TestCase):
         rows = passages.document_passages("a.md", "# T\r\nx y\r\nz\r\n- one\r\n  two\r\n1. three\r\n|a|b|\r\n|c|d|\r\n```\r\n# no\r\n\r\n- no\r\n```\r\n## U\r\nend")
         self.assertEqual([row[:2] for row in rows], [[1, 1], [2, 3], [4, 5], [6, 6], [7, 7], [8, 8], [9, 13], [14, 14], [15, 15]])
         self.assertEqual(rows[-1][3], ["t", "u", "a", "md"])
+
+    def test_the_first_and_the_last_line_of_a_block_of_code(self):
+        for text, spans in {
+                "Intro\n\n```inline``` text\n\nThe lathe.\n\nThe mill.": [[1, 1], [3, 3], [5, 5], [7, 7]],
+                "````md\n```\n\nx\n```\n\n````\n\nend": [[1, 7], [9, 9]],
+                "```\na\n\n```sh\n\nb\n``` \n\nend": [[1, 7], [9, 9]],
+                "~~~ a `b` ```\n\n```\n\n~~~~\n\nend": [[1, 5], [7, 7]],
+                "- one\n  ```\n\n  x\n  ```\n\nend": [[1, 5], [7, 7]],
+                "```\n\nno end": [[1, 3]]}.items():
+            with self.subTest(text=text):
+                self.assertEqual([row[:2] for row in passages.document_passages("a.md", text)], spans)
 
 
 if __name__ == "__main__":

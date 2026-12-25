@@ -23,7 +23,7 @@ from .state import (
     object_terms, private, require, save,
 )
 
-VERSION = 1  # Raise it when the stored words or passages change.
+VERSION = 2  # Raise it when the stored words or passages change.
 SUFFIXES = {"documents": ".md", "helpers": ".py"}
 EXCERPT = 600
 QUESTION_WORDS = frozenset("between could many may might much must out shall who whom whose".split())
@@ -38,6 +38,8 @@ PROGRAMS = frozenset(".c .cc .cpp .cs .go .java .jl .js .jsx .kt .lua .m .php .p
 LINK = re.compile(r"\]\(\s*<?([^)\s>#?]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)", re.M)
 CAPITAL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
+FENCE = re.compile(r"\s*(`{3,}(?!.*`)|~{3,})")
+CLOSED = re.compile(rb"could not open directory '(.*?)/?': ")
 LINES = re.compile(r"\r\n|\r|\n")
 _SPLIT = {}
 
@@ -77,15 +79,17 @@ def document_passages(name, content):
             lines.clear()
 
     for number, line in enumerate(LINES.split(content), 1):
-        mark, table = line.lstrip()[:3], line.lstrip().startswith("|") and not fence
+        table = line.lstrip().startswith("|") and not fence
         if columns is not None and not table:
             close()
             columns = None
         if fence:
             lines.append((number, line))
-            fence = None if mark == fence else fence
-        elif mark in {"```", "~~~"}:
-            fence = mark
+            # A line of the same sign closes the block when it is at least as long and holds no other text.
+            mark = line.strip()
+            fence = None if len(mark) >= len(fence) and not mark.strip(fence[0]) else fence
+        elif opening := FENCE.match(line):
+            fence = opening[1]
             lines.append((number, line))
         elif heading := re.match(r"(#{1,6})\s+(.*)", line):
             close()
@@ -148,12 +152,14 @@ def project_files(project, suffix, folder=None):
 
     A Git checkout gives its tracked files and its new files that no ignore rule names. Another folder gives each file
     outside hidden folders. The state folder of the harness holds no project file. The value of a file is True for a link.
+    A listed file that is absent is no file of the project. A file or a folder that gives another error stays unread.
     """
     files, unread, programs, folder = {}, [], set(), folder or project
 
     def git(*arguments):
         # The settings of a checkout can name a program. The listing starts none.
         environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment["LC_ALL"] = "C"  # The names of the closed folders come from an English message.
         return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(folder), *arguments], env=environment,
                               stdin=subprocess.DEVNULL, capture_output=True, check=False)
 
@@ -164,7 +170,11 @@ def project_files(project, suffix, folder=None):
             return
         try:
             mode = path.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return
         except OSError:
+            if ending == suffix:
+                unread.append(name + " (file unavailable)")
             return
         if stat.S_ISLNK(mode):
             try:
@@ -172,9 +182,10 @@ def project_files(project, suffix, folder=None):
             except (OSError, RuntimeError):
                 unread.append(name + " (link has no target)")
                 return
-            if outside and (path.is_dir() or ending == suffix):
+            # `os.path.isdir` gives no error for a target in a folder without permission.
+            if outside and (os.path.isdir(path) or ending == suffix):
                 unread.append(name + " (link leaves the project)")
-            elif not outside and ending == suffix and not path.is_dir():
+            elif not outside and ending == suffix and not os.path.isdir(path):
                 files[name] = True
         elif stat.S_ISDIR(mode):
             more, gaps, places = project_files(project, suffix, path)
@@ -194,6 +205,11 @@ def project_files(project, suffix, folder=None):
     except OSError:
         listing = None
     if listing is not None and listing.returncode == 0:
+        if closed := CLOSED.findall(listing.stderr):
+            # Git names a closed folder from the top of the checkout.
+            top = os.fsdecode(git("rev-parse", "--show-prefix").stdout.rstrip(b"\n"))
+            unread.extend((folder / os.fsdecode(name).removeprefix(top)).relative_to(project).as_posix() + " (folder unavailable)"
+                          for name in closed)
         for name in sorted(set(listing.stdout.split(b"\0")) - {b""}):
             add(folder / os.fsdecode(name))
         return files, unread, programs
@@ -203,7 +219,7 @@ def project_files(project, suffix, folder=None):
             folders.clear()
             continue
         folders[:] = sorted(name for name in folders if not name.startswith(".") and (suffix != ".py" or name != "site-packages"))
-        for name in sorted([*names, *(name for name in folders if (Path(place) / name).is_symlink())]):
+        for name in sorted([*names, *(name for name in folders if os.path.islink(Path(place) / name))]):
             add(Path(place) / name)
     return files, unread, programs
 
@@ -258,7 +274,8 @@ class Passages:
         names, self.unread, programs = project_files(store.project, SUFFIXES[source])
         if source == "helpers":
             for path in (store.project / "scripts").glob("*.py"):
-                names.setdefault(path.relative_to(store.project).as_posix(), path.is_symlink())
+                if (name := path.relative_to(store.project).as_posix()) + " (file unavailable)" not in self.unread:
+                    names.setdefault(name, os.path.islink(path))
         cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
         target = Path(cache).resolve() / "engineering-skills" / "recall" / f"{store.key}-{source}.json"
         head = f'{{"version":{VERSION},"project":"{store.key}","sha256":"'
@@ -380,8 +397,9 @@ def search(index, ask):
 
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
     Then come the passages by their words. A passage agrees when it holds two words of the request with one third of the
-    weight of all its words, or one word with this weight when the files hold no rarer word of the request. One of the words
-    is no action and no number. The weight of a word grows when fewer passages hold it. On 36 questions with a known
+    weight of all its words that the files hold, or one word with this weight when the files hold no rarer word of the request.
+    A word that no passage holds removes no passage: the caller names it. One of the words is no action and no number. The
+    weight of a word grows when fewer passages hold it. On 36 questions with a known
     answer, one third keeps the same answers in the first 40 hits as no minimum, with 180 in place of 299 passages of a
     document question. One half loses answers. The score is BM25: https://doi.org/10.1561/1500000019.
     """
@@ -446,6 +464,7 @@ def search(index, ask):
                 found.append((name, row, held, above))
     weights = {word: math.log(1 + (passages - counts[word] + 0.5) / (counts[word] + 0.5)) for word in words}
     total = sum(weights.values()) or 1
+    present = sum(weights[word] for word in words if counts[word])
     # A number or an action alone names no subject.
     subjects = {word for word in words if not word.isdecimal() and word not in ACTIONS} or {
         word for word in words if not word.isdecimal()}
@@ -470,7 +489,7 @@ def search(index, ask):
                 best = min((match for _, match in matches), key=lambda match: match["rank"])
                 hits.append(Hit(index, name, 1, 1, best, score=score, named=best["rank"] <= 2, row=[*row[:5], [label for label, _ in matches]]))
             continue
-        if not subjects & held.keys() or weight * 3 < total or len(both) == 1 and weight < rarest:
+        if not subjects & held.keys() or weight * 3 < present or len(both) == 1 and weight < rarest:
             continue
         terms = [word for word in words if word in both]
         reason = "the passage holds " + ", ".join(terms)
