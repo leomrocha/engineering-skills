@@ -2628,7 +2628,8 @@ DESCRIBED_WITHOUT = re.compile(
     r"|documents?|functions?|class(?:es)?|scripts?|api|schemas?|contracts?)\b)"
     r"(?:without|sans)\s+(?:\w+ly\s+)?\w+\s+" + INDEFINITE, re.I)
 # "Stop a run now" and "stop an agent that you started" stay orders: the target names a present run or a person of the discussion.
-DESCRIBED_STOP = re.compile(r"(?!.*\b" + STOP_TIME + r"$)(?!.*\b(?:please|merci|running|currently|en cours|i|me|my|we|us|our|you|your|je|nous|tu|vous)\b)"
+# "Stop an upload to the archive" stays an order too: a description states when the function stops its object.
+DESCRIBED_STOP = re.compile(r"(?=.*\b(?:after|when|once|for \d+|its|apr[\u00e8e]s|quand|lorsqu\w+|d[\u00e8e]s|son|sa|ses)\b)(?!.*\b" + STOP_TIME + r"$)(?!.*\b(?:please|merci|running|currently|en cours|i|me|my|we|us|our|you|your|je|nous|tu|vous)\b)"
                             + INDEFINITE, re.I)
 # "Without renaming a column and leave the drawing unchanged", "stop a timer and the pump": a second object of its own.
 FURTHER_ORDER = re.compile(r"(?:\b(?:and|or|but|et|ou|mais)|,)\s+(?:(?:then|puis)\s+)?(?:" + DEFINITE

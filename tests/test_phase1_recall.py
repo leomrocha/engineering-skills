@@ -1129,7 +1129,7 @@ class DescribedFunctionTests(RecallProject):
         ("stop a worker that is idle for 5 seconds", ""),
         ("the function that copies a table without deleting an old row", ""),
         ("arrête un processus après la fin de son parent", ""),
-        ("stop a timer and fix the pump", "fix the pump"),
+        ("stop a timer after its end and fix the pump", "fix the pump"),
         ("Stop a process group after its launcher ended. Do not touch bay 4.", "Do not touch bay 4"),
         ("write a table without deleting a row, never edit the drawing", "never edit the drawing"),
     )
@@ -1142,7 +1142,8 @@ class DescribedFunctionTests(RecallProject):
         "export rows without renaming a column and leave the drawing unchanged", "export rows without deleting a row or the header",
         "leave the drawing unchanged", "without deleting a file",
         "Stop any further work", "Stop any agent that is running", "stop each worker that is idle for 5 seconds", "Halt any deployment to production",
-        "Pause any upload until I say so", "Stop an agent that you started", "Stop a running export", "Arr\u00eate chaque export du serveur",
+        "Pause any upload until I say so", "Stop an agent that you started", "Stop a running export", "Stop an upload to the archive",
+        "Stop a process that writes to the database", "stop a timer and fix the pump", "Arr\u00eate chaque export du serveur",
         "Build a parser without changing any file", "Add a helper without touching any other file", "Copy a table without deleting any old row",
         "Make a cache without changing a public interface", "Write a reader without deleting an old test", "save a table without editing a file",
         "\u00c9cris un outil sans modifier un fichier")
