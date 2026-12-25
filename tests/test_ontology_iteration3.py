@@ -360,6 +360,23 @@ class ExplainTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unknown fact'):
             reasoning.explain(db, 'fact-none')
 
+    def test_explain_gives_a_premise_of_two_conclusions_one_time(self):
+        # Each level needs two conclusions of the level below: 12 levels have 4096 paths and 37 facts.
+        def step(name, body, head):
+            return dict(rule_id='ex:' + name, version=1, kind='kb', stratum=0, condition=name, action=name, passage_id='psg:TEST-OD101-S4',
+                        body=[['?x', predicate, 'ex:On'] for predicate in body], head=['?x', head, 'ex:On'], negated=[], exceptions=[])
+        db, rules = new_db(), []
+        for level in range(12):
+            below, sides = f'ex:p{level}', (f'ex:left{level}', f'ex:right{level}')
+            rules += [step(f'left{level}', [below], sides[0]), step(f'right{level}', [below], sides[1]),
+                      step(f'both{level}', sides, f'ex:p{level + 1}')]
+        ontology.load(db, dict(rules=rules, facts=facts(('ex:x', 'ex:p0', 'ex:On'))))
+        reasoning.reason(db, AS_OF)
+        tree = reasoning.explain(db, reasoning.fact_id('ex:x', 'ex:p12', 'ex:On'))
+        ids = [s['fact_id'] for s in tree['steps']]
+        self.assertEqual((len(ids), len(set(ids))), (37, 37))
+        self.assertEqual({s['triple'][1]: s['depth'] for s in tree['steps']}['ex:p0'], 24)
+
 
 TOC_TEXT = """Contents
 1 Introduction ........ 1

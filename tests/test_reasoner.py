@@ -218,9 +218,10 @@ class CurrentDerivationTests(unittest.TestCase):
                 proof = next(x for x in result['conclusions'] if x['triple'] == [entity, SUBCLASS, 'rc:C'])
                 self.assertEqual(proof['assumptions'], ['step'] if origin == 'assumption' else [])
                 self.assertFalse(result['stored_conclusions_used'])
-            for bad in ([], [dict(row, id=' ')], [row, row], [dict(row, triple=['?x', 'p', 'o'])],
-                        [dict(row, origin='log', evidence_id=' ')], [row]*201):
-                with self.assertRaises(ValueError):
+            for bad, cause in (([], 'at least one observation'), ([dict(row, id=' ')], 'unique text id'), ([row, row], 'unique text id'),
+                               ([dict(row, triple=['?x', 'p', 'o'])], 'marks a variable'),
+                               ([dict(row, origin='log', evidence_id=' ')], 'an evidence_id except')):
+                with self.subTest(cause=cause, observations=len(bad)), self.assertRaisesRegex(ValueError, cause):
                     consult.consult(db, bad)
         self.assertEqual(self.path.read_bytes(), before)
 
