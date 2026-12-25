@@ -60,9 +60,9 @@ The [operator launcher](harness.md) looks up a project operation when a request 
       "counterexamples":[{"input":{"gap":{"value":-1,"unit":"mm"}},"reason":"a gap is not negative"}],
       "interface":{"revision":1,"supports":[1]}}}
    ```
-   `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision.
+   `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision. A step can also have `entry`, `inputs`, `needs` and `outputs`: see "Run a procedure in steps".
 
-   `stage` refuses an invalid definition, names the field and stores nothing. The reply lists each field that nothing states in `absent`. `stage` also runs each counterexample. Without `expected`, the procedure must refuse the input: the type check stops it, or the entry ends with an exit code other than 0. An entry that ends with exit code 0 and prints no valid result stops the stage. A unit that `kb/units.py` does not hold, for example `kn` for `kN`, also stops the stage when the table holds the declared unit. With `expected`, the result must hold these values. `counterexamples` in the reply gives the outcome and the message of each refusal. Read the message: an error with another cause also counts as a refusal. `effects`, `prerequisites`, `selection`, `method` and `steps` are statements of the owner. The code does not prove them.
+   `stage` refuses an invalid definition, names the field and stores nothing. The reply lists each field that nothing states in `absent`. `stage` also runs each counterexample. Without `expected`, the procedure must refuse the input: the type check stops it, or the entry ends with an exit code other than 0. An entry that ends with exit code 0 and prints no valid result stops the stage. A unit that `kb/units.py` does not hold, for example `kn` for `kN`, also stops the stage when the table holds the declared unit. With `expected`, the result must hold these values. `counterexamples` in the reply gives the outcome and the message of each refusal. Read the message: an error with another cause also counts as a refusal. `effects`, `prerequisites`, `selection`, `method` and `steps` without `entry` are statements of the owner. The code does not prove them.
 
 
 5. **Run a procedure with units**
@@ -120,6 +120,8 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    Ask the owner each question in `questions`. Then send the same goal with `answers`. `condition` is the exact text of the candidate, and one answer decides each candidate with this text. `true` and `false` need `evidence`, and `"unknown"` needs `question`. The code does not prove an answer. `usable` lists the candidates that match, apply, are available and are permitted. With two or more, the owner decides.
 
+   `partial` lists each step of a stored procedure whose ID, action or output name agrees with the goal, also when no complete procedure agrees. `status`, `matched` and the stored search do not count these rows. `procedure` and `step` name the step, and `problem` gives the reason why this revision cannot run, or `null`. `bound` tells that the step has its own file. `results` holds the stored results of this step for the present files, the newest first. Compare `inputs` of a result with the task before you use it. Each page holds the complete list.
+
 
 9. **Record the choice and repeat a search**
 
@@ -142,3 +144,54 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    - `unknown search`: use the session that made the search.
 
    `uv run --offline --no-sync python -B benchmarks/method_selection.py` in the source checkout shows these cases with invented procedures.
+
+
+10. **Run a procedure in steps**
+
+   Give each step of `definition.steps` its own Python file. The launcher then runs each step alone, stores its result and uses the result again.
+   ```json
+   {"operation":"plate-load","role":"mechanical-engineer","entry":"net.py","dependencies":["area.py"],"term":"plate load",
+    "source":"Invented note 6","owner":"author","conditions":{"object":"plate 1"},"checks":["net"],
+    "cases":[{"input":{"width":{"value":100,"unit":"mm"},"thickness":{"value":10,"unit":"mm"},"stress":{"value":200,"unit":"MPa"}},
+              "expected":{"net":200000}}],
+    "definition":{
+      "goal":"Give the permitted load of a plate",
+      "inputs":[{"name":"width","type":"number","unit":"mm"},{"name":"thickness","type":"number","unit":"mm"},
+                {"name":"stress","type":"number","unit":"MPa"}],
+      "outputs":[{"name":"net","type":"number"}],
+      "steps":[
+        {"id":"area","action":"Compute the section area.","entry":"area.py","inputs":["width","thickness"],
+         "outputs":[{"name":"area","type":"number"}]},
+        {"id":"net","action":"Multiply the area by the stress.","entry":"net.py","inputs":["stress"],"needs":["area"],
+         "outputs":[{"name":"net","type":"number"}]}]}}
+   ```
+   ```python
+   # net.py
+   import json, sys
+   given = json.load(open(sys.argv[1]))
+   print(json.dumps({"net": given["steps"]["area"]["area"] * given["stress"]["value"]}))
+   ```
+   Each step has `entry`, or no step has it. `entry` names the entry of the contract or a Python file of `dependencies`. The last step has the entry of the contract, and its result is the result of the procedure. `inputs` names the inputs in `definition.inputs` that the step reads. `needs` names earlier steps, and the file finds their results in `steps`. `outputs` has the form of `definition.outputs`, and the launcher checks the result of the step with it. The steps run in the order of the list. `timeout_s` and `message_limit` apply to each step.
+
+   A step reads its declared inputs, the results in `needs`, its own file and each dependency that is no entry of another step. A read of another input or an import of the file of another step fails in this step. Put shared code in a dependency without a step. A step with `entry` states that equal inputs give an equal result. Leave `entry` out for a calculation that reads the time or a random value.
+
+   `eng_sk execute`, `eng_sk resume` and `eng_sk status` give `steps` with one row for each step. `state` is one of these values:
+
+   - `verified`: this request ran the step, and the result fits `outputs`.
+   - `reused`: the launcher took a stored result. `request_id` names the request that ran the step.
+   - `failed`: the step gave no valid result.
+   - `not_started`: the step did not run.
+
+   The launcher uses a stored result when the files, the declared inputs in their declared units, `outputs`, the results in `needs`, the host and the project are equal. The earlier request belongs to the same user and session, no rollback removed its revision, and no verdict refuses its result. The launcher checks the policy and the permission of the present request first. A correction of one file keeps the results of the steps that do not read the changed part. Two stored results of one step with equal inputs and different values stop the reuse. `recheck` in a request runs each step again.
+
+   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. The command runs nothing.
+
+   After a failure, `failed_step` names the step in `id` and its state in `condition`. `evidence` holds the values that the step read, the request and digest of each result that it used, and the complete message. `completed` and `not_started` list the other steps. `cause` gives the recovery:
+
+   - `refused`: the file ended with an error. Correct the inputs that `recovery` names, or stage and activate a correction of the file. Send a new request ID. The new request reuses the completed steps that stay equal.
+   - `output`: the result is no JSON object or does not fit `outputs`. `rejected_output` holds it. Correct the file, stage and activate it, and send a new request ID.
+   - `not_run`: a time limit, a signal or the sandbox ended the step. Run `eng_sk resume REQUEST_ID`. The completed steps do not run again.
+
+   `eng_sk cancel REQUEST_ID` stops a run between two steps. After a process that ended, `eng_sk recover REQUEST_ID` and `eng_sk resume REQUEST_ID` continue after the last stored step.
+
+   `uv run --offline --no-sync python -B benchmarks/partial_reuse.py` in the source checkout shows these cases with invented procedures.

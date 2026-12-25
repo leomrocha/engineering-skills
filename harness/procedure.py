@@ -617,6 +617,7 @@ def inspect(store, request_id):
             catalogue=options.get("catalogue"),
             manifest=options.get("manifest"),
         )
+    steps = operations.job_steps(store, state, job)
     helpers, errors = local_helpers(store.project, job["operation"])
     original = job["request"]
     procedures = [row for row in candidates(store, state, search_request(
@@ -672,6 +673,7 @@ def inspect(store, request_id):
         gap=job.get("gap"),
         gaps=job.get("knowledge_gaps", []),
         next=next_action,
+        **({"steps": steps} if steps else {}),
     )
 
 
@@ -1168,6 +1170,51 @@ def obstacle(row, *, judged=False):
     return ". ".join(reasons) or None
 
 
+def partial_matches(store, state, goal, base, rows):
+    """Return each step of a stored procedure that agrees with the goal, with its stored results. A match permits no run."""
+    find, found = goal_matcher(goal), []
+    assessed = {digest(reference(row)): row for row in rows}
+    for item in base:
+        row = item["row"]
+        for step in row["steps"] or () if row["kind"] == "procedure" else ():
+            names = [step.get("id"), step.get("action"), *(output["name"] for output in step.get("outputs") or ())]
+            names = [name for name in names if isinstance(name, str)]
+            match = find(dict(kind="step", id=step.get("id"), operation=step.get("id"), revision=row["revision"]), names)
+            if match:
+                found.append((match, step, assessed[item["key"]]))
+    if not found:
+        return []
+    jobs = operations.step_jobs(store, state)
+    stored, result = operations.stored_steps(jobs), []
+    for match, step, row in sorted(found, key=lambda item: item[0]["rank"]):
+        snapshot = state["stages"][row["revision"]]
+        try:
+            bound = step in registry.bound_steps(snapshot["contract"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            bound = False
+        permitted = row["authority"]["state"] == "PERMITTED"
+        result.append(dict(
+            procedure=reference(row), step=step.get("id"), action=step.get("action"),
+            match={name: match[name] for name in ("reason", "terms")}, bound=bound, problem=obstacle(row, judged=True),
+            results=step_results(store, snapshot, step, jobs, stored) if bound and permitted else []))
+    return result
+
+
+def step_results(store, snapshot, step, jobs, stored):
+    """Return the stored results that the launcher can use for one step of this revision, the newest first."""
+    result = {}
+    for job in jobs:
+        rows = {row["id"]: row for row in job["steps"]}
+        values, used = registry.step_values(snapshot["contract"], step, job["request"]["input"]), registry.used_results(step, rows)
+        if values is None or used is None:
+            continue
+        key = registry.step_key(store.key, snapshot, step, values, used)
+        if key not in result and any(row.get("key") == key for row in job["steps"]) and (row := stored(key)):
+            result[key] = dict(request_id=row["request_id"], inputs=values, result=row["result"],
+                               result_digest=row["result_digest"])
+    return list(result.values())
+
+
 def search_result(rows, revision):
     """Return the part of a search that the journal keeps: each matched candidate and the key of each other one."""
     states = [row["applicability"]["state"] for row in rows]
@@ -1243,7 +1290,8 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         catalogue_revision=revision, complete=start == 0 and end == len(rows), total=len(rows), matched=result["matched"],
         states=result["states"], candidates=rows[start:end],
         questions=sorted(questions.values(), key=lambda row: -row["candidates"]),
-        usable=[reference(row) for row in rows if obstacle(row) is None], selection=selection, next=following)
+        usable=[reference(row) for row in rows if obstacle(row) is None],
+        partial=partial_matches(store, state, request["goal"], base, rows), selection=selection, next=following)
 
 
 def search_changes(store, state, searches):

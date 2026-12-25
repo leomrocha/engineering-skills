@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "6b9375bdca3f64f8e732b2f5b7d7eab5c1a603728990d441fadd43252c9f2306"
+    "sha256": "6653683643e69f5d0522f692dd498399475bd5a1dccd26b31f4e0e2e0e1d22ee"
   },
   "files": [
     ".env.example",
@@ -104,6 +104,7 @@
     "tests/test_procedure.py",
     "tests/test_procedure_catalogue.py",
     "tests/test_method_selection.py",
+    "tests/test_partial_reuse.py",
     "installers/codex-cli/CANDIDATE.json",
     "installers/codex-cli/DESIGN-CONTRACT.md",
     "installers/codex-cli/README.md",

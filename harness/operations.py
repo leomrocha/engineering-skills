@@ -7261,7 +7261,61 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
     return reply
 
 
-PROCEDURE_RECORD = ("procedure_messages", "duplicate_fields", "rejected_output")
+PROCEDURE_RECORD = ("procedure_messages", "duplicate_fields", "rejected_output", "steps", "failed_step")
+
+
+class RunStopped(RuntimeError):
+    """A cancellation or another claim ended this run between two steps. The failure says nothing about the procedure."""
+
+
+def step_jobs(store, state):
+    """Return the jobs of the caller whose step results can be used again, the newest first."""
+    jobs = sorted((job for job in state["jobs"].values() if job.get("steps")), key=lambda job: -(job.get("started") or 0))
+    return [job for job in jobs if own_job(store, job) and job.get("revision") not in state["quarantine"]
+            and not rejected_result(job, state)]
+
+
+def stored_steps(jobs):
+    """Return a function that gives the stored row of a step key, or None. Two results of one key give None."""
+    rows = {}
+    for job in jobs:
+        for row in job["steps"]:
+            if row["state"] == "verified":
+                rows.setdefault(row["key"], []).append(row)
+
+    def stored(key):
+        found = [row for row in rows.get(key, ()) if digest(row["result"]) == row["result_digest"]]
+        return found[0] if len({row["result_digest"] for row in found}) == 1 else None
+
+    return stored
+
+
+def step_source(store, state, job):
+    """Return the stored results that a request can use. A recheck uses none."""
+    return stored_steps(() if job["request"].get("recheck") else step_jobs(store, state))
+
+
+def job_steps(store, state, job):
+    """Return the steps of a job, or before its run the steps that a stored result covers. It runs nothing."""
+    if job.get("steps"):
+        return job["steps"]
+    if job.get("reuse"):
+        return reused_steps(state["jobs"].get(job["reuse"]["id"], {}))
+    snapshot = state["stages"].get(job.get("revision") or state["active"].get(job["operation"]))
+    if job["status"] not in {"PENDING", "BLOCKED"} or not snapshot:
+        return []
+    try:
+        if not registry.bound_steps(snapshot["contract"]):
+            return []
+    except ValueError:
+        return []  # An earlier version stored this definition without a check. The catalogue names its defect.
+    rows = registry.step_rows(store.key, snapshot, job["request"]["input"], step_source(store, state, job))
+    return [dict(row, state="reusable" if "result" in row else "to_run") for row in rows]
+
+
+def reused_steps(source):
+    """Return the steps of another request for a request that reuses its complete result."""
+    return [dict(row, state="reused") if row["state"] == "verified" else row for row in source.get("steps", ())]
 
 
 def effect_unpublished(job):
@@ -7440,6 +7494,9 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             )
             if "procedure_messages" in prior_calculation:
                 job["procedure_messages"] = prior_calculation["procedure_messages"]
+            job.pop("failed_step", None)
+            if prior_calculation.get("steps"):
+                job["steps"] = reused_steps(prior_calculation)
             choose_receipt(store, state, job, prior_calculation,
                              "it holds the result of the same calculation with the same inputs, assumptions and formula")
             finish_local(store, state, job, snapshot,
@@ -7458,10 +7515,23 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             runner_process=dict(pid=os.getpid(), started=time.time()),
         )
         take_claim(job["claim"])
+        stored = None
         if not kept:
+            bound = registry.bound_steps(snapshot["contract"])
+            stored = step_source(store, state, job) if bound else None
             for name in PROCEDURE_RECORD:
                 job.pop(name, None)
+            if bound:
+                job["steps"] = registry.step_rows(store.key, snapshot, job["request"]["input"], stored, ident)
     request = job["request"]
+
+    def keep_steps(rows):
+        with store.transaction() as state:
+            active = state["jobs"][ident]
+            if active["status"] != "CLAIMED" or active["claim"] != job["claim"] or active.get("cancel_requested"):
+                raise RunStopped("job cancelled")
+            active["steps"] = rows
+
     # Recheck filesystem and journal observations after the worker boundary.
     observations = {}
     worker_started = False
@@ -7488,14 +7558,15 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                     [store.key, ident, active["input_digest"]]
                 )
         worker_started = True
-        output = job["result"] if kept else registry.invoke(dict(snapshot, record=record), request["input"])
+        output = job["result"] if kept else registry.invoke(
+            dict(snapshot, record=record, project=store.key, request_id=ident, stored=stored, keep=keep_steps), request["input"])
         checks = registry.check_output(snapshot["contract"], output)
         if snapshot["contract"].get("calculation") is not None and not kept:
             calculation = snapshot["contract"]["calculation"]
             job["calculation_record"] = dict(
                 inputs=calculation["inputs"], assumptions=calculation["assumptions"],
                 formula=calculation["formula"], result_reference=calculation["result_reference"],
-                invocation_count=1,
+                invocation_count=int(any(row["state"] != "reused" for row in record.get("steps", [dict(state="run")]))),
             )
         if "output_path" in request:
             revalidate(job, snapshot["contract"], project=store.project, store=store)
@@ -8533,6 +8604,8 @@ def compact_job(job, *, control=None):
                  "removed_candidate", *PROCEDURE_RECORD):
         if job.get(name):
             summary[name] = job[name]
+    if job.get("steps"):
+        summary["steps"] = [{key: value for key, value in row.items() if key != "result"} for row in job["steps"]]
     if isinstance(job.get("goal_summary"), dict):
         summary["goal_summary"] = job["goal_summary"]
         if job["goal_summary"].get("conflicts"):
