@@ -7443,11 +7443,55 @@ def authority_ended(job):
     return status == "QUARANTINED" and job.get("quarantine_cause") != "journal_write"
 
 
+def step_authorization(job, row):
+    """Bind the successful permission check to this run, step, inputs, dependencies and result."""
+    # The step key covers its files, normalized inputs, output contract and prerequisite digests.
+    return digest([job["claim"], job["fingerprint"], job["actor"], job["revision"], job["policy_revision"],
+                   job.get("route_digest"), job.get("execution_key"), row["id"], row["request_id"],
+                   row["state"], row["needs"], row["key"], row["result_digest"]])
+
+
+def record_step_authorizations(job, rows):
+    """Keep the checks in the same journal transaction as the steps they cover."""
+    job["step_authorizations"] = {row["id"]: step_authorization(job, row) for row in rows
+                                  if row["state"] in {"verified", "reused"}}
+
+
+def checked_steps(store, job):
+    """Recover only steps that passed a permission check before the run lost authority."""
+    receipts = job.get("step_authorizations")
+    if not isinstance(receipts, dict) or not receipts:
+        return []  # Older quarantined runs have no evidence for individual steps.
+    try:
+        check_identity(store, job)
+    except (ValueError, KeyError, TypeError):
+        return []
+    checked = {}
+    for row in job["steps"]:
+        try:
+            if (row["id"] in receipts and all(name in checked for name in row["needs"])
+                    and receipts[row["id"]] == step_authorization(job, row)
+                    and digest(row["result"]) == row["result_digest"]):
+                checked[row["id"]] = row
+        except (ValueError, KeyError, TypeError):
+            continue  # Preserve independent steps when one record is incomplete.
+    return list(checked.values())
+
+
 def step_jobs(store, state):
     """Return the jobs of the caller whose step results can be used again, the newest first."""
     jobs = sorted((job for job in state["jobs"].values() if job.get("steps")), key=lambda job: -(job.get("started") or 0))
-    return [job for job in jobs if own_job(store, job) and job.get("revision") not in state["quarantine"]
-            and not authority_ended(job) and not rejected_result(job, state)]
+    eligible = []
+    for job in jobs:
+        if not own_job(store, job) or job.get("revision") in state["quarantine"] or rejected_result(job, state):
+            continue
+        if authority_ended(job):
+            steps = checked_steps(store, job)
+            if not steps:
+                continue
+            job = dict(job, steps=steps)
+        eligible.append(job)
+    return eligible
 
 
 def stored_steps(jobs):
@@ -7712,6 +7756,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         if not kept:
             bound = registry.bound_steps(snapshot["contract"])
             stored = step_source(store, state, job) if bound else None
+            job.pop("step_authorizations", None)
             for name in PROCEDURE_RECORD:
                 job.pop(name, None)
             if bound:
@@ -7735,6 +7780,9 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 require_goal_request_guard(store, state, active, goal_guard=goal_guard)
             except ValueError as error:
                 raise AuthorityEnded(str(error), "INTERRUPTED") from error
+            # Commit the check with the intermediate results. A failed check leaves the previous
+            # receipts intact, even when the exception handler records the new rows for inspection.
+            record_step_authorizations(active, rows)
             active["steps"] = rows
 
     # Recheck filesystem and journal observations after the worker boundary.
@@ -7758,6 +7806,9 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             if "output_path" in request:
                 _, current = output_state(store, request)
                 require(current == request.get("previous_digest"), "stale output approval")
+            if not kept and job.get("steps"):
+                # A resume can start with completed steps and lose authority in the first new step.
+                record_step_authorizations(active, job["steps"])
             if active.get("stage_ref"):
                 active["effect_handoff"] = digest(
                     [store.key, ident, active["input_digest"]]

@@ -390,7 +390,7 @@ class Partial(unittest.TestCase):
         self.assertEqual(self.states(self.cli("inspect", "p1", script="eng_sk_procedure")), ["reused", "reused", "verified"])
         self.assertNotIn("result", operations.compact_job(self.store.snapshot()["jobs"]["p1"])["steps"][0])
 
-    def test_changed_authority_during_a_run_stops_the_next_step_and_each_reuse(self):
+    def test_changed_authority_keeps_only_steps_checked_before_the_change(self):
         self.ready()
         run_entry, reader = registry.run_entry, self.project / ".engineering-skills" / "component-policy.json"
         reader.parent.mkdir()
@@ -410,10 +410,11 @@ class Partial(unittest.TestCase):
         for number, (words, change) in enumerate({
                 "harness off": lambda value: harness("on" if value else "off"), "required skill is disabled": component,
                 "active method revision changed": revision}.items()):
-            for entry, states in (("load.py", ["verified", "verified", "not_started"]), ("net.py", ["verified"] * 3)):
+            for index, entry in enumerate(("area.py", "load.py", "net.py")):
+                states = ["verified"] * (index + 1) + ["not_started"] * (2 - index)
                 with self.subTest(words, entry=entry):
                     calls, ident = [], f"r{number}-{entry}"
-                    given = dict(width=amount(200 + 10 * number + len(entry), "mm"))
+                    given = dict(width=amount(200 + 10 * number + index, "mm"))
 
                     def run(snapshot, name, *args):
                         calls.append(name)
@@ -431,13 +432,131 @@ class Partial(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "QUARANTINED"):
                         operations.run(self.store, ident, resume=True)
                     if entry == "net.py":
-                        # A cancellation of the quarantined request permits no reuse.
+                        # Cancellation must neither erase prior checks nor release the last result.
                         self.assertEqual(operations.job_action(self.store, "cancel", ident)["status"], "CANCELLED")
-                    found = procedure.find(self.store, "gross section area")["partial"]
-                    self.assertNotIn(ident, [item["request_id"] for row in found for item in row["results"]])
-                    again = self.execute(ident + "-new", store=self.store, **given)
-                    self.assertEqual((again["status"], self.states(again)), ("VERIFIED", ["verified"] * 3))
-                    self.assertFalse(set(self.marks(again).values()) & set(self.marks(stopped).values()))
+                    kept = ["area", "load"][:index]
+                    found = procedure.find(self.store, "gross section area", limit=None)["partial"]
+                    self.assertCountEqual([row["step"] for row in found for item in row["results"]
+                                           if item["request_id"] == ident], kept)
+                    with patch.object(registry, "run_entry", wraps=run_entry) as worker:
+                        again = self.execute(ident + "-new", store=self.store, **given)
+                    self.assertEqual(again["status"], "VERIFIED")
+                    self.assertEqual(self.states(again), ["reused"] * index + ["verified"] * (3 - index))
+                    self.assertEqual([call.args[1] for call in worker.call_args_list],
+                                     [step["entry"] for step in PLATE["steps"][index:]])
+                    self.assertEqual({name for name, mark in self.marks(again).items()
+                                      if self.marks(stopped).get(name) == mark}, set(kept))
+                    self.assertEqual([row["request_id"] for row in again["steps"][:index]], [ident] * index)
+
+    def stop_after_worker(self, known, ident, entry):
+        original = registry.run_entry
+
+        def run(snapshot, name, *args):
+            result = original(snapshot, name, *args)
+            if name == entry:
+                with self.store.transaction() as state:
+                    policy.change(self.store, state, "harness", "off")
+            return result
+
+        with patch.object(registry, "run_entry", run):
+            stopped = self.execute(ident, known, store=self.store)
+        self.assertEqual(stopped["status"], "QUARANTINED")
+        with self.store.transaction() as state:
+            policy.change(self.store, state, "harness", "on")
+        return stopped
+
+    def test_new_request_checks_each_input_after_quarantine_in_three_subjects(self):
+        for known, changes in ((PLATE, dict(width=amount(105, "mm"))),
+                               (IMPORT, dict(table=dict(rows=7000))),
+                               (CABLE, dict(length=amount(11, "m")))):
+            with self.subTest(known["operation"]):
+                self.ready(known)
+                ident = known["operation"]
+                *prior, last = known["steps"]
+                stopped = self.stop_after_worker(known, ident, last["entry"])
+                self.assertEqual(set(stopped["step_authorizations"]), {step["id"] for step in prior})
+                changed = self.execute(ident + "-inputs", known, store=self.store, **changes)
+                self.assertEqual(self.states(changed), ["verified"] * len(known["steps"]))
+                request = dict(request_id=ident + "-retry", conditions={"object": "sample 1"},
+                               input=dict(known["input"], **known["change"]))
+                operations.prepare(self.store, ident, request)
+                preview = procedure.inspect(self.store, request["request_id"])
+                self.assertEqual(self.states(preview), ["reusable"] * len(prior) + ["to_run"])
+                retry = operations.run(self.store, request["request_id"])
+                self.assertEqual(self.states(retry), ["reused"] * len(prior) + ["verified"])
+                self.assertEqual(retry["result"][next(iter(known["result"]))], known["changed"])
+                self.assertEqual([row["request_id"] for row in retry["steps"][:-1]], [ident] * len(prior))
+
+    def test_missing_or_changed_step_evidence_never_releases_an_unchecked_result(self):
+        self.ready()
+        self.stop_after_worker(PLATE, "stopped", "net.py")
+        original = self.store.snapshot()
+        for case, change, expected in (
+                ("intact", lambda job: None, ["area", "load"]),
+                ("legacy", lambda job: job.pop("step_authorizations"), []),
+                ("missing first", lambda job: job["step_authorizations"].pop("area"), []),
+                ("missing second", lambda job: job["step_authorizations"].pop("load"), ["area"]),
+                ("wrong step", lambda job: job["step_authorizations"].update(net=job["step_authorizations"]["area"]),
+                 ["area", "load"]),
+                ("other claim", lambda job: job.update(claim="other"), []),
+                ("other policy", lambda job: job.update(policy_revision="other"), []),
+                ("changed input", lambda job: job["request"]["input"].update(width=amount(1, "mm")), []),
+                ("changed result", lambda job: job["steps"][0]["result"].update(area=1), []),
+                ("changed key", lambda job: job["steps"][1].update(key="other"), ["area"]),
+                ("rejected", lambda job: job.update(engineering_verdict="FAIL"), [])):
+            with self.subTest(case):
+                state = copy.deepcopy(original)
+                job = state["jobs"]["stopped"]
+                change(job)
+                stored = operations.stored_steps(operations.step_jobs(self.store, state))
+                self.assertEqual([row["id"] for row in job["steps"] if stored(row["key"])], expected)
+        with self.store.transaction() as state:
+            state["jobs"]["stopped"].pop("step_authorizations")
+        self.assertEqual(self.states(self.execute("retry", store=self.store)), ["verified"] * 3)
+
+    def test_a_missing_check_does_not_remove_an_independent_step(self):
+        known = copy.deepcopy(PLATE)
+        known["steps"][1].update(needs=[], inputs=["width", "stress", "thickness"])
+        known["files"]["load.py"] = PLATE["files"]["load.py"].replace(
+            'used["area"]["area"]', 'given["width"]["value"] * given["thickness"]["value"]')
+        self.ready(known)
+        self.stop_after_worker(known, "stopped", "net.py")
+        with self.store.transaction() as state:
+            state["jobs"]["stopped"]["step_authorizations"].pop("area")
+        retry = self.execute("retry", known, store=self.store)
+        self.assertEqual(self.states(retry), ["verified", "reused", "verified"])
+        self.assertEqual(retry["steps"][1]["request_id"], "stopped")
+
+    def test_permission_change_on_resume_preserves_the_previous_checked_step(self):
+        self.ready()
+        original = registry.run_entry
+
+        class Ended(BaseException):
+            pass
+
+        def interrupt(snapshot, name, *args):
+            if name == "load.py":
+                raise Ended
+            return original(snapshot, name, *args)
+
+        def stop(snapshot, name, *args):
+            result = original(snapshot, name, *args)
+            with self.store.transaction() as state:
+                policy.change(self.store, state, "harness", "off")
+            return result
+
+        with patch.object(registry, "run_entry", interrupt), self.assertRaises(Ended):
+            self.execute("first", store=self.store)
+        recovered = operations.job_action(self.store, "recover", "first")
+        with patch.object(registry, "run_entry", stop):
+            stopped = operations.run(self.store, "first", resume=True)
+        self.assertEqual(stopped["status"], "QUARANTINED")
+        self.assertEqual(set(stopped["step_authorizations"]), {"area"})
+        with self.store.transaction() as state:
+            policy.change(self.store, state, "harness", "on")
+        retry = self.execute("second", store=self.store)
+        self.assertEqual(self.states(retry), ["reused", "verified", "verified"])
+        self.assertEqual(self.marks(retry)["area"], self.marks(recovered)["area"])
 
     def test_goal_that_stops_a_request_between_two_steps(self):
         self.ready()
