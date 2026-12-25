@@ -10,11 +10,13 @@ from contextlib import closing
 import hashlib
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import re
 import sqlite3
 import stat
+import struct
 import tempfile
 import tokenize
 import unicodedata
@@ -38,7 +40,8 @@ AUTHORITY = "A library gives no permission. Stage and activate a procedure befor
 REVIEW = ("The program finds paths, access values and email addresses. It finds no name of a person, a project or a client. "
           "Read the files of the archive before you share it.")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-DAMAGED = (BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError)
+# Each compression method of an archive reports a damaged entry with its own error.
+DAMAGED = (BadZipFile, zlib.error, lzma.LZMAError, struct.error, EOFError, RuntimeError, NotImplementedError, OSError)
 
 
 # Field checks. Each one gets a value and its place.
@@ -98,7 +101,7 @@ def problem(place, error):
 
 def cause(error):
     """The text of an error without the path of this computer that a system error holds."""
-    return str(error.strerror) if isinstance(error, OSError) else str(error)
+    return error.strerror if isinstance(error, OSError) and error.strerror else str(error)
 
 
 def reduced(value, form, place, found):
@@ -141,22 +144,31 @@ def unstated(value, form, place):
 
 
 def read_member(value, place, known, found):
-    """Return the row of one member. A wrong value makes this member invalid and leaves each other member."""
-    own = dict(problems=[], unknown=found["unknown"])
+    """Return the row of one member. A wrong value in `id`, `kind` or `path` makes this member invalid. A wrong value in
+    another field removes this field only."""
+    own, invalid = dict(problems=[], unknown=found["unknown"]), None
     try:
         stated = reduced(value, MEMBER, place, own)
         if stated["id"] in known:
-            own["problems"].append(dict(place=f"{place}.id", rule=f"repeated value {stated['id']}"))
+            invalid = dict(place=f"{place}.id", rule=f"repeated value {stated['id']}")
+        if "rights" in value and "rights" not in stated:
+            stated["rights"] = {}  # The member states own rights, so the rights of the library do not replace them.
     except ValueError as error:
-        own["problems"].append(problem(place, error))
+        invalid = problem(place, error)
         stated = {name: value[name] for name in ("id", "kind", "path") if type(value) is dict and type(value.get(name)) is str}
     found["problems"].extend(own["problems"])
+    if invalid:
+        found["problems"].append(invalid)
+        found["stops"].append(invalid)
     row = {name: stated.get(name) for form in MEMBER for name in form}
-    row.update(absent=[name for name in (*MEMBER[0], *MEMBER[1]) if name not in stated], invalid=bool(own["problems"]))
+    row.update(absent=[name for name in (*MEMBER[0], *MEMBER[1]) if name not in (value if type(value) is dict else ())],
+               invalid=bool(invalid))
     for name in ("rights", "sources"):
         if name in stated:
             form = MEMBER[1][name]
             row["absent"].extend(unstated(stated[name], form, name))
+    wrong = {item["place"] for item in own["problems"]}
+    row["absent"] = [name for name in row["absent"] if f"{place}.{name}" not in wrong]
     return row
 
 
@@ -179,7 +191,7 @@ def read(raw):
     identifier(stated["id"], "id")
     members = stated.get("members")
     require(type(members) is list and members, "members: expected a list with at least one member")
-    found = dict(problems=[], unknown=[quoted(name) for name in stated if name not in STATED])
+    found = dict(problems=[], stops=[], unknown=[quoted(name) for name in stated if name not in STATED])
     fields, absent = {}, []
     for name, form in FIELDS.items():
         fields[name] = None
@@ -192,14 +204,16 @@ def read(raw):
                 absent.extend(unstated(fields[name], form, name))
         except ValueError as error:
             found["problems"].append(problem(name, error))
-    rows = []
+    wrong, rows = {item["place"] for item in found["problems"]}, []
+    absent = [name for name in absent if name not in wrong]
     for index, value in enumerate(members):
         rows.append(read_member(value, f"members[{index}]", {row["id"] for row in rows if not row["invalid"]}, found))
     files = {}
     if "files" not in stated:
         absent.append("files")
     elif type(stated["files"]) is not dict:
-        found["problems"].append(dict(place="files", rule="expected an object"))
+        found["stops"].append(dict(place="files", rule="expected an object"))
+        found["problems"].append(found["stops"][-1])
     else:
         for name, value in stated["files"].items():
             place = f"files[{quoted(name)}]"
@@ -208,9 +222,10 @@ def read(raw):
                 sha256(value, place)
                 files[name] = value
             except ValueError as error:
-                found["problems"].append(problem(place, error))
+                found["stops"].append(problem(place, error))
+                found["problems"].append(found["stops"][-1])
     return dict(id=stated["id"], digest=ident, **fields, members=rows, files=files, absent=absent, problems=found["problems"],
-                unknown_fields=found["unknown"], stated=stated, raw=raw)
+                stops=found["stops"], unknown_fields=found["unknown"], stated=stated, raw=raw)
 
 
 # Places of the files of a library. `size_digest` and `content` give None for an absent file and raise ValueError for a
@@ -342,17 +357,22 @@ def libraries(store, package_root):
     return list(kept.values()), unreadable
 
 
-def manifest_root(path):
-    """Return (origin, root) of a manifest file: the project, the package that registers it, or its own folder."""
-    if path.parent.name == FOLDER:
-        return "project", path.parent.parent
-    for parent in path.parents:
-        try:
-            if path.relative_to(parent).as_posix() in package_paths(parent):
-                return "package", parent
-        except (OSError, ValueError, AttributeError):
+def manifest_root(name):
+    """Return (origin, root, path) of a manifest file: the project, the package that registers it, or its own folder.
+    The place of a link decides before the place of its target, as in the catalogue."""
+    actual, stated = Path(name).resolve(), Path(os.path.abspath(name))
+    for path in (stated, actual):
+        if path.resolve() != actual:  # The text a/../b names another file when a is a link.
             continue
-    return "path", path.parent
+        if path.parent.name == FOLDER and actual.is_relative_to(path.parent.parent.resolve()):
+            return "project", path.parent.parent, path
+        for parent in path.parents:
+            try:
+                if path.relative_to(parent).as_posix() in package_paths(parent) and actual.is_relative_to(parent.resolve()):
+                    return "package", parent, path
+            except (OSError, ValueError, AttributeError):
+                continue
+    return "path", actual.parent, actual
 
 
 def locate(store, name, package_root):
@@ -367,8 +387,7 @@ def locate(store, name, package_root):
                 raise ValueError(f"unreadable archive: {quoted(str(error))}") from None
             require(raw is not None, f"the archive holds no {MANIFEST}")
             return dict(origin="archive", manifest=MANIFEST, folder=archive, library=read(raw))
-        path = path.resolve()
-        origin, root = manifest_root(path)
+        origin, root, path = manifest_root(path)
         return dict(origin=origin, manifest=path.relative_to(root).as_posix(), folder=Folder(root), path=path,
                     library=read(path.read_bytes()))
     require(IDENTIFIER.fullmatch(name), "expected a library ID, an existing manifest or an existing archive")
@@ -377,8 +396,8 @@ def locate(store, name, package_root):
     if not found:
         others = "".join(f". Unreadable: {row['manifest']} ({row['origin']}): {row['reason']}" for row in unreadable)
         raise ValueError(f"unknown library. List the IDs with: scripts/package.py library catalogue{others}")
-    places = "; ".join(f"{row['manifest']} (version {row['library']['version'] or 'not stated'}, {row['origin']})"
-                       for row in found)
+    places = "; ".join(f"{row['folder'].root / row['manifest']} "
+                       f"(version {row['library']['version'] or 'not stated'}, {row['origin']})" for row in found)
     require(len(found) == 1, f"{len(found)} different libraries have this ID. Give one manifest path: {places}")
     return found[0]
 
@@ -452,6 +471,7 @@ def check(row, own_paths):
     """Compare each file with its stated digest. Nothing of the library runs, and an archive stays closed on the disk."""
     library, folder = row["library"], row["folder"]
     states, members, usable, problems = {}, [], [], list(library["problems"])
+    stops = list(library["stops"])  # The problems that stop an archive.
 
     def state(name):
         if name not in states:
@@ -467,24 +487,32 @@ def check(row, own_paths):
         members.append(dict(id=member["id"], kind=member["kind"], state=result, files=rows,
                             rights="stated" if rights else "absent"))
         if reason and not member["invalid"]:
-            problems.append(dict(place=f"members[{member['id']}]", rule=reason))
+            stops.append(dict(place=f"members[{member['id']}]", rule=reason))
+            problems.append(stops[-1])
         if content in ("complete", "no_digest"):
             usable.append(member["id"])
-    problems.extend(dict(place=f"files[{name}]", rule=item["reason"]) for name, item in states.items() if "reason" in item)
     others = [file_row(library, folder, name) for name in library["files"] if name not in states]
     everything = [*states.values(), *others]
-    findings = private_findings(row["manifest"], library["raw"], own_paths)
+    refused = [dict(place=f"files[{item['path']}]", rule=item["reason"]) for item in everything if "reason" in item]
+    problems += refused
+    stops += refused
+    findings, digests = private_findings(row["manifest"], library["raw"], own_paths), {}
     if not findings:  # An escape sequence of JSON can hide a text.
         findings = [dict(item, line=None) for item in private_findings(row["manifest"], manifest_bytes(library), own_paths)]
     licences = licence_paths(library)
     for item in everything:
         if item["present"] and not database(item["path"]):
-            findings += private_findings(item["path"], folder.content(item["path"]), own_paths, licence=item["path"] in licences)
+            found = private_findings(item["path"], folder.content(item["path"]), own_paths, licence=item["path"] in licences)
+            digests.update((finding["path"], item["present"]) for finding in found)
+            findings += found
+    # The code of a finding changes with the content of its file. A path of this computer has no code.
+    findings = [dict(item, accept=None if item["rule"] == OWN else
+                     digest([item, digests.get(item["path"], library["digest"])])[:16]) for item in findings]
     unlisted = sorted(name for name in folder.names() if name not in library["files"])
     complete = all(item["state"] == "complete" for item in members) and all(item["state"] == "match" for item in others)
     return dict(status="COMPLETE" if complete else "INCOMPLETE", id=library["id"], version=library["version"],
                 digest=library["digest"], members=members, usable=usable, other_files=others, absent=library["absent"],
-                problems=problems, unlisted=unlisted, private=findings)
+                problems=problems, stops=stops, unlisted=unlisted, private=findings)
 
 
 def licence_paths(library):
@@ -500,9 +528,21 @@ def manifest_bytes(library):
 # Private text.
 
 WEB_ADDRESS = re.compile(r'https?://[^\s"<>]+', re.I)
-HOME_PATH = re.compile(r"(?<![\w.}])/(?:(?:Users|home)\\?/[^\s/\"'<>]|root/|private/)|\bfile:/", re.ASCII)
-# A line break in a JSON text such as "A:\nthe" is no path.
-WINDOWS_PATH = re.compile(r"(?<!\w)(?:[A-Z]:\\(?![nrtbf\"'](?![A-Za-z]*\\))[^\s\"']|(?i:[a-z]:\\{1,2}users\\))")
+# A home folder stands in the root, below a mount point or in an address with another scheme than http.
+HOME_PATH = re.compile(
+    r"(?<![\w.}])/(?:(?:(?:Volumes|mnt|media|net|nfs|export|srv|var|usr|run|cygdrive|System)\\?/(?:[^\s/\"'<>]+/){0,8})?"
+    r"(?:Users|home)\\?/[^\s/\"'<>]|[A-Za-z]\\?/Users\\?/[^\s/\"'<>]|root/|private/)|\bfile:/"
+    r"|(?<=\w)://[^\s\"'<>]*?/(?:Users|home)/[^\s/\"'<>]", re.ASCII)
+DRIVE_PATH = re.compile(r"(?<!\w)(?:[A-Z]:(?:\\[^\s\"']|/\w)|(?i:[a-z]:\\{1,2}users\\)|[a-z]:\\{1,2}\w{2,}[\w.-]*(?:\\|\.\w))")
+# A share of a server with a home folder: \\server\Users\name, and the same text with escape sequences.
+SHARE_PATH = re.compile(r"(?<![\w\\])(?:\\{2}[\w.$-]+\\(?:[\w.$-]+\\)*?(?i:users|home)\\[^\s\\\"']"
+                        r"|\\{4}[\w.$-]+\\{2}(?:[\w.$-]+\\{2})*?(?i:users|home)\\{2}[^\s\\\"'])")
+ADDRESS_PASSWORD = re.compile(r"://[\w.%+${}-]*:([^\s/\"'<>@?#]+)@[\w\[${]")
+LOCAL = "the path of a home folder or of this computer"
+OWN = "the path of this project or of your home folder"
+# A value that names a type or a variable is no access value.
+TYPE_NAMES = {"string", "str", "bytes", "int", "integer", "number", "float", "bool", "boolean", "object", "array", "any"}
+VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Z_][A-Z0-9_]*|\{\{?[^{}]*\}\}?|<[^<>]*>|%\(\w+\)s|\*+|\.{3}")
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]*\w@(?!\d+x\.)[^\W_](?:[\w-]*\.)+[^\W\d_]{2,}")
 KEY = re.compile(r"(?:sk|pk|rk)-", re.I)
 KEY_FILE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")
@@ -517,12 +557,12 @@ def own_places(project):
 
 
 def quoted_parts(text):
-    """Return the places of the comments and texts of a Python source as {(line, column)} ranges, or None."""
+    """Return the (start, end, is a text) of each comment and text of a Python source, or None."""
     found = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             if token.type in (tokenize.COMMENT, tokenize.STRING, tokenize.FSTRING_MIDDLE):
-                found.append((token.start, token.end))
+                found.append((token.start, token.end, token.type != tokenize.COMMENT))
     except (tokenize.TokenError, SyntaxError, ValueError):
         return None
     return found
@@ -543,22 +583,45 @@ def access_value(match, text, number, parts):
     split = max(found[:-1].rfind(sign) for sign in "=:") + 1
     if found[-1] in "=:":  # The forms ::= and == of a grammar and of a program.
         return False
+    given = re.match(r"([\w${}<>%() .-]*?)(?:[\\\"',;)\]|?#]|\s*=|\s*$)", text[match.end() - 1:])
+    if given and given[1].strip().lower() in TYPE_NAMES:  # The value of token: str = "value" stands after the type.
+        return bool(re.match(r"[^,;)]*=\s*[\"']+[^\s\"']", text[match.end() - 1 + len(given[1]):]))
     if re.search(r"[\"']", found[split:]):
-        return True
+        variable = VARIABLE.match(text, match.end() - 1)
+        return not (variable and re.match(r"[\\\"']", text[variable.end():]))
     value = re.match(r"[^\s,;)\]}]*", text[match.end() - 1:]).group()
     if value[:1] in ("{", "[", "<", "$", "(", "|") or value.lower() in ("true", "false", "null", "none"):
         return False
     if parts is None:
         return True
     start, end = (number, match.start()), (number, match.end())
-    return any(first <= start and end <= last for first, last in parts)
+    return any(first <= start and end <= last for first, last, _ in parts)
+
+
+def drive_path(text, number, parts):
+    """True when a line holds a path with a drive letter. A line break in a quoted text such as "A:\\nthe" is no path."""
+    last = quotes = 0
+    for match in DRIVE_PATH.finditer(text):
+        start = match.start()
+        quotes += text.count('"', last, start) - text.count('\\"', last, start)
+        last = start
+        # The letters n, r, t, b and f after one backslash can form an escape sequence.
+        escape = re.compile(r"\\[nrtbf](?![A-Za-z]+\\)[\w-]*").match(text, start + 2)
+        quoted_text = quotes % 2 if parts is None else any(
+            first <= (number, start) < end for first, end, is_text in parts if is_text)
+        if not escape or not quoted_text:
+            return True
+        after = text[escape.end():escape.end() + 2]
+        if re.match(r"\.\w", after) or len(escape[0]) > 2 and start and text[start - 1] in "\"'" and after[:1] == text[start - 1]:
+            return True
+    return False
 
 
 def private_findings(path, raw, own_paths, *, licence=False):
     """Name each private text of one file with its path, line and rule. A finding never holds the text itself."""
     places = [re.compile(re.escape(place) + r"(?![\w-])") for place in own_paths]
     python = path.endswith(".py")
-    local, found = "the path of a home folder or of this computer", []
+    found = []
 
     def add(number, rule):
         row = dict(path=path, line=number, rule=rule)
@@ -573,16 +636,19 @@ def private_findings(path, raw, own_paths, *, licence=False):
     elif b"\0" in raw:
         for place in own_paths:
             if any(place.encode(form) in raw for form in ("utf-8", "utf-16-le")):
-                add(None, local)
+                add(None, OWN)
         return found
     else:
         text = raw.decode("utf-8", errors="replace")
     parts = quoted_parts(text) if python else None
     for number, row in enumerate(text.split("\n"), 1):
         plain = WEB_ADDRESS.sub(lambda match: " " * len(match.group()), row)
-        if HOME_PATH.search(plain) or WINDOWS_PATH.search(plain) or any(place.search(plain) for place in places):
-            add(number, local)
-        if KEY_FILE.search(row) or any(access_value(match, row, number, parts) for match in ACCESS_VALUE.finditer(row)):
+        if any(place.search(row) for place in places):
+            add(number, OWN)
+        elif HOME_PATH.search(plain) or SHARE_PATH.search(plain) or drive_path(plain, number, parts):
+            add(number, LOCAL)
+        if (KEY_FILE.search(row) or any(access_value(match, row, number, parts) for match in ACCESS_VALUE.finditer(row))
+                or any(not VARIABLE.fullmatch(match[1]) for match in ADDRESS_PASSWORD.finditer(row))):
             add(number, "an access value")
         if not licence and EMAIL.search(plain):
             add(number, "an email address")
@@ -701,7 +767,9 @@ def show(store, name, package_root):
 
 def show_check(store, name, package_root):
     row = locate(store, name, package_root)
-    return dict(check(row, own_places(store.project)), **({"also_in": row["also_in"]} if "also_in" in row else {}))
+    result = check(row, own_places(store.project))
+    result.pop("stops")
+    return dict(result, **({"also_in": row["also_in"]} if "also_in" in row else {}))
 
 
 def complete(name, *, write=False):
@@ -709,7 +777,7 @@ def complete(name, *, write=False):
     path = Path(name)
     require(path.is_file() and not is_zipfile(path), "expected an existing manifest file")
     path = path.resolve()
-    library, folder = read(path.read_bytes()), Folder(manifest_root(path)[1])
+    library, folder = read(path.read_bytes()), Folder(manifest_root(name)[1])
     before, files, absent, problems = library["files"], {}, [], list(library["problems"])
     known = True  # False when a member does not tell its files.
     for member, names, licence, reason in needed(library, folder):
@@ -755,15 +823,15 @@ def complete(name, *, write=False):
     return result
 
 
-def build(store, name, destination, package_root, write_archive):
-    """Pack the manifest and the files of one library. A refusal names each item with its rule and leaves no file."""
+def build(store, name, destination, package_root, write_archive, accept=()):
+    """Pack the manifest and the files of one library. A refusal names each item with its rule and leaves no file.
+    `accept` holds the codes of the findings that the owner of the library read and accepts."""
     row = locate(store, name, package_root)
     library, folder = row["library"], row["folder"]
     result = check(row, own_places(store.project))
     stops, left_out, entries = [], [], [(MANIFEST, manifest_bytes(library))]
-    # A wrong value in an optional field of the library stays in `problems`. The reader of the archive gets it there too.
-    stops += [f"{item['place']}: {item['rule']}" for item in result["problems"]
-              if item["place"].startswith(("members[", "files"))]
+    # A wrong value in an optional field stays in `problems`. The reader of the archive gets it there too.
+    stops += [f"{item['place']}: {item['rule']}" for item in result["stops"]]
     rows = {item["path"]: item for member in result["members"] for item in member["files"]}
     rows.update((item["path"], item) for item in result["other_files"])
     rules = dict(changed="the file differs from its stated digest", absent="the file is absent",
@@ -784,15 +852,21 @@ def build(store, name, destination, package_root, write_archive):
             if raw is None or digest(raw) != item["stated"]:
                 stops.append(f"{path}: {rules['changed']}")
             entries.append((path, raw))
+    accepted = [item for item in result["private"] if item["accept"] in accept]
+    refused = [item for item in result["private"] if item not in accepted]
     stops += [f"{item['path']}{'' if item['line'] is None else ' line ' + str(item['line'])}: {item['rule']}"
-              for item in result["private"]]
+              f"{' (code ' + item['accept'] + ')' if item['accept'] else ''}" for item in refused]
     advice = (". Compute the digests with: scripts/package.py library complete MANIFEST --write"
               if any(item["state"] in ("changed", "no_digest") for item in rows.values()) else "")
+    if any(item["accept"] for item in refused):
+        advice += ". Read each finding. When its text is not private, add: --accept CODE"
     require(not stops, "no archive. " + "; ".join(stops) + advice)
     receipt = write_archive(destination, entries)
     return dict(archive=str(destination), receipt=receipt["receipt"], sha256=receipt["sha256"], id=library["id"],
                 version=library["version"], digest=library["digest"], files=len(entries), left_out=left_out,
-                absent=library["absent"], problems=result["problems"], unknown_fields=library["unknown_fields"], review=REVIEW)
+                absent=library["absent"], problems=result["problems"], unknown_fields=library["unknown_fields"],
+                accepted=accepted, unused_codes=[code for code in accept if code not in {item["accept"] for item in accepted}],
+                review=REVIEW)
 
 
 def verify_package(package_root, files):

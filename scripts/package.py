@@ -707,6 +707,8 @@ def add_library_commands(commands):
     packing = actions.add_parser('build', help='Pack one library in an archive')
     packing.add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
     packing.add_argument('archive', type=Path)
+    packing.add_argument('--accept', action='append', default=[], metavar='CODE',
+                         help='Accept one finding of private text by its code in the message. Repeat it for each finding')
 
 
 def library_command(args):
@@ -722,7 +724,7 @@ def library_command(args):
         return library.show(Store(), args.id, ROOT)
     if args.library_action == 'check':
         return library.show_check(Store(), args.id, ROOT)
-    return library.build(Store(), args.id, args.archive, ROOT, write_archive)
+    return library.build(Store(), args.id, args.archive, ROOT, write_archive, args.accept)
 
 
 def main():

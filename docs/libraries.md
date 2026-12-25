@@ -26,7 +26,7 @@ library build joints joints.zip
 - `show` gives the complete statements, and for a procedure the goal, inputs, outputs and interface of its contract. `registered` lists the revisions in the journal with the same contract and files.
 - `check` compares each file with its digest.
 - `complete` computes `files` from the members and changes no other field. Without `--write` it only shows the result.
-- `build` writes an archive and the receipt `ARCHIVE.sha256`. It stops at a file that is `changed`, `absent` or without a digest, at an invalid member, at a link and at a private text, and it names each one. It overwrites nothing. The same library gives the same archive bytes.
+- `build` writes an archive and the receipt `ARCHIVE.sha256`. It stops at a file that is `changed`, `absent` or without a digest, at an invalid member, at a link and at a private text, and it names each one. `--accept CODE` accepts one private text that the program found, see [Private text](#private-text). It overwrites nothing. The same library gives the same archive bytes.
 
 ## Places
 
@@ -34,7 +34,7 @@ library build joints joints.zip
 - Package: the manifests in the key `libraries` of `engineering-package.json`. Their paths are relative to the package root.
 - Archive: `engineering-library.json` in the root. Extract the archive into an empty directory to read or stage its files. The paths are relative to this directory.
 
-Another manifest path has the folder of the manifest as its root. Two libraries can name the same file. A library of the package has no priority over a library of the project. When two different libraries have the same ID, the commands ask for a manifest path. Two manifests with the same digest are one library, and `also_in` names the second one.
+Another manifest path has the folder of the manifest as its root. Two libraries can name the same file. A library of the package has no priority over a library of the project. When two different libraries have the same ID, the commands ask for a manifest path and give the complete path of each manifest. A link to a manifest in `engineering-libraries/` has the project directory as its root. Two manifests with the same digest are one library, and `also_in` names the second one.
 
 ## Write a manifest
 
@@ -75,19 +75,25 @@ After a change of a file, raise `version` and run `library complete` again.
 - `changed`: a file differs. `stated` and `present` give the two digests. Get the original file, or run `library complete` when you accept the change.
 - `absent`: a file is not there. Get the file from the owner of the library.
 - `no_digest`: the manifest states no digest for a file. The member stays usable. Run `library complete`.
-- `invalid`: the manifest states a wrong value for this member, its contract is not readable, or a link leaves the library. `problems` names the place and the rule.
+- `invalid`: the manifest states a wrong `id`, `kind` or `path` for this member, its contract is not readable, or a link leaves the library. `problems` names the place and the rule.
 
-A defect of the licence text gives the member its state, and the member stays in `usable`. A defect of one member leaves the other members usable. A wrong value in an optional field of the library removes this field only. `unknown_fields` names a field that this version does not read. `other_files` lists the files in `files` that no member needs. For an archive, `unlisted` names the entries that the manifest does not list. `check` reads an archive without extraction.
+A defect of the licence text gives the member its state, and the member stays in `usable`. A defect of one member leaves the other members usable. A wrong value in an optional field of the library or of a member removes this field only, and `problems` names it. A member with unreadable `rights` does not get the rights of the library. `unknown_fields` names a field that this version does not read. `other_files` lists the files in `files` that no member needs. For an archive, `unlisted` names the entries that the manifest does not list. `check` reads an archive without extraction.
 
 ## Private text
 
 `build` stops at these texts in the manifest, in a file name or in a file. `check` lists them in `private`. The message gives the file, the line and the rule, and not the text.
 
-- a path of a home folder, `/root/`, `/private/`, a path with a Windows drive letter, `file:/` and the path of the project
-- an access value, for example a password with its value or a private key
+- a path of a home folder, also below a mount point such as `/mnt/` or `/Volumes/`, on a server share (`\\server\Users\name`) or in an address with another scheme than `http`
+- `/root/`, `/private/`, `file:/` and a path with a Windows drive letter
+- the path of the project and of your home folder, also in a web address
+- an access value, for example a password with its value, a password in a web address or a private key
 - an email address, except in the licence text
 
-The word `password` or `token` alone does not stop the build. In a Python file, a variable or a type after such a name is no access value. In a binary file, only the path of the project and of your home folder count. `line` is `null` when only an escape sequence in the manifest holds the text.
+The word `password` or `token` alone does not stop the build. In a Python file, a variable or a type after such a name is no access value. In each file, a type name such as `string` and a variable such as `${NAME}` are no access value. In a binary file, only the path of the project and of your home folder count. `line` is `null` when only an escape sequence in the manifest holds the text.
+
+A finding can be wrong. For example, `/root/item` can be an XPath. Each finding has a code in `accept` and in the message of `build`. The owner of the library reads the text and gives the code: `library build joints joints.zip --accept CODE`. Repeat `--accept` for each finding. The reply lists the findings in `accepted`, and `unused_codes` names a code without a finding. A code stops to count when the content of its file changes. The path of the project and of your home folder has no code: remove it.
+
+The program does not find these texts: another path of a computer such as `/opt/name`, a server share without a home folder, a home folder in an `http` address, and a drive path in a quoted text that looks like a line break, for example `"see C:\reports"`.
 
 The program finds no name of a person, a project or a client. Read the files of the archive before you share it.
 

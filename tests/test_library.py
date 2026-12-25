@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import ZIP_BZIP2, ZIP_LZMA, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 HALF = 'import json, sys\ngap = json.load(open(sys.argv[1]))["gap"]["value"]\nprint(json.dumps({"shim": gap / 2}))\n'
@@ -184,8 +184,8 @@ class Libraries(Case):
             *JOINTS['members'], dict(id='odd', kind='gizmo', path='LICENSE'), dict(id='out', kind='rule', path='../other.md'),
             dict(id='shim', kind='rule', path='LICENSE'), 'text', dict(id='late', kind='rule', path='LICENSE', phase='later')]))
         reply = self.library('check', 'joints')
-        self.assertEqual([row['state'] for row in reply['members']], ['complete'] * 2 + ['invalid'] * 5)
-        self.assertEqual((reply['usable'], reply['version']), (['shim', 'terms'], None))
+        self.assertEqual([row['state'] for row in reply['members']], ['complete'] * 2 + ['invalid'] * 4 + ['complete'])
+        self.assertEqual((reply['usable'], reply['version']), (['shim', 'terms', 'late'], None))
         places = [row['place'] for row in reply['problems']]
         self.assertEqual(sorted(places), sorted(['version', 'sources[1].id', 'members[2].kind', 'members[3].path', 'members[4].id',
                                                  'members[5]', 'members[6].phase']))
@@ -240,7 +240,65 @@ class Libraries(Case):
         reason = self.refused('show', 'joints')
         for text in ('joints.json (version 1, project)', 'other.json (version 2, project)'):
             self.assertIn(text, reason)
+        inner = self.project / 'rules'
+        inner.mkdir(exist_ok=True)
+        self.assertEqual(self.library('show', self.stated_path(reason, 'other.json'), cwd=inner)['version'], '2')
         self.assertEqual(self.library('show', 'engineering-libraries/other.json')['version'], '2')
+
+    def stated_path(self, reason, name):
+        return next(word for word in reason.split() if word.endswith(name))
+
+    def test_the_message_for_one_id_in_the_project_and_the_package_selects_each_library(self):
+        self.write(FILES)
+        self.manifest(dict(CABLES, id='unit-conversion'), name='own')
+        reason = self.refused('show', 'unit-conversion')
+        self.assertEqual(self.library('show', self.stated_path(reason, 'libraries/unit-conversion.json'))['origin'], 'package')
+        reply = self.library('show', self.stated_path(reason, 'own.json'))
+        self.assertEqual((reply['origin'], reply['subjects']), ('project', ['electrical engineering']))
+
+    def test_a_wrong_optional_value_leaves_its_member_usable(self):
+        self.write(FILES)
+        first, second = IMPORTS['members']
+        for change, place in ((dict(phase='later'), 'phase'), (dict(optional='yes'), 'optional'),
+                              (dict(sources=[dict(id='N', locator=5)]), 'sources[0].locator'),
+                              (dict(rights=dict(license=5)), 'rights.license'), (dict(rights='MIT'), 'rights')):
+            with self.subTest(place):
+                self.manifest(dict(IMPORTS, rights=dict(license='MIT'), members=[dict(first, **change), second]))
+                reply = self.library('check', 'imports')
+                self.assertEqual((reply['usable'], [row['place'] for row in reply['problems']]),
+                                 (['retry', 'row'], [f'members[0].{place}']))
+                # A licence of the library does not replace own rights that no reader can use.
+                self.assertEqual(reply['members'][0]['rights'], 'absent' if 'rights' in change else 'stated')
+                self.assertNotIn(place, self.library('show', 'imports')['members'][0]['absent'])
+                archive = self.place / f'{len(place)}.zip'
+                self.assertEqual(self.library('build', 'imports', archive)['problems'], reply['problems'])
+                self.assertEqual(self.library('check', archive)['status'], 'COMPLETE')
+        self.manifest(dict(IMPORTS, members=[dict(first, path='../x.md', phase='later'), second]))
+        self.assertEqual(self.library('check', 'imports')['usable'], ['row'])
+        self.assertIn('members[0].path', self.refused('build', 'imports', self.place / 'x.zip'))
+
+    def test_a_link_to_a_manifest_has_one_root(self):
+        self.three()
+        path = self.project / 'engineering-libraries/imports.json'
+        (self.project / 'shared').mkdir()
+        path.rename(self.project / 'shared/imports.json')
+        path.symlink_to('../shared/imports.json')
+        for name in ('imports', 'engineering-libraries/imports.json', path):
+            self.assertEqual(self.library('check', name)['status'], 'COMPLETE', name)
+        (self.project / 'rules/retry.md').write_text('Repeat an import two times.\n')
+        reply = self.library('complete', 'engineering-libraries/imports.json', '--write')
+        self.assertEqual((reply['changed'], reply['absent'], path.is_symlink()), (['rules/retry.md'], [], True))
+        self.assertEqual(self.library('check', 'imports')['status'], 'COMPLETE')
+
+    def test_a_refused_file_that_no_member_needs_stops_the_archive(self):
+        name = self.three()[1]
+        (self.place / 'outside.md').write_text('outside\n')
+        (self.project / 'note.md').symlink_to(self.place / 'outside.md')
+        spec = json.loads((self.project / name).read_text())
+        spec['files']['note.md'] = '0' * 64
+        self.write({name: json.dumps(spec)})
+        self.assertEqual([row['place'] for row in self.library('check', 'imports')['problems']], ['files[note.md]'])
+        self.assertIn('files[note.md]: the link leaves', self.refused('build', 'imports', self.place / 'x.zip'))
 
     def test_pages_and_an_empty_project(self):
         self.assertEqual(self.own(self.library('catalogue')), [])
@@ -329,6 +387,11 @@ class Archives(Case):
         staged = json.loads(self.run_script('eng_sk.py', 'stage', data=contract).stdout)
         row = self.library('show', 'engineering-library.json')['members'][0]['procedure']['registered']
         self.assertEqual(row, [dict(revision=staged['revision'], active=False)])
+        entry = self.project / 'procedures/half.py'
+        entry.write_text(HALF + '# changed\n')
+        row = self.library('show', 'engineering-library.json')['members'][0]['procedure']['registered']
+        self.assertEqual(row, [])
+        entry.write_text(HALF)
         self.run_script('eng_sk.py', 'activate', 'shim-thickness', staged['revision'], '--reviewer', 'reviewer')
         done = json.loads(self.run_script('eng_sk.py', 'execute', 'shim-thickness', data=dict(request, request_id='r2')).stdout)
         self.assertEqual((done['status'], done['result']['shim']), ('VERIFIED', 4))
@@ -367,21 +430,80 @@ class Archives(Case):
             stream.writestr('a.txt', 'a')
         self.assertIn('holds no engineering-library.json', self.refused('check', self.place / 'other.zip'))
 
+    def test_a_damaged_entry_of_each_compression_method(self):
+        archive = self.packed()
+        for method in (ZIP_BZIP2, ZIP_LZMA):
+            target = self.place / f'method-{method}.zip'
+            with ZipFile(archive) as source, ZipFile(target, 'w') as out:
+                for name in source.namelist():
+                    out.writestr(name, source.read(name), method if name == 'terms/joints.json' else None)
+                entry = out.getinfo('terms/joints.json')
+            raw = bytearray(target.read_bytes())
+            start = entry.header_offset + 30 + len(entry.filename)
+            for index in range(start + 9, start + entry.compress_size):
+                raw[index] ^= 0xFF
+            target.write_bytes(raw)
+            reply = self.library('check', target)
+            self.assertEqual((self.states(reply), reply['usable']), ({'shim': 'complete', 'terms': 'invalid'}, ['shim']))
+            self.assertIn('not readable', reply['problems'][0]['rule'])
+            self.assertNotIn('None', reply['problems'][0]['rule'])
+
+    def test_a_link_as_an_archive_entry(self):
+        archive, target = self.packed(), self.place / 'link.zip'
+        with ZipFile(archive) as source, ZipFile(target, 'w') as out:
+            for name in source.namelist():
+                entry = ZipInfo(name)
+                entry.external_attr = (0o120777 if name == 'terms/joints.json' else 0o100644) << 16
+                out.writestr(entry, source.read(name))
+        reply = self.library('check', target)
+        self.assertEqual((self.states(reply), reply['usable']), ({'shim': 'complete', 'terms': 'invalid'}, ['shim']))
+        self.assertIn('holds a link', reply['problems'][0]['rule'])
+
+    def test_a_finding_that_the_owner_accepts(self):
+        self.three()
+        self.write({'rules/retry.md': 'Select /root/item of the file.\nSelect /root/row of the file.\n'})
+        self.library('complete', 'engineering-libraries/imports.json', '--write')
+        first, second = (row['accept'] for row in self.library('check', 'imports')['private'])
+        reason = self.refused('build', 'imports', self.place / 'x.zip')
+        self.assertTrue(first in reason and second in reason and '--accept CODE' in reason, reason)
+        reason = self.refused('build', 'imports', self.place / 'x.zip', '--accept', first)
+        self.assertTrue('line 2' in reason and 'line 1' not in reason, reason)
+        reply = self.library('build', 'imports', self.place / 'x.zip', '--accept', first, '--accept', second, '--accept', 'old')
+        self.assertEqual(([row['line'] for row in reply['accepted']], reply['unused_codes']), ([1, 2], ['old']))
+        self.write({'rules/retry.md': 'Select /root/item of the file.\nRead /root/other of the computer.\n'})
+        self.library('complete', 'engineering-libraries/imports.json', '--write')
+        self.assertIn('line 1', self.refused('build', 'imports', self.place / 'y.zip', '--accept', first, '--accept', second))
+
+    def test_no_code_accepts_a_path_of_this_computer(self):
+        self.three()
+        self.write({'rules/retry.md': f'https://example.org/?file={self.project}/a.md\n'})
+        self.library('complete', 'engineering-libraries/imports.json', '--write')
+        self.assertEqual(self.library('check', 'imports')['private'], [
+            dict(path='rules/retry.md', line=1, rule='the path of this project or of your home folder', accept=None)])
+        self.assertNotIn('--accept', self.refused('build', 'imports', self.place / 'x.zip', '--accept', 'None'))
+
     def test_private_text_stops_the_archive(self):
         self.three()
         key = 'ab12' * 4
         rule = 'the path of a home folder or of this computer'
+        own = 'the path of this project or of your home folder'
         cases = (
             ('See /Users/sample/notes.md', rule), ('See /home/sample/notes.md', rule), ('/private/var/x', rule), ('/root/x', rule),
-            ('C:\\Work\\part.step', rule), ('"C:\\\\Users\\\\sample"', rule), ('file:///x/y', rule), (f'in {self.project}/a.md', rule),
-            (f'in {self.place}/user/a.md', rule), ('password = geheim', 'an access value'), ('"api_key": "' + key + '"', 'an access value'),
+            ('C:\\Work\\part.step', rule), ('"C:\\\\Users\\\\sample"', rule), ('file:///x/y', rule), (f'in {self.project}/a.md', own),
+            (f'in {self.place}/user/a.md', own), ('password = geheim', 'an access value'), ('"api_key": "' + key + '"', 'an access value'),
             ('Authorization: Bearer ' + key, 'an access value'), ('sk-' + key, 'an access value'),
-            ('-----BEGIN RSA PRIVATE ' + 'KEY-----', 'an access value'), ('Ask sample@example.org', 'an email address'))
+            ('-----BEGIN RSA PRIVATE ' + 'KEY-----', 'an access value'), ('Ask sample@example.org', 'an email address'),
+            ('In C:\\notes.txt', rule), ('and C:\\reports', rule), ('"C:\\notes.txt"', rule), ('"C:\\reports"', rule), ('C:\\temp', rule),
+            ('c:\\work\\part.step', rule), ('C:/Work/part.step', rule), ('/mnt/c/Users/sample/plan.csv', rule),
+            ('/Volumes/disk/Users/sample/plan.csv', rule), ('\\\\server\\Users\\sample', rule), ('vscode://file/Users/sample/a', rule),
+            ('https://user:pa55word@host.example/x', 'an access value'), ('store://user:geheim@host/x', 'an access value'),
+            ('token: string = "geheim"', 'an access value'), ('password: string theory', 'an access value'))
         for text, expected in cases:
             with self.subTest(text):
                 self.write({'rules/retry.md': 'First line.\n' + text + '\n'})
                 self.library('complete', 'engineering-libraries/imports.json', '--write')
-                self.assertIn(dict(path='rules/retry.md', line=2, rule=expected), self.library('check', 'imports')['private'])
+                found = [(row['path'], row['line'], row['rule']) for row in self.library('check', 'imports')['private']]
+                self.assertIn(('rules/retry.md', 2, expected), found)
                 reason = self.refused('build', 'imports', self.place / 'private.zip')
                 self.assertIn(f'rules/retry.md line 2: {expected}', reason)
                 self.assertNotIn(key, reason)
@@ -394,7 +516,9 @@ class Archives(Case):
             'rules/retry.md': 'The password and the token expire. Run /usr/bin/env and read /etc/hosts.\n'
                               'https://www.example.org/home/page and https://example.org/Users/x\n'
                               'The load bearer carries the beam. Use rk-methods, sk-learn-models and image@2x.png.\n'
-                              'The route public/private/shared and "A:\\nthe text".\n',
+                              'The route public/private/shared and "A:\\nthe text".\n'
+                              'token: string\n{"password": "string", "secret": "${STORE_KEY}"}\n"Q:\\n\\nA: text"\n'
+                              'https://${USER}:${WORD}@example.org/x and App\\Users\\Model and src/Users/list.ts\n',
             'rules/row.gbnf': 'root ::= token\ntoken ::= "a"\nsecret ::= [a-z]+\n',
             'procedures/half.py': 'def next_token(token: str, secret=None):\n    token = token.strip()\n    return token\n' + HALF})
         for name in ('imports', 'joints'):
@@ -411,6 +535,12 @@ class Archives(Case):
         self.assertEqual([row['line'] for row in self.library('check', 'joints')['private']], [1, 2, 3])
         self.assertEqual([(row['path'], row['line']) for row in self.library('check', 'imports')['private']], [('rules/retry.md', None)])
         path = self.project / 'engineering-libraries/cables.json'
+        hidden = json.dumps(dict(json.loads(path.read_text()), title='See /Users/sample/x')).replace('/Users', '\\u002fUsers')
+        clean = path.read_text()
+        path.write_text(hidden)
+        self.assertEqual([(row['path'], row['line']) for row in self.library('check', 'cables')['private']],
+                         [('engineering-libraries/cables.json', None)])
+        path.write_text(clean)
         path.write_text(json.dumps(dict(json.loads(path.read_text()), owner='sample@example.org'), indent=1))
         self.assertEqual([row['path'] for row in self.library('check', 'cables')['private']], ['engineering-libraries/cables.json'])
 
@@ -492,6 +622,13 @@ class Package(Case):
         self.assertIn('library complete libraries/unit-conversion.json --write', done.stderr)
         self.library('complete', target / 'libraries/unit-conversion.json', '--write')
         self.assertEqual(self.run_script('package.py', 'build', self.place / 'b.zip').returncode, 0)
+        listed = list(package['files'])
+        package['files'].remove('libraries/unit-conversion/cases.json')
+        (target / 'engineering-package.json').write_text(json.dumps(package))
+        done = self.run_script('package.py', 'build', self.place / 'd.zip')
+        self.assertEqual((done.returncode, (self.place / 'd.zip').exists()), (2, False))
+        self.assertIn('libraries/unit-conversion/cases.json: absent from files of engineering-package.json', done.stderr)
+        package['files'] = listed
         package.pop('libraries')
         (target / 'engineering-package.json').write_text(json.dumps(package))
         self.assertEqual(self.library('catalogue')['libraries'], [])
