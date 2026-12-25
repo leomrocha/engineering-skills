@@ -5,7 +5,8 @@ Output: a line '# FILE', one line per finding, 'KIND<TAB>NAME', then a count lin
 the commands that the code did not check, with their names. Exit code 1 when a finding exists.
 
 What the code reads from a SKILL.md (text between backticks and each line of a fenced block, called a span):
-  command  a path 'NAME.py' below kb/, scripts/, tools/, skills/, benchmarks/ or SKILL_DIR/ (the folder of a skill), with
+  command  a path 'NAME.py' below kb/, scripts/, tools/, skills/, benchmarks/, installers/ or SKILL_DIR/ (the folder of
+           a skill), also after a variable for a root folder such as "$PROJECT_ROOT/.agents/", with
            the words after it up to the next path or the next shell command. The finding 'module' names a path with no
            file under the repository root. The finding 'command' names a first word in lower case that the file of the
            module does not hold between quotes.
@@ -17,8 +18,8 @@ What the code reads from a SKILL.md (text between backticks and each line of a f
            literals (a table, a view, a column or a keyword).
 The span of a placeholder (an uppercase word, a dollar sign) gives no command.
 A file without argparse calls gives no finding for a word or an option that it does not hold. An option that a loop or a
-helper of a file adds gives a finding only when the file holds no such token. The count line names each such command as
-not checked.
+helper of a file adds gives a finding only when the file holds no such token. The count line names each such command, and
+each command with a path below another folder, as not checked.
 """
 import ast
 from pathlib import Path
@@ -28,7 +29,12 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 SPAN = re.compile(r'`([^`\n]+)`')
 FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[ \t]*$', re.M | re.S)
-MODULE = re.compile(r'(?<![\w/.-])(?:(?:kb|scripts|tools|skills|benchmarks)|\$?\{?SKILL_DIR\}?)/[\w./-]+\.py\b')
+# A variable for a root folder and the skill folder of a client can come before the path.
+MODULE = re.compile(r'(?<![\w/.${}-])(?:(?:\$?\{?(?!SKILL_DIR\b)[A-Z][A-Z_]*\}?/)?(?:\.(?:agents|claude|codex)/)?'
+                    r'((?:kb|scripts|tools|skills|benchmarks|installers)/[\w./-]+\.py)|(\$?\{?SKILL_DIR\}?/[\w./-]+\.py))\b')
+# Each path of a script. The code checks no path outside the folders of MODULE. LAUNCHER starts the script after it.
+SCRIPT = re.compile(r'(?<![\w/.${}-])[$/{.\w][\w./${}-]*/[\w-]+\.py\b')
+LAUNCHER = '.engineering-skills/run.py'
 # The end of the words of one command. A bar before an option belongs to a usage text, for example [--a | --b].
 COMMAND_END = re.compile(r'&&|\|\||;|\|(?=\s+[A-Za-z])')
 SENTENCE = re.compile(r'(?<=[.!?])\s+|\n')
@@ -132,13 +138,19 @@ def module_path(module, root):
 def check_span(span, root, sources, commands):
     """Findings (kind, name) of one span that names commands and options. commands gets each command and True when the
     code checked it."""
-    found, out = list(MODULE.finditer(span)), []
+    paths = {match.start(): match for match in MODULE.finditer(span)}
+    found = {match.start(): match for match in SCRIPT.finditer(span) if not match.group().endswith(LAUNCHER)}
+    found, out = [match for _, match in sorted({**found, **paths}.items())], []
     for match, after in zip(found, [*(m.start() for m in found[1:]), len(span)]):
-        module, rest = match.group(), COMMAND_END.split(span[match.end():after])[0]
-        if re.search(r'(?<![A-Za-z])[A-Z]{2,}(?![A-Za-z])', module.replace('SKILL_DIR', '')):
+        module = next(filter(None, match.groups()), match.group())
+        rest = COMMAND_END.split(span[match.end():after])[0].removeprefix('"')
+        if re.search(r'(?<![A-Za-z])[A-Z]{2,}(?![A-Za-z])', re.sub(r'\$\{?[A-Z_]+|SKILL_DIR', '', module)):
+            continue
+        name = ' '.join((module + rest).split())
+        if match.start() not in paths:
+            commands[name] = False
             continue
         path = module_path(module, root)
-        name = ' '.join((module + rest).split())
         if not path.is_file():
             commands[name] = True
             out.append(('module', module))

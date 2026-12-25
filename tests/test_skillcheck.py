@@ -22,6 +22,12 @@ class CommandCheckTests(unittest.TestCase):
                  ('option', 'kb/build.py --no-such-option')),
                 ('Run `kb/benchmark.py compare --repeat 2`.', ('option', 'kb/benchmark.py --repeat')),
                 ('Run `kb/ontology.py no-such-command`.', ('command', 'kb/ontology.py no-such-command')),
+                ('Run `"$PROJECT_ROOT/.agents/skills/verified-improvement/no_such_file.py" --zz`.',
+                 ('module', 'skills/verified-improvement/no_such_file.py')),
+                ('Run `"$PACKAGE_ROOT/kb/no_such_file.py" x`.', ('module', 'kb/no_such_file.py')),
+                ('Run `"$PACKAGE_ROOT/kb/build.py" --no-such-option`.', ('option', 'kb/build.py --no-such-option')),
+                ('Run `installers/multiclient/adapter/no_such_file.py stage`.',
+                 ('module', 'installers/multiclient/adapter/no_such_file.py')),
                 ('Run `SKILL_DIR/scripts/no_such_file.py`.', ('module', 'SKILL_DIR/scripts/no_such_file.py'))):
             with self.subTest(text=text):
                 self.assertEqual(skillcheck.check_text(text), [expected])
@@ -45,6 +51,10 @@ class CommandCheckTests(unittest.TestCase):
             self.assertEqual(skillcheck.check_text(text, root, commands), [('option', 'kb/loop.py --four')])
             self.assertEqual(commands, {'kb/plain.py go --fast': False, 'kb/loop.py --one': False,
                                         'kb/loop.py --three': True, 'kb/loop.py --four': True})
+            commands = {}
+            text = 'Run `"$OTHER/lib/tool.py" --x`, `/opt/tool.py go` and `P/.engineering-skills/run.py kb/plain.py`.'
+            self.assertEqual(skillcheck.check_text(text, root, commands), [])
+            self.assertEqual(commands, {'$OTHER/lib/tool.py --x': False, '/opt/tool.py go': False, 'kb/plain.py': True})
             page = root / 'SKILL.md'
             page.write_text('Run `scripts/eng_sk.py report` and `kb/benchmark.py run --db X`.')
             out = io.StringIO()
