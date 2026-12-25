@@ -23,7 +23,7 @@ from .state import (
     digest, object_terms, private, require, save,
 )
 
-VERSION = 3  # Raise it when the stored words or passages change.
+VERSION = 4  # Raise it when the stored words or passages change.
 SUFFIXES = {"documents": ".md", "helpers": ".py"}
 EXCERPT = 600
 QUESTION_WORDS = frozenset("between could many may might much must out shall who whom whose".split())

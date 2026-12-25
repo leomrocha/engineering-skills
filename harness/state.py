@@ -513,8 +513,8 @@ NUMBER = re.compile(r"(?:(?<![^\s(=,;:])-)?\d+(?:[.,:/\-]\d+)*")
 DATE = re.compile(r"\d{4}([-/])\d{1,2}\1\d{1,2}|\d{1,2}([-/])\d{1,2}\2\d{4}")
 # A sign after a number that makes it a designation: 3\u53f7 is "number 3".
 COUNTERS = frozenset("\u53f7\u865f\u756a\ud638\ubc88")
-# An IPv4 address is one word: its four numbers name nothing alone.
-ADDRESS = r"(?<![\w.])(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])(?!\w|\.\d)"
+# An IPv4 address is one word: its four numbers name nothing alone. A letter can touch it: `v1.2.3.4`, `10.0.0.7\u4e0a`.
+ADDRESS = r"(?<![\d.])(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])(?!\d|\.\d)"
 ObjectTerm = namedtuple("ObjectTerm", "text gap script number")
 # `basis` tells how a number belongs to the word when it does not follow the word directly.
 Identifier = namedtuple("Identifier", "word number suffix code basis span source")

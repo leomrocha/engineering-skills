@@ -86,7 +86,8 @@ def main():
         check("a review of a short object gets its instructions, and ordinary conversation gets none",
               "leave-named-object-unchanged" in work[0] and work[1] == "{}", work[0][:230])
         rules = project.folder / "AGENTS.md"
-        for text, limited in (("Connect the VPN before each download from the supplier.", True), ("The VPN is mandatory.", False)):
+        for text, limited in (("Connect the VPN before each download from the supplier.", True), ("The VPN is mandatory.", False),
+                              ("The VPN is mandatory, and before a release tell the owner.", False)):
             rules.write_text(text + "\n")
             policy = project.run("inspect")["policy"]
             row, = policy["restrictions"]

@@ -327,6 +327,19 @@ class AddressTests(PassageProject):
         self.assertEqual(self.ids("Restart server 10.0.0.9"), ["docs/net.md#L3"])
         self.assertNotIn("docs/net.md#L1", self.ids("Restart server 10.0.0.7:443"))
 
+    def test_an_address_beside_a_letter_is_one_word(self):
+        self.put("docs/a.md", "该程序在10.20.30.41上启动模拟服务。\n\nFirmware v1.2.3.4 needs a restart.\n\n"
+                              "サーバーは10.20.30.42です。\n\nCabinets 10, 20, 30 and 41 stand in the hall.\n")
+        for request, address, line in (("模拟服务 10.20.30.41", "10.20.30.41", "docs/a.md#L1"), ("firmware 1.2.3.4 restart", "1.2.3.4", "docs/a.md#L3"),
+                                       ("サーバー 10.20.30.42", "10.20.30.42", "docs/a.md#L5"), ("firmware v1.2.3.4", "1.2.3.4", "docs/a.md#L3")):
+            with self.subTest(request=request):
+                page = self.ask(request)
+                row = self.state(page, "documents")
+                self.assertEqual(page["references"][0]["reference"]["id"], line)
+                self.assertNotIn(address, row.get("absent_words", []))
+                self.assertNotEqual(row.get("main_words", {}).get("together"), 0)
+        self.assertEqual(self.state(self.ask("cabinet 10.20.30.4"), "documents")["absent_words"], ["10.20.30.4"])
+
     def test_a_single_digit_without_a_name_gives_no_weight(self):
         self.put("docs/a.md", "Tray 3 has 2 screws, 5 nuts, 6 pins and 8 clips for the hatch.\n")
         self.put("docs/b.md", "The hatch of the vessel opens to the outside of the hall and carries a red lamp with a long cable.\n")
@@ -565,7 +578,7 @@ class WordTests(unittest.TestCase):
                             "at 10.0.0.1:80, http://10.0.0.2/8.": ["10.0.0.1", "80", "http", "10.0.0.2", "8"],
                             "10.0.0.1-10.0.0.9": ["10.0.0.1", "10.0.0.9"], "255.255.255.255": ["255.255.255.255"],
                             "256.1.1.7": ["256", "1", "1", "7"], "1.2.3.4.5": ["1", "2", "3", "4", "5"], "4.2.1": ["4", "2", "1"],
-                            "v1.2.3.4": ["v", "1", "2", "3", "4"], "2026.12.25": ["2026", "12", "25"],
+                            "v1.2.3.4": ["v", "1.2.3.4"], "\u572810.20.30.41\u4e0a": ["\u5728", "10.20.30.41", "\u4e0a"], "2026.12.25": ["2026", "12", "25"],
                             "\u6c34\u6cf5\u505c\u6b62": ["\u6c34\u6cf5\u505c\u6b62"], "of the": []}.items():
             with self.subTest(text=text):
                 self.assertEqual(passages.text_words(text), words)

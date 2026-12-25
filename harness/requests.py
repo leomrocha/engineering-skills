@@ -677,9 +677,16 @@ def work(clauses, limits, stops):
     return dict(kinds=list(kinds), permissions=permissions)
 
 
+# A plan of daily life with a word that also names a machine: "check the train times".
+_TIMETABLE = re.compile(
+    r"\b(?:trains?|bus(?:es)?|trams?|metro|subway|ferry|ferries|planes?) (?:times?|timetables?|tickets?|departures?|arrivals?)\b"
+    r"|\btrain schedules?\b|\bopening (?:hours|times)\b|\b(?:horaires?|billets?) (?:de |du |des |d')(?:trains?|bus|tram|m[ée]tro|avion)\b"
+    r"|\b(?:horaires?|heures?) d'ouverture\b", re.I)
+
+
 def engineering_subject(text):
     """True when a request names a technical document, an object with a number or a code, or a technical word."""
-    text = text.replace("’", "'")
+    text = _TIMETABLE.sub(" ", text.replace("’", "'"))
     if _ORDINARY.search(text) or _PRIVATE_LIFE.search(text):
         return False
     return bool(_TECHNICAL_DOCUMENT.search(text) or _NAMED.search(text)) or any(
@@ -696,6 +703,7 @@ controle controler controlez double everything examine examiner inspecte inspect
 
 def reviews_object(kinds, clauses):
     """True when a request asks for a review and names its object, also a short one: "review the shim"."""
-    text = ". ".join(clauses).replace("’", "'")
+    clauses = [_TIMETABLE.sub(" ", clause.replace("’", "'")) for clause in clauses]
+    text = ". ".join(clauses)
     return "review" in kinds and names_object(clauses, FUNCTION_WORDS | GENERIC_WORDS | _PERSONAL) and not (
         _ORDINARY.search(text) or _PRIVATE_LIFE.search(text))

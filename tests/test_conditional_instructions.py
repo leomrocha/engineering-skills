@@ -214,13 +214,15 @@ class HookInstructions(test_phase1_recall.RecallProject):
     def test_a_review_of_a_short_object_gets_its_instructions(self):
         for prompt, edit in (("Review the shim. Do not edit files.", "refused"), ("Review the bracket.", "not_stated"),
                              ("Vérifie la cale. Ne modifie aucun fichier.", "refused"), ("Inspect the lanyard, leave the files unchanged.", "refused"),
-                             ("Check the grommet", "not_stated")):
+                             ("Check the grommet", "not_stated"), ("Review the gear train.", "not_stated"),
+                             ("Review the bus bar.", "not_stated"), ("Review the gate control for the train times.", "not_stated")):
             with self.subTest(prompt=prompt):
                 work = instructions(self.hook(prompt)["hookSpecificOutput"]["additionalContext"])
                 self.assertEqual((work["kinds"], work["authority"]), (["review"], "NONE"))
                 self.assertEqual("refused" in json.dumps(work.get("permissions", {})), edit == "refused", work)
         for prompt in ("Review it.", "Check that.", "Review my holiday plan.", "Check the time.", "Relis ma lettre.",
-                       "Review the movie.", "The shim is thin."):
+                       "Review the movie.", "The shim is thin.", "Check the train times.", "Check the bus timetable.",
+                       "Vérifie les horaires du train.", "Check the opening hours."):
             with self.subTest(prompt=prompt):
                 self.assertNotIn("Work instructions", json.dumps(self.hook(prompt)))
 
