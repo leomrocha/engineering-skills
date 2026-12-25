@@ -1,7 +1,7 @@
 """Find the passages of the project files that agree with a request, and keep their words between two calls.
 
 A passage is a heading, a paragraph, a list item, a table row or a block of code of a Markdown file, or one function,
-method or class of a Python file. The search compares words and word forms. It runs no file, and it writes the words to
+method or class of a Python, TypeScript or JavaScript file. The search compares words and word forms. It runs no file, and it writes the words to
 the user cache only.
 """
 
@@ -16,6 +16,7 @@ import posixpath
 import re
 import stat
 import subprocess
+import time
 from urllib.parse import unquote
 
 from .state import (
@@ -23,9 +24,12 @@ from .state import (
     digest, object_terms, private, require, save,
 )
 
-VERSION = 4  # Raise it when the stored words or passages change.
-SUFFIXES = {"documents": ".md", "helpers": ".py"}
+VERSIONS = {"documents": 4, "helpers": 4}  # Raise the number of a source when its stored words or passages change.
+LANGUAGES = {**dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), "TypeScript"), **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), "JavaScript")}
+SUFFIXES = {"documents": (".md",), "helpers": (".py", *LANGUAGES)}
 EXCERPT = 600
+UNREAD_NAMES = 100  # The paths without a reader that one reply names for each suffix.
+PAGE = 40  # The hits of the first page of a reply. A reader looks at the first 3 to 5 references of a search by words.
 QUESTION_WORDS = frozenset("between could many may might much must out shall who whom whose".split())
 # An action of a request tells little about an object. In a passage it can carry the content: "search", "update", "verify".
 ACTIONS = frozenset("""
@@ -36,7 +40,8 @@ STOP_WORDS = (FUNCTION_WORDS | QUESTION_WORDS) - ACTIONS
 # A request names the kind of its answer with these words: "the function that ...", "which document ...".
 KIND_WORDS = GENERIC_WORDS | frozenset("class document documents function functions helper helpers method methods script scripts".split())
 TEST_WORDS = frozenset("test tests testing testdata fixture fixtures benchmark benchmarks".split())
-PROGRAMS = frozenset(".c .cc .cpp .cs .go .java .jl .js .jsx .kt .lua .m .php .pl .py .r .rb .rs .scala .sh .swift .ts .tsx".split())
+PROGRAMS = frozenset(
+    ".c .cc .cjs .cpp .cs .cts .go .java .jl .js .jsx .kt .lua .m .mjs .mts .php .pl .py .r .rb .rs .scala .sh .swift .ts .tsx".split())
 LINK = re.compile(r"\]\(\s*<?([^)\s>#?]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)", re.M)
 CAPITAL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
@@ -115,31 +120,32 @@ def document_passages(name, content):
     return found
 
 
-def python_passages(name, source):
-    """Return a passage for each function, method and class, with its name and its first lines, and the labels of the file.
+def function_row(first, last, body, name, description, context, signature):
+    """Return one function, method or class. Its name and its description weigh more than its body."""
+    weights = Counter({word: 0.15 * min(count, 6) for word, count in Counter(text_words(body)).items()})
+    for words, weight in ((text_words(description), 2), (text_words(name), 4)):
+        for word in words:
+            weights[word] += weight
+    return [first, last, {word: round(weight, 2) for word, weight in weights.items()}, list(dict.fromkeys(context)), name,
+            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split()])]
 
-    The name and the docstring of a function weigh more than its body.
-    """
+
+def python_passages(name, source):
+    """Return a passage for each function, method and class, with its name and its first lines, and the labels of the file."""
     tree, lines, place, found = ast.parse(source), LINES.split(source), text_words(name), []
 
-    def first_lines(node):
+    def signature(node):
         start = min([node.body[0].lineno, *(row.lineno for row in getattr(node.body[0], "decorator_list", ()))])
         if start > node.lineno:
-            signature = " ".join(line.strip() for line in lines[node.lineno - 1:start - 1] if not line.lstrip().startswith("#"))
-        else:
-            signature = lines[node.lineno - 1].encode()[node.col_offset:node.body[0].col_offset].decode(errors="replace")
-        return " ".join([signature.strip(), *SENTENCE.split((ast.get_docstring(node) or "").replace("\n", " "), 1)[0].split()])
+            return " ".join(line.strip() for line in lines[node.lineno - 1:start - 1] if not line.lstrip().startswith("#")).strip()
+        return lines[node.lineno - 1].encode()[node.col_offset:node.body[0].col_offset].decode(errors="replace").strip()
 
     def walk(node, parents):
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                weights = Counter({word: 0.15 * min(count, 6) for word, count in Counter(
-                    text_words("\n".join(lines[child.lineno - 1:child.end_lineno]))).items()})
-                for words, weight in ((text_words(ast.get_docstring(child) or ""), 2), (text_words(child.name), 4)):
-                    for word in words:
-                        weights[word] += weight
-                found.append([child.lineno, child.end_lineno, {word: round(weight, 2) for word, weight in weights.items()},
-                              list(dict.fromkeys(text_words(" ".join(parents)) + place)), child.name, first_lines(child)])
+                found.append(function_row(
+                    child.lineno, child.end_lineno, "\n".join(lines[child.lineno - 1:child.end_lineno]), child.name,
+                    ast.get_docstring(child) or "", text_words(" ".join(parents)) + place, signature(child)))
                 walk(child, [*parents, child.name])
             elif isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
                 walk(child, parents)
@@ -151,14 +157,99 @@ def python_passages(name, source):
     return found, list(dict.fromkeys(labels))
 
 
-def project_files(project, suffix, folder=None):
-    """Return the files with one suffix, the paths that stay unread and each folder that holds a program.
+class NoReader(ValueError):
+    """The environment holds no reader for the language of a file."""
+
+
+def script_passages(name, source):
+    """Return the passages of a TypeScript or a JavaScript file as `python_passages`, and True when the file has a syntax error.
+
+    The comment directly above a function gives its description. A constant, a field and a property that hold a function count
+    as a function with their name. The reader keeps the functions beside a syntax error.
+    """
+    try:
+        import tree_sitter
+        if LANGUAGES[Path(name).suffix.lower()] == "TypeScript":
+            import tree_sitter_typescript
+            grammar = getattr(tree_sitter_typescript, "language_tsx" if name.lower().endswith(".tsx") else "language_typescript")()
+        else:
+            import tree_sitter_javascript
+            grammar = tree_sitter_javascript.language()
+    except ImportError:
+        raise NoReader("no reader for this language is installed") from None
+    lines, place, found, labels = LINES.split(source), text_words(name), [], [Path(name).stem]
+    raw = "\n".join(lines).encode()
+    root = tree_sitter.Parser(tree_sitter.Language(grammar)).parse(raw).root_node
+
+    def named(node):
+        """Return the name and the function of a node, or None."""
+        if node.type in SCRIPT_FUNCTIONS:
+            key, value = node.child_by_field_name("name"), node
+        elif node.type == "export_statement" and (value := node.child_by_field_name("value")) and value.type in SCRIPT_VALUES:
+            key = value.child_by_field_name("name")  # "export default function () { ... }" gives no name.
+        elif node.type in SCRIPT_HOLDERS:
+            key, value = map(node.child_by_field_name, SCRIPT_HOLDERS[node.type])
+            if value is None or value.type not in SCRIPT_VALUES:
+                return None
+            if key.type == "member_expression":
+                key = key.child_by_field_name("property")
+        else:
+            return None
+        return (raw[key.start_byte:key.end_byte].decode().strip("'\"`#") if key else "default"), value
+
+    waiting = [(root, [], True)]
+    while waiting:
+        node, parents, top = waiting.pop()
+        if function := named(node):
+            title, value = function
+            # The comment and the start of the text belong to the complete statement: "export const name = () => ...".
+            whole = node
+            while whole.parent and whole.parent.type in SCRIPT_STATEMENTS and whole.parent.start_point[0] == whole.start_point[0]:
+                whole = whole.parent
+            comments, before, line = [], whole.prev_named_sibling, whole.start_point[0]
+            while before and before.type in {"comment", "decorator"} and before.end_point[0] in (line - 1, line):
+                line = before.start_point[0]
+                # A comment at the end of a line of code belongs to this code.
+                if before.type == "comment":
+                    if (left := before.prev_sibling) and left.end_point[0] == line:
+                        break
+                    comments.insert(0, raw[before.start_byte:before.end_byte].decode())
+                before = before.prev_named_sibling
+            description = "\n".join(re.sub(r"^\s*(?:/\*+|\*+/|\*|//+)\s?|\s*\*+/\s*$", "", row)
+                                    for comment in comments for row in comment.split("\n")).strip()
+            first, last = node.start_point[0] + 1, node.end_point[0] + 1
+            body = value.child_by_field_name("body")
+            signature = " ".join(raw[whole.start_byte:body.start_byte if body else node.end_byte].decode().split())
+            found.append(function_row(first, last, "\n".join(lines[first - 1:last]), title, description,
+                                      text_words(" ".join(parents)) + place, signature))
+            if top and not value.type.startswith(("class", "abstract")):
+                labels.append(title)
+            parents, top = [*parents, title], False
+        elif node.type == "statement_block":
+            top = False
+        waiting.extend((child, parents, top) for child in reversed(node.named_children))
+    return sorted(found, key=lambda row: row[0]), list(dict.fromkeys(labels)), root.has_error
+
+
+SCRIPT_FUNCTIONS = frozenset("""
+function_declaration generator_function_declaration method_definition class_declaration abstract_class_declaration
+""".split())
+SCRIPT_VALUES = frozenset("arrow_function function_expression generator_function class".split())
+SCRIPT_HOLDERS = dict(  # The fields that give the name and the function.
+    variable_declarator=("name", "value"), public_field_definition=("name", "value"), field_definition=("property", "value"),
+    pair=("key", "value"), assignment_expression=("left", "right"))
+SCRIPT_STATEMENTS = frozenset("export_statement lexical_declaration variable_declaration expression_statement".split())
+
+
+def project_files(project, suffixes, folder=None):
+    """Return the files with the given suffixes, the paths that stay unread, each folder that holds a program and each other program.
 
     A Git checkout gives its tracked files and its new files that no ignore rule names. Another folder gives each file
     outside hidden folders. The state folder of the harness holds no project file. The value of a file is True for a link.
     A listed file that is absent is no file of the project. A file or a folder that gives another error stays unread.
     """
-    files, unread, programs, folder = {}, [], set(), folder or project
+    files, unread, programs, others, folder = {}, [], set(), [], folder or project
+    installed = {"site-packages", "node_modules"} if ".py" in suffixes else set()
 
     def git(*arguments):
         # The settings of a checkout can name a program. The listing starts none.
@@ -177,7 +268,7 @@ def project_files(project, suffix, folder=None):
         except (FileNotFoundError, NotADirectoryError):
             return
         except OSError:
-            if ending == suffix:
+            if ending in suffixes:
                 unread.append(name + " (file unavailable)")
             return
         if stat.S_ISLNK(mode):
@@ -187,19 +278,22 @@ def project_files(project, suffix, folder=None):
                 unread.append(name + " (link has no target)")
                 return
             # `os.path.isdir` gives no error for a target in a folder without permission.
-            if outside and (os.path.isdir(path) or ending == suffix):
+            if outside and (os.path.isdir(path) or ending in suffixes):
                 unread.append(name + " (link leaves the project)")
-            elif not outside and ending == suffix and not os.path.isdir(path):
+            elif not outside and ending in suffixes and not os.path.isdir(path):
                 files[name] = True
         elif stat.S_ISDIR(mode):
-            more, gaps, places = project_files(project, suffix, path)
+            more, gaps, places, rest = project_files(project, suffixes, path)
             files.update(more)
             unread.extend(gaps)
             programs.update(places)
+            others.extend(rest)
         elif stat.S_ISREG(mode):
             if ending in PROGRAMS:
                 programs.update(map(str, Path(name).parents))
-            if ending == suffix:
+                if ending not in suffixes:
+                    others.append(name)
+            if ending in suffixes:
                 files[name] = False
 
     try:
@@ -216,16 +310,16 @@ def project_files(project, suffix, folder=None):
                           for name in closed)
         for name in sorted(set(listing.stdout.split(b"\0")) - {b""}):
             add(folder / os.fsdecode(name))
-        return files, unread, programs
+        return files, unread, programs, others
     for place, folders, names in os.walk(folder, onerror=lambda error: unread.append(
             Path(error.filename).relative_to(project).as_posix() + " (folder unavailable)")):
-        if suffix == ".py" and "pyvenv.cfg" in names:
+        if installed and "pyvenv.cfg" in names:
             folders.clear()
             continue
-        folders[:] = sorted(name for name in folders if not name.startswith(".") and (suffix != ".py" or name != "site-packages"))
+        folders[:] = sorted(name for name in folders if not name.startswith(".") and name not in installed)
         for name in sorted([*names, *(name for name in folders if os.path.islink(Path(place) / name))]):
             add(Path(place) / name)
-    return files, unread, programs
+    return files, unread, programs, others
 
 
 def test_data(names, programs, links=None):
@@ -261,29 +355,44 @@ def read_file(project, source, name):
     require(path.is_file(), "no regular file")
     before, raw = file_stamp(path), path.read_bytes()
     entry = dict(stamp=before if file_stamp(path) == before else None, sha256=digest(raw))
-    if source == "helpers":
+    if source == "helpers" and Path(name).suffix.lower() not in LANGUAGES:
         found, labels = python_passages(name, importlib.util.decode_source(raw))
         return dict(entry, passages=found, labels=labels)
     content = raw.decode("utf-8-sig")
+    if source == "helpers":
+        found, labels, damaged = script_passages(name, content)
+        return dict(entry, passages=found, labels=labels, **({"damaged": True} if damaged else {}))
     links = {posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(first or second)))
              for first, second in LINK.findall(content) if "://" not in (first or second)}
     return dict(entry, passages=document_passages(name, content), links=sorted(links))
+
+
+def without_reader(names):
+    """Name the programs that the search does not read, one text for each suffix."""
+    found = {}
+    for name in sorted(names):
+        found.setdefault(Path(name).suffix.lower(), []).append(name)
+    return [f"{len(rows)} {suffix} file{'s' * (len(rows) > 1)} (no reader for this language is installed): " + ", ".join(rows[:UNREAD_NAMES]) + (
+        f" and {len(rows) - UNREAD_NAMES} more; find . -iname '*{suffix}' names each one" if len(rows) > UNREAD_NAMES else "")
+        for suffix, rows in sorted(found.items())]
 
 
 class Passages:
     """The passages of one source of a project. The words of an unchanged file come from the user cache."""
 
     def __init__(self, store, source):
+        start = time.perf_counter()
         self.project, self.source, self.files, self.changed, self.texts = store.project, source, {}, set(), {}
-        names, self.unread, programs = project_files(store.project, SUFFIXES[source])
+        self.agreements, self.names = {}, {}
+        names, self.unread, programs, others = project_files(store.project, SUFFIXES[source])
         if source == "helpers":
             for path in (store.project / "scripts").glob("*.py"):
                 if (name := path.relative_to(store.project).as_posix()) + " (file unavailable)" not in self.unread:
                     names.setdefault(name, os.path.islink(path))
         cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
         target = Path(cache).resolve() / "engineering-skills" / "recall" / f"{store.key}-{source}.json"
-        head = f'{{"version":{VERSION},"project":"{store.key}","sha256":"'
-        kept, seen, new = self.stored(target, head), set(), False
+        head = f'{{"version":{VERSIONS[source]},"project":"{store.key}","sha256":"'
+        kept, seen, new = self.stored(target, head), set(), 0
         for name in sorted(names, key=lambda name: (names[name], name)):
             path = store.project / name
             try:
@@ -294,12 +403,20 @@ class Passages:
                     continue
                 entry = kept.get(name)
                 if entry is None or entry["stamp"] != file_stamp(path):
-                    entry, new = read_file(store.project, source, name), True
-            except (OSError, RuntimeError, ValueError, SyntaxError, RecursionError):
-                self.unread.append(name + (" (not a readable Python file)" if source == "helpers" else " (not a readable UTF-8 file)"))
+                    entry, new = read_file(store.project, source, name), new + 1
+            except NoReader:
+                others.append(name)
                 continue
+            except (OSError, RuntimeError, ValueError, SyntaxError, RecursionError):
+                language = LANGUAGES.get(path.suffix.lower(), "Python" if source == "helpers" else "UTF-8")
+                self.unread.append(f"{name} (not a readable {language} file)")
+                continue
+            if entry.get("damaged"):
+                self.unread.append(name + " (syntax error; the functions of the damaged part can be absent)")
             seen.add(place)
             self.files[name] = entry
+        if source == "helpers":
+            self.unread.extend(without_reader(others))
         if new or kept.keys() != self.files.keys():
             body = json.dumps(self.files, separators=(",", ":")).encode()
             try:
@@ -311,6 +428,8 @@ class Passages:
             name: entry["links"] for name, entry in self.files.items()})
         self.vocabulary = set().union(*(row[2] for entry in self.files.values() for row in entry["passages"]),
                                       *(text_words(" ".join(entry["labels"])) for entry in self.files.values() if "labels" in entry))
+        self.reading = dict(files_read=new, files_stored=len(self.files) - new, seconds=round(time.perf_counter() - start, 2))
+        self.languages = sorted({LANGUAGES.get(Path(name).suffix.lower(), "Python") for name in self.files}) if source == "helpers" else None
 
     @staticmethod
     def stored(target, head):
@@ -344,6 +463,11 @@ class Passages:
 
     def agreeing(self, word):
         """Return the words of the files that agree with one word of the request, and True when they agree by spelling only."""
+        if word not in self.agreements:
+            self.agreements[word] = self.compared(word)
+        return self.agreements[word]
+
+    def compared(self, word):
         if word[0].isdecimal():
             return {word} & self.vocabulary, False
         if _script(word[0]) != "word":
@@ -367,6 +491,12 @@ class Passages:
         return [other for same, other in sorted(found, key=lambda row: (-row[0], len(row[1]), row[1]))
                 if same >= max(4, len(word) / 2, len(other) / 2)]
 
+    def name_words(self, name):
+        """Return the words of a recorded name. Each hit of a search asks for them."""
+        if name not in self.names:
+            self.names[name] = self.request_words([name])
+        return self.names[name]
+
     def request_words(self, clauses):
         """Return the words of a request that carry its content, in their order."""
         found = []
@@ -383,10 +513,11 @@ class Hit:
     """One passage that agrees with a request."""
 
     def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None, few=False,
-                 held):
+                 held, identifier=False):
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
         self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
+        self.identifier = named or identifier  # True when the passage names an identifier of the request.
         self.words = held[2].keys() | set(held[3])  # The words of the passage and of its context.
 
     def order(self):
@@ -421,6 +552,8 @@ def search(index, ask):
     them, and `fewer` counts each other hit. A request with one subject word gives no main words.
 
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
+    With equal names, the other words of the request give the order. An identifier in more hits than the first page shows (`PAGE`) separates
+    nothing when more passages hold its words than hold the rarest other subject word: its passages then come by their words.
     Then come the passages by their words. First stands a passage that holds two words of the request with one third of the
     weight of all its words that the files hold, or one word with this weight when the files hold no rarer word of the request.
     Each other passage with a word of the request comes after these, and its reason names the few words.
@@ -429,7 +562,7 @@ def search(index, ask):
     answer, one third keeps the same answers in the first 40 hits as no minimum, with 180 in place of 299 passages of a
     document question. One half loses answers. The score is BM25: https://doi.org/10.1561/1500000019.
     """
-    request, hits, taken = ask.request, [], set()
+    request, named, taken = ask.request, [], {}
 
     def compare(texts):
         return min((match for text in texts if (match := ask(text)) and match["rank"] <= 2), key=lambda match: match["rank"], default=None)
@@ -453,16 +586,16 @@ def search(index, ask):
             if index.source == "helpers":
                 for row in rows:
                     if match := compare([row[4], row[5]]):
-                        hits.append(Hit(index, name, row[0], row[1], match, named=True, row=row, held=row))
-                        taken.add((name, row[0]))
+                        named.append(Hit(index, name, row[0], row[1], match, named=True, row=row, held=row))
+                        taken.setdefault((name, row[0]), []).append(named[-1])
             elif rows:
                 lines = index.read(name)
                 for row in index.files[name]["passages"]:
                     if possible(row):
                         for number in range(row[0], min(row[1], len(lines)) + 1):
                             if match := compare([lines[number - 1]]):
-                                hits.append(Hit(index, name, number, number, match, named=True, text=lines[number - 1], held=row))
-                                taken.add((name, row[0]))
+                                named.append(Hit(index, name, number, number, match, named=True, text=lines[number - 1], held=row))
+                                taken.setdefault((name, row[0]), []).append(named[-1])
     words = index.request_words(ask.clauses)
     agreed = {word: index.agreeing(word) for word in words}
     wanted = {}
@@ -500,9 +633,21 @@ def search(index, ask):
     rarest = max((weights[word] for word in words if counts[word]), default=0)
     paths = {token.strip(".,;:!?()`'\"") for token in " ".join(ask.clauses).split()} & index.files.keys()
     average = length / passages if passages else 1
+    # A match by identifiers alone names each of them in its terms.
+    shares = Counter(term for hit in named if hit.match["rank"] == 2 for term in set(hit.match["terms"]))
+    letters = {word for row in request.identifiers for part in (row.word, *row.source) for word in text_words(part)}
+    rarest_other = min((word for word in words if word in subjects - letters and counts[word] and not agreed[word][1]),
+                       key=lambda word: counts[word], default=None)
+    common = {term for term, count in shares.items() if rarest_other and count > PAGE
+              and min((counts[word] for word in words if word in text_words(term)), default=0) > counts[rarest_other]}
+
+    def separates(match):
+        return match["rank"] < 2 or match["rank"] == 2 and not common.issuperset(match["terms"])
+
+    # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
+    stated = {word for hit in named for word in text_words(hit.match["reason"])}
+    hits, spread = [hit for hit in named if separates(hit.match)], set()
     for name, row, held, above in found:
-        if (name, row[0]) in taken and not (len(row) > 4 and row[4] is None):
-            continue
         both = held.keys() | above
         weight = sum(weights[word] for word in both)
         size = sum(row[2].values())
@@ -511,13 +656,24 @@ def search(index, ask):
             count = held.get(word, 0) + (0.6 if word in above else 0)
             score += weights[word] * (0.5 if agreed[word][1] else 1) * count * 2.2 / (count + 1.2 * (0.6 + 0.4 * size / average))
         score *= (0.3 + weight / total) * (1.5 if name in paths else 1)
-        if len(row) > 4 and row[4] is None:
+        script = len(row) > 4 and row[4] is None
+        same = () if script else taken.get((name, row[0]), ())
+        if clear := [hit for hit in same if separates(hit.match)]:
+            more = [word for word in words if word in both and word not in letters and weights[word]]
+            for hit in clear:
+                hit.score = sum(weights[word] for word in more)
+                if more:
+                    hit.match = dict(hit.match, reason=f"{hit.match['reason']}; the passage also holds {', '.join(more)}")
+            continue
+        if same and rarest_other in both:
+            score *= 1.5  # The passage names the identifier and holds the rarest other subject word.
+        if script:
             # The file of a script agrees by the comparison of its names, as each recorded object.
             matches = [(label, match) for label in row[5] if (match := ask(label))]
             if matches:
                 best = min((match for _, match in matches), key=lambda match: match["rank"])
-                hits.append(Hit(index, name, 1, 1, best, score=score, named=best["rank"] <= 2, row=[*row[:5], [label for label, _ in matches]],
-                                held=row))
+                hits.append(Hit(index, name, 1, 1, best, score=score, named=separates(best), identifier=best["rank"] <= 2,
+                                row=[*row[:5], [label for label, _ in matches]], held=row))
             continue
         if not subjects & held.keys():
             continue
@@ -529,14 +685,19 @@ def search(index, ask):
         if few:
             reason += "; " + FEW_WORDS
         hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few,
-                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row)
+                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row, identifier=bool(same))
         if request.identifiers and other_number(request, row[5] if len(row) > 4 else hit.passage()):
             continue
         hits.append(hit)
+        spread.add((name, row[0]))
+    for key, same in taken.items():
+        # The words of a passage can give no hit. Its identifier still does.
+        for hit in same:
+            if key not in spread and not separates(hit.match):
+                hit.named = False
+                hits.append(hit)
     hits.sort(key=Hit.order)
-    # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
-    named = {word for hit in hits if hit.named for word in text_words(hit.match["reason"])}
-    absent = [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in named]
+    absent = [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in stated]
     return hits, dict(absent=absent, near={word: index.near(word) for word in absent}, main=main_words(hits, agreed, weights, passages))
 
 
@@ -561,7 +722,7 @@ def main_words(hits, agreed, weights, passages):
 def names_in(hit, name):
     """True when a passage names a recorded object with all of its words."""
     index, row = hit.index, hit.row
-    if row is None or not all(index.agreeing(word)[0] & row[2].keys() for word in index.request_words([name])):
+    if row is None or not all(index.agreeing(word)[0] & row[2].keys() for word in index.name_words(name)):
         return False
     match = RelatedObjects([hit.passage()]).match(name)
     return bool(match and match["reason"].startswith(NAMED))

@@ -11150,8 +11150,7 @@ MEMORY_ROLES = {
 RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "reported-work", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
 RECALL_PAGE = 200
-# A reader looks at the first 3 to 5 references of a search by words. The default gives about ten times as many.
-PASSAGE_PAGE = 40
+PASSAGE_PAGE = passages.PAGE
 PASSAGE_SOURCES = ("documents", "helpers")
 # The words near one absent word that a page shows. `--limit all` gives each one.
 NEAR_WORDS = 100
@@ -11581,6 +11580,8 @@ def found_row(source, kind, ident, revision, original, match, reason, **fields):
 def passage_rows(store, source, ask, shape):
     """Return a row for each passage of the project files that agrees with a request, the unread files and the state of its words.
 
+    The state also gives `reading`, the files of this call, and `languages`, the languages of the functions.
+
     `shape` gives the reference ID and the fields of one hit. `passages.complete` writes the text of the shown rows.
     """
     index = passages.Passages(store, source)
@@ -11592,7 +11593,8 @@ def passage_rows(store, source, ask, shape):
         if folder := index.tests.get(hit.name):
             fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
         rows.append(found_row(source, kind, ident, hit.pin, hit.pin, hit.match, reason, hit=hit, **fields))
-    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], words
+    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], dict(
+        words, reading=index.reading, languages=index.languages)
 
 
 def find_documents(store, state, ask, objects=()):
@@ -11601,7 +11603,7 @@ def find_documents(store, state, ask, objects=()):
     A passage that names an identifier or a recorded object of the request, in `objects`, gives its restriction.
     """
     def shape(hit, place, lines):
-        if hit.named or any(passages.names_in(hit, name) for name in objects):
+        if hit.identifier or any(passages.names_in(hit, name) for name in objects):
             hit.exclusion = " ".join(part for part in passages.SENTENCE.split(hit.passage()) if restriction_line(part)) or None
         return place, f"words of the {'line' if hit.named else 'passage'} match; read the document before use", dict(locator=lines)
 
@@ -11918,6 +11920,7 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         if name in names and row["outcome"] != "not_searched":
             row["shown"] = given[name]
         if name in absent:
+            row.update({key: absent[name][key] for key in ("languages", "reading") if absent[name][key] is not None})
             row["absent_words"], near = absent[name]["absent"], absent[name]["near"]
             if near:
                 row["near_words"] = {word: dict(
