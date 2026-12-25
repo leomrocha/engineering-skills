@@ -152,7 +152,9 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
 
 Reasoning steps. The steps load-owl2rl and reason run after the agent steps, so the reasoner reads the asserted facts
 of build step 1 (skills/knowledge-curation/SKILL.md, section "Step order"). The as-of date of both steps is the key
-as_of of the checks.json of the KB folder (passages.checks_as_of). Without this key, the step fails. Step load-owl2rl
+as_of of the checks.json of the KB folder (kb/table_import.py stated_as_of). Without this key, both steps run without a
+date: as_of of the record is null, a new rule version gets no start date, each fact takes part with its own dates, and
+the record of step reason names the used records with dates (note, dated, periods_apart). Step load-owl2rl
 first writes the statement records of the OWL 2 RL rule tables (kb/owl2rl.py source_seed: one document, one edition,
 one section and one statement for each table) when the database lacks them (write_owl2rl_statements). Then it runs
 kb/ontology.py load_owl2rl with the as-of date as valid_from: a rule of the code that the database holds in an
@@ -295,7 +297,8 @@ continues with the next step. Each remaining item becomes an open_work entry of 
 below). The marker file stays. The records of the database stay unchanged. A build state of an earlier version can
 hold a check that does not accept the step and no marker file: the command records the remaining items of that check
 as open work and finishes the step. The as-of date of the checks is the key as_of of the checks.json of the KB
-folder (kb/ontology.py rule). Without this key, the command stops with exit code 2. The triage rules of closure come from
+folder (kb/ontology.py rule). Without this key, as_of is null, each record counts, and the result file names the records
+with a start or an end date (note, dated). The triage rules of closure come from
 the file triage_rules.json in the folder of --db, when this file exists, and then from kb/triage_rules.json
 (kb/triage.py RULES_FILE; check_rules). The record of an accepted step holds the result file and the counts.
 
@@ -832,8 +835,13 @@ def import_structured(db, source_list, out, domain, state=None):
         try:
             if schema == 'rdf':
                 error_document.clear(out, 'import', item['id'])
-                run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
-                            *(['--language', language] if language else []))
+                result = json.loads(run_program(
+                    'rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
+                    *(['--language', language] if language else [])))
+                left = result.get('left_open') or {}
+                if left.get('meanings') or left.get('facts'):
+                    error_document.append(out, 'import', item['id'], [('sec:' + item['id'], left['reason'] + ' '
+                                                                       + ', '.join(left['facts'] + left['meanings']))])
             elif schema == 'sssom' and extract.rdf_entry(item):
                 result = table_import.import_sssom_rdf(db, out, item, dict(entry, language=language) if language
                                                        else entry, source, domain)
@@ -965,15 +973,6 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     return {}
 
 
-def reasoning_as_of(db):
-    """The as-of date of the reasoning steps: the key as_of of the checks.json of the KB folder of db. ValueError
-    (ontology.NO_AS_OF) without this key."""
-    as_of = passages.checks_as_of(passages.kb_checks(db))
-    if as_of is None:
-        raise ValueError(ontology.NO_AS_OF)
-    return as_of
-
-
 def write_owl2rl_statements(connection):
     """Write the statement records of kb/owl2rl.py source_seed with the IDs of kb/relational.py build: the document,
     the edition, the section and the statement of each OWL 2 RL rule table. A row with an existing key stays. Result:
@@ -996,7 +995,7 @@ def write_owl2rl_statements(connection):
 
 def load_reasoning_rules(db):
     """Step load-owl2rl (module text, Reasoning steps). Result: dict(as_of, rules, added, statements)."""
-    as_of = reasoning_as_of(db)
+    as_of = table_import.stated_as_of(db)
     with closing(ontology.open_db(db, 'load')) as connection:
         with connection:
             statements = write_owl2rl_statements(connection)
@@ -1018,7 +1017,7 @@ def clear_derived_facts(db):
 
 def run_reasoner(db):
     """Step reason (module text, Reasoning steps). Result: the run summary of kb/reasoning.py reason."""
-    as_of = reasoning_as_of(db)
+    as_of = table_import.stated_as_of(db)
     with closing(ontology.open_db(db, 'load')) as connection:
         return reasoning.reason(connection, as_of, leave_out_unstratified=True)
 
@@ -1287,13 +1286,11 @@ def check_lists(db, step, out=None):
     row whose first cell is an ID of structured_items (module text, Structured sources).
 
     Result: dict(as_of, lists): lists maps 'COMMAND.LIST' to the rows of the list. The as-of date: the key as_of of
-    the checks.json of the KB folder (passages.checks_as_of). ValueError (ontology.NO_AS_OF) without this key, as
-    closure and structure of kb/ontology.py. structure reads the keys declaration and upper of the same checks.
+    the checks.json of the KB folder. Without this key as_of is None, each record counts, and the result also holds note
+    and dated (kb/ontology.py undated_fields: the records with a start or an end date). structure reads the keys declaration and upper of the same checks.
     closure reads the triage rules of check_rules."""
     kb_file = passages.kb_checks(db)
-    as_of = passages.checks_as_of(kb_file)
-    if as_of is None:
-        raise ValueError(ontology.NO_AS_OF)
+    as_of = table_import.stated_as_of(db)
     path, checks = passages.read_checks(kb_file)
     values = {name: passages.checks_option(path, checks, name) if checks is not None else passages.OPTION_DEFAULTS[name]
               for name in ('declaration', 'upper')}
@@ -1309,12 +1306,13 @@ def check_lists(db, step, out=None):
         for command, names in STEP_CHECKS[step].items():
             result = commands[command](connection)
             for name, value in result.items():
-                if name == 'review' or not (isinstance(value, dict) and 'items' in value):
+                if name in ('review', 'dated') or not (isinstance(value, dict) and 'items' in value):
                     continue
                 if names is None or name in names:
                     lists[f'{command}.{name}'] = [row for row in value['items'] if not (
                         skip and isinstance(row, (list, tuple)) and row and str(row[0]) in skip)]
-    return dict(as_of=as_of, lists=lists)
+        undated = ontology.undated_fields(connection)
+    return dict(as_of=as_of, **undated, lists=lists)
 
 
 def item_key(name, row):
@@ -1386,6 +1384,7 @@ def write_check_result(out, step, attempt, checked, remaining, marker):
     folder.mkdir(parents=True, exist_ok=True)
     result_file = folder / f'{step}.{attempt}.json'
     result_file.write_text(paths.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
+                                           **{key: checked[key] for key in ('note', 'dated') if key in checked},
                                            marker=marker, accepted=accepted, lists=checked['lists'],
                                            remaining=remaining,
                                            remaining_items={qualified: [item_key(qualified.split('.', 1)[1], row)

@@ -293,6 +293,39 @@ class TableImportBuildTest(unittest.TestCase):
         self.assertEqual(self.rows("SELECT valid_until FROM kb_fact WHERE subject='q:B' AND "
                                    "predicate='rdfs:subClassOf'"), [(None,)])
 
+    def test_a_new_import_without_a_date_stores_no_end_date_and_names_the_open_records(self):
+        self.build()
+        self.write_maps()
+        self.build()
+        dates = ("SELECT count(*) FROM (SELECT valid_until FROM kb_fact UNION ALL SELECT valid_until FROM kb_meaning "
+                 "UNION ALL SELECT valid_until FROM kb_fact_passage_x) WHERE valid_until IS NOT NULL").replace(
+                     'kb_fact_passage_x', ontology.SUPPORT_TABLE)
+        for content in ('{"declaration": []}', None):
+            with self.subTest(content=content):
+                (self.tmp / 'checks.json').unlink(missing_ok=True)
+                if content:
+                    (self.tmp / 'checks.json').write_text(content)
+                data = csv_map(acquire.sha256_file(self.src / 'q.csv'))
+                columns = data['tables'][0]['tableSchema']['columns']
+                columns[2] = {'titles': 'definition', 'kb:field': 'ignore'}
+                columns[4] = {'titles': 'unit', 'kb:field': 'ignore'}
+                data['dc:modified'] = '2026-01-02' if content else '2026-01-03'
+                self.write_map('q', data)
+                before = self.rows("SELECT m.entity_id,f.written_form FROM kb_meaning m JOIN kb_meaning_form USING(meaning_id) "
+                                   "JOIN kb_lexical_form f USING(form_id) WHERE m.entity_id LIKE 'q:%'")
+                result = build.build(self.db, self.listing, self.out, 3, rerun='maps')
+                [fact] = [f for f, in self.rows("SELECT fact_id FROM kb_fact WHERE subject='q:A' AND predicate='kb:unit'")]
+                [line] = [line for line in table_import.read_errors(self.out) if 'No date was given' in line['reason']]
+                self.assertEqual(line['source'], 'q')
+                self.assertIn('No end date was stored, and these records stay open', line['reason'])
+                self.assertIn(fact, line['reason'])
+                self.assertEqual(self.rows(dates), [(0,)])
+                self.assertEqual(result['records']['import']['files'], ['q'])
+                # An open meaning keeps its forms.
+                after = self.rows("SELECT m.entity_id,f.written_form FROM kb_meaning m JOIN kb_meaning_form USING(meaning_id) "
+                                  "JOIN kb_lexical_form f USING(form_id) WHERE m.entity_id LIKE 'q:%'")
+                self.assertLessEqual(set(before), set(after))
+
     def test_new_import_of_a_held_meaning_withdraws_the_forms_that_it_gives_no_more(self):
         self.build()
         self.write_maps()

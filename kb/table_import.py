@@ -16,9 +16,10 @@ applies the rules of kb/rdfimport.py write: a fact that the knowledge base holds
 of sec:ID becomes a further support (src_fact_passage) when no open support of the fact is in this section; a meaning
 that the knowledge base holds takes the new definitions and examples (ontology.merge_meaning_values) and the new forms;
 a meaning without definition of an entity with a current meaning with a definition gives its forms to that meaning
-(kb/rdfimport.py _merge_empty_definitions). Before the load, close_stale sets valid_until (the as-of date of the KB
-folder, else today) on each open support of sec:ID of an asserted fact and on each current meaning that cites a passage
-of sec:ID, when the new import gives the record no more. A fact with an open support of another section stays
+(kb/rdfimport.py _merge_empty_definitions). Before the load, close_stale sets valid_until (the key as_of of the
+checks.json of the KB folder) on each open support of sec:ID of an asserted fact and on each current meaning that cites a passage
+of sec:ID, when the new import gives the record no more. Without the key as_of no record gets an end date: these
+records stay open, and the result (left_open) and one line of the error document name them (open_stale). A fact with an open support of another section stays
 current. After the load, withdraw_stale_forms withdraws each form of a current meaning that cites a passage of sec:ID and that the new import gives no more (kb/ontology.py withdraw). An entity stays. A current
 asserted fact of a passage of sec:ID with other annotations than the new import takes the annotations of the new
 import (update_annotations), and the error document gets one line with the earlier annotations of the fact.
@@ -143,9 +144,10 @@ import annotation_schema  # noqa: E402
 import error_document  # noqa: E402
 import extract  # noqa: E402
 import ontology  # noqa: E402
+import passages  # noqa: E402
 from rdfimport import compact  # noqa: E402
 import sssom  # noqa: E402
-from rdfimport import _as_of, _merge_empty_definitions  # noqa: E402
+from rdfimport import _merge_empty_definitions  # noqa: E402
 from reasoning import fact_id  # noqa: E402
 from relational import identity  # noqa: E402
 import row_write  # noqa: E402
@@ -955,6 +957,18 @@ def _closed_meaning(row, as_of):
     return dict(row, valid_until=as_of)
 
 
+def stated_as_of(db_path):
+    """The key as_of of the checks.json of the KB folder of db_path, or None without this key."""
+    path, checks = passages.read_checks(passages.kb_checks(db_path))
+    return passages.checks_option(path, checks, 'as_of') if checks and 'as_of' in checks else None
+
+
+def open_stale(db, section_id):
+    """The records that close_stale ends at a date: (fact IDs, meaning IDs), sorted."""
+    return tuple([key for key, in db.execute(f'SELECT DISTINCT {key} FROM {table} WHERE {where} ORDER BY 1', (section_id,))]
+                 for table, key, where in ((OPEN_SUPPORTS, 'fact_id', STALE_FACTS), ('kb_meaning', 'meaning_id', STALE_MEANINGS)))
+
+
 def close_stale(db, section_id, as_of, totals):
     """Set valid_until = as_of on each current asserted fact and each current meaning that cites a passage of
     section_id and that the new import gives no more (module text, New import), BATCH_ROWS rows per load. A fact that a
@@ -1003,7 +1017,7 @@ def _held_forms(db, forms, held):
     return kept
 
 
-def withdraw_stale_forms(db, section_id):
+def withdraw_stale_forms(db, section_id, dated=True):
     """Withdraw each form of a current meaning that cites a passage of section_id and that the new import gives no
     more (module text, New import), BATCH_ROWS forms per call of kb/ontology.py withdraw. Result: the count of
     withdrawn forms."""
@@ -1012,6 +1026,8 @@ def withdraw_stale_forms(db, section_id):
         rows = db.execute(
             'SELECT mf.meaning_id,f.written_form,f.language FROM kb_meaning_form mf JOIN kb_lexical_form f '
             f'USING(form_id) JOIN current_meaning m USING(meaning_id) WHERE mf.passage_id IN ({SECTION_PASSAGES}) '
+            # A meaning that has an end date, or that stays open without a date (open_stale), keeps its forms.
+            f'{"" if dated else "AND m.meaning_id IN (SELECT meaning_id FROM temp.import_meaning) "}'
             'AND NOT EXISTS(SELECT 1 FROM temp.import_form i WHERE i.meaning_id=mf.meaning_id AND '
             f'i.form_id=mf.form_id) ORDER BY 1,2,3 LIMIT {BATCH_ROWS}', (section_id,)).fetchall()
         if not rows:
@@ -1131,7 +1147,7 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
     import_source."""
     source_id = entry['id']
     section_id = 'sec:' + source_id
-    as_of = _as_of(db_path)
+    as_of = stated_as_of(db_path)
     totals, failed, failed_values = {}, 0, 0
     with closing(ontology.open_db(db_path, 'load')) as connection:
         prefixes = dict(connection.execute('SELECT prefix,iri FROM kb_namespace'))
@@ -1190,7 +1206,8 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
         for meanings, _ in staging.meaning_pages():
             connection.executemany('INSERT OR IGNORE INTO import_meaning VALUES (?)', [(m['meaning_id'],)
                                                                                        for m in meanings])
-        closed = close_stale(connection, section_id, as_of, totals)
+        left_facts, left_meanings = ([], []) if as_of else open_stale(connection, section_id)
+        closed = close_stale(connection, section_id, as_of, totals) if as_of else (0, 0)
         for page in staging.pages('import_passage', 'passage_id,locator,summary'):
             _load(connection, dict(passages=[dict(passage_id=pid, section_id=section_id, ordinal=0, locator=locator,
                                                   summary=summary) for pid, locator, summary in page]), totals)
@@ -1226,7 +1243,7 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
             held = [m for m in meanings if m['meaning_id'] in stored]
             data = dict(meanings=[m for m in meanings if m['meaning_id'] not in stored],
                         forms=_held_forms(connection, forms, stored))
-            _merge_empty_definitions(connection, data, domain_id, as_of)
+            left_meanings += _merge_empty_definitions(connection, data, domain_id, as_of) or []
             connection.executemany('INSERT OR IGNORE INTO import_form VALUES (?,?)',
                                    [(f['meaning_id'], ontology.form_id(f['written_form'], f['language']))
                                     for f in forms + data['forms']])
@@ -1235,14 +1252,24 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
                 connection.execute('BEGIN IMMEDIATE')
                 for meaning in held:
                     ontology.merge_meaning_values(connection, meaning)
-        withdrawn = withdraw_stale_forms(connection, section_id)
+        withdrawn = withdraw_stale_forms(connection, section_id, as_of is not None)
+        left_meanings = sorted(set(left_meanings))
+        left_open = None
+        if left_facts or left_meanings:
+            left_open = dict(facts=left_facts, meanings=left_meanings, reason=(
+                f'No date was given: checks.json holds no key as_of. The present text of the source gives {len(left_facts)} '
+                f'facts and {len(left_meanings)} meanings of an earlier import no more. No end date was stored, and these '
+                'records stay open'))
+            append_errors(out, 'import', source_id, [(section_id, left_open['reason'] + ': ' + ', '.join(
+                left_facts + left_meanings))])
         append_errors(out, 'import', source_id, disagreements)
         gaps = write_gaps(connection, edition, source_id, entry['source_sha256'], review_sha256, totals)
         entities = connection.execute('SELECT count(*) FROM import_entity').fetchone()[0]
         facts = connection.execute('SELECT count(*) FROM import_fact').fetchone()[0]
     return dict(rows=count, failed=failed, failed_values=failed_values, entities=entities, meanings=meanings_given, forms=forms_given, facts=facts,
                 inserted=totals, closed=dict(facts=closed[0], meanings=closed[1], forms=withdrawn),
-                changed_annotations=failed_changes, disagreements=len(disagreements), gaps=gaps)
+                changed_annotations=failed_changes, disagreements=len(disagreements), gaps=gaps,
+                **({} if as_of else dict(as_of=None)), **({'left_open': left_open} if left_open else {}))
 
 
 def update_annotations(db, section_id, facts):

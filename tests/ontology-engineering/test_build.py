@@ -533,17 +533,26 @@ class BuildTest(unittest.TestCase):
                          {'coverage.document_without_extraction': [['doc:a', 'ed:a2', 2]],
                           'structure.rule_filter_warning': [['rule:r', 1, 'w2']]})
 
-    def test_check_without_the_key_as_of_stops_and_keeps_the_marker(self):
+    def test_checks_without_the_key_as_of_run_without_a_date_and_name_the_dated_records(self):
         self.build()
         self.write_marker('terms', [])
-        (self.tmp / 'checks.json').write_text(json.dumps({'declaration': []}))
-        with self.assertRaisesRegex(ValueError, 'no key as_of'):
-            self.build()
-        (self.tmp / 'checks.json').unlink()
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            self.build()
-        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
-        self.assertFalse((self.out / 'agent-checks').exists())
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='x:Old', kind='class', valid_until='2020-01-01')]))
+        for content in ({'declaration': []}, None):
+            with self.subTest(content=content):
+                (self.tmp / 'checks.json').unlink(missing_ok=True)
+                if content is not None:
+                    (self.tmp / 'checks.json').write_text(json.dumps(content))
+                checked = build.check_lists(self.db, 'checks')
+                self.assertIsNone(checked['as_of'])
+                self.assertIn('No date was given.', checked['note'])
+                self.assertIn('x:Old', [row[1] for row in checked['dated']['items']])
+                # The list of dated records is no open item of the step.
+                self.assertFalse([name for name in checked['lists'] if name.endswith('.dated')])
+        self.build()
+        result = json.loads((self.out / 'agent-checks' / 'terms.1.json').read_text())
+        self.assertEqual((result['as_of'], result['dated']['count']), (None, 1))
+        self.assertIn('No date was given.', result['note'])
 
     def complete_build(self):
         """Run the build and write a marker that covers each check row for each agent step with a marker file."""
@@ -597,16 +606,33 @@ class BuildTest(unittest.TestCase):
         again = build.run_step('load-owl2rl', self.db, self.listing, self.out, None)
         self.assertEqual((again['statements'], again['added']), (0, []))
 
-    def test_reasoning_steps_without_the_key_as_of_fail(self):
+    def test_the_error_document_names_the_open_records_of_an_rdf_import_without_a_date(self):
+        run = build.run_program
+
+        def program(script, *arguments):
+            output = run(script, *arguments)
+            if script != 'rdfimport.py':
+                return output
+            return json.dumps(dict(json.loads(output), left_open=dict(meanings=['m:1'], facts=['f:1'], reason='No date.')))
+        with mock.patch.object(build, 'run_program', side_effect=program):
+            self.build()
+        self.assertIn(('c', 'sec:c', 'No date. f:1, m:1'),
+                      [(line['source'], line['record'], line['reason']) for line in error_document.read(self.out)])
+
+    def test_reasoning_steps_without_the_key_as_of_store_no_date(self):
         self.build()
-        (self.tmp / 'checks.json').write_text(json.dumps({'declaration': []}))
-        for step in build.REASONING_STEPS:
-            with self.subTest(step=step), self.assertRaisesRegex(ValueError, 'no key as_of'):
-                build.run_step(step, self.db, self.listing, self.out, None)
-        (self.tmp / 'checks.json').unlink()
-        for step in build.REASONING_STEPS:
-            with self.subTest(step=step), self.assertRaisesRegex(ValueError, 'no as-of date'):
-                build.run_step(step, self.db, self.listing, self.out, None)
+        for content in ({'declaration': []}, None):
+            (self.tmp / 'checks.json').unlink(missing_ok=True)
+            if content is not None:
+                (self.tmp / 'checks.json').write_text(json.dumps(content))
+            with self.subTest(content=content):
+                rules, run = (build.run_step(step, self.db, self.listing, self.out, None) for step in ('load-owl2rl', 'reason'))
+                self.assertEqual((rules['as_of'], run['as_of']), (None, None))
+                self.assertIn('No date was given.', run['note'])
+                with closing(ontology.open_db(self.db, 'read')) as db:
+                    self.assertEqual(db.execute('SELECT DISTINCT as_of FROM kb_reasoning_run').fetchall(), [('',)])
+                    self.assertEqual(db.execute('SELECT count(*) FROM kb_inference_rule WHERE valid_from IS NOT NULL')
+                                     .fetchone(), (0,))
 
     def add_decisions(self, kb_rules=False):
         """Four form decisions of doc:a: one rule decision (http) and three other decisions (head, pump, valve). The
