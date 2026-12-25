@@ -241,13 +241,19 @@ class LoadSources(unittest.TestCase):
         self.assertEqual((result['not_stated'], sorted(result['kept'])),
                          (dict(publisher=['a'], edition=['a', 'c']), ['edition', 'publisher', 'url']))
 
-    def test_update_corrects_the_source_id_of_an_earlier_version_in_the_title(self):
+    def test_update_keeps_a_title_that_equals_the_source_id_and_names_its_unknown_origin(self):
         self.drop_metadata()
+        entries = acquire.read_source_list(self.list)
+        acquire.write_source_list(self.list, [dict(e, title='a') if e['id'] == 'a' else e for e in entries])
         self.run_all()
-        with sqlite3.connect(self.db) as db:
-            db.execute("UPDATE source_document SET title='a' WHERE document_id='doc:a'")
-        self.assertNotIn('kept', self.run_all(mode='update'))
-        self.assertEqual(self.title(), 'unknown')
+        self.assertEqual(self.title(), 'a')
+        acquire.write_source_list(self.list, entries)
+        result = self.run_all(mode='update')
+        self.assertEqual(self.title(), 'a')
+        self.assertEqual(result['kept'], dict(title={'a': 'a'}))
+        self.assertIn('The stored title of 1 sources equals the source ID: a.', result['missing'])
+        self.assertIn('The database does not record if a source stated this title.', result['missing'])
+        self.assertNotIn('No input states the title', result['missing'])
 
     def test_update_without_a_domain_label_keeps_the_stored_label(self):
         self.run_all(domain='building-physics', domain_label='Building physics')

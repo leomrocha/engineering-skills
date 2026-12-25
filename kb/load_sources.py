@@ -2232,10 +2232,7 @@ def _load_source(db, out, item, file, text, registration):
             raise ValueError(error)
     absent = [key for key in ('title', 'publisher', 'edition') if not meta.get(key)]
     url = meta.get('download_url') or meta.get('url')
-    row = db.execute('SELECT title FROM source_document WHERE document_id=?', (document,)).fetchone()
-    # A database of an earlier version holds the source ID as the title of a source without a title: this is no title.
-    defaults = [column for key, column in (('publisher', 'issuer'), ('title', 'title')) if key in absent
-                and not (key == 'title' and row and row[0] == name)]
+    defaults = [column for key, column in (('publisher', 'issuer'), ('title', 'title')) if key in absent]
     insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN, meta.get('title') or UNKNOWN), defaults)
     # No input states a publication type.
     insert(db, 'document_edition', (edition, document, revision, 'unclassified', url or ''),
@@ -2243,7 +2240,7 @@ def _load_source(db, out, item, file, text, registration):
     stored = dict(zip(('title', 'publisher', 'edition', 'url'), db.execute(
         'SELECT d.title,d.issuer,e.revision,e.url FROM source_document d JOIN document_edition e USING(document_id) '
         'WHERE e.edition_id=?', (edition,)).fetchone()))
-    kept = {key: stored[key] for key in absent + ([] if url else ['url']) if stored[key] not in (UNKNOWN, '', name)}
+    kept = {key: stored[key] for key in absent + ([] if url else ['url']) if stored[key] not in (UNKNOWN, '')}
     if record:
         section = 'sec:' + name
         insert(db, 'document_section', (section, edition, 'whole document'))
@@ -2275,6 +2272,11 @@ def _missing_text(not_stated, kept):
         if stored:
             lines.append(f'The input states no {key} for {len(stored)} sources, and the database keeps the stored value: '
                          + names([f'{name} ({value})' for name, value in stored.items()]) + '.')
+        same = [name for name, value in stored.items() if key == 'title' and value == name]
+        if same:
+            lines.append(f'The stored title of {len(same)} sources equals the source ID: {names(same)}. An earlier version '
+                         'wrote the source ID as the title of a source without a title. The database does not record if a '
+                         'source stated this title.')
         if new:
             lines.append(f'No input states the {key} of {len(new)} sources, and the column holds {UNKNOWN}: {names(new)}.')
     return ' '.join(lines)
