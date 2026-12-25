@@ -1,13 +1,16 @@
 """Check bounded graph reads and random origins against an immutable SQLite fixture."""
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 
 from catalog_search import IMPACT_DEFAULT, graph_neighbors, impact, random_graph_start
+from collection_store import open_collection
 from mcp_catalog import records
 
 
@@ -252,6 +255,8 @@ class ImpactTests(unittest.TestCase):
             self.impact(**args)
 
     def test_stream_bounds_and_edge_limit(self):
+        # Without the function of the views, each read of the table list of a database in memory reads every view again.
+        self.db.create_function('as_of_date', 0, lambda: None, deterministic=True)
         self.write(*[("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,"
                       "limits,status,acquisition) VALUES(?,'S','definition','wide','fixture','','active','fixture')",
                       (f'X{i:05}',)) for i in range(2500)],
@@ -412,11 +417,48 @@ class ImpactTests(unittest.TestCase):
         marks = result['dependents'][0]['incomplete']
         self.assertEqual({(mark['premise_fact_id'], mark['missing'], mark['meaning_id'], mark['mark']) for mark in marks},
                          {('F', 'definition', 'M', 'obo:IAO_0000123'), ('G', 'definition', 'M', 'obo:IAO_0000123')})
-        with self.assertRaises(sqlite3.OperationalError):
-            self.db.execute('SELECT as_of_date()')
         again = impact(self.databases, self.catalog, self.dispatch, records,
                        {'kb':'fixture','kind':'fact','id':'F'}, today='2026-12-20')
         self.assertEqual(again['dependents'][0]['incomplete'], marks)
+
+    def stored_impact(self, **args):
+        """The reply of impact on a file, with the connection that the server opens."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / 'fixture.sqlite3'
+            self.db.commit()
+            with closing(sqlite3.connect(path)) as target:
+                self.db.backup(target)
+            with closing(open_collection(path)) as db:
+                return impact({'fixture': db}, self.catalog, lambda _, name, given: {'result': records(db, name, given)}, records,
+                              {'kb': 'fixture', 'kind': 'passage', 'id': 'P', **args})
+
+    def test_impact_of_a_passage_answers_on_the_connection_of_the_server(self):
+        self.write(("INSERT INTO src_source_passage(passage_id,section_id,statement_id,ordinal,locator) "
+                    "VALUES('RP','S','ST',2,'page 2')", ()),
+                   ("INSERT INTO src_source_passage(passage_id,section_id,statement_id,ordinal,locator) "
+                    "VALUES('NP','S','ST',3,'page 3')", ()),
+                   ("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,body_sql,passage_id) "
+                    "VALUES('rule',1,'kb','x','y','SELECT 1','RP')", ()),
+                   ("INSERT INTO kb_reasoning_run(run_id,as_of,rule_digest) VALUES('R2','2026-01-02','digest')", ()),
+                   ("INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,run_id) "
+                    "VALUES('K','x:a','x:r','x:b','derived','R')", ()),
+                   ("INSERT INTO kb_fact_trace(fact_id,rule_id,version,run_id,round) VALUES('K','other',1,'R',2)", ()),
+                   ("INSERT INTO kb_fact_premise(fact_id,position,premise_fact_id) VALUES('K',1,'G')", ()))
+        for day in ({}, {'as_of': '2026-01-01'}, {'as_of': '1999-01-01'}):
+            with self.subTest(day=day):
+                premise = self.stored_impact(relations=['inferred_support'], **day)
+                self.assertEqual((self.ids(premise), premise['outcome']), ([('G', 1), ('K', 1)], 'complete'))
+                self.assertEqual({row['path'][0]['relation'] for row in premise['dependents']}, {'inferred_support'})
+                rule = self.stored_impact(id='RP', **day)
+                self.assertEqual([row['id'] for row in rule['dependents']], ['G', 'K'])
+        self.assertEqual(self.stored_impact(id='NP')['dependents'], [])
+        statement = self.stored_impact(kind='statement', id='ST')
+        self.assertEqual({row['id'] for row in statement['dependents']}, {'P', 'RP', 'NP', 'F', 'G', 'K'})
+
+    def test_date_of_an_impact_query_names_the_argument(self):
+        for value in ('yesterday', '2026-13-01', ''):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, f'^as_of must be a date in the form YYYY-MM-DD.* gives {value!r}$'):
+                self.impact(as_of=value)
 
     def write(self, *statements):
         self.db.execute('PRAGMA query_only=OFF')

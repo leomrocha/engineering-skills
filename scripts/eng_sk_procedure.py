@@ -8,9 +8,17 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness import procedure
+from harness import interface, procedure
 from harness.state import Store, require
 from package import unique
+
+
+def count(value):
+    """Return the number of rows, or None for all."""
+    try:
+        return None if value == "all" else int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a positive number or all: {value!r}") from None
 
 
 def main():
@@ -27,7 +35,7 @@ def main():
     command("stage", "stage a procedure from JSON on stdin").add_argument("request_id")
     listing = command("catalogue", "list the stored procedures and the registered capabilities")
     listing.add_argument("operation", nargs="?")
-    listing.add_argument("--limit", type=int, help="rows of one reply; without it the reply holds every row")
+    listing.add_argument("--limit", type=count, help="rows of one reply, or all; without it the reply holds every row")
     listing.add_argument("--after", metavar="CURSOR", help="continue an earlier reply")
     detail = command("show", "show the complete record of one procedure or capability")
     detail.add_argument("id")
@@ -89,7 +97,7 @@ def main():
     ) as exc:
         print(json.dumps(dict(status="BLOCKED", reason=str(exc))), file=sys.stderr)
         return 2
-    return 0
+    return int(interface.failed("procedure." + args.action, result))
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from threading import Lock
 import traceback
 
 from collection_store import open_collection
-from resource_store import parse_json
+from resource_store import parse_json, read_json
 
 VERSION='2025-06-18'
 SCHEMAS={
@@ -76,7 +76,7 @@ CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for a
 
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
-               'reply_bytes': ('integer', int), 'time_limit': ('number', (int, float)),
+               'reply_bytes': ('integer', int), 'excerpt_size': ('integer', int), 'time_limit': ('number', (int, float)),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
                'sources': ('array', list), 'aliases': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
@@ -261,6 +261,10 @@ def case_query(db, name, args, revision, today=None):
 REFUSALS=(OSError,ValueError,TypeError,KeyError,OverflowError,sqlite3.Error)      # their text is the reason for the caller
 
 
+class DamagedFile(ValueError):
+    """A package file without valid content. The text names the file."""
+
+
 class PackageFiles:
     """The size and the change time of each package file that the server reads, taken before the server loads its modules.
 
@@ -271,6 +275,7 @@ class PackageFiles:
 
     def __init__(self,root=None):
         self.root=Path(root or Path(__file__).parents[1]).resolve()
+        self.project=None       # the folder of the project, after the first call that knows it
         self.before=self.stamps()
 
     def stamps(self):
@@ -292,26 +297,55 @@ class PackageFiles:
     def reason(self,exc,tool=None):
         """The text for a failed call. A refusal keeps its text. A changed package adds its files and the next step.
 
-        A plain ValueError and an error of a database state their own cause, so a changed package adds nothing to them."""
-        text=str(exc)
-        own=isinstance(exc,OSError) and exc.filename is not None and self.root in Path(str(exc.filename)).resolve().parents
+        A plain ValueError and an error of a database state their own cause, so a changed package adds nothing to them.
+        A KeyError and a TypeError name a part of the code, so their text goes to stderr only."""
+        text,own=self.file_fault(exc) if isinstance(exc,OSError) else (str(exc),False)
+        if tool and isinstance(exc,json.JSONDecodeError):
+            text,own=self.damaged_json(exc)
         if type(exc) is ValueError or isinstance(exc,sqlite3.Error) or (isinstance(exc,OSError) and not own):
             return text
-        expected=isinstance(exc,REFUSALS)
+        internal=isinstance(exc,(KeyError,TypeError))
+        expected=isinstance(exc,REFUSALS) and not internal
         if not expected:
             traceback.print_exception(exc,file=sys.stderr)
         changed=self.changed()
         if expected and not changed:
-            return text
+            return text+('. Install the package again, and start the server again.' if own or isinstance(exc,DamagedFile) else '')
         text=text.replace(str(self.root)+'/','')
         if not expected:
-            text='The server could not answer'+(' '+tool if tool else '')+f' ({type(exc).__name__}: {text}).'
+            text='The server could not answer'+(' '+tool if tool else '')+(
+                ': an unexpected value in the arguments or in the stored records ended the call. The error output of the server gives the place.'
+                if internal else f' ({type(exc).__name__}: {text}).')
         if not changed:
             return text
         rest=len(changed)-self.SHOWN
         return (f"{text}{'' if text.endswith('.') else '.'} {len(changed)} package files of this server changed after its start: "+', '.join(changed[:self.SHOWN])
                 +(f' and {rest} more' if rest>0 else '')+'. The server still runs the earlier modules, which can be the cause. '
                 'Start the server again, or connect the client again, and repeat the call.')
+
+
+    def damaged_json(self,exc):
+        """The text for invalid JSON that a call read, with the package files that hold it, and True with such a file."""
+        faults=[]
+        for name in sorted(name for name in self.before.keys()|self.stamps().keys() if name.endswith('.json')):
+            try:
+                read_json(self.root/name,'the package file '+name)
+            except OSError:
+                continue
+            except ValueError as error:
+                faults.append(str(error))
+        return '; '.join(faults) or f'a JSON text that the call read is invalid at line {exc.lineno}, column {exc.colno}',bool(faults)
+
+    def file_fault(self,exc):
+        """The text for a file that gives no content, without a host path, and True for a file of the package."""
+        if exc.filename is None:
+            return str(exc),False
+        path=Path(str(exc.filename)).resolve()
+        cause='is absent' if isinstance(exc,FileNotFoundError) else f'gives no content: {exc.strerror}'
+        for folder,name in ((self.root,'the package file'),(self.project,'the project file')):
+            if folder is not None and path.is_relative_to(folder):
+                return f'{name} {path.relative_to(folder).as_posix()} {cause}',folder==self.root
+        return f'the file {path.name} {cause}',False
 
 
 def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None):

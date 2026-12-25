@@ -40,6 +40,19 @@ def parse_json(raw):
     return json.loads(raw,object_pairs_hook=fields,parse_constant=invalid)
 
 
+def read_json(path,label):
+    """parse_json for the text of a file. Each error of the content names the file by its label."""
+    try:
+        return parse_json(path.read_text(encoding='utf-8'))
+    except UnicodeDecodeError:
+        cause=' holds no UTF-8 text'
+    except json.JSONDecodeError as error:
+        cause=f' holds invalid JSON at line {error.lineno}, column {error.colno}'
+    except ValueError as error:
+        cause=f': {error}'
+    raise ValueError(label+cause)
+
+
 CANONICAL=json.JSONEncoder(sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':'))
 
 

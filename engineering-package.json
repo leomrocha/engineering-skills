@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.013",
+  "version": "0.6.014",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "733db8b74d622c855690c6f6e8e03609edfef21e66326085f384217decda7fc2"
+    "sha256": "1e01de8fdd01119ae46bdac7f78c797d9323e0b251da1132f54b44432e3d152c"
   },
   "files": [
     ".env.example",
@@ -116,6 +116,7 @@
     "tests/test_goal_interleavings.py",
     "tests/test_procedure.py",
     "tests/test_procedure_catalogue.py",
+    "tests/test_host_interface.py",
     "tests/test_method_selection.py",
     "tests/test_partial_reuse.py",
     "tests/test_session_recovery.py",
@@ -227,6 +228,7 @@
     "kb/document_items.py",
     "kb/example.json",
     "kb/extract.py",
+    "kb/excerpts.py",
     "kb/external_sources.py",
     "kb/file_cache.py",
     "kb/embedding.py",
@@ -2669,6 +2671,7 @@
     "tests/postgres_fixture.py",
     "tests/test_postgres_routing.py",
     "tests/test_storage_routing.py",
+    "tests/test_full_search.py",
     "tests/test_form_tables.py",
     "tests/test_rule_evaluation.py",
     "tests/test_consult_fresh.py",
@@ -2830,6 +2833,7 @@
     "tests/test_execution_incidents.py",
     "tests/test_workflow_usage.py",
     "harness/incidents.py",
+    "harness/interface.py",
     "BIBLIOGRAPHY.md",
     "DOCUMENTATION.md",
     "ROADMAP.md",

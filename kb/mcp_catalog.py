@@ -13,7 +13,8 @@ import sys
 import threading
 import time
 
-from collection_store import Storage, StoreFault, open_collection, refusal_cause, storage_file
+from collection_store import Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
+import excerpts
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
@@ -21,12 +22,15 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
 from file_cache import file_value, store, stored_path
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
+from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
-from resource_store import BASE_TABLES, parse_json, public_only, verify_common
+from resource_store import BASE_TABLES, public_only, read_json, verify_common
 import rule_search
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
+
+PACKAGE = Path(__file__).resolve().parents[1]
+CANONICAL_FILE = PACKAGE / 'kb/mcp-catalog.json'
 
 STATEMENTS = """
 SELECT t.statement_id, t.statement_text, t.statement_kind, t.status, t.scope, t.limits,
@@ -102,6 +106,10 @@ CATALOG_TOOLS = {
                    'rules in a source state counts the rules that another search leaves out. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
+                   'With detail references, excerpt gives the text of a match around the words of term; excerpt_total counts the '
+                   'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
+                   'A word that a source does not hold gets the nearest stored word: corrected in the source state names it, '
+                   'match_explanation.corrected marks its matches, and mode phrase searches the typed text only. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
                    'and stand outside the matches, each with its source and the reason of the relation. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
@@ -110,7 +118,7 @@ CATALOG_TOOLS = {
                    'filters and the passages of the entity give, each with its step, its basis and its limit. A record of recovery is '
                    'no match, and an empty search states nothing about the content of a publication. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit vector_models role_text related_limit related_offset recovery_limit recovery_offset', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes excerpt_size vector_limit vector_models role_text related_limit related_offset recovery_limit recovery_offset', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -222,6 +230,8 @@ ARGUMENTS.update({
                  'Example: 30000000.',
     'reply_bytes': 'Size limit of a compact reply in bytes; 0 means no limit. A larger page ends earlier and '
                    'page.next_offset leads on. Example: 500000.',
+    'excerpt_size': f'Count of characters of the text excerpt of each match with detail references; 0 gives the complete text. '
+                    f'Default {excerpts.EXCERPT}. Example: 1000.',
     'mode': 'Search mode: auto, exact, phrase, prefix, substring, wildcard, typo, hybrid or semantic. Leave it out for a question. Example: "auto".',
     'kinds': 'Record kinds: statement, passage, fact, resource, private, media or discovery; or rule alone. '
              'Example: ["passage"].',
@@ -673,8 +683,35 @@ def related_to(db, alias, name, rows, args):
     return {'related_rules': rule_search.related_reply([(alias, part)], args)}
 
 
+def catalog_file(config):
+    """The name of a catalogue file for a refusal: the path in the package, or the file name without a host path."""
+    return ('the package file ' + config.relative_to(PACKAGE).as_posix() if config.is_relative_to(PACKAGE) else 'the catalogue file ' + config.name)
+
+
+def catalog_entries(config):
+    """The JSON value of a catalogue file. A refusal names the file and the setting that selects it."""
+    own = config == CANONICAL_FILE
+    try:
+        return read_json(config, catalog_file(config))
+    except OSError as error:
+        if own:
+            raise
+        raise ValueError(f"{catalog_file(config)} {'is absent' if isinstance(error, FileNotFoundError) else 'gives no content'}. The option "
+                         '--config of the server, the key catalog of .engineering-skills/data.json or the key MCP_CATALOG of '
+                         '.env.local names it') from None
+    except ValueError as error:
+        raise (DamagedFile if own else ValueError)(str(error)) from None
+
+
 def read_config(config):
-    entries = parse_json(config.read_text(encoding='utf-8'))
+    try:
+        return config_paths(catalog_entries(config))
+    except ValueError as error:
+        name = catalog_file(config)
+        raise type(error)(str(error) if str(error).startswith(name) else f'{name}: {error}') from None
+
+
+def config_paths(entries):
     if not isinstance(entries, dict) or not entries:
         raise ValueError('MCP config requires an object of KB aliases and files')
     if len({name.casefold() for name in entries}) != len(entries):
@@ -712,14 +749,15 @@ def _validate_annotation_extensions(extensions, alias):
 def read_annotation_extensions(config):
     if not config:
         return {}
-    entries = parse_json(config.read_text(encoding='utf-8'))
+    entries = catalog_entries(config)
     return {alias: value.get('annotation_extensions', {}) for alias, value in entries.items()
             if isinstance(value, dict)}
 
 
-CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 SUBSET = ('{file} is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
           'not show that the complete knowledge base has no record.')
+SAMPLE = ('{file} is a sample file: it holds a part of the records of a complete knowledge base. An empty result does not show '
+          'that the complete knowledge base has no record.')
 
 
 def mini_file(path):
@@ -822,17 +860,25 @@ def store_file_check(path):
     return True
 
 
+class FileCheckRunning(ValueError):
+    """The first check of a file still runs, so the file gives no answer to this call."""
+
+
 class FileChecks:
     """Run check_file for changed files on one thread beside the answers of the server.
 
     A file that passed once and changed later is a file of a running load. Its schema gets a check in the call, and the
     full read runs here. A failed read refuses the next call, and a file with a failed check waits for its new check.
+    The first check of a file also runs here for a search with a time limit, and the search waits for a part of its time.
     """
 
     def __init__(self):
         self.lock = threading.Lock()
         self.running = {}      # file path -> thread
-        self.failed = {}       # file path -> stamp and reason of the last failed check
+        self.failed = {}       # file path -> reason of the last failed check
+        self.started = {}      # file path -> start time of the last check
+        self.schemas = {}      # file path -> stamp, layers and tools of a file whose first check runs
+        self.earlier = {}      # file path -> stamp of a file that passed its first check and changed during the check
 
     def start(self, path, foreign_keys):
         with self.lock:
@@ -842,6 +888,7 @@ class FileChecks:
             thread = threading.Thread(target=self.run, args=(path, foreign_keys), daemon=True,
                                       name='knowledge-base-file-check')
             self.running[str(path)] = thread
+            self.started[str(path)] = time.monotonic()
             thread.start()
             return thread
 
@@ -860,6 +907,19 @@ class FileChecks:
                 self.failed[str(path)] = reason
             elif catalog_file_stamp(path) == stamp:
                 CHECKED_FILES['passed', str(path)] = stamp
+            else:
+                self.earlier[str(path)] = stamp
+
+    def runs(self, path):
+        thread = self.running.get(str(path))
+        return thread is not None and thread.is_alive()
+
+    def wait(self, paths, until=None):
+        """Wait for the running checks of paths, at most to the time until."""
+        for path in paths:
+            thread = self.running.get(str(path))
+            if thread is not None:
+                thread.join(None if until is None else max(0, until - time.monotonic()))
 
 
 FILE_CHECKS = FileChecks()
@@ -870,15 +930,18 @@ def file_identity(stamp):
     return list(stamp[0][:2]) if stamp and stamp[0] else None
 
 
-def checked_capabilities(db, path):
+def checked_capabilities(db, path, *, wait=True):
     """Return capabilities(db), and keep the result of one file until its stamp changes.
 
     check_file reads the whole file: on a file of 1 GB it takes 5 seconds from the memory cache and up to one minute
     from the disk. The call runs check_file for a file without an earlier passed check. For a changed file with an
     earlier passed check of the same inode, FILE_CHECKS runs it beside the answers. The schema checks run in the call.
+    With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed.
     """
-    stamp = catalog_file_stamp(path)
     name = str(path)
+    if wait and FILE_CHECKS.runs(path) and name not in CHECKED_FILES:
+        FILE_CHECKS.wait([path])        # the first check of a search with a time limit serves this call too
+    stamp = catalog_file_stamp(path)
     known = CHECKED_FILES.get(name)
     failed = FILE_CHECKS.failed.pop(name, None)
     if failed is not None:
@@ -891,10 +954,23 @@ def checked_capabilities(db, path):
         return list(known[1]), list(known[2])
     if read_passed_check(path) == passed_check(stamp):
         CHECKED_FILES['passed', name] = stamp
-    earlier = known is not None and file_identity(known[0]) == file_identity(stamp) is not None
+    before = known[0] if known is not None else FILE_CHECKS.earlier.get(name)
+    earlier = before is not None and file_identity(before) == file_identity(stamp) is not None
     # A changed file has another stamp, so its reviewed content gets the complete check in this call.
     sealed = dict(sealed=True) if _stored_check(passed_seal_file(path)) == passed_check(stamp, SEAL_CHECK_VERSION) else {}
-    layers, ops = capabilities(db, file_checked=earlier or CHECKED_FILES.get(('passed', name)) == stamp, **sealed)
+    passed = earlier or CHECKED_FILES.get(('passed', name)) == stamp
+    schema = FILE_CHECKS.schemas.pop(name, None)
+    if schema is None or schema[0] != stamp:
+        schema = stamp, *capabilities(db, file_checked=passed or not wait, **sealed)
+    elif not passed and wait:
+        check_file(db, foreign_keys='resources' not in schema[1])
+    _, layers, ops = schema
+    if not passed and not wait:
+        FILE_CHECKS.schemas[name] = schema
+        FILE_CHECKS.start(path, 'resources' not in layers)
+        size = path.stat().st_size
+        raise FileCheckRunning(f'the first check of this file reads the whole file ({size / 1e9:.1f} GB) and still runs after '
+                               f'{time.monotonic() - FILE_CHECKS.started[name]:.0f} seconds; the file gives no answer before the check passes')
     if catalog_file_stamp(path) == stamp:
         CHECKED_FILES[name] = stamp, tuple(layers), tuple(ops)
         if not earlier:
@@ -904,18 +980,21 @@ def checked_capabilities(db, path):
     return layers, ops
 
 
-def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None):
+def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None,
+                 wait=True):
     """Open each selected alias. Return {alias: description} and {alias: SQLite connection}.
 
     storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
     the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
-    A server collection stands in the description as _server and has no connection in the second dictionary."""
+    A server collection stands in the description as _server and has no connection in the second dictionary.
+    With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection."""
     if metadata is None:
         storage = Storage(project) if storage is None else storage
         metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None, storage=storage)
     canonical, paths, extensions, discoveries, _ = metadata
     catalog = {}
     connections = {}
+    samples = [mini_file(data_root / rel) for rel in canonical.values()] if data_root else []
     identities = {row['_identity']: alias for alias, row in (opened or {}).items() if '_identity' in row}
     for alias, path in paths.items():
         if selected is not None and alias not in selected:
@@ -975,7 +1054,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     layers,ops = ['private'],['private_records']
                     access[alias] = (project,path,identity)
                 else:
-                    layers, ops = checked_capabilities(db, path)
+                    layers, ops = checked_capabilities(db, path, wait=wait)
                 if alias in canonical:
                     expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
                     if alias == 'engineering' and 'engineering-resources' not in canonical:
@@ -989,10 +1068,15 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             info.update(layers=layers, tools=ops, _identity=identity)
             if alias in canonical and not offline and path == mini_file(data_root / canonical[alias]):
                 info['subset'] = SUBSET.format(file=path.relative_to(data_root).as_posix())
+            elif is_sample(path, samples):
+                name = path.relative_to(project).as_posix() if project is not None and path.is_relative_to(project) else path.name
+                info['subset'] = SAMPLE.format(file=name)
         except OSError as exc:
             info.update(error='cannot access designated KB file', tools=[])
             if copy is not None:
                 copy.refuse(info['error'], refusal_cause(exc))
+        except FileCheckRunning as exc:
+            info.update(error=str(exc), tools=[], _checking=path)
         except (ValueError, sqlite3.Error) as exc:
             info.update(error=str(exc), tools=[])
             if copy is not None and copy.fault is None:
@@ -1001,6 +1085,20 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 copy.refuse(info['error'], refusal_cause(exc, info.get('_availability') == 'denied'))
     return catalog, connections
 
+
+
+def open_until(until, stack, data_root, *, selected, metadata, opened=None, **given):
+    """open_catalog for a call that waits for the first check of its files, at most to the time until (None: to the end)."""
+    entries, readers = open_catalog(None, stack, data_root, selected=selected, metadata=metadata, opened=opened, wait=until is None, **given)
+    running = {alias: row['_checking'] for alias, row in entries.items() if '_checking' in row}
+    if running:
+        FILE_CHECKS.wait(running.values(), until)
+        entries = {alias: row for alias, row in entries.items() if alias not in running}
+        again, more = open_catalog(None, stack, data_root, selected=set(running), metadata=metadata, opened={**(opened or {}), **entries},
+                                   wait=False, **given)
+        entries.update(again)
+        readers.update(more)
+    return {alias: entries[alias] for alias in metadata[1] if alias in entries}, readers
 
 
 def catalog_file_stamp(path):
@@ -1053,18 +1151,18 @@ def unavailable_action(reason):
 
 
 def published_copy(info, databases):
-    """{'copy': ...} for the reply about one alias, or {} for a project without a storage setting."""
-    copy = (info or {}).get('_copy')
+    """The keys on the copy for the reply about one alias: copy for a project with a storage setting, and subset for a sample file."""
+    copy, named = (info or {}).get('_copy'), {'subset': info['subset']} if 'subset' in (info or {}) else {}
     if copy is None:
-        return {}
+        return named
     db = databases.get(info['kb'])
     if db is None:
-        return {'copy': copy.public()}
+        return {'copy': copy.public(), **named}
     from catalog_search import catalog_revision
     try:
-        return {'copy': copy.public(catalog_revision(db, info)[0])}
+        return {'copy': copy.public(catalog_revision(db, info)[0]), **named}
     except ValueError:
-        return {'copy': copy.public()}      # another file replaced the open one
+        return {'copy': copy.public(), **named}     # another file replaced the open one
 
 
 def storage_report(config, data_root, project, *, kb=None, check=False):
@@ -1122,8 +1220,7 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
             kinds.extend(kind for tool, kind in (('media_record', 'media'), ('discovery_record', 'discovery'))
                          if tool in tools)
             rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
-                             revision=revision, impact_kinds=impact_kinds(info), **published_copy(info, databases),
-                             **({'subset': info['subset']} if 'subset' in info else {})))
+                             revision=revision, impact_kinds=impact_kinds(info), **published_copy(info, databases)))
         elif info is not None and '_server' in info:
             rows.append(dict(kb=alias, availability='available', kinds=info['_server'].kinds(), revision=info['_server'].token,
                              tools=[*info['tools'], *(['fact_record'] if 'facts' in info['tools'] else [])], impact_kinds=[],
@@ -1467,38 +1564,69 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
         def refresh(configured, official):
+            """Close every reader and read the catalogue again. No file is open after this call."""
             nonlocal session
             session.close()
-            active_access, plan = {}, Storage(project)
-            details = catalog_metadata(configured, official, project=project, storage=plan)
-            entries, readers = open_catalog(configured, session, official, project=project, access=active_access, metadata=details,
-                                            storage=plan)
-            return entries, readers, active_access, details, plan
-        catalog, connections, access, metadata, storage = None, None, None, None, None
+            plan = Storage(project)
+            return {}, {}, {}, catalog_metadata(configured, official, project=project, storage=plan), plan, set()
+        catalog, connections, access, metadata, storage, tried = None, None, None, None, None, None
+
+        def open_files(aliases, until):
+            """Open the files of aliases (None: each one) that no earlier call opened, and keep them for the next calls.
+
+            Return the rows of the files whose first check still runs at the time until."""
+            nonlocal catalog
+            paths = metadata[1]
+            local = [alias for alias in paths if not storage or storage.routes[alias].local]
+            wanted = [alias for alias in local if alias not in tried]
+            if aliases is not None:
+                wanted = with_same_file({alias: paths[alias] for alias in wanted}, aliases)
+            running = {}
+            if wanted:
+                entries, readers = open_until(until, session, launch_paths(config, data_root)[1], project=project, access=access,
+                                              selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
+                running = {alias: row for alias, row in entries.items() if '_checking' in row}
+                known = {**catalog, **entries}
+                catalog = {alias: known[alias] for alias in paths if alias in known and alias not in running}
+                connections.update(readers)
+                tried.update(set(wanted) - set(running))
+            # A private record can name a resource of each other file.
+            if aliases is not None and any('private_records' in catalog.get(alias, {}).get('tools', ()) for alias in aliases):
+                running |= open_files(None, until)
+            return running
+
+        def closed_file(alias, path):
+            """The row of a file that stays closed in this call."""
+            row = dict(kb=alias, tools=[], error='this call opens no file that it does not name')
+            return dict(row, _unopened=True) if path is not None and path.is_file() else row
 
         @contextmanager
-        def current(aliases, *, again=False):
-            """The catalogue for one call: the open files, and the server collections of aliases (None: each one).
+        def current(aliases, *, again=False, until=None):
+            """The catalogue for one call: the files and the server collections of aliases (None: each one).
 
-            A changed storage.json opens the files again. Each call opens its server collections itself and closes them."""
-            nonlocal catalog, connections, access, metadata, storage
+            A file stays open for the next calls. A changed storage.json closes the files. Each call opens its server
+            collections itself and closes them. until is the last time for the wait for a file check (None: no limit)."""
+            nonlocal catalog, connections, access, metadata, storage, tried
             if catalog is None or again or Storage(project).text != storage.text:
                 configured, official = launch_paths(config, data_root)
-                catalog = connections = access = metadata = storage = None      # refresh closes the readers, also when it fails
-                catalog, connections, access, metadata, storage = refresh(configured, official)
+                catalog = connections = access = metadata = storage = tried = None      # refresh closes the readers, also when it fails
+                catalog, connections, access, metadata, storage, tried = refresh(configured, official)
+            running = open_files(aliases, until)
+            entries = {alias: catalog.get(alias) or running.get(alias) or closed_file(alias, path) for alias, path in metadata[1].items()
+                       if alias in catalog or alias not in tried}
             if not storage:
-                yield catalog, connections, access
+                yield entries, connections, access
                 return
             plan, paths = storage.for_call(), dict(metadata[1])
             if plan.needs_list(aliases, paths):
                 plan.list_all(paths)
             wanted = {alias for alias, route in plan.routes.items() if not route.local and (aliases is None or alias in aliases)}
             with ExitStack() as temporary:
-                entries, readers = open_catalog(None, temporary, launch_paths(config, data_root)[1], project=project, access={},
-                                                selected=wanted, metadata=(metadata[0], paths, *metadata[2:]), storage=plan, opened=catalog)
+                served, readers = open_catalog(None, temporary, launch_paths(config, data_root)[1], project=project, access={},
+                                               selected=wanted, metadata=(metadata[0], paths, *metadata[2:]), storage=plan, opened=catalog)
                 skipped = {} if aliases is None else {alias: dict(kb=alias, tools=[], _unopened=True, error='this call opens no copy of the collection')
-                                                      for alias, row in catalog.items() if row.get('_remote') and alias not in entries}
-                yield {**catalog, **skipped, **entries, **unlisted(plan, aliases, paths)}, {**connections, **readers}, access
+                                                      for alias, route in storage.routes.items() if not route.local and alias not in served}
+                yield {**entries, **skipped, **served, **unlisted(plan, aliases, paths)}, {**connections, **readers}, access
 
         def unlisted(plan, aliases, paths):
             """A row for each unknown alias of a call when the list of a server profile is unavailable."""
@@ -1514,7 +1642,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
         local_models.warm(local_files)
 
-        def compact_dispatch(name, args, observe):
+        def compact_dispatch(name, args, observe, started, until):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
             validate_arguments(name, args, CATALOG_TOOLS)
@@ -1558,10 +1686,8 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 selected = [args['kb']]
             with ExitStack() as temporary:
                 scoped_access = {}
-                scoped_catalog, scoped_readers = open_catalog(
-                    configured, temporary, official, project=project, access=scoped_access,
-                    selected=set(selected), metadata=metadata, storage=plan,
-                )
+                scoped_catalog, scoped_readers = open_until(until, temporary, official, project=project, access=scoped_access,
+                                                            selected=set(selected), metadata=metadata, storage=plan)
                 scoped_catalog.update(unlisted(plan, selected, paths))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
@@ -1580,19 +1706,37 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
                 operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
-                result = operation(scoped_readers, name, args)
+                result = operation(scoped_readers, name, waited(args, started, until))
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(scoped_catalog.get(args['kb']), scoped_readers))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
                 return result
 
+        def last_wait(name, args, started):
+            """The end of the wait of a search for the first check of its files, or None for a wait without a limit.
+
+            Only a process that serves more calls has a limit: its next call uses the check that still runs. The search of
+            the sources keeps SOURCE_SECONDS, or half of a short time limit."""
+            from catalog_search import SOURCE_SECONDS, search_seconds
+            seconds = search_seconds(args) if name == 'search_kbs' and enforce_mcp else None
+            return None if seconds is None else started + max(seconds / 2, seconds - SOURCE_SECONDS)
+
+        def waited(args, started, until):
+            """The arguments of a search with the end of its time, when the wait for a file check took a part of the time."""
+            if until is None or time.monotonic() - started < 1:
+                return args
+            from catalog_search import search_seconds
+            return dict(args, _until=started + search_seconds(args))
+
         def dispatch(_, name, args, observe=None):
+            started = time.monotonic()
+            until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
             if compact or 'source_revision' in args:
-                return compact_dispatch(name, args, observe)
-            with current(called_aliases(name, args), again=name == 'list_kbs') as (entries, readers, permitted):
-                result = full_dispatch(entries, readers, permitted, name, args, observe)
+                return compact_dispatch(name, args, observe, started, until)
+            with current(called_aliases(name, args), again=name == 'list_kbs', until=until) as (entries, readers, permitted):
+                result = full_dispatch(entries, readers, permitted, name, waited(args, started, until), observe)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(entries.get(args['kb']), readers))
                 return result
@@ -1655,6 +1799,19 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
         yield dispatch, proof
 
 
+def with_same_file(paths, aliases):
+    """The keys of paths that aliases names, and each key whose path leads to the file of a named one.
+
+    A file has one alias, and the check for this needs both aliases of a call. It reads the file state only."""
+    states = {}
+    for alias, path in paths.items():
+        with suppress(OSError):
+            state = path.stat() if path is not None else None
+            states[alias] = state and (state.st_dev, state.st_ino)
+    named = {states.get(alias) for alias in aliases} - {None}
+    return [alias for alias in paths if alias in aliases or states.get(alias) in named]
+
+
 # The operations of the local interface that read a file only.
 LOCAL_VIEWS = {'graph_neighbors', 'random_graph_start', 'browse', 'open_record'}
 
@@ -1682,6 +1839,8 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
     from harness.state import Store
 
     store = Store(session=session)
+    if package is not None:
+        package.project = store.project
     handler = None
     with ExitStack() as reader:
         def enabled():

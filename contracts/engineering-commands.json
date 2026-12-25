@@ -410,5 +410,877 @@
         {"action": "detach", "suffix": "session detach", "component": "session-router", "effect": "write", "host": true, "summary": "Preview removing the owned project session hook."}
       ]
     }
+  ],
+  "operations": [
+    {
+      "name": "menu",
+      "summary": "view engineering controls and preview a local change",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. Each change needs a typed confirmation.",
+      "inputs": [],
+      "refusals": [],
+      "reads": ["journal", "policy", "host settings"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk menu"},
+        "action_service": {"absent": "It asks the operator for each choice at an interactive terminal."},
+        "library": {"absent": "It asks the operator for each choice at an interactive terminal."}
+      }
+    },
+    {
+      "name": "workflow-usage",
+      "summary": "read aggregate workflow incident and dispatch evidence",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": false, "option": "--request-id", "exclusive": "filter", "found_by": ["recall"]},
+        {"name": "goal_id", "type": "text", "required": false, "option": "--goal-id", "exclusive": "filter"}
+      ],
+      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "missing_coverage"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk workflow-usage"},
+        "action_service": {"absent": "It is a measurement of the operator."},
+        "library": {}
+      }
+    },
+    {
+      "name": "benchmark",
+      "summary": "run, compare and verify the benchmark: eng_sk benchmark --help",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. A comparison of a model makes model calls on the account of the user.",
+      "inputs": [
+        {"name": "arguments", "type": "list", "required": false, "note": "eng_sk benchmark --help gives each option"}
+      ],
+      "refusals": [],
+      "reads": ["project files", "knowledge bases", "model service"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk benchmark", "parser": "own"},
+        "action_service": {"absent": "It is a measurement of the operator."},
+        "library": {"absent": "The command has its own parser and exit codes, and it writes a folder of results."}
+      }
+    },
+    {
+      "name": "kb-stats",
+      "summary": "read-only statistics of the knowledge bases: eng_sk kb-stats --help",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. It writes a folder of results and changes no knowledge base.",
+      "inputs": [
+        {"name": "arguments", "type": "list", "required": false, "note": "eng_sk kb-stats --help gives each option"}
+      ],
+      "refusals": [],
+      "reads": ["project files", "knowledge bases"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk kb-stats", "parser": "own"},
+        "action_service": {"absent": "It is a measurement of the operator."},
+        "library": {"absent": "The command has its own parser and exit codes, and it writes a folder of results."}
+      }
+    },
+    {
+      "name": "control",
+      "summary": "read or change one control: /eng_sk_help lists the families",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. A project policy that restricts a setting still applies.",
+      "inputs": [
+        {"name": "command", "type": "text", "required": true, "argument": true, "note": "one complete line of a control family"},
+        {"name": "record", "type": "flag", "required": false, "option": "--record", "help": "read a catalogue registration on stdin"},
+        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the registration of a provider, a service or a model"}
+      ],
+      "refusals": [
+        {"when": "the text is no control", "reason": "unknown control or invalid arguments. Use /eng_sk_help."},
+        {"when": "the command takes no registration", "reason": "this command accepts no registration record"}
+      ],
+      "reads": ["journal", "policy", "host settings"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk control COMMAND"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {"inputs": ["command", "data"], "without": [{"name": "record", "reason": "The input data holds the registration."}]}
+      }
+    },
+    {
+      "name": "hook",
+      "summary": "answer one prompt event of a host from JSON on stdin",
+      "effect": "write",
+      "authorization": "The host sends the event. A control in a prompt gives a preview only.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the event of the host"}
+      ],
+      "refusals": [],
+      "reads": ["journal", "policy", "host settings", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk hook"},
+        "action_service": {"absent": "A host adapter calls it with the event of that host."},
+        "library": {"absent": "A host adapter calls it with the event of that host."}
+      }
+    },
+    {
+      "name": "budget",
+      "summary": "set the budget of the model requests from JSON on stdin",
+      "effect": "write",
+      "authorization": "The local user who owns the project state.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "each limit with a whole number of 0 or more"}
+      ],
+      "reply": {"fields": ["budget"]},
+      "refusals": [
+        {"when": "a limit is no whole number of 0 or more", "reason": "invalid budget"}
+      ],
+      "reads": ["journal"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk budget"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "reconcile",
+      "summary": "record the receipt of a sent model request from JSON on stdin",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The attempt must belong to the session.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the fields attempt_id and receipt, with charge, verified or no_effect"}
+      ],
+      "reply": {"fields": ["attempt_id", "status"]},
+      "refusals": [
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "an equal receipt ID holds other values", "reason": "receipt ID conflict"}
+      ],
+      "reads": ["journal", "policy"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk reconcile"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "inspect",
+      "summary": "read the policy, the active procedures, the requests and the capabilities of the project",
+      "effect": "read",
+      "authorization": "The local user who owns the project state.",
+      "inputs": [],
+      "reply": {"fields": ["policy", "active", "history", "jobs", "capabilities"]},
+      "refusals": [],
+      "reads": ["journal", "policy", "procedure registry", "capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk inspect"},
+        "action_service": {"tool": "eng_sk_inspect", "reply": {"fields": ["policy", "active"], "reason": "The other fields hold the requests of each session and the history of the operator."}},
+        "library": {}
+      }
+    },
+    {
+      "name": "stage",
+      "summary": "stage a procedure for review from JSON on stdin",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The harness must be on. The command runs the cases of the procedure in the worker.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the procedure: entry, owner, source, role, operation, term, conditions, checks and cases"}
+      ],
+      "reply": {"fields": ["revision", "cases"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the conditions, the checks or the cases are absent", "reason": "supply conditions, checks and regression cases"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk stage"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "mcp",
+      "summary": "serve the prepared requests to a connected client on stdin and stdout",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The control /eng_sk_mcp can disable the service.",
+      "inputs": [],
+      "refusals": [
+        {"when": "the operator disabled the service", "reason": "engineering-actions MCP is disabled"}
+      ],
+      "reads": ["journal", "policy"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk mcp"},
+        "action_service": {"absent": "It is the action service itself."},
+        "library": {"absent": "It is the action service itself."}
+      }
+    },
+    {
+      "name": "decide",
+      "summary": "record a decision of the owner from JSON on stdin",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. A record with the field action needs a typed confirmation at an interactive terminal.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action"}
+      ],
+      "refusals": [
+        {"when": "the project policy names no stage operator", "reason": "project stage control unavailable"},
+        {"when": "the record holds the field action and the call is no interactive terminal", "reason": "owner decision requires an interactive local terminal"},
+        {"when": "another decision has this event ID", "reason": "decision ID conflict"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk decide"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {"without": [{"name": "data.action", "reason": "An owner decision with the field action needs the confirmation at an interactive terminal."}]}
+      }
+    },
+    {
+      "name": "stage-check",
+      "summary": "hand one effect of a prepared CAD request to another program from JSON on stdin",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The project policy must name the user as stage operator.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request_id, operation, stage_ref, target, payload_digest and effect_id"}
+      ],
+      "refusals": [
+        {"when": "the project policy names no stage operator", "reason": "project stage control unavailable"},
+        {"when": "a field is absent or unknown", "reason": "invalid CAD handoff request"},
+        {"when": "no prepared CAD request agrees", "reason": "prepared CAD job required"}
+      ],
+      "reads": ["journal", "policy", "procedure registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk stage-check"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "stage-result",
+      "summary": "record the outcome of a handed-off effect from JSON on stdin",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The project policy must name the user as stage operator.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request_id, handoff_id, result_digest and software_status"}
+      ],
+      "refusals": [
+        {"when": "the project policy names no stage operator", "reason": "project stage control unavailable"},
+        {"when": "a field is absent or unknown", "reason": "invalid CAD result request"}
+      ],
+      "reads": ["journal", "policy"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk stage-result"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "report",
+      "summary": "check and render supplied evidence and named project records on stdin",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the report request"},
+        {"name": "view", "type": "text", "required": false, "option": "--view", "choices": ["json", "markdown"], "default": "json"}
+      ],
+      "reply": {"fields": ["status"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the request names an unknown view", "reason": "request.view: unknown report view"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk report"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {"inputs": ["data"], "without": [{"name": "view", "reason": "The library gives the object. The function emit_markdown of harness.reporting writes the text."}]}
+      }
+    },
+    {
+      "name": "plan",
+      "summary": "compare decision routes from JSON on stdin",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "case", "type": "text", "required": false, "argument": true, "help": "project-relative JSON case"},
+        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the case, or an object with the field question"}
+      ],
+      "one_of": [["case"], ["data"]],
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the case has another version", "reason": "expected planning request version 1"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk plan [CASE]"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "evaluate",
+      "summary": "compare observations on stdin with one record of a knowledge base",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "resource", "type": "text", "required": true, "argument": true},
+        {"name": "kb", "type": "text", "required": false, "option": "--kb", "default": "engineering"},
+        {"name": "revision", "type": "integer", "required": true, "option": "--revision"},
+        {"name": "snapshot", "type": "text", "required": true, "option": "--snapshot"},
+        {"name": "scope", "type": "text", "required": true, "option": "--scope"},
+        {"name": "edition", "type": "text", "required": false, "option": "--edition"},
+        {"name": "locator", "type": "text", "required": false, "option": "--locator"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the object with the field facts"}
+      ],
+      "reply": {"fields": ["status", "applicable", "route", "evidence", "input_digest"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "only one of edition and locator is present", "reason": "supply both --edition and --locator"}
+      ],
+      "reads": ["journal", "policy", "knowledge bases"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk evaluate RESOURCE --revision N --snapshot TEXT --scope TEXT"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "route",
+      "summary": "read the procedure of one role",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "role", "type": "text", "required": true, "argument": true},
+        {"name": "mode", "type": "text", "required": false, "option": "--mode", "choices": ["wait", "discussion", "local-retrieval"], "default": "wait"},
+        {"name": "detail", "type": "text", "required": false, "option": "--detail", "choices": ["full", "compact"], "default": "full"}
+      ],
+      "reply": {"fields": [], "varies": "the detail full gives route, skill_digests and version; the detail compact gives the fields of a selected route"},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk route ROLE"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "stage-cad",
+      "summary": "stage a reader of the installed CAD package for review",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The harness must be on. The command runs the cases of the reader.",
+      "inputs": [
+        {"name": "operation", "type": "text", "required": true, "argument": true},
+        {"name": "manifest", "type": "text", "required": true, "option": "--manifest"}
+      ],
+      "reply": {"fields": ["revision", "cases"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the package has no reader for the operation", "reason": "unknown CAD registry operation: OPERATION"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk stage-cad OPERATION --manifest PATH"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "confirm-vpn",
+      "summary": "confirm the VPN for one research scope",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The call states that the user is on the VPN.",
+      "inputs": [
+        {"name": "scope", "type": "text", "required": true, "argument": true}
+      ],
+      "reply": {"fields": ["confirmed_scope"]},
+      "refusals": [],
+      "reads": ["journal", "policy"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk confirm-vpn SCOPE"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "dispatch",
+      "summary": "send one model request from JSON on stdin",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The harness must be on. The model permission must be on, and a route, a budget and a rate must permit the request.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the model request with request_id, task and input"},
+        {"name": "resume", "type": "flag", "required": false, "option": "--resume"}
+      ],
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the same ID holds another request", "reason": "request ID conflict"}
+      ],
+      "reads": ["journal", "policy", "model service"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk dispatch"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "activate",
+      "summary": "activate a staged procedure revision after a review",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The harness must be on. The reviewer must differ from the owner of the procedure.",
+      "inputs": [
+        {"name": "operation", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
+        {"name": "revision", "type": "text", "required": true, "argument": true, "found_by": ["procedure.catalogue"]},
+        {"name": "reviewer", "type": "text", "required": true, "option": "--reviewer"},
+        {"name": "previous", "type": "text", "required": false, "option": "--previous"}
+      ],
+      "reply": {"fields": ["operation", "revision", "previous", "reviewer", "rollback", "host"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "previous does not name the active revision", "reason": "stale activation"},
+        {"when": "the reviewer is the owner of the procedure", "reason": "require an independent reviewer"}
+      ],
+      "reads": ["journal", "policy", "procedure registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk activate OPERATION REVISION --reviewer NAME"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "rollback",
+      "summary": "restore the previous revision of a procedure",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The harness must be on. The reviewer must differ from the owner of the procedure.",
+      "inputs": [
+        {"name": "operation", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
+        {"name": "revision", "type": "text", "required": false, "argument": true, "found_by": ["procedure.catalogue"]},
+        {"name": "to_inactive", "type": "flag", "required": false, "option": "--to-inactive"},
+        {"name": "reviewer", "type": "text", "required": true, "option": "--reviewer"},
+        {"name": "previous", "type": "text", "required": true, "option": "--previous"}
+      ],
+      "reply": {"fields": ["operation", "revision", "previous", "reviewer", "rollback", "host"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "revision and to_inactive are both present", "reason": "choose a revision or --to-inactive"},
+        {"when": "revision and to_inactive are both absent", "reason": "supply the procedure revision"},
+        {"when": "previous does not name the active revision", "reason": "stale activation"}
+      ],
+      "reads": ["journal", "policy", "procedure registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk rollback OPERATION [REVISION] --reviewer NAME --previous REVISION"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "prepare",
+      "summary": "check one request from JSON on stdin and store it without a run",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "operation", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the request: request_id and input, with conditions, output_path, previous_digest, stage_ref, recheck and questions when they apply"}
+      ],
+      "reply": {"fields": ["status"], "varies": "a job record holds further fields for its state"},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the object holds another field", "reason": "unexpected operation input"},
+        {"when": "the object holds no request ID", "reason": "A required record field is unavailable: request_id."}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk prepare OPERATION"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "execute",
+      "summary": "prepare one request from JSON on stdin and run it",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The harness must be on. The active procedure, its components, the policy and each goal are checked again before the run. The reply gives a stored verified result without a run, also with the harness off.",
+      "inputs": [
+        {"name": "operation", "type": "text", "required": false, "argument": true, "found_by": ["procedure.find", "recall"]},
+        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the request: request_id and input, with conditions, output_path, previous_digest, stage_ref, recheck and questions when they apply"},
+        {"name": "request_id", "type": "text", "required": false, "found_by": ["recall"], "note": "the ID of a prepared request"},
+        {"name": "response_mode", "type": "text", "required": false, "choices": ["compact", "full"], "default": "full", "note": "compact gives the reply of the operation summary"}
+      ],
+      "one_of": [["operation", "data"], ["request_id"]],
+      "reply": {"fields": [], "varies": "a prepared request gives its record with request_id and status, and a registered entry point gives its own reply"},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk execute OPERATION", "inputs": ["operation", "data"], "without": [{"name": "request_id", "reason": "The JSON object holds the request ID."}, {"name": "response_mode", "reason": "The command eng_sk summary gives the compact reply."}]},
+        "action_service": {"tool": "eng_sk_execute", "inputs": ["request_id", "response_mode"], "without": [{"name": "operation", "reason": "The operator prepares the request at the trusted terminal."}, {"name": "data", "reason": "The operator prepares the request at the trusted terminal."}]},
+        "library": {}
+      }
+    },
+    {
+      "name": "status",
+      "summary": "read the record of one request",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The record must belong to the project, the user and the session.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]},
+        {"name": "detail", "type": "text", "required": false, "option": "--detail", "choices": ["task", "decisions", "record"], "note": "the references of the task, its decisions, or its stored records"},
+        {"name": "since", "type": "text", "required": false, "option": "--since", "exclusive": "view", "note": "a receipt revision or a digest, with detail task"},
+        {"name": "reference", "type": "list", "required": false, "option": "--reference", "exclusive": "view", "note": "kind, ID, revision and digest of one reference, with detail task", "nargs": 4, "metavar": ["KIND", "ID", "REVISION", "DIGEST"]}
+      ],
+      "reply": {"fields": ["status"], "varies": "a job record holds further fields for its state, and each detail has its own fields"},
+      "refusals": [
+        {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "since or reference is present without the detail task", "reason": "use --detail task"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk status REQUEST_ID"},
+        "action_service": {"tool": "eng_sk_status"},
+        "library": {}
+      }
+    },
+    {
+      "name": "recall",
+      "summary": "find earlier work on the object that a request names, with its context",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on. A match gives no permission.",
+      "inputs": [
+        {"name": "text", "type": "text", "required": false, "argument": true, "help": "request text, or - for standard input. Without it, the reply gives each task"},
+        {"name": "source", "type": "list", "required": false, "option": "--source", "default": [], "choices": ["tasks", "documents", "helpers", "procedures", "preferences", "knowledge", "all"], "help": "source to search; repeat the option for several. The default is tasks. documents holds the Markdown files, helpers the functions of the Python files", "repeat": true},
+        {"name": "operation", "type": "text", "required": false, "option": "--operation", "help": "operation of the request, for the owner rules"},
+        {"name": "task", "type": "text", "required": false, "option": "--task", "help": "request ID of the current task"},
+        {"name": "limit", "type": "count", "required": false, "option": "--limit", "help": "number of references of one page, or all. The default is 40 for the documents, 40 for the helpers and 200 for the other sources"},
+        {"name": "after", "type": "text", "required": false, "option": "--after", "help": "cursor of the previous page"}
+      ],
+      "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the text is empty", "reason": "supply the text of the request"},
+        {"when": "the task belongs to another session or is absent", "reason": "unknown request ID"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk recall TEXT"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "record",
+      "summary": "record work that an agent did outside the launcher from JSON on stdin; the record is REPORTED and gives no authority",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The harness must be on. The record gives no authority.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the report; the reply names each absent field in missing"}
+      ],
+      "reply": {"fields": ["status", "id", "revision", "state", "missing", "unknown_fields", "authority", "read"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the ID belongs to another session, project or user", "reason": "the record ID belongs to another session, project or user"}
+      ],
+      "reads": ["journal", "policy"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk record"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "delegate",
+      "summary": "prepare a part of a request for another agent from JSON on stdin",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",
+      "inputs": [
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task, with inputs and outputs; with check, receipt and result"},
+        {"name": "check", "type": "flag", "required": false, "option": "--check", "help": "compare the return of the agent with its receipt from JSON on stdin"}
+      ],
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk delegate"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "cancel",
+      "summary": "cancel one request",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The record must belong to the project, the user and the session.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]}
+      ],
+      "reply": {"fields": ["request_id", "status"], "varies": "a job record holds further fields for its state"},
+      "refusals": [
+        {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "the request has a final state", "reason": "the request has the final status STATUS"}
+      ],
+      "reads": ["journal", "policy", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk cancel REQUEST_ID"},
+        "action_service": {"tool": "eng_sk_cancel"},
+        "library": {}
+      }
+    },
+    {
+      "name": "resume",
+      "summary": "continue one prepared or interrupted request",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The harness must be on. The active procedure, its components, the policy and each goal are checked again before the run.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]},
+        {"name": "response_mode", "type": "text", "required": false, "choices": ["compact", "full"], "default": "full", "note": "compact gives the reply of the operation summary"}
+      ],
+      "reply": {"fields": ["request_id", "status"], "varies": "a job record holds further fields for its state"},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"},
+        {"when": "the state permits no run", "reason": "the request cannot run in its current state STATUS: CAUSE"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk resume REQUEST_ID", "inputs": ["request_id"], "without": [{"name": "response_mode", "reason": "The command eng_sk summary gives the compact reply."}]},
+        "action_service": {"tool": "eng_sk_resume"},
+        "library": {}
+      }
+    },
+    {
+      "name": "recover",
+      "summary": "end the claim of a process that ended",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The record must belong to the project, the user and the session.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]},
+        {"name": "force", "type": "flag", "required": false, "option": "--force", "help": "end the claim of a process that still runs"}
+      ],
+      "reply": {"fields": ["request_id", "status"], "varies": "a job record holds further fields for its state"},
+      "refusals": [
+        {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "the request holds no claim", "reason": "the request has the status STATUS. A recovery applies to the status CLAIMED"}
+      ],
+      "reads": ["journal", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk recover REQUEST_ID"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "summary",
+      "summary": "read the compact result of one request",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The record must belong to the project, the user and the session.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]}
+      ],
+      "reply": {"fields": ["request_id", "status"], "varies": "a request of the launcher gives the compact fields, and reported work gives its record"},
+      "refusals": [
+        {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
+        {"when": "the request belongs to another session", "reason": "different session"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk summary REQUEST_ID"},
+        "action_service": {"tool": "eng_sk_summary"},
+        "library": {}
+      }
+    },
+    {
+      "name": "contract",
+      "summary": "read the inputs, the reply, the refusals and the authorization of each operation",
+      "effect": "read",
+      "authorization": "None. It reads files of the package only, also with the harness off.",
+      "inputs": [
+        {"name": "name", "type": "text", "required": false, "argument": true, "help": "name of one operation; without it, the reply gives each operation"}
+      ],
+      "reply": {"fields": ["status", "version", "total", "operations", "other_catalogues"]},
+      "refusals": [
+        {"when": "no operation has this name", "reason": "unknown operation NAME. Nearest names: NAMES"}
+      ],
+      "reads": ["capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk contract [NAME]"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.inspect",
+      "summary": "read the state and the candidates of one request",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on. The record must belong to the project, the user and the session.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]}
+      ],
+      "reply": {"fields": ["operation", "status", "revision", "candidates", "procedures", "capability_resolution", "next"]},
+      "refusals": [
+        {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
+        {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "the harness is off", "reason": "harness off"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure inspect REQUEST_ID"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.stage",
+      "summary": "stage a procedure for a blocked request from JSON on stdin",
+      "effect": "run",
+      "authorization": "The local user who owns the project state. The harness must be on. The command runs the cases of the procedure in the worker.",
+      "inputs": [
+        {"name": "request_id", "type": "text", "required": true, "argument": true, "found_by": ["recall"]},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the procedure"}
+      ],
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
+        {"when": "the request is not blocked", "reason": "use a blocked request"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry", "project files"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure stage REQUEST_ID"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.catalogue",
+      "summary": "list the stored procedures and the registered capabilities",
+      "effect": "read",
+      "authorization": "The local user who owns the project state.",
+      "inputs": [
+        {"name": "operation", "type": "text", "required": false, "argument": true},
+        {"name": "limit", "type": "count", "required": false, "option": "--limit", "note": "without it, the reply holds every row"},
+        {"name": "after", "type": "text", "required": false, "option": "--after"}
+      ],
+      "reply": {"fields": ["status", "total", "revision", "procedures", "next"]},
+      "refusals": [],
+      "reads": ["journal", "policy", "procedure registry", "capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure catalogue [OPERATION]"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.show",
+      "summary": "read the complete record of one procedure or capability",
+      "effect": "read",
+      "authorization": "The local user who owns the project state.",
+      "inputs": [
+        {"name": "id", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
+        {"name": "revision", "type": "text", "required": false, "option": "--revision", "found_by": ["procedure.catalogue"]},
+        {"name": "kind", "type": "text", "required": false, "option": "--kind", "choices": ["procedure", "capability"]}
+      ],
+      "reply": {"fields": ["kind", "id", "revision"]},
+      "refusals": [
+        {"when": "no procedure and no capability has this ID", "reason": "unknown procedure or capability ID. List the IDs with: eng_sk_procedure catalogue"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure show ID"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.find",
+      "summary": "find the stored procedures and capabilities for a goal",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The harness must be on. The search enters the journal. A match gives no permission.",
+      "inputs": [
+        {"name": "goal", "type": "text", "required": false, "argument": true, "note": "the terminal reads goal, conditions, input and answers as JSON from standard input for the goal -"},
+        {"name": "conditions", "type": "object", "required": false, "stdin": true},
+        {"name": "input", "type": "object", "required": false, "stdin": true},
+        {"name": "answers", "type": "any", "required": false, "stdin": true, "note": "a list of answers with condition, answer and evidence"},
+        {"name": "search", "type": "text", "required": false, "option": "--search", "found_by": ["procedure.searches"]},
+        {"name": "limit", "type": "count", "required": false, "option": "--limit", "default": 1000},
+        {"name": "after", "type": "text", "required": false, "option": "--after"},
+        {"name": "partial_after", "type": "text", "required": false, "option": "--partial-after"}
+      ],
+      "one_of": [["goal"], ["search"]],
+      "one_of_reason": "give a goal or --search",
+      "reply": {"fields": ["status", "search", "goal", "scope", "complete", "total", "matched", "candidates", "questions", "usable", "next"]},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "goal and search are both present or both absent", "reason": "give a goal or --search"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure find GOAL"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.searches",
+      "summary": "list the stored searches and their changes",
+      "effect": "read",
+      "authorization": "The local user who owns the project state. The harness must be on.",
+      "inputs": [
+        {"name": "search", "type": "text", "required": false, "argument": true}
+      ],
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure searches [SEARCH]"},
+        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "library": {}
+      }
+    },
+    {
+      "name": "procedure.choose",
+      "summary": "record the selection of the owner for one search",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. The harness must be on. The selection activates nothing and permits no run.",
+      "inputs": [
+        {"name": "search", "type": "text", "required": true, "argument": true, "found_by": ["procedure.searches"]},
+        {"name": "id", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
+        {"name": "revision", "type": "text", "required": false, "option": "--revision", "found_by": ["procedure.catalogue"]},
+        {"name": "kind", "type": "text", "required": false, "option": "--kind", "choices": ["procedure", "capability"]},
+        {"name": "reason", "type": "text", "required": true, "option": "--reason"}
+      ],
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "no candidate of the search has this ID", "reason": "unknown procedure or capability ID"}
+      ],
+      "reads": ["journal", "policy", "procedure registry", "capability registry"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk_procedure choose SEARCH ID --reason TEXT"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {}
+      }
+    },
+    {
+      "name": "resources.storage",
+      "summary": "show, check or change the storage choice of the project",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. Only set and unset with save write, and they write one file of the project settings.",
+      "inputs": [
+        {"name": "action", "type": "text", "required": true, "argument": true, "choices": ["show", "check", "set", "unset"]},
+        {"name": "kb", "type": "text", "required": false, "option": "--kb"},
+        {"name": "route", "type": "text", "required": false, "option": "--route", "choices": ["sqlite", "postgresql", "postgresql-or-offline-copy"]},
+        {"name": "profile", "type": "text", "required": false, "option": "--profile"},
+        {"name": "collection", "type": "text", "required": false, "option": "--collection"},
+        {"name": "offline_copy", "type": "text", "required": false, "option": "--offline-copy"},
+        {"name": "save", "type": "flag", "required": false, "option": "--save"},
+        {"name": "config", "type": "text", "required": false, "option": "--config"},
+        {"name": "data_root", "type": "text", "required": false, "option": "--data-root"}
+      ],
+      "refusals": [
+        {"when": "set or unset names no knowledge base", "reason": "ACTION requires --kb"},
+        {"when": "set names no route", "reason": "set requires --route"}
+      ],
+      "reads": ["project files", "knowledge bases"],
+      "interfaces": {
+        "terminal": {"command": "python kb/resources.py storage ACTION"},
+        "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
+        "library": {"absent": "It belongs to the program kb/resources.py, which has its own parser."}
+      }
+    }
   ]
 }

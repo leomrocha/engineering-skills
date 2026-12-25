@@ -11506,6 +11506,24 @@ def find_helpers(store, state, ask):
     return passage_rows(store, "helpers", ask, shape)
 
 
+def stated_texts(store, operation, revision, contract):
+    """Return the texts of the author for the recall of a procedure, and name each text that the recall withholds."""
+    from .procedure import command_line
+
+    result = recall_metadata(contract, ("role", "owner", "entry"))
+    if source := recall_metadata(contract, ("source",)).get("source"):
+        result["procedure_source"] = source
+    # The stage limits the role and the entry to a known role and a project file.
+    private = [name for name in ("owner", "procedure_source") if type(value := result.get(name)) is str
+               and (private_report(value) or reported_work.outside(value))]
+    for name in private:
+        del result[name]
+    if private:
+        result["withheld"] = dict(fields=private, reason="the text holds a path or a protected word",
+                                  read=shlex.join(command_line(store.session, "show", operation, "--revision", revision)))
+    return result
+
+
 def find_procedures(store, state, ask):
     """Find a registered capability or a staged project procedure by its names."""
     from . import capabilities
@@ -11537,7 +11555,7 @@ def find_procedures(store, state, ask):
                 "procedures", "procedure", operation, revision, digest(stored), match,
                 "a name matches; check inputs, scope and permission before use", active=active, available=active,
                 availability_reason="active revision" if active else "another or no revision is active",
-                entry_point="eng_sk prepare " + operation, **recall_metadata(contract, ("role", "owner", "entry", "source")))))
+                entry_point="eng_sk prepare " + operation, **stated_texts(store, operation, revision, contract))))
     rows.sort(key=lambda row: row[:3])
     return [row[-1] for row in rows], []
 

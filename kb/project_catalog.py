@@ -7,7 +7,7 @@ import re
 import stat
 from tempfile import NamedTemporaryFile
 
-from resource_store import parse_json
+from resource_store import read_json
 
 SQLITE = b'SQLite format 3\0'
 SQLITE_SUFFIXES = {'.db','.sqlite','.sqlite3'}
@@ -27,7 +27,7 @@ def read_project_data(owner_file):
         return {}
     if owner_file.is_symlink() or not owner_file.is_file():
         raise ValueError('project data.json must be a regular file')
-    data = parse_json(owner_file.read_text(encoding='utf-8'))
+    data = read_json(owner_file, 'project data.json')
     if not isinstance(data, dict) or data.keys() - {'data_root','catalog','inputs','download_root','providers'}:
         raise ValueError('invalid project data.json fields')
     paths = [v for k,v in data.items() if k not in {'inputs','providers'}]

@@ -249,9 +249,11 @@ class Pages(Case):
 
     def test_unsupported_part_states_its_reason_and_the_other_part_continues(self):
         self.add('one')
-        rows = self.union('baering', mode='typo', complete=False)
+        # The corrected word also finds the pages, and a page after the first one continues in the same order.
+        self.assertEqual(len(self.union('baering', mode='typo')), len(ALL))
+        rows = self.union('bearing', mode='typo', complete=False)
         self.assertEqual(len(rows), FACTS)
-        state, = self.call('baering', mode='typo')['sources']
+        state, = self.call('bearing', mode='typo')['sources']
         self.assertEqual(state['outcome'], 'incomplete')
         self.assertIn('discovery search accepts plain text', state['reason'])
 

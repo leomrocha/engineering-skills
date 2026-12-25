@@ -85,6 +85,9 @@ def dependency_order(entries):
 
 def load(document=None, *, package=None):
     """Read static metadata only. Entry points are fixed known source operations."""
+    from . import interface
+
+    operation_contracts = interface.known()
     if document is None:
         document = json.loads(CONTRACT.read_bytes(), object_pairs_hook=unique_object)
     if package is None:
@@ -124,6 +127,12 @@ def load(document=None, *, package=None):
             _, operation, access, required_components, evidence, inputs, outputs = entry
             require(row["operation"] == operation and row["constraints"].get("access") == access,
                     "operation or access differs from entry point")
+            command = row["entry_point"].split()
+            if command[0] == "eng_sk" and command[1] != "control":
+                stated = operation_contracts.get(command[1])
+                require(stated is not None, f"no operation contract for eng_sk {command[1]}")
+                require(access != "read-only" or stated.get("effect") in (None, "read"),
+                        f"access differs from the operation contract of eng_sk {command[1]}")
             missing_components = set(required_components) - set(row["components"])
             require(not missing_components,
                     "missing required entry-point components: " + ", ".join(sorted(missing_components)))

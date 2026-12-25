@@ -16,7 +16,7 @@ from catalog_ranking import UNSPACED_SCRIPT
 from discovery import QUESTION_WORDS, _uppercase_form, _words, expand_query, form_entities, form_runs, word_runs
 from external_sources import PROVIDERS
 from file_cache import file_value
-from search_index import _normalize, register_normalized
+from search_index import _edit_distance_one_transposition, _letters, _normalize, _open_layers, register_normalized
 from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -108,6 +108,69 @@ def state_causes(state):
 def shown_text(term):
     """The text of the request, or its length for a text that does not fit in a command."""
     return term if len(term) <= LONG_TERM else f'the typed text ({len(term)} characters)'
+
+
+RARE = 2                # a stored word is a possible typing error when its nearest word stands in this many times more records
+
+
+def corrected_words(source, term, stopped, stored=False):
+    """The nearest words of the word index for the words of a text that the source does not hold.
+
+    The mode typo has the same rule: one edit for a word of four or five letters, and two edits for a longer word. The most
+    frequent word of the smallest distance comes first. stored=True also corrects a stored word when its nearest word stands
+    in RARE times more records. Return (corrected text, used word by typed word, other words of the same distance by typed
+    word), or None when stopped() ended the search."""
+    index, _, changes = _open_layers(source)
+    if index is None:
+        return term, {}, {}
+    used, others = {}, {}
+    try:
+        index.set_progress_handler(lambda: int(stopped()), 1000)
+        pages = 'discovery_fts' in _tables(source)
+        for typed in dict.fromkeys(re.findall(r'[^\W_]+', term)):
+            word = _normalize(typed)
+            if stopped():
+                return None
+            if len(word) < 4 or word in QUESTION_WORDS or not word.isalpha() or UNSPACED_SCRIPT.search(word):
+                continue
+            count = 0
+            for number in (0, 1) if changes is not None else (0,):
+                with changes.reader(stopped) if number else _same(index) as layer:
+                    if layer is None:
+                        return None
+                    row = layer.execute('SELECT documents FROM search_term WHERE term=?', (word,)).fetchone()
+                    count += row[0] if row else 0
+                    # The search gives the records with a longer word that begins with the typed word.
+                    if not stored and layer.execute('SELECT 1 FROM search_term WHERE term>? AND term<? LIMIT 1',
+                                                    (word, word + '\U0010ffff')).fetchone():
+                        count = count or 1
+            held = pages and source.execute('SELECT 1 FROM discovery_fts WHERE discovery_fts MATCH ? LIMIT 1',
+                                            (f'"{word}"',)).fetchone() is not None
+            if (count or held) and not stored:
+                continue
+            most, letters, near = 1 if len(word) <= 5 else 2, _letters(word), []
+            least = RARE * max(1, count) if count or held else 1
+            for candidate, documents in index.execute(
+                    'SELECT term,documents FROM search_term WHERE length(term) BETWEEN ? AND ? AND documents>=?',
+                    (len(word) - most, len(word) + most, least)):
+                if candidate != word and candidate.isalpha() and (_letters(candidate) ^ letters).bit_count() <= 2 * most:
+                    distance = _edit_distance_one_transposition(word, candidate)
+                    if distance <= most:
+                        near.append((distance, -documents, candidate))
+            if near:
+                near.sort()
+                used[typed] = near[0][2]
+                same = [candidate for distance, _, candidate in near[1:] if distance == near[0][0]]
+                if same:
+                    others[typed] = same
+        return re.sub(r'[^\W_]+', lambda found: used.get(found[0], found[0]), term), used, others
+    finally:
+        index.close()
+
+
+@contextmanager
+def _same(connection):
+    yield connection
 
 
 def _tables(db):

@@ -78,6 +78,57 @@ Use `eng_sk --session ID /eng_sk_harness status` for an explicit session. Projec
 
 The prompt hook previews writes, including exact submitted lines. Use the trusted terminal for effects. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.
 
+### Contract of each operation
+
+`eng_sk contract` gives one row for each operation. `eng_sk contract NAME` gives one row. The command reads files of the package only. It needs no journal, and it works with the harness off. The rows stand in `contracts/engineering-commands.json`, and the terminal, the action service and a Python program follow them.
+
+| Field | Content |
+|---|---|
+| `effect` | `read` changes no record and no setting. `write` changes one. `run` starts a procedure, a model request or another program. |
+| `authorization` | The permission that the operation needs. |
+| `inputs`, `one_of` | Each input with its type, choices and default. `found_by` names the operations that find this value from a goal. `one_of` lists the groups of inputs, and a call gives one complete group. `one_of_reason` holds the refusal when the row states its own text. |
+| `reply` | `fields` lists the fields of each successful reply, and `varies` states the others. |
+| `refusals` | The refusals of the operation. A policy, a component or a stage can refuse too, with its own reason. |
+| `reads` | The services and records that the operation opens. |
+| `interfaces` | For `terminal`, `action_service` and `library`: `offered`, the accepted `inputs`, and `reason` when the interface does not offer the operation. `without` gives the reason for each input that the interface does not accept. |
+| `absent` | The fields that the row does not state. An absent field stops no call. |
+
+The same request has three forms and one reply:
+
+```sh
+eng_sk status REQUEST_ID
+```
+
+```json
+{"name": "eng_sk_status", "arguments": {"request_id": "REQUEST_ID"}}
+```
+
+```python
+from harness import interface
+from harness.state import Store
+
+store = Store(PROJECT)
+reply = interface.call(store, "status", {"request_id": "REQUEST_ID"})
+stopped = interface.failed("status", reply)
+```
+
+`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A reply of an operation `procedure.*` gives exit code 0 and `interface.failed` false, also when it shows a request with the status `BLOCKED`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
+
+An exact call needs no search. A caller that knows the goal only searches first:
+
+| First call | Services that it opens |
+|---|---|
+| `execute` with the exact operation, conditions and input | Journal, policy, active procedure and route text. The evidence of the procedure needs one search of the configured knowledge bases. |
+| `procedure.find` with a goal | Journal and capability registry |
+| `recall` with the source `procedures` | Journal and capability registry |
+| `recall` with the source `tasks` | Journal |
+| `recall` with the source `documents` or `helpers` | Journal, project files and the stored words of these files |
+| `recall` with the source `knowledge` | Knowledge bases |
+
+Find the operation with `procedure.find` or with the recall of procedures, then make the exact call. No first call needs the source `knowledge` to find an operation.
+
+`uv run --offline --no-sync python -B benchmarks/host_interface.py` in the source checkout runs the same requests on the three interfaces with invented procedures.
+
 ### Engineering Skills plugin mention
 
 Select `@engineering-skills` or `[@engineering-skills](plugin://engineering-skills@engineering-local-branch)` in a project whose instructions include the mention protocol. A bare mention requests the family menu. Add `/eng_sk_help llm` for one family or `/eng_sk_status` for the project summary. The status reply distinguishes saved preferences, effective settings and previews. It names the local policy source for a VPN override.
@@ -162,7 +213,7 @@ Use `eng_sk stage-cad cad-projection --manifest PATH` or `eng_sk stage-cad cad-p
 
 Use `eng_sk rollback OPERATION --to-inactive --previous CURRENT --reviewer REVIEWER` for a first activation. The journal drops the active pointer and retains procedure history and prior results. For a replacement, provide its actual predecessor revision instead of `--to-inactive`. The current digest and independent reviewer are required for both commands.
 
-Execute or resume a prepared request through the action service with optional `response_mode: compact`. Use `eng_sk_summary` by request ID to read the same compact result. Use `eng_sk_status` for the full record.
+Execute or resume a prepared request through the action service with optional `response_mode: compact`. Use `eng_sk_summary` or `eng_sk summary REQUEST_ID` to read the same compact result. Use `eng_sk_status` for the full record. It accepts `detail`, `since` and `reference`, as the terminal command does.
 
 ## Read task status and scoped recall
 
@@ -336,7 +387,7 @@ The reply gives the best references first:
 
 The first call reads each file. The words of the files stay in `$XDG_CACHE_HOME/engineering-skills/recall`, by default below `~/.cache`, in files that only the user can read. The next call reads the changed files only, and it reads each shown passage from its file again. You can delete this folder.
 
-`procedures` and `preferences` use the name comparison of the tasks. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
+`procedures` and `preferences` use the name comparison of the tasks. A stored procedure gives the source that its author states in `procedure_source`. The recall withholds a text of the author that holds a path out of the project or a protected word. `withheld` then names the field and the reason, and `read` gives the command that shows the text. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
 
 The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
 
