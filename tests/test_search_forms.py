@@ -240,11 +240,12 @@ class Providers(Case):
     def test_a_local_edition_names_the_filters_without_an_effect(self):
         item = dict(edition='e', source_url='https://fixture.invalid', attribution='a', path=Path('x'))
         found = dict(kb='wikipedia', queried=True, outcome='complete_with_results', match_count=1, edition='e'), [dict(title='Pump')]
-        for args, ignored in (({}, None), (dict(mode='auto'), None), (dict(kinds=['fact'], language='fr'), ['kinds', 'language'])):
+        for args, ignored in (({}, None), (dict(mode='auto'), None), (dict(kinds=['fact'], language='fr'), ['kinds', 'language']),
+                              (dict(vector_models=['all']), ['vector_models'])):
             with patch.object(catalog_search, 'query_edition', return_value=(dict(found[0]), found[1])):
                 state, rows = catalog_search.provider_matches('wikipedia', item, dict(args, term='pump'), None, lambda: False)
             self.assertEqual((len(rows), state.get('filters_not_applied')), (1, ignored))
-            self.assertEqual('its matches ignore kinds, language' in state.get('reason', ''), bool(ignored))
+            self.assertEqual('its matches ignore ' + ', '.join(ignored or ()) in state.get('reason', ''), bool(ignored))
 
     def test_the_time_limit_stops_the_read_of_an_edition(self):
         item = self.edition(20000)

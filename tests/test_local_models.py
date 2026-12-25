@@ -137,14 +137,17 @@ class Suggestion(unittest.TestCase):
         self.assertEqual((with_model, calls), (self.route(prompt, None)[0], 0))
 
 
-def write_model(folder, order=1):
+SUBJECTS = ('queue', 'broker', 'message', 'attente'), ('beam', 'steel', 'load', 'poutre')
+
+
+def write_model(folder, order=1, subjects=SUBJECTS):
     """Write the files of an invented static model with 8 values, and return its definition.
 
     Words of one subject share a direction. "attente" is near "queue", and "poutre" is near "beam". order=-1 reverses
-    the values of each vector."""
+    the values of each vector, and the similarities stay. Other subjects give other similarities."""
     folder.mkdir(parents=True)
     table = np.eye(len(WORDS), 8, dtype=np.float32) * .2
-    for place, words in enumerate((('queue', 'broker', 'message', 'attente'), ('beam', 'steel', 'load', 'poutre'))):
+    for place, words in enumerate(subjects):
         for word in words:
             table[WORDS.index(word), place] += 1
     save_file({'embeddings': np.ascontiguousarray(table[:, ::order])}, folder / 'model.safetensors')
