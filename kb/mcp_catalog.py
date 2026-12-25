@@ -703,6 +703,18 @@ def read_annotation_extensions(config):
 
 
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
+SUBSET = ('This file is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
+          'not show that the complete knowledge base has no record.')
+
+
+def mini_file(path):
+    """The subset database that Git holds beside a complete database: mini-ontology.sqlite3 for ontology.sqlite3."""
+    return path.with_name('mini-' + path.name)
+
+
+def installed_file(path):
+    """The complete database at path, or its subset when nothing exists at path. A damaged complete file stays selected."""
+    return mini_file(path) if not os.path.lexists(path) and mini_file(path).is_file() else path
 
 
 def catalog_metadata(config, data_root=None, *, project=None, compact=False):
@@ -711,13 +723,17 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
     extensions = read_annotation_extensions(config)
     if (set(canonical) | {'engineering-resources'}) & {alias.casefold() for alias in extra}:
         raise ValueError('project catalog cannot redefine a canonical or retired KB alias')
-    paths = {name: data_root / rel if data_root else None for name, rel in canonical.items()}
+    complete = [data_root / rel for rel in canonical.values()] if data_root else []
+    paths = {name: installed_file(data_root / rel) if data_root else None for name, rel in canonical.items()}
+    unused = {mini_file(path) for path in complete if installed_file(path) == path}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
     discoveries = {}
     settings_record = {}
     if project is not None:
         settings_record = read_project_data(project_binding(project))
         for path,group,error in discovery(project,settings_record,inspect_headers=not compact):
+            if path in unused:      # the complete database of this subset is the source of the alias
+                continue
             alias = source_name(project,path)
             prior = discoveries.get(alias)
             if prior and prior[0] != path:
@@ -908,6 +924,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             connections[alias] = db
             identities[identity] = alias
             info.update(layers=layers, tools=ops, _identity=identity)
+            if alias in canonical and path == mini_file(data_root / canonical[alias]):
+                info['subset'] = SUBSET
         except OSError:
             info.update(error='cannot access designated KB file', tools=[])
         except (ValueError, sqlite3.Error) as exc:
@@ -982,7 +1000,8 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
             kinds.extend(kind for tool, kind in (('media_record', 'media'), ('discovery_record', 'discovery'))
                          if tool in tools)
             rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
-                             revision=revision, impact_kinds=impact_kinds(info)))
+                             revision=revision, impact_kinds=impact_kinds(info),
+                             **({'subset': info['subset']} if 'subset' in info else {})))
         else:
             status = 'absent' if info is None else info.get('_availability', 'unavailable')
             reason = 'unknown KB alias' if info is None else info.get('error', 'the source is unavailable')
