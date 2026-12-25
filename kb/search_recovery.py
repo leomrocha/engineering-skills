@@ -666,6 +666,23 @@ def recovery_page(recovery, count):
                 page=dict(total=total, offset=offset, limit=limit, has_more=more, next_offset=offset + len(records) if more and records else None))
 
 
+ACTIONS = {'original-absent': 'Add the original file of a document and load it again.',
+           'extraction-failed': 'Run the text extraction or the text recognition for a document and load it again.'}
+
+
+def counted_causes(recovery, call):
+    """The recovery with the count of the documents of each cause in place of the documents. call is the request of the caller.
+
+    next_call of a cause gives its documents, and recovery_offset leads to the rest."""
+    causes = []
+    for row in recovery['causes']:
+        if 'documents' in row:
+            row = {name: value for name, value in row.items() if name not in ('documents', 'documents_offset', 'next_offset')}
+            row.update(count=row['total'], action=ACTIONS.get(row['cause'], ''), next_call=dict(call, arguments=dict(call['arguments'], recovery_limit=RECOVERY)))
+        causes.append(row)
+    return dict(recovery, causes=causes)
+
+
 def short_forms(recovery):
     """The recovery for a reply without a place for its texts, the longest form first: the counts of the causes and of the records."""
     page = recovery_page(recovery, 0)

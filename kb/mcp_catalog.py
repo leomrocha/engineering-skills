@@ -110,10 +110,12 @@ CATALOG_TOOLS = {
                    'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
                    'absent_words stands before matches and names each word of term that no searched source holds, with the similar '
                    'stored word in suggestion, its count and its call. '
+                   'word_coverage says that no match of the page holds each subject word of term. '
                    'A word that no configured source holds gets the nearest stored word: corrected in the source state names it, '
                    'match_explanation.corrected marks its matches, and mode phrase searches the typed text only. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
-                   'and stand outside the matches, each with its source and the reason of the relation. '
+                   'and stand outside the matches, each with its source and the reason of the relation. With detail references they stand '
+                   'short, and complete_call gives their complete rows. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
                    'recovery stands in a reply without a match, when each match holds a corrected word, and when each match is only a link between two concepts. causes names '
                    'what each source lacks. records holds what the other written forms, the linked concepts, the text without the '
@@ -220,11 +222,12 @@ ARGUMENTS.update({
                      'further model of the source, and a name takes this model. Without it the model of the knowledge base answers '
                      'alone. Example: ["all"].',
     'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}, '
-                     f'or {rule_search.RELATED_REFERENCES} for search_kbs with detail references. '
+                     f'or {rule_search.RELATED_REFERENCES} short rows for search_kbs with detail references, where a count gives complete rows. '
                      'Example: 200.',
     'related_offset': 'Offset in the general rules of the same page; take it from related_rules.page.next_offset. Example: 50.',
     'recovery_limit': 'Count of the records, and of the documents of each cause, in recovery, with no upper limit; 0 gives each one. '
-                      'Default 1000. Example: 200.',
+                      'Default 1000; search_kbs with detail references gives the count of the documents until a call names this argument. '
+                      'Example: 200.',
     'recovery_offset': 'Offset in the records and the documents of recovery; take it from recovery.page.next_offset or from '
                        'next_offset of a cause. Example: 1000.',
     'role_text': 'Count of characters up to which the search reads the text of a page record for its role, a contents page or an '

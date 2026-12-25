@@ -450,6 +450,38 @@ class NamedOrder(Case):
         self.assertIn('name-order-incomplete', page['sources'][0]['indexes'])
 
 
+class WordCoverage(Case):
+    def fill(self, *texts):
+        self.add('one', index=False, facts=0, pages=1)
+        for number, text in enumerate(texts):
+            self.write('one', ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                               "VALUES(?,'part','hasNote',?,'literal','en','asserted','p')", (f'f{number}', text)))
+        search_index.build_index(self.paths['one'])
+
+    def test_a_page_without_a_match_of_each_word_states_the_share(self):
+        self.fill('The contract rejects a migration.', 'A crane lifts the token.', 'The bearings of the crane.')
+        for detail in ('full', 'references'):
+            with self.subTest(detail=detail):
+                reply = self.call('How does a migration reject the token of a steel writer?', detail=detail)
+                coverage = reply['word_coverage']
+                self.assertEqual((coverage['held'], coverage['asked']), (2, 5))
+                self.assertIn('holds 2 of 5: migration, reject', coverage['text'])
+                self.assertLess(list(reply).index('word_coverage'), list(reply).index('matches'))
+                self.assertEqual({row['id']: row['match_explanation']['words_held'] for row in reply['matches']},
+                                 dict(f0=['migration', 'reject'], f1=['token'], d00000=['steel']))
+
+    def test_a_page_with_each_word_and_a_short_request_have_no_statement(self):
+        self.fill('The contract rejects a migration.', 'A crane lifts the token.')
+        for term in ('contract reject migration', 'which contract rejects the migration?', 'contract crane', 'crane', '', 'zeppelin harbor quartz'):
+            with self.subTest(term=term):
+                reply = self.call(term)
+                self.assertNotIn('word_coverage', reply)
+                self.assertFalse([row for row in reply['matches'] if 'words_held' in row['match_explanation']])
+
+    def test_a_plural_and_a_beginning_count(self):
+        self.assertEqual(catalog_search.held_words(['writers', 'bear', 'gas', 'crane'], 'A writer turns the bearing.'), ['writers', 'bear'])
+
+
 class RequestedForms(Case):
     def test_the_documents_of_requested_facts_equal_the_documents_of_all_facts(self):
         self.add('one', index=False, facts=5, pages=0)

@@ -474,10 +474,13 @@ def reply_bytes(args, default):
 
 
 def related_state(state, args, snapshot):
-    """The state for related_page of a part of the related rules, with the call that gives the rules after this part."""
-    return dict({name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, next_call=dict(
-        tool='search_kbs', arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
-                                      **({'snapshot': snapshot} if snapshot else {}), 'related_limit': 0}))
+    """The state for related_page of a part of the related rules, with the call that gives the rules after this part.
+
+    A request without related_limit gets short rows, and complete_call gives the complete rows of the part."""
+    call = lambda **more: dict(tool='search_kbs', arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
+                                                             **({'snapshot': snapshot} if snapshot else {}), **more})
+    return dict({name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, next_call=call(related_limit=0),
+                **({} if args.get('related_limit') is not None else {'complete_call': call()}))
 
 
 def compact_related(result, rows, related, wire_limit, dates, args):
@@ -553,6 +556,10 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
+    if recovery and not ({'recovery_limit', 'recovery_offset', 'source_id', 'edition_id'} & {
+            name for name, value in (args or {}).items() if value is not None}):
+        recovery = search_recovery.counted_causes(recovery, dict(tool='search_kbs', arguments={
+            name: value for name, value in (args or {}).items() if name not in PLACES and not name.startswith('_')}))
     if recovery:
         recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related, args)
         if recovery:
@@ -1600,38 +1607,67 @@ def named_records(db, term, stopped=lambda: False):
     return result
 
 
+def request_words(term):
+    """The words of a request that name its subject, each one time. A question word names none."""
+    from discovery import QUESTION_WORDS
+    return [word for word in dict.fromkeys(WORD.findall(_normalize(term.replace('\0', ' ')))) if word not in QUESTION_WORDS]
+
+
+def held_words(words, text):
+    """The words that a text holds: each one that begins a word of the text. A plural also counts for its singular."""
+    text = ' ' + ' '.join(WORD.findall(_normalize(text)))
+    return [word for word in words if ' ' + word in text or len(word) > 4 and word[-1] == 's' and ' ' + word[:-1] + ' ' in text + ' ']
+
+
+def match_texts(ranking, db, keys):
+    """The indexed texts of the matches of one source: {key: text}. A match that only the vectors found, and a match of the
+    bounded fallback, has no text here."""
+    hits = {key: ranking.words[key][1] for key in keys if key[0] != 'discovery' and key in ranking.words} if ranking.hits is not None else {}
+    texts = {record_key(*key): ' '.join((*fields.values(), str(key[1])))
+             for key, (fields, _) in ranking.hits.fields(db, hits.values()).items()} if hits else {}
+    pages = {ranking.pages[key[1]][0]: key for key in keys if key[0] == 'discovery'}
+    for rowid, *fields in db.execute('SELECT rowid,title,metadata_text,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
+                                     (json.dumps(sorted(pages)),)) if pages else ():
+        texts[pages[rowid]] = ' '.join(filter(None, fields))
+    return texts
+
+
 def request_share(term):
     """The function share(ranking, db, keys) for the words of a request, or None for a request without a subject word.
 
-    The share of a match is the sum of the weights of the request words that begin a word of its text. A rare word has a
-    greater weight. A figure has the share 0, because its text is a short caption."""
-    from discovery import QUESTION_WORDS
-    words = [word for word in dict.fromkeys(WORD.findall(_normalize(term.replace('\0', ' ')))) if word not in QUESTION_WORDS]
+    The share of a match is the sum of the weights of the request words that it holds. A rare word has a greater weight. A
+    figure has the share 0, because its text is a short caption."""
+    words = request_words(term)
     if not words:
         return None
 
     def share(ranking, db, keys):
-        texts, rows = {}, {}
-        for key in keys:
-            if key[0] == 'discovery':
-                rows[ranking.pages[key[1]][0]] = key
-            elif key in ranking.words and ranking.hits is not None:
-                rows[key] = ranking.words[key][1]
-        hits = {key: row for key, row in rows.items() if type(key) is tuple}
-        if hits:
-            texts = {record_key(*key): ' '.join((*fields.values(), str(key[1]))) for key, (fields, _) in ranking.hits.fields(db, hits.values()).items()}
-        pages = [rowid for rowid in rows if type(rowid) is not tuple]
-        for rowid, *fields in db.execute('SELECT rowid,title,metadata_text,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
-                                         (json.dumps(pages),)) if pages else ():
-            texts[rows[rowid]] = ' '.join(filter(None, fields))
         weights = word_weights(db, words)
-        result = {}
-        for key, text in texts.items():
-            if key[0] != 'media':
-                text = ' ' + ' '.join(WORD.findall(_normalize(text)))
-                result[key] = sum(weight for word, weight in weights.items() if ' ' + word in text)
-        return result
+        return {key: sum(weights[word] for word in held_words(words, text))
+                for key, text in match_texts(ranking, db, keys).items() if key[0] != 'media'}
     return share
+
+
+def word_coverage(term, matches, texts):
+    """The statement for a page whose matches hold only a part of the request, or None.
+
+    texts holds the text of each match. The function names the held words in match_explanation.words_held. A request with
+    fewer than three subject words, and a page with a match of each word, a corrected match or no word match, has no statement."""
+    from search_index import ANY, ANY_BEGINNING
+    words = request_words(term)
+    notes = [match.get('match_explanation', {}) for match in matches]
+    if len(words) < 3 or not matches or any(note.get('corrected') or note.get('words') not in (None, ANY, ANY_BEGINNING) for note in notes):
+        return None
+    held = [held_words(words, text) for text in texts]
+    most = max(held, key=len)
+    if len(most) == len(words):
+        return None
+    for note, own in zip(notes, held):
+        note['words_held'] = own
+    return dict(held=len(most), asked=len(words), text=(
+        f'No match of this page holds each subject word of the request. The match with the most words holds {len(most)} of {len(words)}'
+        + (f": {', '.join(most)}" if most else '') + '. A match can have another subject. match_explanation.words_held names the words of each match. '
+        'A search with two or three words of the subject finds the records on it.'))
 
 
 def word_weights(db, words):
@@ -2455,6 +2491,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 matches.append(item);known[key]=record
             except ERRORS as exc:
                 hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))
+    texts_held=[]
+    try:
+        with limited(connections,stopped):
+            found={alias:match_texts(ranking,databases[alias],[key for name,key,_ in page if name==alias])
+                   for alias,ranking in rankings.items() if alias not in served} if len(request_words(term))>2 else {}
+        texts_held=[found.get(row['kb'],{}).get(record_key(row['kind'],row['id'],row['revision'])) or ' '.join(_texts(row['record'])) for row in matches]
+    except sqlite3.Error:
+        pass            # the time limit ended the read, so the reply has no statement on the words
+    coverage=word_coverage(term,matches,texts_held) if texts_held and not provider_page else None
     matches+=provider_page
     resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
     link_count=None if args.get('_all_links') else LINK_PAGE
@@ -2520,7 +2565,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                 'The language "und" selects them.')))
         if action:
             state['action']=action
-    result=dict(**({'absent_words':absent} if absent else {}),requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
+    result=dict(**({'absent_words':absent} if absent else {}),**({'word_coverage':coverage} if coverage else {}),requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
                           next_offset=offset+shown if has_more else None))
