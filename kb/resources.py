@@ -13,7 +13,6 @@ from resource_rules import contract, replay
 from resource_model import evaluate, open_items, open_text
 from resource_private import run as private_run
 from resource_store import DATE_APPLICABILITY, ROOT, Hits, by_goal_words, dbopen, discover, get, import_reviewed, parse_json, public_only, require, superseded_by, verify_common, verify_provenance
-from harness.flags import QUESTION_DATE, flags, missing_text, sentence
 
 
 def checked_args(args,allowed):
@@ -39,6 +38,7 @@ def withdrawn_records(db,resource,proof):
 def decision(db,resource,args):
     """The evaluation of one resource with its three flags (harness/flags.py). A date changes no outcome. A withdrawn rule or source
     gives no PASS: the outcome is UNKNOWN, and result_with_withdrawn_records keeps the computed one."""
+    from harness.flags import QUESTION_DATE, flags, missing_text, sentence
     proof=None
     rule=resource.get('rule')
     if rule:
