@@ -92,7 +92,8 @@ SEARCH_DESCRIPTIONS = {
 }
 CATALOG_TOOLS = {
     'list_kbs': ('Return each configured KB alias with its availability, layers, supported tools and error. Call it '
-                 'first and pass one returned alias as kb or in sources. Use detail references for a bounded inventory.',
+                 'first and pass one returned alias as kb or in sources. Use detail references for a bounded inventory; '
+                 'changed_during_call names a file that changed while the call read it.',
                  'detail aliases limit offset snapshot reply_bytes', ''),
     'search_kbs': ('Return ranked matches from the selected local aliases, one state per source in sources before '
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
@@ -135,11 +136,11 @@ CATALOG_TOOLS = {
               'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
               'recovery stands in a reply without a row, as in search_kbs. '
               'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
-              'kb term limit offset related_limit related_offset recovery_limit recovery_offset', 'kb'),
+              'kb term limit offset related_limit related_offset recovery_limit recovery_offset time_limit', 'kb'),
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
                  'citations. Supply as_of (YYYY-MM-DD) to filter by validity. recovery stands in a reply without a meaning, as in search_kbs. '
                  'Call it to define a term. Call facts for '
-                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset recovery_limit recovery_offset', 'kb term'),
+                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset recovery_limit recovery_offset time_limit', 'kb term'),
     'fact_record': ('Read one fact by exact ID and optional catalog source revision. derivation gives the rule, run '
                     'date, premises and limits of the one stored proof. origin and the validity dates describe the '
                     'stored assertion. conflicts lists the violations that use a fact of the proof.',
@@ -258,6 +259,8 @@ LIST_ARGUMENTS = {
     'limit': 'Count of rows per page. Without it, or with 0, the reply holds every row. page.total counts all. Example: 200.',
     'offset': 'Row offset of the page; take it from page.next_offset. Example: 200.',
 }
+LIST_TIME = {'time_limit': 'Seconds for the rows of the list; 0 means no limit. Default 30. At the limit the reply gives the rows read so far, '
+                           'incomplete with the reason, and page.next_call. Example: 120.'}
 TOOL_ARGUMENTS.update({
     'find_rules': rule_search.ARGUMENTS,
     'search_kbs': {
@@ -286,8 +289,10 @@ TOOL_ARGUMENTS.update({
     'passages': {'term': 'Literal substring of the passage ID, summary or locator, case and accents ignored. '
                          'Example: "OC-S024".', **LIST_ARGUMENTS},
     'facts': {'term': 'Literal substring of the fact ID, subject, predicate, object, subject form or object form, '
-                      'case and accents ignored. Example: "bearing".', **LIST_ARGUMENTS},
-    'meanings': {'term': 'Exact written form, case and accents ignored. Example: "ontology".', **LIST_ARGUMENTS,
+                      'case and accents ignored. A complete fact ID gives this fact first. Example: "bearing".', **LIST_ARGUMENTS,
+              'limit': f'Count of facts per page; 0 gives every one. Default {CASE_LIMIT}. page.total counts all, and page.next_call gives '
+                       'the next page. Example: 20.', **LIST_TIME},
+    'meanings': {'term': 'Exact written form, case and accents ignored, or a complete meaning ID. Example: "ontology".', **LIST_ARGUMENTS, **LIST_TIME,
                  'limit': 'Count of meanings per page; 0 gives every one. Default 1000. page.total counts all. Example: 20.'},
     'private_records': {'term': 'Literal substring of the record ID or content, case and accents ignored. '
                                 'Example: "pump".', **LIST_ARGUMENTS},
@@ -550,15 +555,94 @@ def list_range(args, default=None):
     return -1 if limit is None else limit, offset
 
 
-def meanings(db, args, *, probe=False, count=False):
-    """One result per meaning, including historical records unless the caller supplies a date. count=True gives their number."""
+# The time of a list of facts or meanings without time_limit, in seconds, and the rows that get their details in one step.
+LIST_SECONDS, LIST_STEP = 30, 10
+
+
+class ListTime:
+    """The time limit of one list. ended is True when the limit left out rows, and fetched counts the rows of a complete read."""
+
+    def __init__(self, seconds=None):
+        seconds = LIST_SECONDS if seconds is None else seconds
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds < float('inf'):
+            raise ValueError('time_limit must be a number of seconds from 0; 0 means no limit')
+        self.seconds, self.end = seconds, time.monotonic() + seconds if seconds else None
+        self.ended, self.fetched = False, None
+        self.by_key = False     # the rows come from a key, so the list starts again at the same offset
+
+    def over(self):
+        return self.end is not None and time.monotonic() >= self.end
+
+    def fetch(self, db, sql, params):
+        """The rows that the query gives before the end of the time."""
+        rows = []
+        db.set_progress_handler(lambda: int(self.over()), 1000)
+        try:
+            for row in db.execute(sql, params):
+                rows.append(row)
+            self.fetched = len(rows)
+        except sqlite3.OperationalError as error:
+            if 'interrupted' not in str(error):
+                raise
+            self.ended = True
+        finally:
+            db.set_progress_handler(None, 0)
+        return rows
+
+    def detailed(self, rows, step):
+        """step(part) for the rows, part by part, up to the end of the time. The first part always runs."""
+        done = []
+        for start in range(0, len(rows), LIST_STEP):
+            if done and self.over():
+                self.ended = True
+                break
+            done += step(rows[start:start + LIST_STEP])
+        return done
+
+    def page(self, tool, args, rows, count):
+        """The keys page and incomplete of the reply. The page of a complete list equals the one of list_page."""
+        offset, limit = args.get('offset', 0), settings.count_limit(args.get('limit'), CASE_LIMIT)
+        if not self.ended:
+            page = list_page(args, rows, lambda: self.counted(count), CASE_LIMIT)
+            if not self.ended:
+                return dict(page=following_call(tool, args, page))
+        first = not offset and self.fetched is not None and (limit is None or self.fetched < limit)
+        page = dict(offset=offset, limit=limit or 0, total=self.fetched if first else None, has_more=True,
+                    next_offset=offset + (0 if self.by_key else len(rows)))
+        reason = (f'time limit of {self.seconds:g} s reached: this reply gives {len(rows)} rows, and '
+                  + (f'the list has {page["total"]}. ' if first else 'the count of all rows is unknown. ')
+                  + ('next_call gives the rows after them.' if rows and not self.by_key else
+                     ('These rows hold term as their key, and other rows can exist. ' if rows else 'Rows can exist. ')
+                     + 'next_call reads the list without a time limit, and search_kbs reads the word index of the source.'))
+        page = following_call(tool, args, page, **({} if rows and not self.by_key else {'time_limit': 0}))
+        return dict(page=page, incomplete=reason)
+
+    def counted(self, count):
+        """The count of all rows, or 0 with ended when the time ended the count."""
+        rows = self.fetch(*count())
+        return rows[0][0] if rows and not self.ended else 0
+
+
+def following_call(tool, args, page, **more):
+    """The page with the call for the rows after it."""
+    if not page['has_more']:
+        return page
+    return dict(page, next_call=dict(tool=tool, arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
+                                                          'offset': page['next_offset'], **more}))
+
+
+def meanings(db, args, *, probe=False, count=False, clock=None):
+    """One result per meaning, including historical records unless the caller supplies a date. A meaning ID also selects its meaning.
+
+    count=True gives their number. clock (ListTime) limits the time; count=True then gives the arguments of ListTime.fetch."""
     term = args['term'].strip()
     if not term:
         raise ValueError('meanings requires a nonempty written form')
     limit, offset = list_range(args, CASE_LIMIT)
     register_normalized(db)
-    filters = ['normalized(f.written_form) = ?']
-    params = [_normalize(term)]
+    exact = db.execute('SELECT 1 FROM kb_meaning WHERE meaning_id=?', (term,)).fetchone() if not probe else None
+    filters = ['(normalized(f.written_form) = ? OR m.meaning_id = ?)' if exact else 'normalized(f.written_form) = ?']
+    params = [_normalize(term), term] if exact else [_normalize(term)]
     if 'language' in args:
         if not re.fullmatch(LANGUAGE_TAG, args['language']):
             raise ValueError('language must be a BCP 47 language tag')
@@ -587,22 +671,31 @@ def meanings(db, args, *, probe=False, count=False):
                JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?
                ORDER BY f.language,f.written_form,mf.form_type"""
     if count:
-        return db.execute('SELECT count(*) FROM (' + query + ')', (*params, -1, 0)).fetchone()[0]
+        counting = db, 'SELECT count(*) FROM (' + query + ')', (*params, -1, 0)
+        return counting if clock else db.execute(*counting[1:]).fetchone()[0]
     if probe:
         db.execute(query, (*params, 0, 0))
         db.execute(forms + ' LIMIT 0', ('',))
         return
-    results = []
-    for row in db.execute(query, (*params, limit, offset)):
-        item = dict(row)
-        item['definitions'] = json.loads(item['definitions'])
-        item['forms'] = [dict(form) for form in db.execute(forms, (item['meaning_id'],))]
-        results.append(item)
-    return results
+
+    def detailed(rows):
+        return [dict(row, definitions=json.loads(row['definitions']), forms=[dict(form) for form in db.execute(forms, (row['meaning_id'],))])
+                for row in rows]
+    if clock is None:
+        return detailed(db.execute(query, (*params, limit, offset)))
+    rows = clock.fetch(db, query, (*params, limit, offset))
+    if clock.ended and not rows and not offset:
+        # The comparison of every written form took the time. The keys give the equal form or the meaning with this ID at once.
+        clock.by_key = True
+        rows = db.execute(query.replace(filters[0], 'm.meaning_id = ?' if exact else 'f.written_form = ?', 1),
+                          (term, *params[1 + bool(exact):], limit, 0)).fetchall()
+    return clock.detailed(rows, detailed)
 
 
-def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False):
-    """The records of a list tool, or one record of a source tool. count=True gives the number of records of the list."""
+def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False, clock=None):
+    """The records of a list tool, or one record of a source tool. count=True gives the number of records of the list.
+
+    clock (ListTime) limits the time of the list facts; count=True then gives the arguments of ListTime.fetch."""
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
     fact_annotations_available = False
@@ -623,8 +716,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         if search == 'passages':
             return rule_search.name_replaced(db, [passage_with_evidence(db, result)])[0]
         return rule_search.name_replaced(db, statements_with_meanings(db, [result]))[0]
-    limits = list_range(args)
-    term = args.get('term', '')
+    limits = list_range(args, CASE_LIMIT if clock else None)
+    term, plain = args.get('term', ''), sql
     params, filters = [], []
     if exact_id is not None:
         filters.append(key + '=?')
@@ -642,15 +735,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         params.extend([_normalize(term)] * len(matches))
     if filters:
         sql += ' WHERE ' + ' AND '.join(filters)
-    if count:
-        return db.execute('SELECT count(*) FROM (' + sql + ')', params).fetchone()[0]
-    rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, *limits))
-    result = [dict(row) for row in rows]
-    if search == 'passages':
-        return rule_search.name_replaced(db, [passage_with_evidence(db, row) for row in result])
-    if search == 'statements':
-        return rule_search.name_replaced(db, statements_with_meanings(db, result))
-    if name == 'facts':
+    def detailed_facts(result):
+        """The facts with their public annotations, object forms, attestations, proof and conflicts."""
         from scoped_union import add_scoped_union_evidence
 
         object_entities={}
@@ -672,6 +758,25 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
             if forms:
                 fact['object_entity']=forms
         return rule_search.name_replaced(db, add_scoped_union_evidence(db, add_attestations(db, result, alias), alias))
+
+    if count:
+        counting = db, 'SELECT count(*) FROM (' + sql + ')', params
+        return counting if clock else db.execute(*counting[1:]).fetchone()[0]
+    order = ' ORDER BY ' + key
+    named = clock and term and db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (term,)).fetchone()
+    if named:       # the fact with this ID comes first, and then each fact with a text that holds the ID
+        order, params = f' ORDER BY {key}=? DESC,{key}', [*params, term]
+    listing = sql + order + ' LIMIT ? OFFSET ?', (*params, *limits)
+    rows = clock.fetch(db, *listing) if clock else db.execute(*listing)
+    if named and clock.ended and not rows and not limits[1]:
+        clock.by_key, rows = True, db.execute(plain + f' WHERE {key}=?', (term,)).fetchall()
+    result = [dict(row) for row in rows]
+    if search == 'passages':
+        return rule_search.name_replaced(db, [passage_with_evidence(db, row) for row in result])
+    if search == 'statements':
+        return rule_search.name_replaced(db, statements_with_meanings(db, result))
+    if name == 'facts':
+        return clock.detailed(result, detailed_facts) if clock else detailed_facts(result)
     return result
 
 
@@ -1208,14 +1313,24 @@ def storage_report(config, data_root, project, *, kb=None, check=False):
                 **({'all_from': text, 'listed': check} if text else {}))
 
 
-def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None):
+def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None, changing=(), changed=(), later=()):
+    """The compact list of the aliases. changing names the files that changed in each probe, changed the files that changed
+    during this call, and later the files of an earlier page that changed after it."""
     from catalog_search import TOOLS, catalog_revision, compact_page, impact_kinds
 
-    rows = []
+    rows, changing = [], set(changing)
     for alias in aliases:
-        info = catalog.get(alias)
+        info, revision = catalog.get(alias), None
         if alias in databases:
-            revision, _ = catalog_revision(databases[alias], info)
+            try:
+                revision, _ = catalog_revision(databases[alias], info)
+            except ValueError:
+                changing.add(alias)     # another file replaced the open one
+        if alias in changing:
+            rows.append(dict(kb=alias, availability='changed', kinds=[], tools=[], revision=None,
+                             reason='the file changed during each of two probes, so this row gives no revision and no record kinds',
+                             action='repeat the call for this alias after the writer of the file ends', **published_copy(info, {})))
+        elif alias in databases:
             tools = list(info.get('tools', []))
             if 'facts' in tools:
                 tools.append('fact_record')
@@ -1241,6 +1356,8 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
         requested=total, probed=len(aliases), available=sum(row['availability']=='available' for row in rows),
         opened=sum(bool(catalog.get(alias, {}).get('_opened', alias in databases)) for alias in aliases),
     ))
+    changed = sorted({*changed, *changing})
+    base.update(**({'changed_during_call': changed} if changed else {}), **({'changed_after_an_earlier_page': sorted(later)} if later else {}))
     return compact_page(base, rows, 'aliases', wire_limit=wire_limit, diagnostic_tool='list_kbs')
 
 
@@ -1428,6 +1545,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError(f'{alias} does not support {name}: the copy postgresql gives ' + ', '.join(server.supported) +
                                  '. The route sqlite and an offline copy give the other tools')
             params = {key: value for key, value in args.items() if key not in ('kb', 'source_revision')}
+            if name == 'facts':     # the server has its own time limit
+                params = dict({'limit': CASE_LIMIT}, **{key: value for key, value in params.items() if key != 'time_limit'})
             try:
                 found = server.reply(name, params, info.get('_annotation_extensions'))
             except StoreFault as fault:
@@ -1435,6 +1554,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             if 'page' in found:
                 found.update(recovered(databases, alias, name, params, found['page']), cache_identity=None,
                              query={'tool': name, **{key: value for key, value in args.items() if not key.startswith('_')}})
+                if name == 'facts':
+                    found['page'] = following_call(name, args, found['page'])
             return {'kb': alias, **found}
         if name == 'impact':
             if 'impact' not in published(alias, info, databases).get('tools', ()):
@@ -1455,9 +1576,10 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError('exact fact identity unavailable or ambiguous')
             return {'kb': alias, 'result': found[0]}
         if name == 'meanings':
-            result = meanings(db, params)
-            page = list_page(params, result, lambda: meanings(db, params, count=True), CASE_LIMIT)
-            return {'kb': alias, 'result': result, 'page': page, **recovered(databases, alias, name, params, page)}
+            clock = ListTime(params.pop('time_limit', None))
+            result = meanings(db, params, clock=clock)
+            page = clock.page(name, args, result, lambda: meanings(db, params, count=True, clock=clock))
+            return {'kb': alias, 'result': result, **page, **({} if clock.ended else recovered(databases, alias, name, params, page['page']))}
         if name == 'media_record':
             from catalog_search import media_record
             return {'kb':alias,'result':media_record(db,params['id'])}
@@ -1521,12 +1643,14 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if name in {'facts', 'passages', 'passage_source'}:
             from catalog_search import catalog_revision
             revision, _ = catalog_revision(db, info)
-            result = read_records(db, name, params, alias=alias)
-            page = {} if name in SOURCES else {'page': list_page(
-                params, result, lambda: read_records(db, name, params, alias=alias, count=True))}
+            clock = {'clock': ListTime(params.pop('time_limit', None))} if name == 'facts' else {}
+            result = read_records(db, name, params, alias=alias, **clock)
+            count = lambda: read_records(db, name, params, alias=alias, count=True, **clock)
+            page = {} if name in SOURCES else clock['clock'].page(name, args, result, count) if clock else {'page': list_page(params, result, count)}
             if name in SEARCH:
                 page.update(related_to(db, alias, name, result, params))
-                page.update(recovered(databases, alias, name, params, page['page']))
+                if 'incomplete' not in page:
+                    page.update(recovered(databases, alias, name, params, page['page']))
             if catalog_revision(db, info)[0] != revision:
                 raise ValueError('catalog changed during query, retry the same operation')
             return {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
@@ -1684,8 +1808,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 checked_args = dict(args, snapshot=receipt['metadata']) if receipt else args
                 selected, total, page = compact_inventory_selection(checked_args, paths, stamp)
                 seen = {} if receipt is None else receipt['observed']
-                if any(catalog_file_stamp(paths.get(alias)) != prior for alias, prior in seen.items()):
-                    raise ValueError('inventory source revision changed, restart at offset 0 without snapshot')
+                later = [alias for alias, prior in seen.items() if catalog_file_stamp(paths.get(alias)) != prior]
                 opening = {alias: catalog_file_stamp(paths.get(alias)) for alias in selected}
                 metadata_pin = page['snapshot']
                 page['snapshot'] = supplied or _token([metadata_pin, opening])
@@ -1701,14 +1824,26 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
                 if name == 'list_kbs':
-                    if any(catalog_file_stamp(paths.get(alias)) != before for alias, before in opening.items()):
-                        raise ValueError('inventory source revision changed during probe, restart at offset 0')
-                    inventory_snapshots[page['snapshot']] = dict(metadata=metadata_pin, observed={**seen, **opening})
+                    moved = lambda stamps: [alias for alias, before in stamps.items() if catalog_file_stamp(paths.get(alias)) != before]
+                    changed = moved(opening)
+                    changing = []
+                    if changed:
+                        # One file that a writer changes leaves the rows of the other files valid: probe this file one more time.
+                        again = {alias: catalog_file_stamp(paths.get(alias)) for alias in changed}
+                        opening.update(again)
+                        entries, readers = open_until(until, temporary, official, project=project, access=scoped_access,
+                                                      selected=set(changed), metadata=metadata, storage=plan)
+                        scoped_catalog.update(entries)
+                        scoped_readers = {**{alias: db for alias, db in scoped_readers.items() if alias not in again}, **readers}
+                        if compact_permission() != permitted:
+                            raise ValueError('catalog permissions changed during lookup, restart under current access')
+                        changing = moved(again)
+                    inventory_snapshots[page['snapshot']] = dict(metadata=metadata_pin, observed={**opening, **seen})
                     if len(inventory_snapshots) > 16:
                         del inventory_snapshots[next(iter(inventory_snapshots))]
                     from catalog_search import INVENTORY_WIRE_LIMIT, reply_bytes
                     return compact_inventory_result(scoped_catalog, scoped_readers, selected, total, page,
-                                                    reply_bytes(args, INVENTORY_WIRE_LIMIT))
+                                                    reply_bytes(args, INVENTORY_WIRE_LIMIT), changing, changed, later)
                 if name == 'search_kbs':
                     for alias in selected:
                         if alias not in scoped_catalog:

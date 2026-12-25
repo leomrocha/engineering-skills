@@ -1411,6 +1411,15 @@ WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
   AND (m.valid_from IS NULL OR m.valid_from<=?2) AND (m.valid_until IS NULL OR m.valid_until>?2)
   AND (e.valid_from IS NULL OR e.valid_from<=?2) AND (e.valid_until IS NULL OR e.valid_until>?2)
 ORDER BY 1,2,3,5"""
+# The two parts of DERIVED_MARKS for a list of facts: the marked meanings of one date, and the terms of one stored proof.
+MARKED_MEANINGS = """SELECT DISTINCT m.entity_id,m.meaning_id,m.definition_mark,g.case_id FROM kb_meaning m
+  JOIN kb_entity e ON e.entity_id=m.entity_id
+  LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id
+WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
+  AND (m.valid_from IS NULL OR m.valid_from<=?1) AND (m.valid_until IS NULL OR m.valid_until>?1)
+  AND (e.valid_from IS NULL OR e.valid_from<=?1) AND (e.valid_until IS NULL OR e.valid_until>?1)"""
+PROOF_TERMS = PROOF_TREE + """SELECT f.fact_id,f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END
+    FROM step CROSS JOIN kb_fact f ON f.fact_id=step.fact_id"""
 # kb_fact_trace holds one row per fact: a reader takes no count of independent proofs from it.
 PROOF_SCOPE = 'one stored path; other derivations can exist'
 
@@ -1426,6 +1435,7 @@ class ProofReader:
         self.marks = {'kb_meaning', 'kb_entity', 'kb_vocabulary_gap'} <= tables and any(
             row[1] == 'definition_mark' for row in db.execute('PRAGMA table_info(kb_meaning)'))
         self._violations = self._change = None
+        self._marked = {}
 
     @property
     def change(self):
@@ -1434,6 +1444,22 @@ class ProofReader:
             from file_cache import file_value
             self._change = file_value(self.db, 'changed_since_run', changed_since_run)
         return self._change
+
+    def definition_marks(self, fact_id, as_of):
+        """The rows of DERIVED_MARKS for a fact with a trace. One read of the marked meanings serves each fact of one date."""
+        if as_of not in self._marked:
+            from file_cache import file_value
+
+            def read(db):
+                marked = {}
+                for entity, *mark in db.execute(MARKED_MEANINGS, (as_of,)):
+                    marked.setdefault(entity, []).append(tuple(mark))
+                return marked
+            self._marked[as_of] = file_value(self.db, f'marked_meanings {as_of}', read)
+        marked = self._marked[as_of]
+        rows = {(fact, entity, *mark) for fact, *terms in self.db.execute(PROOF_TERMS, (fact_id,))
+                for entity in terms for mark in marked.get(entity, ())} if marked else set()
+        return sorted(rows, key=lambda row: (*row[:3], row[4] is not None, row[4] or ''))
 
     def support(self, fact_id):
         """The passages of the stored proof: the premises without a trace and the rules."""
@@ -1472,7 +1498,7 @@ class ProofReader:
             marks = [dict(missing='completeness check', reason='meaning mark columns unavailable')]
         else:
             marks = [dict(missing='definition', premise_fact_id=r[0], entity_id=r[1], meaning_id=r[2], mark=r[3], case_id=r[4])
-                     for r in self.db.execute(DERIVED_MARKS, (fact_id, as_of or ''))] if as_of else []
+                     for r in self.definition_marks(fact_id, as_of)] if as_of else []
         if marks:
             result.update(incomplete=marks, incomplete_count=len(marks))
         return result

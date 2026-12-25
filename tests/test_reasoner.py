@@ -138,6 +138,23 @@ class DerivedFactMarkTests(unittest.TestCase):
         self.assertEqual(self.marks(connection, FIXTURE['marks']['marked']),
                          [('sc2:Pump', 'mng:sc2-pump', None, 'definition_missing')])
 
+    def test_one_read_of_the_marked_meanings_gives_the_marks_of_each_derived_fact(self):
+        for with_term in (True, False):
+            connection = self.build_kb(with_term)
+            connection.execute('PRAGMA query_only=1')
+            reader, marked = reasoning.ProofReader(connection), 0
+            facts_with_trace = [row[0] for row in connection.execute('SELECT fact_id FROM kb_fact_trace ORDER BY 1')]
+            statements = []
+            connection.set_trace_callback(statements.append)
+            for date in (AS_OF, '1900-01-01', '9999-01-01'):
+                for fact in facts_with_trace:
+                    rows = [tuple(row) for row in connection.execute(reasoning.DERIVED_MARKS, (fact, date))]
+                    marked += len(rows)
+                    self.assertEqual(reader.definition_marks(fact, date), rows)
+            connection.set_trace_callback(None)
+            self.assertGreater(marked, 0)
+            self.assertEqual(sum(text.startswith(reasoning.MARKED_MEANINGS[:60]) for text in statements), 3)
+
     def test_derived_fact_without_an_incomplete_record_has_no_mark(self):
         connection = self.build_kb(with_term=True)
         self.assertIsNotNone(trace(connection, *FIXTURE['marks']['unmarked']))

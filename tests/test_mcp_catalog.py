@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
-sys.path.insert(0, str(KB))
+sys.path[:0] = [str(KB), str(Path(__file__).resolve().parent)]
 from mcp_catalog import (CATALOG_TOOLS, catalog_dispatch, has_subject_forms, open_catalog, read_annotation_extensions,
                          read_config, records)
 import mcp_catalog
@@ -254,6 +254,141 @@ class Catalog(unittest.TestCase):
             self.assertEqual((alias['written_form'],alias['language'],alias['form_type']),('足固め','ja','variant'))
             self.assertEqual(alias['evidence']['passage_id'],'p-form')
             self.assertEqual(records(db,'facts',{'term':'足固め'})[0]['fact_id'],'fact-01')
+
+    @contextmanager
+    def list_fixture(self, facts=1203):
+        """A knowledge base in memory with facts, meanings, derived facts and marked meanings, and the dispatch of its list tools."""
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript((KB / 'schema.sql').read_text())
+            db.executescript((KB / 'ontology.sql').read_text())
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('d','D')")
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Test publisher','Notes')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('ed','doc','1','test','https://example.test/notes')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','1')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary) VALUES('p','sec',1,'1','x')")
+            db.executemany("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,language,origin,passage_id) "
+                           "VALUES(?,?,'hasNote',?,'literal','en','asserted','p')",
+                           [(f'fact-{n:05}', 'pump', f'note {n}') for n in range(facts)] + [('zz-key', 'pump', 'the last'), ('aa', 'zz-key', 'says')])
+            for ident, form in (('m-lower', 'seal'), ('m-upper', 'SEAL'), ('m-other', 'm-lower')):
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'concept')", ('e:' + ident,))
+                db.execute("INSERT INTO kb_lexical_form(form_id,written_form,normalized,language) VALUES(?,?,?,'en')", ('f-' + ident, form, form.casefold()))
+                db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,definitions,definition_kind,authority,passage_id) "
+                           "VALUES(?,?,'d','x','[]','textual','domain_passage','p')", (ident, 'e:' + ident))
+                db.execute("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES(?,?,'canonical')", (ident, 'f-' + ident))
+            dispatch = catalog_dispatch({'fixture': {'tools': ['facts', 'meanings']}}, None)
+            yield db, lambda tool, **args: dispatch({'fixture': db}, tool, dict(kb='fixture', **args))
+
+    @contextmanager
+    def changing_files(self, changes):
+        """The dispatch of a project with the files bench and other. The file other changes after each of the first opens (changes)."""
+        from postgres_fixture import ELECTRICAL, SOFTWARE, Project, knowledge_base
+        with tempfile.TemporaryDirectory() as folder:
+            project = Project(folder)
+            knowledge_base(project.root / 'bench.sqlite3', 'electrical', ELECTRICAL)
+            other = knowledge_base(project.root / 'other.sqlite3', 'software', SOFTWARE)
+            project.catalog.write_text(json.dumps(dict(bench='bench.sqlite3', other='other.sqlite3')))
+            opened, opens = mcp_catalog.open_until, []
+
+            def write():
+                state = other.stat()
+                os.utime(other, ns=(state.st_atime_ns, state.st_mtime_ns + 1_000_000_000))
+
+            def change(*args, **kwargs):
+                result = opened(*args, **kwargs)
+                opens.append(kwargs['selected'])
+                if len(opens) <= changes:
+                    write()
+                return result
+            with patch.dict(os.environ, project.environment(), clear=True), patch.object(mcp_catalog, 'open_until', change), \
+                    mcp_catalog.coordinator(project.catalog, None, project.data, project=project.root) as (dispatch, _):
+                yield project, write, opens, lambda **args: dispatch(None, 'list_kbs', dict(detail='references', aliases=['bench', 'other'], **args))
+
+    def test_a_file_that_changes_one_time_keeps_the_complete_list(self):
+        with self.changing_files(1) as (_, _, opens, call):
+            reply = call()
+            self.assertEqual([(row['kb'], row['availability']) for row in reply['aliases']], [('bench', 'available'), ('other', 'available')])
+            self.assertEqual((reply['changed_during_call'], opens), (['other'], [{'bench', 'other'}, {'other'}]))
+            again = call()
+            self.assertEqual([row['revision'] for row in again['aliases']], [row['revision'] for row in reply['aliases']])
+            self.assertNotIn('changed_during_call', again)
+
+    def test_a_file_that_changes_at_each_probe_keeps_its_row_without_old_values(self):
+        with self.changing_files(9) as (_, _, opens, call):
+            reply = call()
+            rows = {row['kb']: row for row in reply['aliases']}
+            self.assertEqual((rows['bench']['availability'], bool(rows['bench']['revision'])), ('available', True))
+            self.assertEqual([rows['other'][name] for name in ('availability', 'revision', 'kinds', 'tools')], ['changed', None, [], []])
+            self.assertIn('changed during each of two probes', rows['other']['reason'])
+            self.assertEqual((reply['changed_during_call'], reply['coverage']['requested'], len(opens)), (['other'], 2, 2))
+
+    def test_a_later_page_names_a_file_that_changed_and_refuses_a_changed_catalog(self):
+        with self.changing_files(0) as (project, write, _, call):
+            first = call(limit=1)
+            following = dict(limit=1, offset=1, snapshot=first['page']['snapshot'])
+            self.assertNotIn('changed_after_an_earlier_page', call(**following))
+            state = (project.root / 'bench.sqlite3').stat()
+            os.utime(project.root / 'bench.sqlite3', ns=(state.st_atime_ns, state.st_mtime_ns + 1_000_000_000))
+            for _ in range(2):
+                later = call(**following)
+                self.assertEqual(([row['kb'] for row in later['aliases']], later['changed_after_an_earlier_page']), (['other'], ['bench']))
+            project.catalog.write_text(json.dumps(dict(bench='bench.sqlite3', other='bench.sqlite3')))
+            with self.assertRaisesRegex(ValueError, 'inventory snapshot mismatch'):
+                call(**following)
+
+    def test_a_list_of_facts_has_a_default_page_and_the_call_for_the_rest(self):
+        with self.list_fixture() as (_, call):
+            reply = call('facts')
+            self.assertEqual((len(reply['result']), reply['page']['total'], reply['page']['next_offset']), (1000, 1205, 1000))
+            found, following = [row['fact_id'] for row in reply['result']], reply['page']['next_call']
+            rest = call(following['tool'], **{key: value for key, value in following['arguments'].items() if key != 'kb'})
+            self.assertEqual((len(rest['result']), rest['page']['has_more'], 'next_call' in rest['page']), (205, False, False))
+            found += [row['fact_id'] for row in rest['result']]
+            self.assertEqual(found, [row['fact_id'] for row in call('facts', limit=0)['result']])
+            self.assertEqual(len(call('facts', limit=1200)['result']), 1200)
+            self.assertNotIn('incomplete', reply)
+
+    def test_a_complete_identity_comes_first_and_keeps_the_other_rows(self):
+        with self.list_fixture(3) as (_, call):
+            for limit in ({}, {'limit': 1}):
+                rows = [row['fact_id'] for offset in range(2) for row in call('facts', term='zz-key', offset=offset, **limit)['result'][:1]]
+                self.assertEqual(rows, ['zz-key', 'aa'])
+            self.assertEqual([row['fact_id'] for row in call('facts', term='zz')['result']], ['aa', 'zz-key'])
+            self.assertEqual(sorted(row['meaning_id'] for row in call('meanings', term='m-lower')['result']), ['m-lower', 'm-other'])
+            self.assertEqual([row['meaning_id'] for row in call('meanings', term='Seal')['result']], ['m-lower', 'm-upper'])
+
+    def test_a_list_at_its_time_limit_gives_the_rows_the_reason_and_the_call(self):
+        with self.list_fixture(40) as (_, call):
+            complete = [row['fact_id'] for row in call('facts', term='note')['result']]
+            reply = call('facts', term='note', time_limit=1e-9)
+            self.assertIn('time limit of 1e-09 s reached', reply['incomplete'])
+            self.assertTrue(reply['page']['has_more'])
+            found = [row['fact_id'] for row in reply['result']]
+            while reply['page']['has_more']:
+                arguments = {key: value for key, value in reply['page']['next_call']['arguments'].items() if key != 'kb'}
+                reply = call('facts', **arguments)
+                found += [row['fact_id'] for row in reply['result']]
+                self.assertLessEqual(len(found), len(complete))
+            self.assertEqual(found, complete)
+            self.assertEqual(len(call('facts', term='note', time_limit=0)['result']), len(complete))
+            for wrong in (-1, True, float('inf'), 'x'):
+                with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                    call('facts', time_limit=wrong)
+
+    def test_a_scan_that_takes_all_the_time_gives_the_row_of_the_key(self):
+        def interrupted(clock, db, sql, params):
+            clock.ended = True
+            return []
+        with self.list_fixture(3) as (_, call), patch.object(mcp_catalog.ListTime, 'fetch', interrupted):
+            for tool, term, key, found in (('facts', 'zz-key', 'fact_id', ['zz-key']), ('facts', 'note', 'fact_id', []), ('meanings', 'm-lower', 'meaning_id', ['m-lower']),
+                                           ('meanings', 'seal', 'meaning_id', ['m-lower']), ('meanings', 'Seal', 'meaning_id', [])):
+                with self.subTest(tool=tool, term=term):
+                    reply = call(tool, term=term)
+                    self.assertEqual([row[key] for row in reply['result']], found)
+                    self.assertEqual(reply['page']['next_call']['arguments'], dict(kb='fixture', term=term, offset=0, time_limit=0))
+                    self.assertIsNone(reply['page']['total'])
+                    self.assertIn('can exist', reply['incomplete'])
+                    self.assertNotIn('recovery', reply)
 
     def test_fact_search_returns_public_annotations_and_preserves_citations(self):
         with closing(sqlite3.connect(':memory:')) as db:
