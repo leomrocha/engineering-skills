@@ -32,7 +32,7 @@ Version 0.5.41 adds scoped question and source checks, per-interface advice perm
 
 Version 0.5.40 adds local request suggestions, evidence comparisons and outcome review. A project can supply its own software engineering knowledge base through its catalog. The package includes the offline case consultation and curation programs. The source checkout retains the corpus registers, competency questions, improvement targets and benchmarks. The local request classifier uses the standard Python library and requires no model download.
 
-Action MCP execute and resume accept `request_id` and optional `response_mode` of `full` or `compact`. `eng_sk_summary` reads a compact result by request ID. `eng_sk_status` reads the whole record. The compact result separates the software status, engineering verdict, approval rule and authorization reference.
+Action MCP execute and resume accept `request_id` and optional `response_mode` of `full` or `compact`. `eng_sk_summary` reads a compact result by request ID. `eng_sk_status` reads the whole record, and it accepts `detail`, `since` and `reference`. A call with a missing or a wrong input gets an error that names the input. An operation without a tool gets the reason and the terminal command. The compact result separates the software status, engineering verdict, approval rule and authorization reference.
 
 The package holds each file that a relative link of its Markdown files names. Runtime component and operation lookup uses the manifest and the selected local bindings.
 
@@ -58,7 +58,7 @@ The command `kb/extract.py inventory` reports scan coverage. Extraction continue
 
 ### Engineering command catalogue and discovery
 
-Version 0.5.30 distributes `contracts/engineering-commands.json` as the command catalogue. The package manifest's `command_skills` list names 15 generated explicit-only skill directories. Each directory contains `SKILL.md` and `agents/openai.yaml`. The distribution build verifies that the generated files match the catalogue. The procedure component list continues to supply automatic role routing.
+Version 0.5.30 distributes `contracts/engineering-commands.json` as the command catalogue. The package manifest's `command_skills` list names 15 generated explicit-only skill directories. Each directory contains `SKILL.md` and `agents/openai.yaml`. The distribution build verifies that the generated files match the catalogue. The key `operations` of the same file states the contract of each launcher operation: inputs, reply fields, refusals, authorization and the interfaces that offer it. `harness/interface.py` reads it for the terminal, the action service and a Python program. An earlier package ignores the key. The procedure component list continues to supply automatic role routing.
 
 The Codex project setup selects the command entries with the normal full setup or with `--command-skills`. Use the same option on a reviewed upgrade to add the project layout to a prior binding. The upgrade also supports `--no-command-skills` for removing its owned project command entries. The Codex marketplace bundles the command entries only with its separate `--command-skills` option. Keep one discovery layout and one prompt hook owner.
 

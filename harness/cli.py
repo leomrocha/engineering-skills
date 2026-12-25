@@ -8,8 +8,8 @@ import re
 import secrets
 import subprocess
 import sys
-from . import (action_mcp, commands as catalogue, components, dispatch, local_models, operations, policy, providers,
-               registry)
+from . import (action_mcp, commands as catalogue, components, dispatch, interface, local_models, operations, policy,
+               providers)
 from .state import Store, require, text, unique_object
 
 
@@ -539,173 +539,50 @@ def prompt_hook(store, event):
     return hook_reply(control(store, prompt))
 
 
-def invoke(store, args):
-    action = args.action
-    if action in ("decide", "stage-check", "stage-result"):
-        if action == "decide":
-            record = read()
-            if isinstance(record, dict) and "action" in record:
-                try:
-                    with open("/dev/tty", "r", encoding="utf-8") as terminal_in, \
-                            open("/dev/tty", "w", encoding="utf-8") as terminal_out:
-                        confirmation = "confirm " + secrets.token_hex(4)
-                        print(json.dumps({"action": record.get("action"), "event_id": record.get("event_id"),
-                                          "conflict_id": record.get("conflict_id"),
-                                          "goal_id": (record.get("goal") or {}).get("goal_id")
-                                          if isinstance(record.get("goal"), dict) else None}), file=terminal_out)
-                        if record.get("action") == "select_option":
-                            from .decisions import choice_preview
+def confirm_owner(record):
+    """Ask the owner at the terminal to confirm a decision."""
+    try:
+        with open("/dev/tty", "r", encoding="utf-8") as terminal_in, \
+                open("/dev/tty", "w", encoding="utf-8") as terminal_out:
+            confirmation = "confirm " + secrets.token_hex(4)
+            print(json.dumps({"action": record.get("action"), "event_id": record.get("event_id"),
+                              "conflict_id": record.get("conflict_id"),
+                              "goal_id": (record.get("goal") or {}).get("goal_id")
+                              if isinstance(record.get("goal"), dict) else None}), file=terminal_out)
+            if record.get("action") == "select_option":
+                from .decisions import choice_preview
 
-                            print("\n".join(choice_preview(record)), file=terminal_out)
-                        print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
-                        require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
-                except OSError as error:
-                    raise ValueError("owner decision requires an interactive local terminal") from error
-                return operations.record_conflict_decision(store, record, origin="operator")
-            return operations.decide(store, record)
-        return {
-            "stage-check": operations.stage_check,
-            "stage-result": operations.stage_result,
-        }[action](store, read())
-    if action == "control":
-        return control(store, args.command, read() if args.record else None)
-    if action == "plan":
-        return plan_request(store, read() if args.case is None else args.case)
+                print("\n".join(choice_preview(record)), file=terminal_out)
+            print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
+            require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
+    except OSError as error:
+        raise ValueError("owner decision requires an interactive local terminal") from error
+
+
+def invoke(store, args):
+    """Read standard input for one command, ask for a confirmation and call the operation."""
+    action = args.action
     if action == "hook":
         event = read()
         from . import incidents
 
         captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
         return captured if captured is not None else prompt_hook(store, event)
-    if action == "evaluate":
-        pin = dict(id=args.resource, kb=args.kb, rev=args.revision,
-                   snapshot=args.snapshot, scope=args.scope)
-        edition, locator = getattr(args, "edition", None), getattr(args, "locator", None)
-        if edition is not None or locator is not None:
-            require(edition is not None and locator is not None, "supply both --edition and --locator")
-            pin.update(edition=edition, locator=locator)
-        return operations.evaluate_resource(store, pin, read())
-    if action == "report":
-        return render_report(store, read())
-    if action == "route":
-        return operations.route(args.role, args.mode, store=store, detail=getattr(args, "detail", "full"))
-    if action == "confirm-vpn":
-        with store.transaction() as state:
-            policy.confirm(store, state, args.scope)
-            return dict(confirmed_scope=args.scope)
-    if action == "budget":
-        budget = read()
-        require(
-            all(type(amount) is int and amount >= 0 for amount in budget.values()),
-            "invalid budget",
-        )
-        with store.transaction() as state:
-            state["budget"] = budget
-            state["generation"] += 1
-            return dict(budget=budget)
-    if action == "dispatch":
-        return dispatch.dispatch(store, read(), args.resume)
-    if action == "reconcile":
-        return dispatch.reconcile(store, read())
-    if action == "stage":
-        return registry.stage(store, read())
-    if action == "stage-cad":
-        from .procedure import stage_cad
-
-        return stage_cad(store, args.operation, args.manifest)
-    if action in ("activate", "rollback"):
-        inactive = getattr(args, "to_inactive", False)
-        require(
-            not inactive or args.revision is None, "choose a revision or --to-inactive"
-        )
-        require(inactive or args.revision is not None, "supply the procedure revision")
-        return registry.activate(
-            store,
-            args.operation,
-            args.revision,
-            args.previous,
-            args.reviewer,
-            rollback=action == "rollback",
-            to_inactive=inactive,
-        )
-    if action == "inspect":
-        from .capabilities import inventory
-
-        state = store.snapshot()
-        return dict(
-            policy=policy.resolve(store, state),
-            active=state["active"],
-            history=state["history"],
-            jobs={key: row["status"] for key, row in state["jobs"].items()},
-            capabilities=inventory(store, state),
-        )
-    if action in ("prepare", "execute"):
-        data = read()
-        job = operations.prepare(store, args.operation, data)
-        if action == "execute":
-            if job.get("request_id") and job.get("status") in {
-                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED", "CLAIMED", "HANDED_OFF"}:
-                return operations.continue_goal(store, job["request_id"], prepared_reply=job)
-            if job["status"] == "AVAILABLE":
-                handlers = {
-                    "eng_sk control /eng_sk_status": "/eng_sk_status",
-                    "eng_sk control /eng_sk_skills list": "/eng_sk_skills list",
-                }
-                entry_point = job.get("capability", {}).get("entry_point")
-                if entry_point in handlers:
-                    return control(store, handlers[entry_point])
-                data = data.get("input", {}) if type(data) is dict else {}
-                capability_id = job.get("capability", {}).get("id")
-                entry_point = job.get("capability", {}).get("entry_point")
-                access = job.get("capability", {}).get("access")
-                if (capability_id == "catalog-dependency-expansion" and
-                        entry_point == "catalog impact" and access == "read-only"):
-                    required = {"kb", "kind", "id", "revision"}
-                    if type(data) is dict and required <= data.keys():
-                        from mcp_catalog import coordinator
-                        from resources import query
-
-                        args = dict(kb=data["kb"], kind=data["kind"], id=data["id"],
-                                    rev=data["revision"])
-                        if "snapshot" in data:
-                            args["snapshot"] = data["snapshot"]
-                        with coordinator(None, query, project=store.project,
-                                         session_id=store.session) as (call, _):
-                            return dict(status="AVAILABLE", capability=job["capability"],
-                                        result=call(None, "impact", args))
-                if (capability_id == "pinned-compatibility" and
-                        entry_point == "eng_sk evaluate" and access == "read-only"):
-                    required = {"kb", "id", "revision", "snapshot", "scope", "facts"}
-                    if type(data) is dict and required <= data.keys():
-                        pin = dict(kb=data["kb"], id=data["id"], rev=data["revision"],
-                                   snapshot=data["snapshot"], scope=data["scope"])
-                        return operations.evaluate_resource(store, pin, {"facts": data["facts"]})
-                if (capability_id, entry_point) == ("planning", "eng_sk plan"):
-                    return plan_request(store, data)
-                if (capability_id, entry_point) == ("report-rendering", "eng_sk report"):
-                    return render_report(store, data)
-                if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
-                    return operations.prepare(store, data["operation"], data["request"])
-        return job
-    if action == "record":
-        return operations.record_work(store, read_exact())
-    if action == "delegate":
-        from .delegation import check_delegation, delegate
-
-        return (check_delegation if args.check else delegate)(store, read())
-    if action == "recall":
-        return operations.recall_page(store, store.snapshot(), sys.stdin.read() if args.text == "-" else args.text,
-                                      operation=args.operation, task=args.task, after=args.after,
-                                      sources=args.source, limit=args.limit)
-    if action == "resume":
-        return operations.continue_goal(store, args.request_id, resume=True)
-    if action == "status":
-        require(not (args.since or args.reference) or args.detail == "task", "use --detail task")
-        return operations.job_action(store, action, args.request_id, detail=args.detail,
-                                     since=args.since, reference=args.reference)
-    if action == "recover":
-        return operations.job_action(store, action, args.request_id, force=getattr(args, "force", False))
-    return operations.job_action(store, action, args.request_id)
+    given = {name: value for name, value in vars(args).items() if name not in ("action", "session")}
+    if action == "control":
+        given["data"] = read() if given.get("record") else None
+    elif action == "plan":
+        given["data"] = read() if given.get("case") is None else None
+    elif action == "recall":
+        given["text"] = sys.stdin.read() if given.get("text") == "-" else given.get("text")
+    elif action == "record":
+        given["data"] = read_exact()
+    elif any(item["name"] == "data" for item in interface.offered(interface.find(action), "terminal")):
+        given["data"] = read()
+    if action == "decide" and "action" in given["data"]:
+        confirm_owner(given["data"])
+        return operations.record_conflict_decision(store, given["data"], origin="operator")
+    return interface.call(store, action, given, side="terminal")
 
 
 def slash_arguments(argv):
@@ -719,14 +596,53 @@ def slash_arguments(argv):
 
 def exit_code(action, value):
     """Return 1 for a request without a usable result, and for a status of such a request."""
-    status = value.get("status")
-    if action == "delegate":
-        return int("READY" != status and value.get("result") != "PASS")
-    if action == "recover" and status == "INTERRUPTED":
-        return 0  # The command reached its goal.
-    return int(operations.lacks_result(value) or value.get("claim_state") == "ENDED"
-               or (status == "HANDED_OFF" or value.get("open_effects")) and action in {"execute", "resume"}
-               or status == "CANCELLED" and action in {"execute", "resume", "dispatch"})
+    return int(interface.failed(action, value))
+
+
+VALUE_TYPES = {"integer": int, "count": reference_count}
+
+
+def add_input(target, item, needed):
+    """Add one input of the contract as an argument or an option."""
+    more = {key: item[key] for key in ("choices", "default") if key in item}
+    if "help" in item:
+        more["help"] = item["help"].replace("%", "%%")
+    kind = item.get("type")
+    if kind in VALUE_TYPES:
+        more["type"] = VALUE_TYPES[kind]
+    if kind == "flag":
+        more["action"] = "store_true"
+    elif item.get("repeat"):
+        more["action"] = "append"
+    if item.get("argument"):
+        target.add_argument(item["name"], **more, **({} if needed else {"nargs": "?"}))
+        return
+    if "nargs" in item:
+        more.update(nargs=item["nargs"], metavar=tuple(item["metavar"]))
+    target.add_argument(item["option"], required=needed, **more)
+
+
+def command_parser():
+    """Build the parser of each command from the operation contracts."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name, row in interface.known().items():
+        terminal = interface.form(row, "terminal")
+        if not terminal.get("command", "").startswith("eng_sk "):
+            continue
+        command = commands.add_parser(name, help=row.get("summary", "").replace("%", "%%"))
+        if terminal.get("parser") == "own":
+            continue
+        needed, exclusive = interface.required(row, "terminal"), {}
+        for item in interface.offered(row, "terminal"):
+            if not (item.get("argument") or item.get("option")):
+                continue  # The command reads it from standard input.
+            target = command
+            if group := item.get("exclusive"):
+                target = exclusive.get(group) or exclusive.setdefault(group, command.add_mutually_exclusive_group())
+            add_input(target, item, item["name"] in needed)
+    return parser
 
 
 def main(argv=None):
@@ -739,112 +655,16 @@ def main(argv=None):
         from .benchmark.kb import main as kb_stats
 
         return kb_stats(argv[1:])
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--session")
-    commands = parser.add_subparsers(dest="action", required=True)
-    commands.add_parser("menu", help="view engineering controls and preview a local change")
-    usage_cmd = commands.add_parser("workflow-usage", help="read aggregate workflow incident and dispatch evidence")
-    usage_filter = usage_cmd.add_mutually_exclusive_group()
-    usage_filter.add_argument("--request-id")
-    usage_filter.add_argument("--goal-id")
-    commands.add_parser("benchmark", help="run, compare and verify the benchmark: eng_sk benchmark --help")
-    commands.add_parser("kb-stats", help="read-only statistics of the knowledge bases: eng_sk kb-stats --help")
-    cmd = commands.add_parser("control")
-    cmd.add_argument("command")
-    cmd.add_argument(
-        "--record", action="store_true", help="read a catalogue registration on stdin"
-    )
-    for action in (
-        "hook",
-        "budget",
-        "reconcile",
-        "inspect",
-        "stage",
-        "mcp",
-        "decide",
-        "stage-check",
-        "stage-result",
-    ):
-        commands.add_parser(action)
-    cmd = commands.add_parser("report", help="check and render supplied evidence and named project records on stdin")
-    cmd.add_argument("--view", choices=("json", "markdown"), default="json")
-    commands.add_parser(
-        "plan", help="compare decision routes from JSON on stdin"
-    ).add_argument("case", nargs="?", help="project-relative JSON case")
-    evaluate = commands.add_parser("evaluate")
-    evaluate.add_argument("resource")
-    evaluate.add_argument("--kb", default="engineering")
-    evaluate.add_argument("--revision", type=int, required=True)
-    evaluate.add_argument("--snapshot", required=True)
-    evaluate.add_argument("--scope", required=True)
-    evaluate.add_argument("--edition")
-    evaluate.add_argument("--locator")
-    route = commands.add_parser("route")
-    route.add_argument("role")
-    route.add_argument(
-        "--mode", choices=("wait", "discussion", "local-retrieval"), default="wait"
-    )
-    route.add_argument("--detail", choices=("full", "compact"), default="full")
-    cad = commands.add_parser("stage-cad")
-    cad.add_argument("operation")
-    cad.add_argument("--manifest", required=True)
-    commands.add_parser("confirm-vpn").add_argument("scope")
-    commands.add_parser("dispatch").add_argument("--resume", action="store_true")
-    for action in ("activate", "rollback"):
-        cmd = commands.add_parser(action)
-        cmd.add_argument("operation")
-        if action == "rollback":
-            cmd.add_argument("revision", nargs="?")
-            cmd.add_argument("--to-inactive", action="store_true")
-        else:
-            cmd.add_argument("revision")
-        cmd.add_argument("--reviewer", required=True)
-        cmd.add_argument("--previous", required=action == "rollback")
-    for action in ("prepare", "execute"):
-        commands.add_parser(action).add_argument("operation")
-    status = commands.add_parser("status")
-    status.add_argument("request_id")
-    status.add_argument("--detail", choices=("task", "decisions", "record"))
-    view = status.add_mutually_exclusive_group()
-    view.add_argument("--since")
-    view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
-    recall = commands.add_parser("recall", help="find earlier work on the object that a request names, with its context")
-    recall.add_argument("text", nargs="?", help="request text, or - for standard input. Without it, the reply gives each task")
-    recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
-                        help="source to search; repeat the option for several. The default is tasks. documents holds the Markdown files, "
-                             "helpers the functions of the Python files")
-    recall.add_argument("--operation", help="operation of the request, for the owner rules")
-    recall.add_argument("--task", help="request ID of the current task")
-    recall.add_argument("--limit", type=reference_count,
-                        help=f"number of references of one page, or all. The default is {operations.PASSAGE_PAGE} for the documents, "
-                             f"{operations.PASSAGE_PAGE} for the helpers and {operations.RECALL_PAGE} for the other sources")
-    recall.add_argument("--after", help="cursor of the previous page")
-    commands.add_parser("record", help="record work that an agent did outside the launcher from JSON on stdin; the record is REPORTED "
-                                       "and gives no authority")
-    delegate = commands.add_parser("delegate", help="prepare a part of a request for another agent from JSON on stdin")
-    delegate.add_argument("--check", action="store_true",
-                          help="compare the return of the agent with its receipt from JSON on stdin")
-    for action in ("resume", "recover", "cancel"):
-        cmd = commands.add_parser(action)
-        cmd.add_argument("request_id")
-        if action == "recover":
-            cmd.add_argument("--force", action="store_true", help="end the claim of a process that still runs")
-    args = parser.parse_args(argv)
+    args = command_parser().parse_args(argv)
     try:
-        store = Store(session=args.session)
+        # The contract belongs to the package. It needs no project and no journal.
+        store = None if args.action == "contract" else Store(session=args.session)
         if args.action == "menu":
             return menu(store)
-        if args.action == "workflow-usage":
-            state = store.snapshot()
-            require(policy.resolve(store, state)["harness"], "harness off")
-            from . import workflow_usage
-
-            value = workflow_usage.report(store, state, request_id=args.request_id, goal_id=args.goal_id)
-        elif args.action == "mcp":
+        if args.action == "mcp":
             action_mcp.serve(store)
             return 0
-        else:
-            value = invoke(store, args)
+        value = invoke(store, args)
         value = operations.expose_conflict_notice(value)
         if args.action == "report" and args.view == "markdown":
             from .reporting import emit_markdown
@@ -857,8 +677,6 @@ def main(argv=None):
             for child in value.get("conflict_notices", []):
                 print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
         print(json.dumps(value, ensure_ascii=False, allow_nan=False))
-        if args.action == "evaluate":
-            return 0 if value["applicable"] else 1
         return exit_code(args.action, value)
     except (
         ValueError,

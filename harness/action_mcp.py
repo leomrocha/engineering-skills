@@ -2,34 +2,23 @@
 
 import json
 import sys
-from . import components, operations
-from .policy import resolve
+from . import components, interface, operations
 from .state import require
 
 
 def serve(store):
-    tools = []
-    for action in ("inspect", "execute", "status", "cancel", "resume", "summary"):
-        args = {} if action == "inspect" else {"request_id": {"type": "string"}}
-        required = list(args)
-        if action in ("execute", "resume"):
-            args["response_mode"] = {"type": "string", "enum": ["compact", "full"]}
-        tools.append(
-            dict(
-                name="eng_sk_" + action,
-                description="Engineering job " + action + " in the operator journal.",
-                inputSchema=dict(
-                    type="object",
-                    properties=args,
-                    required=required,
-                    additionalProperties=False,
-                ),
-                annotations=dict(
-                    readOnlyHint=action in ("status", "inspect", "summary"),
-                    openWorldHint=False,
-                ),
-            )
+    tools = [
+        dict(
+            name=name,
+            description="Engineering job " + operation + " in the operator journal.",
+            inputSchema=interface.tool_schema(operation),
+            annotations=dict(
+                readOnlyHint=interface.find(operation).get("effect") == "read",
+                openWorldHint=False,
+            ),
         )
+        for name, operation in interface.tools().items()
+    ]
     initialized = ready = False
     for line in sys.stdin:
         ident = None
@@ -65,39 +54,11 @@ def serve(store):
             elif method == "tools/call":
                 require(components.effective(store, store.snapshot(), "mcp", components.ACTIONS),
                         "engineering-actions MCP is disabled")
-                name = event["params"]["name"]
-                args = event["params"].get("arguments", {})
-                require(name in [t["name"] for t in tools], "unknown operation")
-                action = name.removeprefix("eng_sk_")
-                if action == "inspect":
-                    require(args == {}, "unexpected arguments")
-                    state = store.snapshot()
-                    value = dict(policy=resolve(store, state), active=state["active"])
-                else:
-                    allowed = (
-                        {"request_id", "response_mode"}
-                        if action in ("execute", "resume")
-                        else {"request_id"}
-                    )
-                    require(
-                        "request_id" in args and args.keys() <= allowed,
-                        "invalid action arguments",
-                    )
-                    mode = args.get("response_mode", "full")
-                    require(mode in ("compact", "full"), "unknown response mode")
-                    key = args["request_id"]
-                    request_id = key
-                    if action in ("execute", "resume"):
-                        value = operations.continue_goal(
-                            store, key, resume=action == "resume", via_mcp=True)
-                    else:
-                        value = operations.job_action(
-                            store, "status" if action == "summary" else action, key,
-                            via_mcp=action in {"summary", "status"}
-                        )
-                    if (mode == "compact" or action == "summary") and "operation" in value:
-                        value = operations.compact_job(value)
-                value = operations.expose_conflict_notice(value)
+                action = interface.tool_operation(event["params"]["name"])
+                args = event["params"].get("arguments")
+                if type(args) is dict and type(args.get("request_id")) is str:
+                    request_id = args["request_id"]
+                value = interface.call(store, action, args, side="action_service")
                 notices = ([value["conflict_notice"]] if value.get("conflict_notice") else [])
                 notices.extend(item.get("notice", "") for item in value.get("conflict_notices", [])
                                if item.get("notice"))
@@ -105,7 +66,7 @@ def serve(store):
                 result = dict(
                     content=[dict(type="text", text=text_payload)],
                     structuredContent=value,
-                    isError=operations.lacks_result(value) or action in ("execute", "resume") and bool(value.get("open_effects")),
+                    isError=interface.failed(action, value),
                 )
             else:
                 raise ValueError("unknown method")

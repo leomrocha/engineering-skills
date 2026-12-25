@@ -11527,7 +11527,8 @@ def find_procedures(store, state, ask):
                 "procedures", "procedure", operation, revision, digest(stored), match,
                 "a name matches; check inputs, scope and permission before use", active=active, available=active,
                 availability_reason="active revision" if active else "another or no revision is active",
-                entry_point="eng_sk prepare " + operation, **recall_metadata(contract, ("role", "owner", "entry", "source")))))
+                entry_point="eng_sk prepare " + operation, **recall_metadata(contract, ("role", "owner", "entry")),
+                **({"procedure_source": note} if (note := recall_metadata(contract, ("source",)).get("source")) else {}))))
     rows.sort(key=lambda row: row[:3])
     return [row[-1] for row in rows], []
 

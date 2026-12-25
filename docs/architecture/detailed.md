@@ -51,7 +51,7 @@ flowchart TB
     tools -.-> reader
     kb -.-> collections
     config -->|runtime and policy| core
-    calls <-->|local command and receipt| core
+    calls <-->|"terminal command, action tool or library call, with one contract"| core
     calls <-->|MCP query and evidence| reader
     core -->|request source evidence| reader
     reader -->|read| collections
