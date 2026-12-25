@@ -453,6 +453,8 @@ class Store:
                 reason='only original'
             elif not job or job['state']!='success' or not job['improvement'] or job['improvement']['status']!='closed':
                 reason='unresolved compaction or improvement'
+            elif not evidence_verified(job['improvement']):
+                reason='closed result without verified evidence'
             else:
                 receipt=job['receipts'].get(str(n),{})
                 check(receipt.get('complete') and receipt['archive_sha256']==seal['compressed_sha256']
@@ -684,6 +686,7 @@ def records_for(store,n):
 
 
 def source_resolution(row,config):
+    """Find each cited statement in a named edition of the pinned snapshot. No code compares the claim with its text."""
     result=dict(ref=row['ref'],state='unresolved',citations=[])
     try:
         check(config is not None,'no pinned knowledge snapshot configured')
@@ -697,18 +700,75 @@ def source_resolution(row,config):
                 check(os.path.samestat(before, path.stat()), 'snapshot replaced during open')
                 check(hashlib.file_digest(stream,'sha256').hexdigest()==config['sha256'],'snapshot digest changed')
                 for id_ in row['sources']:
-                    hit=db.execute('SELECT s.statement_id,e.edition_id,e.revision,x.locator,e.url '
+                    hit=db.execute('SELECT s.statement_id,e.edition_id,e.revision,x.locator,e.url,s.statement_text '
                         'FROM source_statement s JOIN document_section x USING(section_id) '
                         'JOIN document_edition e USING(edition_id) WHERE s.statement_id=?',(id_,)).fetchone()
                     check(hit and hit[1] in row['versions'],'unknown statement or edition: '+str(id_))
-                    result['citations'].append(dict(zip(('statement','edition','revision','locator','url'),hit)))
+                    result['citations'].append(dict(zip(('statement','edition','revision','locator','url','statement_text'),hit)))
                 after = os.fstat(stream.fileno())
                 check((before.st_mtime_ns,before.st_size)==(after.st_mtime_ns,after.st_size),
                       'snapshot changed during lookup')
-        result.update(state='verified',kb_sha256=config['sha256'])
+        used={c['edition'] for c in result['citations']}
+        unused=[v for v in row['versions'] if v not in used]
+        text='Each cited statement exists in a named edition. No comparison of the claim with statement_text ran.'
+        if unused:
+            text+=' No cited statement belongs to these editions: '+', '.join(map(str,unused))+'.'
+        result.update(state='resolved',kb_sha256=config['sha256'],claim_compared=False,
+                      versions_without_source=unused,text=text)
     except (ValueError,OSError,sqlite3.Error,TypeError) as error:
         result.update(reason=str(error),citations=[])
     return result
+
+
+def evidence_check(items):
+    """Read each evidence file of a result and mark it verified, or not verified with the cause."""
+    check(isinstance(items,list),'evidence must be a list of objects with path and sha256')
+    files=[]
+    for item in items:
+        row=dict(path=item.get('path'),sha256=item.get('sha256')) if isinstance(item,dict) else dict(path=None,sha256=None)
+        cause=None
+        if not isinstance(row['path'],str) or not row['path']:
+            cause='no path given'
+        else:
+            path=Path(row['path']).absolute()
+            row['file']=str(path)
+            try:
+                if not path.exists():
+                    cause='absent file'
+                elif not path.is_file():
+                    cause='no regular file'
+                elif not row['sha256']:
+                    cause='no sha256 given'
+                else:
+                    with path.open('rb') as stream:
+                        if hashlib.file_digest(stream,'sha256').hexdigest()!=row['sha256']:
+                            cause='other digest'
+            except (OSError,ValueError) as error:
+                cause='unreadable file: '+str(error)
+        files.append(dict(row,state='not verified',cause=cause) if cause else dict(row,state='verified'))
+    return dict(checked=now(),files=files)
+
+
+def evidence_verified(result):
+    return any(f['state']=='verified' for f in (result.get('evidence_check') or {}).get('files',[]))
+
+
+def evidence_text(result):
+    files=(result.get('evidence_check') or {}).get('files',[])
+    lines=['Evidence not verified: '+str(f.get('file') or 'evidence without a path')+' ('+f['cause']+').'
+           for f in files if f['state']!='verified']
+    if not files:
+        lines.append('The result names no evidence file.')
+    if result['status']=='closed' and not evidence_verified(result):
+        lines.append('This closed result has no verified evidence, and the cleanup keeps its segments.')
+    return ' '.join(lines) or 'Each evidence file has the given digest.'
+
+
+def same_closed_result(previous,result):
+    """True when result repeats previous and keeps each of its evidence entries. It can add evidence."""
+    def claim(row):
+        return {k:v for k,v in row.items() if k not in ('evidence','evidence_check')}
+    return claim(previous)==claim(result) and all(e in result.get('evidence',[]) for e in previous.get('evidence',[]))
 
 
 def build_handoff(store,job):
@@ -867,7 +927,7 @@ def candidate(store,ref):
     batch=next((dict(id=k,state=job['state']) for k,job in state['jobs'].items() if n in job['segments']),None)
     # A later batch can record a disposition for an earlier entry, so read each batch.
     results=[dict(batch=k,disposition=r['dispositions'][ref],
-                  **{f:r[f] for f in ('status','owner','outcome','test_ref')})
+                  evidence_check=r.get('evidence_check'),**{f:r[f] for f in ('status','owner','outcome','test_ref')})
              for k,job in sorted(state['jobs'].items(),key=lambda item:int(item[0]))
              for r in job.get('history',[]) if ref in r.get('dispositions',{})]
     absent=[k for k in ('candidate','conditions','refs','sources','versions','replay_tests','repair',*CANDIDATE_TEXT)
@@ -963,14 +1023,23 @@ def action(store,args):
         if result['status']=='closed':
             check(all(d in ('accepted','rejected') for d in dispositions.values()),'unresolved candidate')
             for row in work['knowledge_candidates']:
-                check(dispositions[row['ref']]!='accepted' or row['resolution']['state']=='verified','knowledge pin unresolved')
+                # A stored handoff of an earlier version names the same state 'verified'.
+                check(dispositions[row['ref']]!='accepted' or row['resolution']['state'] in ('resolved','verified'),
+                      'knowledge pin unresolved')
+        result.pop('evidence_check',None)
+        if 'evidence' in result:
+            result['evidence_check']=evidence_check(result['evidence'])
         previous=job.get('improvement')
-        check(not previous or previous['status']!='closed' or previous==result,'conflicting closed result')
-        if previous!=result:
+        check(not previous or previous['status']!='closed' or same_closed_result(previous,result),'conflicting closed result')
+        def content(row):
+            return dict(row,evidence_check=(row.get('evidence_check') or {}).get('files'))
+        if previous and content(previous)==content(result):
+            result=previous
+        else:
             job.setdefault('history',[]).append(result)
         job['improvement']=result
         store.save()
-        return result
+        return dict(result,text=evidence_text(result))
     if op=='preview':
         p=store.preview()
         return dict(plan=p,forecast=dict(reclaimable_logical_bytes=p['bytes'],

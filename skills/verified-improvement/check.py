@@ -166,7 +166,8 @@ def qualify(package, patch, review, receipt):
             run_cases(root, receipt, stage, expected)
             if snapshot(root) != after:
                 raise ValueError('case changed installation files')
-        receipt.update(state='VERIFIED_LOCAL', review=review, rollback_exact=True)
+        receipt.update(state='VERIFIED_LOCAL', review=review, rollback_exact=True,
+                       effect='route added' if baseline == 'absent' else 'no regression, no improvement shown')
 
 
 def main():

@@ -74,11 +74,13 @@ class RoutingCheckerTests(unittest.TestCase):
         return receipt
 
     def test_current_and_legacy_replay(self):
-        for fixture,capability,path in ((self.fixture(),'supported',WRITING),
-                                       (self.fixture(LEGACY,CURRENT),'absent',CLI)):
+        for fixture,capability,path,effect in (
+                (self.fixture(),'supported',WRITING,'no regression, no improvement shown'),
+                (self.fixture(LEGACY,CURRENT),'absent',CLI,'route added')):
             with self.subTest(capability=capability):
                 r=self.execute(fixture,True)
                 self.assertEqual(r['baseline_route'],capability)
+                self.assertEqual(r['effect'],effect)
                 self.assertTrue(r['rollback_exact'])
                 self.assertEqual(r['changed_paths'],{'replay':[path],'rollback':[]})
                 self.assertEqual(len(r['checks']),15)
@@ -92,6 +94,13 @@ class RoutingCheckerTests(unittest.TestCase):
                 r=self.execute(fixture,False)
                 self.assertEqual(r['checks'][-1]['stage'],stage)
                 self.assertFalse(r['checks'][-1]['passed'])
+                self.assertNotIn('effect',r)
+
+    def test_skill_description_names_the_logbook_and_the_routing_replay(self):
+        text=(ROOT/'skills/verified-improvement/SKILL.md').read_text()
+        description=next(line for line in text.splitlines() if line.startswith('description: '))
+        self.assertIn('logbook',description)
+        self.assertIn('routing',description)
 
     def test_malformed_and_nonobject_resolver_output(self):
         for output in ("print('broken-json')", "print('null')", "print('[]')"):
