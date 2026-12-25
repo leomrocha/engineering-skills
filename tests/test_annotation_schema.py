@@ -7,7 +7,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kb'))
 from annotation_schema import public_annotations, validate_annotation_fields
 
 
+WITHHELD = {'annotations_withheld': {
+    'quantities': '1 of 1 entries of quantities have no valid form, so this reply does not hold them: quantities[0].'}}
+
+
 class PublicAnnotationSchema(unittest.TestCase):
+    def test_an_invalid_entry_takes_no_other_entry_out(self):
+        bore, length = dict(name='bore', value=20, unit='mm'), dict(name='length', value=5, status='estimated', private='secret')
+        value = dict(quantities=[bore, length], coordinates=[dict(axis='x', value=1), dict(axis='y')])
+        found = public_annotations(value)
+        self.assertEqual(found, dict(schema_version=1, quantities=[bore], coordinates=[dict(axis='x', value=1)], annotations_withheld=dict(
+            quantities='1 of 2 entries of quantities have no valid form, so this reply does not hold them: quantities[1].',
+            coordinates='1 of 2 entries of coordinates have no valid form, so this reply does not hold them: coordinates[1].')))
+        self.assertEqual(validate_annotation_fields(value), ['coordinates[1]', 'quantities[1]'])
+        self.assertEqual(public_annotations(dict(quantities=[length])), WITHHELD)
+        self.assertNotIn('annotations_withheld', public_annotations(dict(quantities=[bore])))
+
     def test_common_schema_projects_named_quantities_and_evidence_groups(self):
         value = {
             'schema_version': 1,
@@ -39,10 +54,10 @@ class PublicAnnotationSchema(unittest.TestCase):
             'author_id': 'private',
         })}
         projected = public_annotations(raw['annotations'])
-        self.assertIsNone(projected)
+        self.assertEqual(projected, WITHHELD)
         self.assertEqual((raw['object'], raw['passage_id']), ('30 60', 'p:96:0033'))
         self.assertEqual(validate_annotation_fields(raw['annotations']),
-                         ['confidence', 'quantities', 'ratio', 'unresolved'])
+                         ['confidence', 'quantities[0]', 'ratio', 'unresolved'])
         siblings = public_annotations({'schema_version': 1,
             'quantities': [{'name': 'width', 'value': 30, 'unit': 'mm', 'status': 'source_reported'}],
             'dimensions': [{'name': [], 'value': 30}], 'verification_status': ['verified']})
@@ -51,7 +66,7 @@ class PublicAnnotationSchema(unittest.TestCase):
         self.assertNotIn('verification_status', siblings)
         self.assertIsNone(public_annotations({'schema_version': 2,
                                               'quantities': [{'name': 'width', 'value': 30}]}))
-        self.assertIsNone(public_annotations({'quantities': [{'name': 'width', 'value': 10**400, 'unit': 'mm'}]}))
+        self.assertNotIn('quantities', public_annotations({'quantities': [{'name': 'width', 'value': 10**400, 'unit': 'mm'}]}))
 
     def test_alias_extensions_require_exact_type_and_explicit_visibility(self):
         annotations = {'project_code': 'A-7', 'review_count': 3, 'author_id': 'private'}
@@ -94,7 +109,8 @@ class PublicAnnotationSchema(unittest.TestCase):
             {'figure': {'number': 22, 'axes': [{'axis': 'x', 'label': 'D', 'private': 'x'}]}},
         ):
             projected = public_annotations({'schema_version': 1, **value})
-            self.assertEqual(projected, {'schema_version': 1})
+            self.assertEqual(projected, {
+                'schema_version': 1, **(WITHHELD if 'quantities' in value else {})})
 
     def test_page_locator_keeps_nested_document_geometry(self):
         locator = {'document_id': 'doc:fixture-1',
