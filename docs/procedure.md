@@ -120,7 +120,9 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    Ask the owner each question in `questions`. Then send the same goal with `answers`. `condition` is the exact text of the candidate, and one answer decides each candidate with this text. `true` and `false` need `evidence`, and `"unknown"` needs `question`. The code does not prove an answer. `usable` lists the candidates that match, apply, are available and are permitted. With two or more, the owner decides.
 
-   `partial` lists each step of a stored procedure whose ID, action or output name agrees with the goal, also when no complete procedure agrees. `status`, `matched` and the stored search do not count these rows. `procedure` and `step` name the step, and `problem` gives the reason why this revision cannot run, or `null`. `bound` tells that the step has its own file. `results` holds the stored results of this step for the present files, the newest first. Compare `inputs` of a result with the task before you use it. Each page holds the complete list.
+   `partial` lists each step of a stored procedure whose ID, action or output name agrees with the goal, also when no complete procedure agrees. `status`, `matched` and the stored search do not count these rows. `procedure` and `step` name the step, and `problem` gives the reason why this revision cannot run, or `null`. `bound` tells that the step has its own file. `results` holds the stored results of this step for the present files, the newest first, and `results_total` gives their number. Compare `inputs` of a result with the task before you use it.
+
+   `--limit` also applies to `partial`. One place holds one result, or one step without a result. `partial_total` gives the number of steps and results. `partial_next` gives the command with `--partial-after` for the next page, or `null`. `next` continues the candidates and starts `partial` again at its first page. If the stored results change, the launcher rejects the old cursor and gives the command to restart the search.
 
 
 9. **Record the choice and repeat a search**
@@ -171,20 +173,24 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    given = json.load(open(sys.argv[1]))
    print(json.dumps({"net": given["steps"]["area"]["area"] * given["stress"]["value"]}))
    ```
-   Each step has `entry`, or no step has it. `entry` names the entry of the contract or a Python file of `dependencies`. The last step has the entry of the contract, and its result is the result of the procedure. `inputs` names the inputs in `definition.inputs` that the step reads. `needs` names earlier steps, and the file finds their results in `steps`. `outputs` has the form of `definition.outputs`, and the launcher checks the result of the step with it. The steps run in the order of the list. `timeout_s` and `message_limit` apply to each step.
+   Each step has `entry`, or no step has it. `entry` names the entry of the contract or a Python file of `dependencies`. The last step has the entry of the contract, and its result is the result of the procedure. `inputs` names the inputs in `definition.inputs` that the step reads. `needs` names earlier steps, and the file finds their results in `steps`. `outputs` has the form of `definition.outputs`, and the launcher checks the result of the step with it. For each input in `definition.inputs`, at least one step must list that input or its parent object. `stage` refuses an input that no step lists. The steps run in the order of the list. `timeout_s` and `message_limit` apply to each step.
 
-   A step reads its declared inputs, the results in `needs`, its own file and each dependency that is no entry of another step. A read of another input or an import of the file of another step fails in this step. Put shared code in a dependency without a step. A step with `entry` states that equal inputs give an equal result. Leave `entry` out for a calculation that reads the time or a random value.
+   A step reads its declared inputs, the results in `needs`, its own file and each dependency that is no entry of another step. The file does not receive another input. A direct read of it, for example `given["width"]`, and an import of the file of another step fail in this step. A read with a default value, for example `given.get("width", 1)`, does not fail and gives the default. The launcher cannot see this read: list each input that the file reads. Put shared code in a dependency without a step. A step with `entry` states that equal inputs give an equal result. Leave `entry` out for a calculation that reads the time or a random value.
+
+   A request value that `definition.inputs` does not state gives `BLOCKED`, and `gap` names the value. The launcher itself reads each field of `require_input` and the fields `facts`, `input_versions`, `purpose` and `scope`. A request can hold them, and a step does not receive them until `definition.inputs` states them.
 
    `eng_sk execute`, `eng_sk resume` and `eng_sk status` give `steps` with one row for each step. `state` is one of these values:
 
-   - `verified`: this request ran the step, and the result fits `outputs`.
-   - `reused`: the launcher took a stored result. `request_id` names the request that ran the step.
+   - `verified`: this request ran the step, and the result fits `outputs`. After `eng_sk resume`, a step that an earlier run of the same request finished keeps this state. It did not run again.
+   - `reused`: the launcher took the stored result of another request. `request_id` names the request that ran the step.
    - `failed`: the step gave no valid result.
    - `not_started`: the step did not run.
 
-   The launcher uses a stored result when the files, the declared inputs in their declared units, `outputs`, the results in `needs`, the host and the project are equal. The earlier request belongs to the same user and session, no rollback removed its revision, and no verdict refuses its result. The launcher checks the policy and the permission of the present request first. A correction of one file keeps the results of the steps that do not read the changed part. Two stored results of one step with equal inputs and different values stop the reuse. `recheck` in a request runs each step again.
+   The launcher uses a stored result when the files, the declared inputs in their declared units, `outputs`, the results in `needs`, the host and the project are equal. The earlier request belongs to the same user and session, no rollback removed its revision, no verdict refuses its result, and its authority did not change during its run. The launcher checks the policy and the permission of the present request first, and again before each further step. A correction of one file keeps the results of the steps that do not read the changed part. Two stored results of one step with equal inputs and different values stop the reuse. `recheck` in a request runs each step again.
 
-   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. The command runs nothing.
+   If the operator turns off the harness, disables a required component or changes the active revision during a run, the launcher stops before the next step. The request ends as `QUARANTINED`, and `gap` names the cause. The launcher excludes those step results from reuse even after `eng_sk cancel`. Restore the authority and send a new request ID. It runs these steps again. When an active goal blocks the request, it ends as `INTERRUPTED`, and `eng_sk resume REQUEST_ID` continues after the goal permits it. After a failed journal write (`quarantine_cause` is `journal_write`) the steps stay usable.
+
+   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. When the launcher refuses the request now, for example for a disabled skill, `state` is `withheld`, `reason` names the cause and the row holds no result. The command runs nothing.
 
    After a failure, `failed_step` names the step in `id` and its state in `condition`. `evidence` holds the values that the step read, the request and digest of each result that it used, and the complete message. `completed` and `not_started` list the other steps. `cause` gives the recovery:
 

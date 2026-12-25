@@ -1,6 +1,8 @@
 """Source qualification for project-scoped recall over synthetic receipts."""
 
+import contextlib
 from contextlib import closing
+import io
 import json
 import os
 from pathlib import Path
@@ -1426,6 +1428,43 @@ class SourceRecallTests(RecallProject):
         self.assertEqual({row["cause"] for row in reply["recovery"]["causes"]}, {"catalogue-unavailable"})
         self.assertIn("gone", {row["kb"] for row in reply["recovery"]["causes"]})
         self.assertEqual(self.source(reply, "knowledge")["outcome"], "unavailable")
+
+    def test_the_rest_of_a_long_recovery_has_a_command_and_a_call(self):
+        from mcp_catalog import coordinator
+        from resources import query
+
+        folder, count = self.knowledge(("first",), 1), 7
+        with closing(sqlite3.connect(folder / "first.sqlite3")) as db:
+            for number in range(count):
+                db.execute("INSERT INTO discovery_source(source_id,edition_id,source_sha256,source_kind,title,discovery_status,"
+                           "text_status,ocr_status,updated_at) VALUES(?,'e',?,'pdf','Scan','ready','no_native_text','pending','t')",
+                           (f"scan{number}", digest(number)))
+            db.commit()
+
+        def documents(recovery):
+            return [row["source_id"] for cause in recovery["causes"] if cause["kb"] == "first" for row in cause.get("documents", ())]
+
+        def recall(limit, text="planet carrier"):
+            return operations.recall_page(self.store, self.store.snapshot(), text, sources=["knowledge"], limit=limit)
+
+        first = recall(3)["recovery"]
+        self.assertEqual(documents(first), ["scan0", "scan1", "scan2"])
+        words = shlex.split(first["rest"]["command"])
+        self.assertEqual((words[words.index("--limit") + 1], words[words.index("--source") + 1]), ("all", "knowledge"))
+        with contextlib.chdir(self.project), contextlib.redirect_stdout(io.StringIO()) as output:
+            cli.main(words[1:])
+        whole = json.loads(output.getvalue())["recovery"]
+        self.assertEqual(documents(whole), [f"scan{number}" for number in range(count)])
+        self.assertNotIn("rest", whole)
+        self.assertNotIn("rest", recall(count)["recovery"])
+        seen, part = documents(first), first["rest"]
+        with coordinator(None, query, project=self.store.project, session_id=self.store.session) as (call, _):
+            while part:
+                found = call(None, part["tool"], part["arguments"])["recovery"]
+                seen += documents(found)
+                offsets = [row["next_offset"] for row in found["causes"] if row.get("next_offset")]
+                part = offsets and dict(part, arguments=dict(part["arguments"], recovery_offset=offsets[0]))
+        self.assertEqual(seen, documents(whole))
 
     def test_a_provision_of_a_long_page_and_of_twelve_sources_is_complete(self):
         names = [f"base{number:02}" for number in range(12)]

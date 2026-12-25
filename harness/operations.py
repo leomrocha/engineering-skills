@@ -7428,11 +7428,26 @@ class RunStopped(RuntimeError):
     """A cancellation or another claim ended this run between two steps. The failure says nothing about the procedure."""
 
 
+class AuthorityEnded(RuntimeError):
+    """The authority of this run changed between two steps. The launcher starts no further step."""
+
+    def __init__(self, reason, status="QUARANTINED"):
+        super().__init__(reason)
+        self.status = status
+
+
+def authority_ended(job):
+    """Tell that the authority changed during the last run of a job. A later cancellation does not change this fact."""
+    last = (job.get("failed_attempts") or [{}])[-1]
+    status = last.get("status") if job.get("status") == "CANCELLED" else job.get("status")
+    return status == "QUARANTINED" and job.get("quarantine_cause") != "journal_write"
+
+
 def step_jobs(store, state):
     """Return the jobs of the caller whose step results can be used again, the newest first."""
     jobs = sorted((job for job in state["jobs"].values() if job.get("steps")), key=lambda job: -(job.get("started") or 0))
     return [job for job in jobs if own_job(store, job) and job.get("revision") not in state["quarantine"]
-            and not rejected_result(job, state)]
+            and not authority_ended(job) and not rejected_result(job, state)]
 
 
 def stored_steps(jobs):
@@ -7455,6 +7470,20 @@ def step_source(store, state, job):
     return stored_steps(() if job["request"].get("recheck") else step_jobs(store, state))
 
 
+def run_refusal(store, state, job, contract):
+    """Return the reason why the launcher refuses to run a prepared request now, or None. A blocked request has its gap."""
+    from . import capabilities
+
+    try:
+        require("local" in resolve(store, state)["locations"], "local operation disallowed by policy")
+        capabilities.require_procedure_skills(store, state, contract)
+        if job["status"] == "PENDING":
+            check(store, state, job)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return str(error)
+    return None
+
+
 def job_steps(store, state, job):
     """Return the steps of a job, or before its run the steps that a stored result covers. It runs nothing."""
     if job.get("steps"):
@@ -7469,7 +7498,11 @@ def job_steps(store, state, job):
             return []
     except ValueError:
         return []  # An earlier version stored this definition without a check. The catalogue names its defect.
-    rows = registry.step_rows(store.key, snapshot, job["request"]["input"], step_source(store, state, job))
+    refusal = run_refusal(store, state, job, snapshot["contract"])
+    source = stored_steps(()) if refusal else step_source(store, state, job)
+    rows = registry.step_rows(store.key, snapshot, job["request"]["input"], source)
+    if refusal:
+        return [dict(row, state="withheld", reason=refusal) for row in rows]
     return [dict(row, state="reusable" if "result" in row else "to_run") for row in rows]
 
 
@@ -7690,6 +7723,18 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             active = state["jobs"][ident]
             if active["status"] != "CLAIMED" or active["claim"] != job["claim"] or active.get("cancel_requested"):
                 raise RunStopped("job cancelled")
+            # The next step needs the same authority as the start of the run and the use of its result.
+            try:
+                require_goal_guard(state, goal_guard, ident)
+                check(store, state, active)
+                if via_mcp:
+                    require(components.effective(store, state, "mcp", components.ACTIONS), "engineering-actions MCP is disabled")
+            except Exception as error:
+                raise AuthorityEnded(str(error)) from error
+            try:
+                require_goal_request_guard(store, state, active, goal_guard=goal_guard)
+            except ValueError as error:
+                raise AuthorityEnded(str(error), "INTERRUPTED") from error
             active["steps"] = rows
 
     # Recheck filesystem and journal observations after the worker boundary.
@@ -7813,6 +7858,10 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 active.update(record)
                 if active.get("publication", {}).get("status") == "PREPARED" and isinstance(exc, OSError):
                     active.update(status="INTERRUPTED", gap=str(exc))
+                elif isinstance(exc, AuthorityEnded):
+                    active.update(status=exc.status, gap=str(exc))
+                    if exc.status == "INTERRUPTED":
+                        active["recovery_reference"] = dict(id=ident, action="resume")
                 elif "output" in locals():
                     state["quarantine"].append(
                         dict(
@@ -10012,7 +10061,7 @@ def find_knowledge(store, state, clauses, offset, count, size):
         if not kept:
             gaps = [f"{row['kb']} (unavailable)" for row in inventory if "error" in row]
             recovery = call(None, "search_kbs", dict(term=term, mode="auto", page_size=size)).get("recovery")
-            return [], 0, None, gaps, "unavailable", without_command(recovery)
+            return [], 0, None, gaps, "unavailable", recall_recovery(recovery, term, size)
 
         def page(start, **selection):
             return call(None, "search_kbs", dict(selection, term=term, mode="auto", page_size=size, offset=start,
@@ -10052,13 +10101,20 @@ def find_knowledge(store, state, clauses, offset, count, size):
                               dict(reason="the record cannot be read", terms=[]), "the record cannot be read"))
     gaps += unread_sources(result)
     # The first search names each source, also a source without a stable page.
-    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete", without_command(
-        recovery if "recovery" in result or not result["page"]["total"] else None)
+    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete", recall_recovery(
+        recovery if "recovery" in result or not result["page"]["total"] else None, term, size)
 
 
-def without_command(recovery):
-    """The recovery of a knowledge search without the command of this same recall."""
-    return recovery and {name: value for name, value in recovery.items() if name != "earlier_work"}
+def recall_recovery(recovery, term, size):
+    """The recovery of a knowledge search without the command of this same recall, and with the call for the rest of its lists."""
+    if not recovery:
+        return recovery
+    result = {name: value for name, value in recovery.items() if name != "earlier_work"}
+    following = [row["next_offset"] for row in (recovery.get("page", {}), *recovery.get("causes", ())) if row.get("next_offset")]
+    if following:
+        result["rest"] = dict(tool="search_kbs", arguments=dict(
+            term=term, mode="auto", page_size=size, recovery_limit=size, recovery_offset=min(following)))
+    return result
 
 
 def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE):
@@ -10131,6 +10187,9 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     def command(**options):
         return recall_command(store, repeat, operation=operation, task=task, limit=limit, **options)
 
+    if recovery and "rest" in recovery:
+        recovery["rest"]["command"] = recall_command(
+            store, repeat, operation=operation, task=task, sources=("knowledge",), limit="all")
     own = [job for job in state["jobs"].values() if own_job(store, job)]
     counts, without = {}, 0
     for job in own:
