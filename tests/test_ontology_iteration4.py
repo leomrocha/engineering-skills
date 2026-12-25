@@ -596,6 +596,11 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertIn('No date was given', json.loads(out.stdout)['note'])
             self.assertIsNone(json.loads(defects.read_text())['as_of'])
+            # A record with a date is no defect: it stands beside the lists.
+            written = json.loads(defects.read_text())
+            self.assertNotIn('dated', written['lists'])
+            self.assertEqual(len(written['dated']), json.loads(out.stdout)['dated']['count'])
+            self.assertTrue(written['dated'])
             checks = Path(tmp) / 'checks.json'
             for as_of, expected in (('2026-05-31', False), ('2026-06-01', True)):
                 checks.write_text(json.dumps(dict(as_of=as_of)))
@@ -1607,6 +1612,14 @@ class GateTests(GateFixture, unittest.TestCase):
         lists = json.loads((self.out / 'defects' / 'source.cq.json').read_text())['lists']
         self.assertEqual(lists, dict(not_passed=[], no_level=[['CQ-T-03', 'FAIL']], without_block=[['CQ-T-04'], ['CQ-T-06']],
                                      accepted_absence=[['Q-5', 'No source answers it.']]))
+
+    def test_a_question_row_without_a_level_is_named(self):
+        (self.folder / 'questions.md').write_text(
+            '| ID | Title |\n|---|---|\n| S005 | RDF Schema |\n\n' + GATE_QUESTIONS + '| CQ-T-03 | | Three? |\n| CQ-T-07 | | Seven? |\n'
+            '| CQ-T-08 | open | Eight? |\n\n| ID | Level | Question |\n|---|---|---|\n| CQ-T-09 | l1 | Nine? |\n')
+        found = ontology.gate(self.db, self.out, self.inputs)['source']['cq']
+        self.assertEqual(found['information'], 'INCOMPLETE')
+        self.assertIn('Blocks without a level (1): CQ-T-03. Questions without a block (3): CQ-T-07, CQ-T-08, CQ-T-09.', found['reason'])
 
     def test_a_gate_with_a_block_for_each_question_names_nothing_missing(self):
         (self.folder / 'questions.md').write_text(GATE_QUESTIONS + '| CQ-T-03 | L1 | Question three? |\n')
