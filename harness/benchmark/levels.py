@@ -279,8 +279,11 @@ class Runner:
 
     def index_bundled(self):
         for relative in json.loads((ROOT / 'kb/mcp-catalog.json').read_text(encoding='utf-8')).values():
-            if (ROOT / relative).is_file():
-                self.index(ROOT / relative)
+            path = ROOT / relative
+            if not path.exists():
+                path = path.with_name('mini-' + path.name)      # the subset that the server reads in its place
+            if path.is_file():
+                self.index(path)
 
     def index(self, path):
         """Build the search index of one knowledge base, as the documentation tells the user. A fresh index costs no time."""

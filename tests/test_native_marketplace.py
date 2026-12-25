@@ -66,9 +66,6 @@ class NativeMarketplace(unittest.TestCase):
         self.assertEqual(len(commands.FAMILIES), len(manifest['command_skills']))
 
     def assert_catalog(self, rows, expected):
-        # A checkout without the large file of this alias names it with its error.
-        if not (ROOT / 'kb/software-engineering/ontology.sqlite3').is_file():
-            rows = [row for row in rows if row['kb'] != 'software-engineering' or 'error' not in row]
         self.assertCountEqual([row['kb'] for row in rows], expected)
         self.assertFalse([row for row in rows if 'error' in row])
 
@@ -182,9 +179,7 @@ class NativeMarketplace(unittest.TestCase):
             ]
             project_subdir = work / 'user_project' / 'subdirectory'
             project_subdir.mkdir(parents=True)
-            canonical = {'engineering', 'ontology-engineering', 'controlled-language'}
-            if (ROOT / 'kb/software-engineering/ontology.sqlite3').is_file():
-                canonical.add('software-engineering')
+            canonical = {'engineering', 'ontology-engineering', 'controlled-language', 'software-engineering'}
             timeout = 300  # ends a server that hangs; the test measures no speed
             # A server reads a file without a stored check completely. Take the checks that this computer stored, and
             # store the absent ones as the build of the search index does. A stamp of an older file has no effect.

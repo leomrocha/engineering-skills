@@ -56,6 +56,12 @@ def code_digests(runtime, files):
             or (rel.parts[0] == 'kb' and len(rel.parts) == 2 and rel.suffix in CODE_SUFFIXES)}
 
 
+def installed_name(root, name):
+    """The path that the server reads below root: name, or its subset mini-NAME when nothing exists at name."""
+    mini = Path(name).with_name('mini-' + Path(name).name)
+    return mini.as_posix() if not os.path.lexists(root / name) and (root / mini).is_file() else name
+
+
 def is_database(path):
     try:
         with path.open('rb') as handle:
@@ -93,10 +99,7 @@ def data_root_state(project, runtime):
             raise ValueError(f'the folder of data_root is no Git checkout: {root}')
     except (OSError, ValueError) as error:
         return dict(result, state='invalid', message=f'{name} names no usable data checkout: {error}.' + affected + form)
-    for alias, path in files.items():       # the server reads this subset when the complete database is absent
-        mini = Path(path).with_name('mini-' + Path(path).name)
-        if not os.path.lexists(root / path) and (root / mini).is_file():
-            files[alias] = mini.as_posix()
+    files = {alias: installed_name(root, path) for alias, path in files.items()}
     absent = sorted(alias for alias, path in files.items() if not (root / path).is_file())
     other = sorted(alias for alias in set(files) - set(absent) if not is_database(root / files[alias]))
     readable = sorted(set(files) - set(absent) - set(other))

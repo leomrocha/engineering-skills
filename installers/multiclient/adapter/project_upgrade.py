@@ -100,6 +100,7 @@ def transition_root(raw, retained):
     paths = json.loads((setup.ROOT.parents[1] / 'kb/mcp-catalog.json').read_text())
     status = {}
     for alias, name in paths.items():
+        name = setup.installed_name(root, name)
         setup.ensure_no_symlink_ancestors(root, Path(name))
         target = root / name
         if target.exists() and not target.is_file():

@@ -5,7 +5,7 @@ import argparse, base64, contextlib, datetime, fcntl, hashlib, json, logging, os
 from pathlib import Path
 
 from bind_runtime import (read_manifest, stage_runtime, tree_hash, digest_files, sha_file, code_digests,
-                          data_root_state)
+                          data_root_state, installed_name)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent

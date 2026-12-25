@@ -703,7 +703,7 @@ def read_annotation_extensions(config):
 
 
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
-SUBSET = ('This file is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
+SUBSET = ('{file} is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
           'not show that the complete knowledge base has no record.')
 
 
@@ -925,7 +925,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             identities[identity] = alias
             info.update(layers=layers, tools=ops, _identity=identity)
             if alias in canonical and path == mini_file(data_root / canonical[alias]):
-                info['subset'] = SUBSET
+                info['subset'] = SUBSET.format(file=path.relative_to(data_root).as_posix())
         except OSError:
             info.update(error='cannot access designated KB file', tools=[])
         except (ValueError, sqlite3.Error) as exc:
