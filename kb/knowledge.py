@@ -32,7 +32,11 @@ def search(db, term):
 
 def infer(db, case, *, pinned_only=False):
     evidence = {r['id']:r for r in records(db,'evidence')}
-    withdrawn = {r.get('supersedes') for r in evidence.values() if r['status']=='withdrawn'}
+    withdrawn = {}
+    for r in evidence.values():
+        if r['status']=='withdrawn' and 'supersedes' in r:
+            for item in r.get('relations',{}).get('supersedes',[r['supersedes']]):
+                withdrawn.setdefault(item,[]).append(r['id'])
     versions = case.get('rule_versions',{})
     available = records(db,'rule')
     latest = {r['id']:r['version'] for r in available}
@@ -82,8 +86,11 @@ def infer(db, case, *, pinned_only=False):
             else:
                 result = 'UNKNOWN'
             facts[r['output']] = result
-            proof.append(dict(rule=r, applicability=scope, premises=inputs, result=result,
-                              citation=citation))
+            row = dict(rule=r, applicability=scope, premises=inputs, result=result, citation=citation)
+            if citation['id'] in withdrawn:
+                row['reason'] = (f"The withdrawn statement {', '.join(withdrawn[citation['id']])} supersedes the cited "
+                                 f"statement {citation['id']}. The validity of the citation is unknown.")
+            proof.append(row)
             pending.remove(r)
     return dict(inputs=case, proof=proof, decision='OPEN')
 

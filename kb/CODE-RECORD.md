@@ -27,7 +27,7 @@ Statement layer DDL. All statements use `CREATE ... IF NOT EXISTS`.
 | `source_statement` | table | `statement_id` PK, `section_id` FK, `statement_kind` in (`requirement`, `recommendation`, `definition`, `reported_result`, `scope_description`), `statement_text`, `scope`, `limits`, `status`, `acquisition`, `procedure_choice` |
 | `requirement`, `recommendation`, `term_definition`, `reported_result` | views | `source_statement` filtered by `statement_kind` |
 | `acquisition_receipt` | table | one receipt per edition: `url`, `sha256`, `bytes`, `content_type`, `retrieved` |
-| `statement_relationship` | table | `subject_id`, `predicate`, `object_id` (statements), `scope`. `relational.build` writes `related_primary` and `supersedes`. The shipped database has 9 predicates, 44 rows; 32 rows are `supersedes` |
+| `statement_relationship` | table | `subject_id`, `predicate`, `object_id` (statements), `scope`. `relational.build` writes `related_primary` and `supersedes`. Each one takes a statement ID or a list of IDs in the seed. `relational.records` gives each object of a predicate with several objects in the key `relations`. The shipped database has 9 predicates, 44 rows; 32 rows are `supersedes` |
 | `term_alias` | table | `label`, `language`, `statement_id`, `source_section_id` |
 | `rule_version` | table | `rule_id`, `version` PK, `scope`, `conclusion_predicate`, `cited_statement_id` |
 | `rule_premise` | table | `rule_id`, `version`, `position` PK, `predicate` |

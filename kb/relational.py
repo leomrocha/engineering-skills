@@ -39,6 +39,10 @@ def rebuild_index(db):
 
 
 def build(db,seed):
+    """Write the seed. related_primary and supersedes of a statement hold one statement ID or a list of IDs.
+
+    Result: inserted, and for statements without statement_kind in the seed and in KINDS the key
+    statement_kind_not_stated with their IDs and the key note."""
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='evidence'").fetchone():
         raise ValueError('migrate version 0.3 into a new destination')
     db.executescript((ROOT/'schema.sql').read_text())
@@ -58,8 +62,9 @@ def build(db,seed):
                 insert(db,'acquisition_receipt',(ed,*(r['receipt'][k] for k in ('url','sha256','bytes','content_type','retrieved'))))
         for r in seed['evidence']:
             for relation in ('related_primary','supersedes'):
-                if relation in r:
-                    insert(db,'statement_relationship',(r['id'],relation,r[relation],r['scope']))
+                objects=r.get(relation,[])
+                for item in [objects] if isinstance(objects,str) else objects:
+                    insert(db,'statement_relationship',(r['id'],relation,item,r['scope']))
         for table in ('subject','subject_alias','statement_subject','edition_timing','edition_successor','statement_discipline'):
             for row in seed.get(table,[]):
                 insert(db,table,tuple(row))
@@ -73,7 +78,13 @@ def build(db,seed):
             for i,predicate in enumerate(r['inputs']):
                 insert(db,'rule_premise',(r['id'],r['version'],i,predicate))
         rebuild_index(db)
-    return {'inserted':count()-before}
+    result={'inserted':count()-before}
+    unknown=[r['id'] for r in seed['evidence'] if 'statement_kind' not in r and r['id'] not in KINDS]
+    if unknown:
+        result.update(statement_kind_not_stated=unknown,note=(
+            f"The seed states no statement_kind for {', '.join(unknown)}. The kind of these statements is unknown. The "
+            'column source_statement.statement_kind takes no empty value and holds scope_description for them.'))
+    return result
 
 
 def records(db,table):
@@ -92,7 +103,14 @@ def records(db,table):
         pin=db.execute('SELECT url,sha256,bytes,content_type,retrieved FROM acquisition_receipt WHERE edition_id=?',(row[13],)).fetchone()
         if pin:
             r['receipt']=dict(zip(('url','sha256','bytes','content_type','retrieved'),pin))
-        r.update(db.execute('SELECT predicate,object_id FROM statement_relationship WHERE subject_id=?',(r['id'],)))
+        relations={}
+        for predicate,item in db.execute('SELECT predicate,object_id FROM statement_relationship WHERE subject_id=? '
+                                         'ORDER BY predicate,object_id',(r['id'],)):
+            relations.setdefault(predicate,[]).append(item)
+        # The key of each predicate holds the first object. relations holds every object, when a predicate has several.
+        r.update({predicate:items[0] for predicate,items in relations.items()})
+        if any(len(items)>1 for items in relations.values()):
+            r['relations']=relations
         rows.append(r)
     return rows
 
