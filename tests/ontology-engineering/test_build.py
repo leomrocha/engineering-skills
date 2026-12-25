@@ -895,6 +895,21 @@ class BuildTest(unittest.TestCase):
         self.assertIn('The document doc:c has no text file in this build.', missing['reason_without_text'])
         self.assertIsNone(missing['sources'])
 
+    def test_the_command_locations_names_an_empty_form_and_a_document_without_text(self):
+        out = self.text_folder({'a': [('Pump', 'A pump.')]})
+        for form in ('', '  '):
+            for document in ('', 'doc:a', 'doc:zz'):
+                with self.subTest(form=form, document=document):
+                    reply = build.locations(out, form, document)
+                    self.assertEqual((reply['documents_total'], reply['text']),
+                                     (0, 'The written form is empty, so the search looked for no text.'))
+        self.assertEqual(build.locations(out, 'pump', 'doc:zz')['text'],
+                         'The document doc:zz has no text file in this build.')
+        self.assertNotIn('decision', build.locations(out, 'valve')['text'])
+        self.assertEqual(build.no_text_reason('doc:zz', 'pump', None, {}, []),
+                         build.NO_SOURCE_REASON + '. The document doc:zz has no text file in this build. '
+                         'The reason of the decision stays unchecked.')
+
     def test_the_option_locations_stays_in_the_state(self):
         self.build()
         self.add_decisions()
@@ -1405,6 +1420,21 @@ class GateStepTest(unittest.TestCase):
             (self.out / 'agent-done' / f'{step}.json').write_text(json.dumps({'step': step, 'open_work': []}))
             state = build.build(self.db, self.listing, self.out, 1, **(gate_options if number == 0 else {}))
         return state
+
+    def test_a_build_without_a_checks_file_completes_and_names_the_absent_values(self):
+        (self.tmp / 'checks.json').unlink()
+        state = self.finish_agent_steps()
+        self.assertEqual((state['status'], state['finished'][-1]), ('complete', 'gate'))
+        record = state['records']['gate']
+        self.assertIn(f"The file {self.tmp.resolve() / 'checks.json'} is absent.", record['note'])
+        self.assertIn('Keys that no checks file states: as_of, cq, declaration, upper.', record['note'])
+        self.assertEqual(record['status']['source.closure'], 'CLOSED')
+        gate = json.loads((self.out / 'gate.json').read_text())
+        self.assertIsNone(gate['checks']['as_of'])
+        self.assertEqual(gate['checks']['options']['status'], 'NONSTANDARD')
+        self.assertFalse((self.tmp / 'checks.json').exists())
+        (self.tmp / 'checks.json').write_text('{}')
+        self.assertNotIn('note', build.run_gate(self.db, self.out))
 
     def test_gate_is_the_last_step_of_the_build(self):
         expect = self.tmp / 'cq-expect.json'

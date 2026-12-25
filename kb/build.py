@@ -312,9 +312,10 @@ Step gate. The last step runs kb/ontology.py --db DB gate --out OUT --maps-index
 --map-root out=OUT, with --cq-file and --cq-expect when the command gets them (run_gate). The gate writes
 OUT/gate.json, OUT/gate.ttl and the defect lists OUT/defects/. It changes nothing in the database. The record of the
 step holds the file gate.json, the arguments and the status of each check (SECTION.NAME). A failed check of the gate
-leaves the step finished; the step fails only when the gate command fails (for example without checks.json in the
-KB folder). When a later run gives another --cq-file or --cq-expect than the stored value, the command stores the new
-value and runs step gate again with it.
+leaves the step finished; the step fails only when the gate command fails. Without checks.json in the KB folder, the gate
+runs with kb/checks.json, and the key note of the record names the absent file and the values that no file states. When
+a later run gives another --cq-file or --cq-expect than the stored value, the command stores the new value and runs step
+gate again with it.
 
 Option --rerun STEP. The command runs STEP and each later step again (function rerun_from). It removes these steps
 from the key finished and moves their earlier records aside under the suffix before-rerun-N (N: the number of the
@@ -1506,21 +1507,31 @@ def sources_without_text(out, texts):
             if 'doc:' + item['id'] not in texts]
 
 
-def no_text_reason(document_id, located, texts, without_text):
-    """The reason of the open_work entry of a decision whose written form has no location, in words: what the search read,
-    what it did not read and what stays open. None when located (one result of form_locations) holds a source."""
-    effect = 'The reason of the decision stays unchecked.'
+def no_location_text(document_id, written_form, located, texts, without_text):
+    """Why a written form has no location, in words: what the search read and what it did not read. None when located (one
+    result of form_locations) holds a source."""
+    if not written_form.strip():
+        return 'The written form is empty, so the search looked for no text.'
     if located is None:
-        return f'{NO_SOURCE_REASON}. The document {document_id} has no text file in this build. {effect}'
+        return f'The document {document_id} has no text file in this build.'
     if located['documents_total']:
         return None
     if document_id:
-        return f'{NO_LOCATION_REASON}. The search read the text file of {document_id}. {effect}'
+        return f'{NO_LOCATION_REASON}. The search read the text file of {document_id}.'
     names = ', '.join(without_text[:100]) + (f' and {len(without_text) - 100} more in manifest.json'
                                              if len(without_text) > 100 else '')
     unread = (f' Sources without a text file, which the search did not read: {len(without_text)} ({names}).'
               if without_text else '')
-    return f'{NO_LOCATION_REASON}. Text files that the search read: {len(texts)}.{unread} {effect}'
+    return f'{NO_LOCATION_REASON}. Text files that the search read: {len(texts)}.{unread}'
+
+
+def no_text_reason(document_id, written_form, located, texts, without_text):
+    """The reason of the open_work entry of a decision whose written form has no location: no_location_text and what stays
+    open. None when the written form has a location."""
+    text = no_location_text(document_id, written_form, located, texts, without_text)
+    if text and located is None and written_form.strip():
+        text = f'{NO_SOURCE_REASON}. {text}'
+    return text and f'{text} The reason of the decision stays unchecked.'
 
 
 def locations(out, form, document_id='', limit=LOCATION_LIMIT, span_limit=SPAN_KEY_LIMIT, characters=TEXT_CHARACTERS):
@@ -1528,7 +1539,7 @@ def locations(out, form, document_id='', limit=LOCATION_LIMIT, span_limit=SPAN_K
     the text of each occurrence). Result: dict(form, document_id, documents_total, sources, text)."""
     texts = review_texts(out)
     [found] = form_locations(texts, [(document_id, form)], limit, span_limit, characters)
-    reason = no_text_reason(document_id, found, texts, sources_without_text(out, texts))
+    reason = no_location_text(document_id, form, found, texts, sources_without_text(out, texts))
     sources = found['sources'] if found else []
     total = found['documents_total'] if found else 0
     short = [entry for entry in sources if len(entry['span_keys']) < entry['spans_total']]
@@ -1567,7 +1578,7 @@ def review_batches(out, db, attempt, rows, source_list=None, limits=(LOCATION_LI
     for decision, found in zip(decisions, form_locations(
             texts, [(d['document_id'], d['written_form']) for d in decisions], *limits)):
         decision.update(found or dict(documents_total=0, sources=None))
-        reason = no_text_reason(decision['document_id'], found, texts, without_text)
+        reason = no_text_reason(decision['document_id'], decision['written_form'], found, texts, without_text)
         if reason:
             decision['reason_without_text'] = reason
         elif len(found['sources']) < found['documents_total'] or any(
@@ -1731,9 +1742,19 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
     """Step gate (module text, Step gate): run kb/ontology.py gate on db with the inputs of gate_inputs. The command
     writes OUT/gate.json, OUT/gate.ttl and OUT/defects/. Result: dict(file, inputs, status, consistent, violates):
     status maps each check of gate.json with a status (SECTION.NAME, open_work and oops) to its status; consistent is the key consistent of
-    derived.check_owl (None when the check gives an error); violates is the count of kb:violates facts."""
+    derived.check_owl (None when the check gives an error); violates is the count of kb:violates facts. Without the
+    checks.json of the KB folder the gate reads kb/checks.json (passages.CHECKS_FILE), and the result also holds note."""
     arguments = [str(value) for value in gate_inputs(out, cq_file, cq_expect)]
-    run_program('ontology.py', '--db', db, *arguments)
+    kb_file, options, note = passages.kb_checks(db), [], {}
+    if not kb_file.exists():
+        checks = passages.read_checks(kb_file)[1] or {}
+        absent = [name for name in ('as_of', 'cq', 'declaration', 'upper') if name not in checks]
+        options = ['--checks', passages.CHECKS_FILE]
+        note = dict(note=f'The file {kb_file} is absent. The gate used {passages.CHECKS_FILE}. Keys that no checks file '
+                         f'states: {", ".join(absent)}. Without as_of the gate has no date and counts each record. Without '
+                         'cq it reads no competency question. Without declaration and upper, the check structure knows no '
+                         'declaration predicate and no upper class.')
+    run_program('ontology.py', '--db', db, *options, *arguments)
     result_file = Path(out) / 'gate.json'
     result = json.loads(result_file.read_text(encoding='utf-8'))
     status = {}
@@ -1746,7 +1767,7 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
             status[key] = result[key]['status']
     derived = result.get('derived') or {}
     return dict(file=str(result_file), inputs=arguments[1:], status=status,
-                consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'))
+                consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'), **note)
 
 
 def error_recovery_stop(out, db, source_list, domain, report):
