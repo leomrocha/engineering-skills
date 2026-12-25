@@ -2828,6 +2828,7 @@
     "tests/test_knowledge_curation_skill.py",
     "tests/test_phase1_recall.py",
     "tests/test_run_tests.py",
+    "tests/test_skill_script_paths.py",
     "tools/kb-identity/APPLY-GATE.md",
     "tools/kb-identity/ENGINEERING-INPUT-COMPARISON.md",
     "tools/kb-identity/EXECUTION-2026-12-13.md",

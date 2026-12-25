@@ -86,8 +86,8 @@ class ClaudePlugin(unittest.TestCase):
         record.write_text('{"requirement": "Hold 5 kN"}')
         render = skills / 'engineering-format/render.py'
         self.assertIn('Hold 5 kN', self.start(render, 'requirement', record).stdout)
-        # The report path imports harness/. A record without a report gives the message of that module.
-        self.assertIn('the request holds no report section', self.start(render, 'report', record, code=2).stderr)
+        # The report path imports harness/. A record without a report gives the open points of that module.
+        self.assertIn('request holds no report section', self.start(render, 'report', record, code=1).stdout)
         for name in ('check.py', 'audit.py'):
             reply = self.start(skills / 'engineering-controlled-language' / name, data='{}', code=2).stdout
             self.assertEqual(json.loads(reply)['status'], 'error')
