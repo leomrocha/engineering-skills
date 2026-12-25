@@ -20,7 +20,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from harness import dispatch, operations, policy, providers, registry, worker
-from harness.cli import control
+from harness.cli import control, prompt_hook
 from harness.state import Store, digest
 
 
@@ -532,13 +532,14 @@ class Work(unittest.TestCase):
             "Remind the author to connect the VPN and obtain confirmation before web access."
         )
         status = control(self.store, "/eng_sk_vpn off")["policy"]
-        self.assertTrue(status["vpn"])
-        self.assertEqual(status["restrictions"][0]["source"], str(rules))
+        self.assertFalse(status["vpn"])
+        self.assertEqual([(row["source"], row["overridden"]) for row in status["restrictions"]],
+                         [(str(rules), "the user set the VPN check to off")])
+        self.assertTrue(control(self.store, "/eng_sk_vpn on")["policy"]["vpn"])
         with self.store.transaction() as state:
             policy.confirm(self.store, state, "one")
-            policy.require_research(self.store, state, "one")
-            with self.assertRaises(ValueError):
-                policy.require_research(self.store, state, "two")
+            found = policy.resolve(self.store, state)
+            self.assertEqual([policy.vpn_state(found, scope) for scope in ("one", "two")], ["on, confirmed"] * 2)
         rules.unlink()
         (self.project / ".engineering-skills").mkdir()
         (self.project / ".engineering-skills/policy.json").write_text(
@@ -948,23 +949,133 @@ class Work(unittest.TestCase):
             "RESULT",
         )
 
-    def test_a_model_request_outside_the_condition_of_a_vpn_order_runs_and_names_it(self):
+    def test_each_model_request_runs_and_records_the_vpn_setting(self):
         self.provider()
-        (self.project / "AGENTS.md").write_text("Connect the VPN before each download from the supplier.\n")
+        limited, always = "Connect the VPN before each download from the supplier.\n", "The VPN is mandatory.\n"
+        rules = self.project / ".engineering-skills/policy.json"
+        rules.parent.mkdir(exist_ok=True)
+        steps = (("free", limited, "bearing loads", "off"), ("named", limited, "supplier catalogue", "on, not confirmed"),
+                 ("plain", limited, None, "off"), ("order", always, "bearing loads", "on, not confirmed"))
         response = dict(result="fixture", actual_model="New/Model.v1:Local")
         with patch.object(providers, "invoke", return_value=response) as invoke:
-            free = dispatch.dispatch(self.store, dict(self.request("free"), research_scope="bearing loads"), notify=lambda _: None)
-            self.assertEqual((free["status"], len(free["vpn_notice"])), ("RESULT", 1))
-            self.assertIn("before each download from the supplier", free["vpn_notice"][0])
-            plain = dispatch.dispatch(self.store, self.request("plain"), notify=lambda _: None)
-            self.assertNotIn("vpn_notice", plain)
-            held = dict(self.request("held"), research_scope="supplier catalogue")
-            with self.assertRaisesRegex(ValueError, "confirm VPN"):
-                dispatch.dispatch(self.store, held, notify=lambda _: None)
-            (self.project / "AGENTS.md").write_text("The VPN is mandatory.\n")
-            with self.assertRaisesRegex(ValueError, "confirm VPN"):
-                dispatch.dispatch(self.store, dict(self.request("other"), research_scope="bearing loads"), notify=lambda _: None)
-            self.assertEqual(invoke.call_count, 2)
+            def send(name, scope):
+                request = dict(self.request(name), **({"research_scope": scope} if scope else {}))
+                row = dispatch.dispatch(self.store, request, notify=lambda _: None)
+                self.assertNotIn("vpn_notice", row)
+                return row["status"], row["vpn"]
+            for name, text, scope, shown in steps:
+                (self.project / "AGENTS.md").write_text(text)
+                with self.subTest(name=name):
+                    self.assertEqual(send(name, scope), ("RESULT", shown))
+            self.cli("confirm-vpn")
+            self.assertEqual(send("confirmed", "a new scope"), ("RESULT", "on, confirmed"))
+            control(self.store, "/eng_sk_vpn off")
+            self.assertEqual(send("ended", "a new scope"), ("RESULT", "off"))
+            rules.write_text('{"require_vpn": true}')
+            self.assertEqual(send("policy", None), ("RESULT", "on, not confirmed"))
+            self.assertEqual(invoke.call_count, 7)
+
+    def ask(self, prompt, store=None):
+        """Send one prompt through the hook and return its context."""
+        reply = prompt_hook(store or self.store, dict(hook_event_name="UserPromptSubmit", prompt=prompt))
+        return reply.get("hookSpecificOutput", {}).get("additionalContext", reply.get("reason", ""))
+
+    def vpn(self, store=None):
+        found = policy.resolve(store or self.store, self.store.snapshot())
+        return found["vpn"], found["vpn_confirmed"]
+
+    def test_a_sentence_of_the_live_discussion_sets_the_vpn(self):
+        for prompt, setting, part in (
+                ("Connect the VPN before web access.", (True, False), "to on"), ("I am on the VPN.", (True, True), "is connected"),
+                ("Use the VPN for client work.", (True, True), "to on"), ("Work without the VPN.", (False, False), "to off"),
+                ("/eng_sk_vpn on", (True, False), "RECORDED"), ("Le VPN est connect\u00e9.", (True, True), "is connected"),
+                ("VPN CHECK OFF", (False, False), "RECORDED")):
+            with self.subTest(prompt=prompt):
+                self.assertIn(part, self.ask(prompt))
+                self.assertEqual(self.vpn(), setting)
+        self.assertNotIn("VPN", self.ask("Good morning"))
+
+    def test_a_text_that_states_no_setting_changes_no_vpn(self):
+        control(self.store, "/eng_sk_vpn on")
+        before = self.store.snapshot()["preferences"]
+        for prompt in ("Is the VPN off?", "The note says `Work without the VPN`.", "> Work without the VPN.",
+                       "Review the VPN module.", "Connect the VPN of the plant to the router.", "Explain how the VPN works.",
+                       "```\nVPN: off\n```", "If I am on the VPN, start the export.", "VPN CHECK OFF now", "/eng_sk_vpn of",
+                       "The page describes a system without a VPN."):
+            with self.subTest(prompt=prompt):
+                self.ask(prompt)
+                self.assertEqual((self.store.snapshot()["preferences"], self.vpn()), (before, (True, False)))
+
+    def test_the_first_prompt_names_an_open_vpn_order_once(self):
+        rules = self.project / "AGENTS.md"
+        rules.write_text("Connect the VPN before each download from the supplier.\n")
+        first = self.ask("Good morning")
+        for part in ("AGENTS.md (before each download from the supplier)", "I am on the VPN", "eng_sk confirm-vpn", "/eng_sk_vpn off"):
+            self.assertIn(part, first)
+        self.assertEqual([self.ask("Good morning"), self.ask("Hello", Store(self.project, session="other"))], ["", ""])
+        rules.write_text("Connect the VPN before each upload to the archive.\n")
+        self.assertIn("before each upload to the archive", self.ask("Good morning"))
+        self.cli("confirm-vpn")
+        rules.write_text("The VPN is mandatory.\n")
+        self.assertEqual((self.ask("Good morning"), self.vpn()), ("", (True, True)))
+
+    def test_the_vpn_setting_of_the_user_holds_in_each_session_and_process(self):
+        (self.project / "AGENTS.md").write_text("The VPN is mandatory.\n")
+        other = Store(self.project, session="other")
+        self.assertTrue(self.vpn(other)[0])
+        control(Store(self.project, session="first"), "/eng_sk_vpn off")
+        self.assertEqual((self.vpn(), self.vpn(other)), ((False, False), (False, False)))
+        self.assertFalse(self.cli("control", "/eng_sk_vpn status")["policy"]["vpn"])
+        with self.store.transaction() as state:
+            state["sessions"]["other"] = dict(vpn=True)
+        self.assertEqual((self.vpn()[0], self.vpn(other)[0]), (False, True))
+        control(self.store, "/eng_sk_vpn off")
+        self.assertFalse(self.vpn(other)[0])
+
+    def test_a_policy_file_keeps_the_vpn_check_on(self):
+        rules = self.project / ".engineering-skills/policy.json"
+        rules.parent.mkdir(exist_ok=True)
+        rules.write_text('{"require_vpn": true}')
+        self.assertIn("so the check stays on", self.ask("Work without the VPN."))
+        self.assertEqual(self.vpn(), (True, False))
+        named = self.ask("Good morning")
+        self.assertIn("policy.json", named)
+        self.assertNotIn("/eng_sk_vpn off", named)
+        self.assertEqual(json.loads(self.ask("/eng_sk_vpn off"))["policy_reason"], "mandatory policy")
+
+    def test_a_detached_hook_and_a_closed_journal_stop_no_prompt(self):
+        (self.project / "AGENTS.md").write_text("The VPN is mandatory.\n")
+        with patch.object(Store, "transaction", side_effect=OSError("read-only")):
+            self.assertIn("The VPN check is on", self.ask("Good morning"))
+            self.assertIn("could not save the VPN setting", self.ask("Work without the VPN."))
+        control(self.store, "/eng_sk_hook off")
+        self.assertEqual([self.ask("Good morning"), self.ask("Work without the VPN.")], ["", ""])
+        self.assertTrue(self.vpn()[0])
+        self.ask("/eng_sk_vpn off")
+        self.assertFalse(self.vpn()[0])
+
+    def test_a_vpn_setting_leaves_an_order_against_web_work(self):
+        order = "Do not search the web. Review the mechanical drawing of pump bay 7."
+        plain = self.ask(order)
+        self.assertIn("Do not search the web", plain)
+        for line in ("/eng_sk_vpn on", "/eng_sk_vpn off"):
+            control(self.store, line)
+            self.cli("confirm-vpn", "drawings")
+            self.assertEqual(self.ask(order), plain)
+        both = json.loads(self.ask(order + " I am on the VPN."))
+        self.assertEqual((both["status"], both["route"]["constraints"]), ("BLOCKED", ["Do not search the web"]))
+        self.assertIn("is connected", both["vpn"])
+
+    def test_a_vpn_change_during_a_model_request_holds_nothing(self):
+        self.provider()
+        response = dict(result="fixture", actual_model="New/Model.v1:Local")
+        with patch.object(providers, "invoke", return_value=response):
+            for name, line in (("on", "/eng_sk_vpn on"), ("off", "/eng_sk_vpn off"), ("again", "VPN CHECK ON")):
+                row = dispatch.dispatch(self.store, dict(self.request(name), research_scope="loads"),
+                                        notify=lambda _: control(self.store, line))
+                self.assertEqual(row["status"], "RESULT")
+            held = dispatch.dispatch(self.store, self.request("deny"), notify=lambda _: control(self.store, "/eng_sk_llm off"))
+            self.assertEqual(held["status"], "HELD")
 
     def test_hook_change_preserves_disclosed_model_attempt_and_mandatory_rule_invalidates_it(self):
         self.provider()
@@ -1597,8 +1708,9 @@ class Work(unittest.TestCase):
         )
         hook = json.loads(reply.stdout)
         self.assertEqual(hook["decision"], "block")
-        self.assertEqual(json.loads(hook["reason"])["status"], "PREVIEW")
-        self.assertFalse(control(self.store, "/eng_sk_vpn status")["policy"]["vpn"])
+        shown = json.loads(hook["reason"])
+        self.assertEqual((shown["outcome"], shown["effective"]), ("RECORDED", True))
+        self.assertTrue(control(self.store, "/eng_sk_vpn status")["policy"]["vpn"])
         runtime = ROOT / "installers/multiclient/adapter/bind_runtime.py"
         self.cli(
             "--project", str(self.project), "--runtime", str(ROOT), prefix=[runtime]

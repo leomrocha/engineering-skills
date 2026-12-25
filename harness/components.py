@@ -288,5 +288,6 @@ def preview_revision(store, state, command=None):
                    for (group, key), (enabled, source) in configured_rules(store).items())
     selected = (components_for(store, state, "skills", command.argument).get(command.argument)
                 if command is not None and command.family == "skills" else None)
-    return digest([store.actor, store.key, store.session, policy.resolve(store, state)["revision"],
+    effective = policy.resolve(store, state)
+    return digest([store.actor, store.key, store.session, effective["revision"], effective["vpn"], effective["vpn_confirmed"],
                    state.get("component_generation", 0), rules, selected])

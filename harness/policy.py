@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from .state import FUNCTION_WORDS, _word_forms, digest, object_terms, require, text
 
 from . import commands
@@ -34,7 +35,7 @@ def json_rule_paths(store):
 VPN = re.compile(r"\bvpns?\b")
 # A noun beside VPN names a thing, such as a control or a page. The sentence then says nothing readable about its use.
 VPN_THING = re.compile(
-    r"\bvpns?(?:'s)? (?:\w+ )?(?:controls?|commands?|settings?|status|states?|menus?|options?|switch(?:es)?|flags?|fields?|"
+    r"\bvpns?(?:'s)? (?:(?!(?:for|to|in|on|at|of|by|with|from|before|after|during|and|or|pour|avant|après|pendant|sur|dans|avec|et|ou)\b)\w+ )?(?:controls?|commands?|settings?|status|states?|menus?|options?|switch(?:es)?|flags?|fields?|"
     r"documentation|docs?|pages?|sections?|sentences?|rules?|code|modules?|tests?|clients?|servers?|providers?|keys?|tokens?|"
     r"passwords?|logs?|scripts?|icons?|names?|address(?:es)?)\b"
     r"|\b(?:status|state|logs?|names?|password|configuration|address|settings?) of (?:the |a )?vpns?\b"
@@ -49,7 +50,7 @@ CONDITION = (r"(?:if|when|whenever|unless|while|where|until|except|because|since
 # An exception reverses a sentence without a requirement: "no VPN unless the site is external".
 EXCEPTION = re.compile(r"\b(?:unless|except|until|only|sauf|à moins|jusqu'|uniquement|seulement|hors)\b")
 VPN_VERB = (r"(?:(?:re)?connect(?: to)?|use|enable|activate|confirm|check|verify|start|turn on|switch on|open|join|establish|"
-            r"require|ensure|make sure|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active[zr]|confirme[zr]?|vérifie[zr]?|"
+            r"require|ensure|make sure|ask(?: \w+){0,2}? for|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active[zr]|confirme[zr]?|vérifie[zr]?|"
             r"lance[zr]?|démarre[zr]?|allume[zr]?|établi(?:r|ssez)|assure[zr]?(?:-vous)?)")
 VPN_OFF = (r"(?:off|down|disconnected|disabled|inactive|unavailable|(?:not|n't|not yet) (?:on|up|connected|active|enabled|running)|"
            r"éteint|coupé|déconnecté|désactivé|inactif|pas (?:connecté|actif|activé))")
@@ -59,7 +60,8 @@ VPN_KEPT = re.compile(
     r"\b(?:no|not|never|nothing|cannot|ne|pas|jamais|aucune?|interdite?s?|forbidden|prohibited|refuse)\b.*"
     r"\b(?:without|unless|until|before|except|sans|avant|sauf|tant que)\b.*\bvpn"
     r"|\b(?:not|never|ne|jamais)\b.{0,24}\b(?:forget|omit|skip|bypass|disable|disconnect|turn off|oubli\w+|désactiv\w+|"
-    r"déconnect\w+|contourn\w+)\b.*\bvpn|\bn'oubli\w+\b.*\bvpn"
+    r"déconnect\w+|contourn\w+)\b.*\bvpn"
+    r"|\b(?:not|never)\b.{0,16}\b(?:turn|switch) (?:\S+ ){0,2}?vpn off\b|\bn'oubli\w+\b.*\bvpn"
     r"|\bvpn\b.*\b(?:not optional|never optional|pas (?:facultatif|optionnel)|non facultatif)\b"
     r"|\bvpn\b.*\b(?:not|never|ne|jamais)\b.{0,16}\b(?:(?:be|stay|remain) (?:off|disabled|disconnected|skipped|bypassed|turned off)|"
     r"(?:être|rester) (?:désactivé|déconnecté|contourné))\b"
@@ -387,11 +389,72 @@ def vpn_sentences(source):
             if VPN.search(sentence.casefold())]
 
 
+# A complete statement of the present: "yes, I am on the VPN now". A condition or a further word gives no confirmation.
+VPN_PRESENT = re.compile(
+    r"(?:(?:yes|ok|okay|fine|done|now|and|oui|voilà) )*"
+    r"(?:(?:i am|i'm|we are|we're)(?: \w+ly| now| already)? (?:on|behind|connected to|using) (?:the |a |my |our )?(?:\w+ )?vpn"
+    r"|(?:i|we)(?: have|'ve)?(?: just| already| now)? (?:connected(?: to)?|activated|started|enabled|confirm|turned on|switched on) (?:the |my |our )?vpn"
+    r"|(?:i|we)(?: have|'ve)?(?: just| already| now)? (?:turned|switched) (?:the |my |our )?vpn on"
+    r"|(?:the |my |our )?vpn(?: is|'s)(?: \w+ly| now| already)? (?:on|up|connected|active|enabled|running|confirmed)"
+    r"|(?:the )?vpn (?:connected|confirmed)"
+    r"|je suis(?: déjà| bien)? (?:sur le|connectée? au|derrière le) vpn|j'ai(?: déjà| bien)? (?:connecté|activé|lancé|démarré) (?:le |mon )?vpn"
+    r"|(?:le |mon )?vpn est(?: déjà| bien)? (?:connecté|actif|activé|allumé|en marche|confirmé))"
+    r"(?: (?:now|already|again|today|here|on this machine|maintenant|déjà))*")
+VPN_WITHOUT = re.compile(
+    r"(?:(?:please|now|just|i|we|will|you can|we can|let us|let's) )*(?:work|go(?: on| ahead)?|continue|proceed|search|browse|run|start|do it|travaille[zr]?|"
+    r"continue[zr]?|cherche[zr]?)(?: \w+){0,3}? (?:without|sans) (?:the |a |any |le )?vpn(?: check)?")
+VPN_ASKED = re.compile(r"(?:is|are|was|does|do (?:i|we|you)|did|should|can|could|would|what|which|who|why|how|where|when|qui|quel\w*|"
+                       r"pourquoi|comment|est-ce|faut-il|dois-je)\b"
+                       # One check of the connection is a task, and it sets nothing.
+                       r"|(?:please )?(?:check|verify|vérifie[zr]?) (?:the |le |my )?vpn\b")
+# An order on a VPN as the object of the work: "connect the VPN of the plant to the router".
+VPN_OBJECT_OF_WORK = re.compile(r"\bvpns? (?:to|of|between|from|du|des|de la|entre|vers)\b")
+
+
+def vpn_setting(sentence):
+    """Read one sentence of the user in the live discussion: `on`, `off`, `confirmed`, or None for each other sentence.
+
+    `vpn_rule` decides if a sentence orders the VPN. A question, a description and a VPN as an object of the work set nothing.
+    """
+    line = " ".join(sentence.casefold().replace("\u2019", "'").replace("*", " ").replace("_", " ").split()).rstrip(" .!")
+    line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line)
+    if not VPN.search(line) or line.endswith("?") or VPN_ASKED.match(line) or VPN_OBJECT_OF_WORK.search(line):
+        return None
+    if value := re.fullmatch(r"vpn ?[:=|] ?(\w+)", line):
+        return "on" if value[1] in VPN_YES else "off" if value[1] in VPN_NO else None
+    if re.search(r":.*\bvpn", line):
+        return None  # "Write a test: the VPN is connected" gives a text and states nothing.
+    conditional = re.search(rf"\b{CONDITION}\b", line)
+    parts = [part.strip() for part in re.split(r"[,;:]| (?:and|but|so|et|mais|donc|–|—|-) ", line)]
+    named = [part for part in parts if VPN.search(part)]
+    if not conditional and len(named) == 1:
+        if VPN_PRESENT.fullmatch(named[0]):
+            return "confirmed"
+        if VPN_WITHOUT.fullmatch(named[0]):
+            return "off"
+    rule = vpn_rule(sentence)
+    if rule is False and not conditional and not VPN_THING.search(line) and not VPN_DESCRIBED.search(line) and any(
+            re.search(r"\bvpn\b(?: (?:is|n'est|off|check|here|now|today|not|no longer|needed|required|necessary|mandatory|pas|obligatoire|"
+                      r"nécessaire|requis|est|needs?|use[ds]?|today|optional|facultatif|be|to))*$", part)
+            and (VPN_NONE.search(part) or VPN_FREE.search(part) or VPN_END.search(part)) for part in named):
+        return "off"
+    if rule is not True:
+        return None
+    order = VPN_ORDER.search(line) or VPN_SET.search(line)
+    statement = re.match(r"(?:(?:the|a|le|un) )?vpn\b|(?:web|internet|online|network|each|every|any|all|no|never|always|do not|don't|toujours|"
+                         r"jamais|pas|ne|n')\b|\w+ (?:\w+ )?(?:requires?|needs?) (?:the |a )?vpn|[\w ]*\b(?:over|through|via|by|par) (?:the |le )?vpn only", line)
+    before = re.search(rf"\b{CONDITION}\b", line[:VPN.search(line).start()])
+    return "on" if order or statement and not before else None
+
+
 def resolve(store, state):
     settings = dict(harness=True, llm=False, vpn=False, location="any")
     settings.update(state["preferences"])
     if store.session:
         settings.update(state["sessions"].get(store.session, {}))
+    # The user sets the VPN in the live discussion. The setting decides before an instruction file and after a policy file.
+    chosen = state["sessions"].get(store.session, {}).get("vpn", state["preferences"].get("vpn"))
+    mandatory = False
     restrictions, conditional = [], []
     pins = {}
     locations = {"local", "host", "lan", "external"}
@@ -431,6 +494,7 @@ def resolve(store, state):
                 },
                 "invalid policy",
             )
+            mandatory = mandatory or rules.get("require_vpn") is True
             if "stage_control" in rules:
                 info = path.stat()
                 require(
@@ -464,11 +528,17 @@ def resolve(store, state):
         ):
             require(type(rules.get(rule, False)) is bool, "invalid policy flag")
             if rules.get(rule):
-                settings[name] = value
+                if rule != "require_vpn" or chosen is None or mandatory:
+                    settings[name] = value
                 restrictions.append(dict(rule=rule, source=str(path)))
     if conditional:
-        settings["vpn"] = settings["vpn"] or any(row["applies"] != VPN_NAMED_WORK for row in conditional)
+        if chosen is None:
+            settings["vpn"] = settings["vpn"] or any(row["applies"] != VPN_NAMED_WORK for row in conditional)
         restrictions += conditional
+    if chosen is False and not mandatory:
+        for row in restrictions:
+            if row["rule"] == "require_vpn":
+                row["overridden"] = "the user set the VPN check to off"
     if settings["location"] != "any":
         locations.intersection_update([settings["location"]])
     if not settings["harness"]:
@@ -485,7 +555,10 @@ def resolve(store, state):
     )
     if stage_control is not None:
         settings["stage_control"] = stage_control
-    settings["revision"] = digest(settings)
+    # A change of the VPN setting holds no request, so the revision that a request compares leaves it out.
+    settings["revision"] = digest({**{key: value for key, value in settings.items() if key != "vpn"},
+                                   "restrictions": [row for row in restrictions if row["rule"] not in ("require_vpn", "vpn_sentence")]})
+    settings["vpn_confirmed"] = bool(state.get("vpn", {}).get("confirmed"))
     return settings
 
 
@@ -496,8 +569,6 @@ def resolve_decision_rule(state, *, project, domain, operation, field, purpose,
     A domain or a purpose of None is absent in the request. `rule_missing` names the absent values of the rule that
     decides. A rule for one stated purpose decides nothing without the purpose of the request: `undetermined` holds it.
     """
-    import time
-
     conditions = {} if conditions is None else conditions
     now = time.time() if now is None else now
     matched, undetermined, absent = [], [], []
@@ -590,10 +661,16 @@ def rule_applicability(rule, given, conditions, *, objects=None, now):
 
 
 def change(store, state, name, action):
-    if action != "status":
+    if name == "vpn" and action != "status":
+        state["preferences"]["vpn"] = action == "on"
+        for entry in state["sessions"].values():
+            entry.pop("vpn", None)
+        # A switch starts a new setting, so an earlier confirmation ends.
+        state["vpn"] = {}
+    elif action != "status":
         key = "location" if action in ("local", "host", "any") else name
         selected = state["sessions"].get(store.session, {}) if store.session else state["preferences"]
-        default = {"harness": True, "llm": False, "vpn": False, "location": "any"}[key]
+        default = {"harness": True, "llm": False, "location": "any"}[key]
         current = selected.get(key, state["preferences"].get(key, default))
         # A stop holds and cancels requests. It changes no saved permission.
         value = action if key == "location" else current if action == "stop" else action == "on"
@@ -638,22 +715,23 @@ def change(store, state, name, action):
     )
 
 
-def confirm(store, state, scope):
-    state["confirmations"][digest([store.session, text(scope)])] = resolve(
-        store, state
-    )["revision"]
+def confirm(store, state, scope=None, *, source="command"):
+    """Store the confirmation of the user that the VPN is connected. One confirmation holds for the project."""
+    if scope is not None:
+        text(scope)
+    state.setdefault("vpn", {})["confirmed"] = dict(time=time.time(), source=source)
 
 
-def require_research(store, state, scope):
-    """Require the VPN confirmation for a research scope. Return a notice for each condition that names other work."""
-    policy = resolve(store, state)
-    named = [row["condition"] for row in policy["restrictions"] if row.get("applies") == VPN_NAMED_WORK]
-    words = set().union(*map(_word_forms, _condition_words(scope))) if named else set()
-    if policy["vpn"] or any(words & _word_forms(word) for condition in named for word in _condition_words(condition)):
-        require(
-            state["confirmations"].get(digest([store.session, text(scope)]))
-            == policy["revision"],
-            "confirm VPN for this research scope",
-        )
-        return None
-    return [f"the VPN order applies {condition}; the research scope shares no word with this condition" for condition in named] or None
+def vpn_state(policy, scope):
+    """The VPN setting that one model request records: `off`, `on, confirmed` or `on, not confirmed`. It holds no request."""
+    named = [row["condition"] for row in policy["restrictions"]
+             if row.get("applies") == VPN_NAMED_WORK and "overridden" not in row]
+    words = set().union(*map(_word_forms, _condition_words(scope))) if named and scope else set()
+    if not policy["vpn"] and not any(words & _word_forms(word) for condition in named for word in _condition_words(condition)):
+        return "off"
+    return "on, confirmed" if policy["vpn_confirmed"] else "on, not confirmed"
+
+
+def vpn_orders(policy):
+    """The rows that ask for the VPN and that no setting of the user overrides."""
+    return [row for row in policy["restrictions"] if row["rule"] == "require_vpn" and "overridden" not in row]

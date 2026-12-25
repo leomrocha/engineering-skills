@@ -9,7 +9,7 @@ Answer with command guidance only. Show the relevant exact example, its effect a
 
 A bound project without the program `eng_sk` has the same command in this form: `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/eng_sk.py /eng_sk_status`.
 
-Label saved project and session preferences, effective settings, and preview results separately. For a VPN override, name the exact source that sets `require_vpn`.
+Label saved project and session preferences, effective settings, and preview results separately. For a VPN check that stays on after `/eng_sk_vpn off`, name the policy file that sets `require_vpn`.
 
 - `/eng_sk_status` — Read the current project control summary. Terminal: `eng_sk /eng_sk_status`.
 - `ENGINEERING STATUS` — Read the current project control summary. Terminal: `eng_sk control 'ENGINEERING STATUS'`.

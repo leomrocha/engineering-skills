@@ -360,8 +360,8 @@ def _evaluate(store, given, side):
 
 def _confirm_vpn(store, given, side):
     with store.transaction() as state:
-        policy.confirm(store, state, given["scope"])
-        return dict(confirmed_scope=given["scope"])
+        policy.confirm(store, state, given.get("scope"))
+        return dict(confirmed=True, confirmed_scope=given.get("scope"), holds_for="project")
 
 
 def _budget(store, given, side):

@@ -42,11 +42,30 @@ uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.p
 uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py control 'VPN CHECK OFF'
 ```
 
-The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the requirement. A condition that names a work limits the requirement to this work: `Connect the VPN before each download from the supplier` holds a request whose `research_scope` shares a word with the condition, such as `supplier catalogue`. Another request goes on, and its attempt gives the condition in `vpn_notice`. A condition on web access, a search, research or external work holds each request with a `research_scope`. A condition on a state, a time, a place, a person or a reason, as in `Connect the VPN when you are not on site`, holds each of them too, because the launcher cannot check it. The same holds for a condition that names no separate work, as in `for our company`, `before any command` or `for all traffic`, and for a noun that the parser does not know. The condition of a second order, as in `The VPN is mandatory, and before a release tell the owner`, limits no VPN order. The field `applies` in `restrictions` states which requests the order holds. An order without a condition, `require_vpn` in a policy file and the setting of the user stay complete beside a conditional order. The row of a conditional order in `restrictions` gives `condition`, `applies` and `text`. A negation of the VPN, a free choice, an order to end the connection, a heading or a description sets none. The parser decides no other sentence, such as one in another language: this sentence sets none, and `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
+The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the VPN check to on, and [the setting of the user](#vpn-setting-of-the-live-discussion) overrides this sentence. No VPN order holds a request. A condition that names a work limits the check to this work: `Connect the VPN before each download from the supplier` concerns a request whose `research_scope` shares a word with the condition, such as `supplier catalogue`. A condition on web access, a search, research or external work concerns each request with a `research_scope`. A condition on a state, a time, a place, a person or a reason, as in `Connect the VPN when you are not on site`, concerns each of them too, because the launcher cannot check it. The same holds for a condition that names no separate work, as in `for our company`, `before any command` or `for all traffic`, and for a noun that the parser does not know. The condition of a second order, as in `The VPN is mandatory, and before a release tell the owner`, limits no VPN order. The field `applies` in `restrictions` states which requests the order concerns. An order without a condition and `require_vpn` in a policy file stay complete beside a conditional order. The row of a conditional order in `restrictions` gives `condition`, `applies` and `text`. An order that the setting of the user overrides has the field `overridden`. A negation of the VPN, a free choice, an order to end the connection, a heading or a description sets none. The parser decides no other sentence, such as one in another language: this sentence sets none, and `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
 
 ```json
 {"require_vpn":true,"deny_llm":false,"require_harness":true,"locations":["local","host"]}
 ```
+
+### VPN setting of the live discussion
+
+The user sets the VPN once, in the live discussion before the launch of processes. The setting belongs to the project, and each session and each process that starts afterwards uses it. The first source of this list that states a value decides:
+
+1. `require_vpn` in a policy file. The check stays on.
+2. The setting of the user.
+3. An order in `AGENTS.md` of the project or of a folder above it.
+4. The default: off.
+
+The user has three ways. With an attached prompt hook, each one takes effect from the prompt:
+
+- A sentence: `Connect the VPN before web access` sets the check to on, and `Work without the VPN` sets it to off.
+- A confirmation: `I am on the VPN`, or `eng_sk confirm-vpn` in the terminal. One confirmation holds for the project until the next switch.
+- A command: `/eng_sk_vpn on`, `/eng_sk_vpn off`, `VPN CHECK ON` or `VPN CHECK OFF`, in the prompt or in the terminal.
+
+The hook reads complete sentences in English and French, and its reply names the setting that it stored. Quoted text, code, a question, a description and a VPN as the object of the work set nothing. When an order is on and nobody confirmed it, the first prompt gives its source and its condition once. A changed order gets one more sentence. `/eng_sk_hook off` gives no such sentence, and the hook then reads the commands only.
+
+No process asks about the VPN, waits for it or refuses a request because of it. Each model attempt records the setting in `vpn`: `off`, `on, confirmed` or `on, not confirmed`. A change of the setting during a request holds nothing. An order of the user that forbids web work keeps its complete effect.
 
 ### Command families
 
@@ -56,7 +75,7 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 |---|---|
 | `/eng_sk_harness status` | Turn the harness on or off, or show status. |
 | `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. `stop` keeps the saved permission. `any` removes the location preference. |
-| `/eng_sk_vpn status` | Set or show the VPN confirmation requirement. |
+| `/eng_sk_vpn status` | Set or show the VPN check of the project. |
 | `/eng_sk_classifier status` | Turn the local request classifier on or off, or show status. |
 | `/eng_sk_vectors status` | Turn vector search on or off, select model or size, or show status. |
 | `/eng_sk_providers` | List, add, update, remove, enable, or disable model providers. |
@@ -76,7 +95,7 @@ Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark]
 
 Use `eng_sk --session ID /eng_sk_harness status` for an explicit session. Project changes clear matching session overrides. Mandatory skill, hook and MCP rules can be stored in project `.engineering-skills/component-policy.json` or the system component policy. For example, `{"components":{"mcp":{"engineering-knowledge":false}}}` blocks the knowledge transport. Local evidence retrieval uses its own skill permissions.
 
-The prompt hook previews writes, including exact submitted lines. Use the trusted terminal for effects. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.
+The prompt hook previews writes, including exact submitted lines. The VPN setting is the exception: it takes effect from the prompt. Use the trusted terminal for each other effect. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.
 
 ### Contract of each operation
 
@@ -133,7 +152,7 @@ Find the operation with `procedure.find` or with the recall of procedures, then 
 
 ### Engineering Skills plugin mention
 
-Select `@engineering-skills` or `[@engineering-skills](plugin://engineering-skills@engineering-local-branch)` in a project whose instructions include the mention protocol. A bare mention requests the family menu. Add `/eng_sk_help llm` for one family or `/eng_sk_status` for the project summary. The status reply distinguishes saved preferences, effective settings and previews. It names the local policy source for a VPN override.
+Select `@engineering-skills` or `[@engineering-skills](plugin://engineering-skills@engineering-local-branch)` in a project whose instructions include the mention protocol. A bare mention requests the family menu. Add `/eng_sk_help llm` for one family or `/eng_sk_status` for the project summary. The status reply distinguishes saved preferences, effective settings and previews. It names the policy file that keeps the VPN check on.
 
 The mention supplies command guidance for other actions. Use `eng_sk menu` in the trusted project terminal to review and confirm changes. When the client cannot read the terminal, the mention can show the command families and report `LOCAL STATE UNKNOWN`.
 
@@ -778,7 +797,7 @@ After enabling each parent and the deployment, and explicitly enabling model cal
 {"request_id":"review-1","task":"review","purpose":"locate unmatched inputs","output":"findings","data_class":"public","input":"Fixture text","deployment":"review-a"}
 ```
 
-Add `research_scope` for research requiring VPN confirmation. When a VPN order in an instruction file names another work, the request runs and `vpn_notice` gives the condition. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
+Add `research_scope` for web research. The attempt records the VPN setting in `vpn`, and the setting holds no request. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
 
 Replaying a request ID returns its journal record. After a timeout, obtain the provider receipt before `reconcile`. Supply `attempt_id`, `receipt` and `no_effect:true` only when the provider confirms zero effects. Otherwise supply the confirmed integer `charge` and `billing`. Use `dispatch --resume` for a held request. For a completed response, reconcile with `result_digest` and a boolean `verified` after checking the result.
 

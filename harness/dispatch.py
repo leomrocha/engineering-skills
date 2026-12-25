@@ -6,7 +6,7 @@ import sys
 import time
 from . import components, operations, providers
 from .commands import slash
-from .policy import resolve, require_research
+from .policy import resolve, vpn_state
 from .state import digest, text, require
 
 TASKS = {
@@ -252,7 +252,6 @@ def reserve(store, request, resume=False):
         model, service = route["model"], route["service"]
         if model.get("rate_version") is not None:
             text(model["rate_version"])
-        notice = require_research(store, state, request["research_scope"]) if request.get("research_scope") else None
         if old:
             require(old["deployment"] == model["id"], "resume would change deployment")
         row = dict(
@@ -283,9 +282,8 @@ def reserve(store, request, resume=False):
             rate_version=model.get("rate_version"),
             reservation=check_limit(state, model),
             actual_model="UNKNOWN",
+            vpn=vpn_state(policy, request.get("research_scope")),
         )
-        if notice:
-            row["vpn_notice"] = notice
         if authority:
             row.update(
                 operation=request["task"],
@@ -360,8 +358,6 @@ def _dispatch(store, request, resume, notify):
                 digest(request) == active["fingerprint"],
                 "request changed after disclosure",
             )
-            if request.get("research_scope"):
-                require_research(store, state, request["research_scope"])
             authority = dispatch_stage(store, state, policy, request)
             if authority:
                 state["jobs"][request["request_id"]]["status"] = "HANDED_OFF"

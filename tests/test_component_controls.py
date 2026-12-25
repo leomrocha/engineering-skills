@@ -76,7 +76,7 @@ class ComponentControls(unittest.TestCase):
         state = self.store.snapshot()
         self.assertEqual(policy.resolve(self.store, state)["revision"], revision)
         self.assertEqual(state["attempts"]["pending"]["status"], "CLAIMED")
-        policy.require_research(self.store, state, "fixture")
+        self.assertEqual(policy.vpn_state(policy.resolve(self.store, state), "other"), "on, confirmed")
         control_root = self.project / ".engineering-skills"
         control_root.mkdir()
         rules = control_root / "component-policy.json"
@@ -87,8 +87,9 @@ class ComponentControls(unittest.TestCase):
         self.assertEqual(status["restriction"], "project component policy")
         self.assertEqual(policy.resolve(self.store, state)["revision"], revision)
         (control_root / "policy.json").write_text('{"deny_llm":true}', encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "confirm VPN"):
-            policy.require_research(self.store, state, "fixture")
+        changed = policy.resolve(self.store, state)
+        self.assertNotEqual(changed["revision"], revision)
+        self.assertEqual(policy.vpn_state(changed, "fixture"), "on, confirmed")
 
     def test_injected_and_synthetic_mutation_have_same_public_preview(self):
         samples = ("/eng_sk_llm off", "ENGINEERING HARNESS OFF", "/eng_sk_refresh",

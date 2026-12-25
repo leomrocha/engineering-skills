@@ -138,7 +138,7 @@ Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the proje
 |---|---|---|
 | `harness` | `/eng_sk_harness status` | Show or change harness state. |
 | `llm` | `/eng_sk_llm status` | Show or change model permission and request location. |
-| `vpn` | `/eng_sk_vpn status` | Show or change the VPN confirmation requirement. |
+| `vpn` | `/eng_sk_vpn status` | Show or change the VPN check of the project. |
 | `classifier` | `/eng_sk_classifier status` | Turn the local request classifier (spaCy) on or off. |
 | `vectors` | `/eng_sk_vectors status` | Turn local search by meaning on or off, and select its model and sizes. |
 | `providers` | `/eng_sk_providers` | List or change model providers. |
@@ -179,7 +179,7 @@ For portable ChatGPT workspace command files and the manual terminal handoff, se
 
 ### Engineering operation launcher
 
-[Engineering harness](../docs/harness.md) gives operator commands for procedure registration, rollback, scoped VPN confirmation and optional model dispatch. From an installed project, inspect current policy and active operations with the project helper:
+[Engineering harness](../docs/harness.md) gives operator commands for procedure registration, rollback, VPN confirmation and optional model dispatch. From an installed project, inspect current policy and active operations with the project helper:
 
 ```sh
 python -B .engineering-skills/run.py scripts/eng_sk.py inspect
