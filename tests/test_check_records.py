@@ -54,6 +54,35 @@ class CheckRecords(unittest.TestCase):
         self.assertEqual({e['status'] for e in rejected}, {'field_removed'})
         self.assertEqual(len(accepted['forms']), 1)
 
+    def test_a_number_keeps_its_sign_its_exponent_and_its_unit(self):
+        different = (('Power 5 MW max', 'Power 5 mW max'), ('at 10³ Pa now', 'at 103 Pa now'), ('at -40 °C', '40 °C'),
+                     ('set 40 °C and tem-\nperature', 'set -40 °C'), ('load 10 kN/m', 'load 10 kN'), ('5 MPa/s', '5 MPa'),
+                     ('10 m s⁻¹', '10 m'), ('10 N m', '10 N'), ('5 m²', '5 m'), ('5 mΩ', '5 MΩ'), ('10 ms', '10 mS'),
+                     ('load 15 MW', '5 MW'), ('flow 5 mW\npower 5 MW', 'flow 5 MW'), ('5 machines', '5 m'),
+                     ('M100 bolt', 'M10'))
+        equal = (('5 pumps', '5 Pumps'), ('10 µm', '10 μm'), ('-40 °C', '−40 °C'), ('pres-\nsure', 'pressure'),
+                 ('5 Bar limit', '5 bar limit'), ('TABLE 2 MM SIZES', 'Table 2 mm sizes'), ('10 kN/m load', '10 kN/m'),
+                 ('5 pumps/valves', '5 pumps'), ('5 mm-10 mm', '5 mm'), ('10 °C min', '10 °C'),
+                 ('flow 5 mW\npower 5 MW', 'power 5 MW'), ('published 1990 in Paris', 'published 1990'),
+                 ('1 000 bar', '1000 bar'), ('10 m³ tank', '10 m3 tank'), ('CO₂ gas', 'CO2 gas'), ('M10 bolt', 'M10'))
+        for expected, pairs in ((False, different), (True, equal)):
+            for page, wording in pairs:
+                with self.subTest(page=page, wording=wording):
+                    self.assertIs(check_records.holds(page, wording), expected)
+
+    def test_a_definition_with_another_unit_names_both_texts_and_keeps_the_meaning(self):
+        pages = {P: dict(PAGES[P], text='A drive is a motor with a power of 5 MW.')}
+        given = meaning(definition='A drive is a motor with a power of 5 mW.')
+        accepted, _, rejected = check_records.check(data(meanings=[given]), pages, KNOWN)
+        self.assertEqual(accepted['meanings'][0]['definition'], '')
+        self.assertEqual([(e['status'], e['record']['definition']) for e in rejected], [('field_removed', given['definition'])])
+        self.assertIn('states "5 MW", and the record states "5 mW"', rejected[0]['error'])
+        self.assertIn('stays without a definition', rejected[0]['error'])
+
+    def test_a_definition_that_the_page_lacks_names_the_absent_text(self):
+        _, _, rejected = check_records.check(data(), {P: dict(PAGES[P], text='')}, KNOWN)
+        self.assertIn(f'the passage {P} does not hold the definition', rejected[0]['error'])
+
     def test_two_column_page(self):
         left = ['the process of', 'finding defects by', 'reading the code'] * 5
         right = ['an unrelated text', 'fills this column', 'of the same page'] * 5

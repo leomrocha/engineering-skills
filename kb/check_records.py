@@ -13,7 +13,9 @@ Tests of a record:
   3. The definition occurs in the text of the cited passage: in the text of the pages file, in the reading order of a
      page with two text columns (kb/pdf_pages.py reading_text), or in the page without repeated headers and footers
      (kb/select_passages.py clean_pages). The comparison ignores white space, letter case, the form of quotation marks,
-     ligatures and a hyphen at a line end.
+     ligatures and a hyphen at a line end. Each number of the definition has the sign, the digits, the exponent and the
+     unit of the number at the same place of the passage: 5 mW is no 5 MW, 103 Pa is no 10³ Pa, and 10 kN is no 10 kN/m.
+     The error names both texts.
   4. Each entity ID is in entities.jsonl or in the same file. The prefixes rdf, rdfs, owl, xsd and kb need no entry.
   5. No key occurs twice in the file. The key of a fact is its triple and its passage: each passage is a support.
 
@@ -41,6 +43,7 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reasoning  # noqa: E402
+import units  # noqa: E402
 
 TABLES = {'namespaces': 'kb_namespace', 'passages': 'src_source_passage', 'domains': 'kb_domain',
           'entities': 'kb_entity', 'meanings': 'kb_meaning', 'forms': 'kb_meaning_form',
@@ -59,7 +62,16 @@ PATTERN = ('body', 'head', 'negated', 'filters', 'body_pattern', 'body_sql', 'he
 UNDETERMINED = 'und'
 ERRORS = ('refused', 'waiting', 'field_removed')  # the other values of status report no error
 TERM = re.compile(r'[A-Za-z][\w.-]*:\S+')
-QUOTES = str.maketrans({'‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"', '„': '"', '\u00ad': None, '‐': '-', '‑': '-'})
+QUOTES = str.maketrans({'‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"', '„': '"', '\u00ad': None, '‐': '-', '‑': '-',
+                        '−': '-'})
+LETTER_HYPHEN = re.compile(r'(?<=[^\W\d_])[-‐‑]\s*(?=[^\W\d_])')
+RAISED = '⁰¹²³⁴-⁹'
+NUMBER = re.compile(r'(?<![^\W_])(?P<sign>(?<![\w)])[-−‑])?(?P<digits>\d{1,3}(?:\s\d{3})+(?!\d)|\d+(?:[.,]\d+)*)'
+                    rf'(?:\^(?P<power>[-−]?\d+)|(?P<raised>[⁺⁻]?[{RAISED}]+))?')
+UNIT_WORD = re.compile(rf'(?P<join>\s*[/·⋅*]\s*|\s*)(?P<word>%|°\s?[A-Za-z]?|[^\W\d_{RAISED}]+)'
+                       rf'(?P<power>\^?[-−]?\d+(?![\d.,]*\d)|[⁺⁻]?[{RAISED}]+)?')
+SYMBOLS = frozenset('S H F T Ω ohm mol Sv Gy Bq Wb eV b'.split())     # base units outside units.UNITS, read with a prefix
+PRODUCTS = (('N', 'm'), ('V', 'A'), ('W', 'h'), ('A', 'h'), ('Pa', 's'), ('W', 's'), ('J', 's'))    # "10 N m" is one unit
 LINE_HYPHEN = re.compile(r'[-\u00ad‐‑]\s*\n')
 MAIN_KEY = {'passages': 'passage_id', 'domains': 'domain_id', 'entities': 'entity_id', 'meanings': 'meaning_id',
             'rules': 'rule_id'}
@@ -74,17 +86,122 @@ class RecordError(ValueError):
         self.waiting_for = list(waiting_for)
 
 
-def squeeze(text):
-    """The text for a comparison of wording: no white space, one letter case, one form of quotation marks."""
-    return ''.join(unicodedata.normalize('NFKC', text.translate(QUOTES)).casefold().split())
+def folded(text, joined):
+    """(the text for a comparison of wording, the position in text of each of its characters): no white space, one letter
+    case, one form of quotation marks. joined: without each hyphen between two letters."""
+    letters, places = [], []
+    skip = {found.start() for found in LETTER_HYPHEN.finditer(text)} if joined else ()
+    for position, char in enumerate(text):
+        if position not in skip:
+            for letter in unicodedata.normalize('NFKC', char.translate(QUOTES)).casefold():
+                if not letter.isspace():
+                    letters.append(letter)
+                    places.append(position)
+    return ''.join(letters), places
+
+
+def places_of(text, wording):
+    """Each place (start, end) of the text that holds the letters and the digits of the wording."""
+    for joined in (False, True) if LINE_HYPHEN.search(text) else (False,):
+        (page, at), (wanted, _) = folded(text, joined), folded(wording, joined)
+        start = page.find(wanted) if wanted else -1
+        while start >= 0:
+            yield at[start], at[start + len(wanted) - 1] + 1
+            start = page.find(wanted, start + 1)
+
+
+def plain(text):
+    return unicodedata.normalize('NFKC', text or '').replace('−', '-').replace('‑', '-').replace('^', '').replace(' ', '')
+
+
+def unit_of(word):
+    """The unit that a word names, or None. A word outside units.UNITS can be a prefix and a symbol of SYMBOLS."""
+    if word in units.UNITS:
+        return units.UNITS[word]
+    prefix = 'u' if word[:1] == 'μ' else word[:1]
+    if prefix in units.PREFIX and (word[1:] in SYMBOLS or word[1:] in units.UNITS):
+        return units.UNITS.get(prefix + word[1:]) or (word[1:], units.PREFIX[prefix])
+    return None
+
+
+def unit_after(text, at):
+    """[(join, word, exponent)] of the complete unit expression that starts at the position, such as kN/m or m s⁻¹."""
+    found = []
+    while part := UNIT_WORD.match(text, at):
+        join, word, power, end = part['join'].strip(), plain(part['word']), plain(part['power']), part.end()
+        after = UNIT_WORD.match(text, end)
+        if power.startswith('-') and not found and after and unit_of(plain(after['word'])):
+            power, end = '', part.end('word')      # "5 mm-10 mm" is a range
+        if found:
+            before = found[-1][1]
+            if join and not (unit_of(before) or unit_of(word)) or not join and not (
+                    power and unit_of(word) or unit_of(before) and any(
+                        word == last and before.endswith(first) for first, last in PRODUCTS)):
+                break
+        found.append(('/' if join == '/' else '·' if found else '', word, power))
+        at = end
+        if word == '%':
+            break
+    return found
+
+
+def numbers(text):
+    """[(start, end, end with the unit, (sign, digits, exponent), unit expression)] of each number of the text."""
+    result = []
+    for found in NUMBER.finditer(text):
+        after = unit_after(text, found.end())
+        result.append((found.start('digits'), found.end('digits'),
+                       (bool(found['sign']), ''.join(found['digits'].split()), plain(found['power'] or found['raised'])), after))
+    return result
+
+
+def same_unit(page, wanted):
+    """True when two words name one unit. Two spellings of a word that names no unit are equal."""
+    first, second = unit_of(page), unit_of(wanted)
+    if first is None or second is None:
+        return page.casefold() == wanted.casefold()
+    return page == wanted or first == second
+
+
+def same_number(page, wanted):
+    if page[2] != wanted[2]:
+        return False
+    first, second = page[3], wanted[3]
+    if not second:              # the wording ends at the number: it states no unit
+        return True
+    if not any(unit_of(word) for _, word, _ in first + second):
+        return not first or first[0][2] == second[0][2]
+    return len(first) == len(second) and all(
+        a[0] == b[0] and a[2] == b[2] and same_unit(a[1], b[1]) for a, b in zip(first, second))
+
+
+def differences(text, wording):
+    """For each place of the text that holds the letters and the digits of the wording: None when each number there has the
+    sign, the exponent and the unit of the wording, else (number of the text, number of the wording)."""
+    text, wording = (unicodedata.normalize('NFC', value) for value in (text, wording))
+    wanted, page = numbers(wording), None
+    for start, end in places_of(text, wording):
+        page = numbers(text) if page is None else page
+        if text[end - 1:end + 1].isdecimal() and end < len(text) or start and text[start - 1:start + 1].isdecimal():
+            around = re.search(r'\S*$', text[:start])[0] + text[start:end] + re.match(r'\S*', text[end:])[0]
+            yield ' '.join(around.split())[-80:], ' '.join(wording.split())[-80:]     # the place cuts a number
+            continue
+        found = [number for number in page if number[0] < end and number[1] > start]
+        wrong = next(((a, b) for a, b in zip(found, wanted) if not same_number(a, b)), None)
+        yield (tuple(map(shown, wrong)) if wrong else None) if len(found) == len(wanted) else (
+            ', '.join(map(shown, found)) or 'no number', ', '.join(map(shown, wanted)) or 'no number')
+
+
+def shown(number):
+    """A number with its sign, its exponent and its unit, for a message."""
+    sign, digits, power = number[2]
+    unit = ''.join(f"{join if join != '·' else ' '}{word}{'^' + power if power else ''}" for join, word, power in number[3][:4])
+    return f"{'-' if sign else ''}{digits}{'^' + power if power else ''}{' ' + unit if unit else ''}"
 
 
 def holds(text, wording):
-    """True when text holds the wording."""
-    wanted, plain = squeeze(wording), squeeze(text)
-    if not wanted:
-        return False
-    return wanted in plain or bool(LINE_HYPHEN.search(text)) and wanted.replace('-', '') in plain.replace('-', '')
+    """True when text holds the wording, with the same numbers and units."""
+    return any(found is None for found in differences(text, wording))
 
 
 def read_jsonl(path):
@@ -223,19 +340,29 @@ class Checker:
         raise RecordError(f'{field} {ident} is in no file: the known {name} and this file do not hold it', field, [ident])
 
     def quoted(self, passage_id, wording):
-        """True when the passage holds the wording in one of the texts that a curator can read."""
-        text = self.pages[passage_id].get('text') or ''
-        if holds(text, wording):
-            return True
+        """None when the passage holds the wording in one of the texts that a curator can read, else the cause."""
+        found = []
+        for text in self.texts(passage_id):
+            found += differences(text, wording)
+            if None in found:
+                return None
+        if not found:
+            return f'the passage {passage_id} does not hold the definition'
+        return f'the passage {passage_id} states "{found[0][0]}", and the record states "{found[0][1]}"'
+
+    def texts(self, passage_id):
+        """The texts of a passage that a curator can read."""
         import pdf_pages
+        text = self.pages[passage_id].get('text') or ''
+        yield text
         columns, count = pdf_pages.reading_text(text)
-        if count > 1 and holds(columns, wording):
-            return True
+        if count > 1:
+            yield columns
         if self.clean is None:
             import select_passages
             rows = [page for page in self.pages.values() if page.get('text')]
             self.clean = {row['passage_id']: clean for row, clean, _ in select_passages.clean_pages(rows)}
-        return holds(self.clean.get(passage_id, ''), wording)
+        yield self.clean.get(passage_id, '')
 
     # Tests of one record
     def check_passages(self, record):
@@ -304,8 +431,8 @@ class Checker:
                 self.removed.append((field, f'{field}: an item needs the texts @value and @language: {item!r}'))
             elif field == 'definitions' and item['@language'].lower() in tags:
                 self.removed.append((field, f"{field}: a second item has the language {item['@language']}"))
-            elif passage_id is not None and not self.quoted(passage_id, item['@value']):
-                self.removed.append((field, f"{field}: the passage {passage_id} does not hold {item['@value']!r}"))
+            elif passage_id is not None and (cause := self.quoted(passage_id, item['@value'])):
+                self.removed.append((field, f"{field}: {cause}: {item['@value']!r}"))
             else:
                 tags.add(item['@language'].lower())
                 kept.append(item)
@@ -320,8 +447,8 @@ class Checker:
             self.remove(record, 'definition', 'definition is missing', '', keep=True)
         elif given is not None and not isinstance(given, str):
             self.remove(record, 'definition', 'definition is no text', '', keep=True)
-        elif given and given.strip() and passage_id is not None and not self.quoted(passage_id, given):
-            self.remove(record, 'definition', f'the passage {passage_id} does not hold the definition', '', keep=True)
+        elif given and given.strip() and passage_id is not None and (cause := self.quoted(passage_id, given)):
+            self.remove(record, 'definition', f'{cause}. The meaning stays without a definition', '', keep=True)
         elif given is None or not given.strip():
             record['definition'] = ''
         self.language_items(record, 'definitions', passage_id)
