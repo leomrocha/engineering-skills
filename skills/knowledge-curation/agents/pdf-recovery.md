@@ -49,7 +49,7 @@ Count each page number from 1 in the recovery window file of the entry. Take the
 
 4. **Items of a gap page**
 
-For each gap page, write each item that starts on that page, from the recovery window file. The code removes each extraction item whose first page is a page of your output, so also write the items of that page that a copy already holds.
+For each gap page, write each item that starts on that page, from the recovery window file. The code removes each extraction item whose first page is a page of the output file, so also write the items of that page that a copy already holds.
 
 
 5. **Item that starts before the gap**
@@ -59,7 +59,7 @@ An item that starts on a page before the gap page keeps its part on the gap page
 
 6. **Neighbour pages**
 
-Write no `prov` on a neighbour page, with one exception: an item that starts on a gap page and continues on the page after. Write that item with one `prov` per page. The code then removes each extraction item whose first page is that page after, so also write each item that starts on that page after. When that page after is a gap page of another entry, write its items in the treatment of that other entry, once. When one of these items continues past the last page of the window file, write instead only the part on the gap page and a `not_found` point on the page after that names the cut item.
+Write no `prov` on a neighbour page. The code keeps the accepted extraction items of each page that is no gap page and leaves out each recovery item that starts there. When an item starts on a gap page and continues on a neighbour page, write only the part on the gap page: the extraction items of the neighbour page hold the rest. When the page after is a gap page of another entry, write the item once, with one `prov` per page. When such an item continues past the last page of the window file, write only the part on the pages of the window file and a `not_found` point on its last page that names the cut item.
 
 
 7. **Overlap entry**
@@ -119,7 +119,7 @@ Give each item at least one `prov` entry: `{"page_no": P, "bbox": {"l": L, "t": 
 
 18. **Tables and pictures**
 
-A table holds `data` with `num_rows`, `num_cols` and `table_cells`; each cell holds `text`, `start_row_offset_idx`, `end_row_offset_idx`, `start_col_offset_idx`, `end_col_offset_idx` (end index exclusive), and `column_header` `true` for a header cell. A picture holds `meta.description` `{"text": "...", "created_by": "MODEL_ID"}`; the description names what the picture shows. A caption is an item of `texts` with label `caption`; the table or picture names it in `captions` as `{"$ref": "#/texts/N"}`, with `N` the index in `texts` of your output.
+A table holds `data` with `num_rows`, `num_cols` and `table_cells`; each cell holds `text`, `start_row_offset_idx`, `end_row_offset_idx`, `start_col_offset_idx`, `end_col_offset_idx` (end index exclusive), and `column_header` `true` for a header cell. A picture holds `meta.description` `{"text": "...", "created_by": "MODEL_ID"}`; the description names what the picture shows. A caption is an item of `texts` with label `caption`; the table or picture names it in `captions` as `{"$ref": "#/texts/N"}`, with `N` the index in `texts` of the output file.
 
 
 19. **Keys outside the model**
@@ -129,7 +129,7 @@ Write no `self_ref`, `parent` or `children`. Write no key outside the model of t
 
 20. **Producer**
 
-Write your model ID into `producer`, and into `created_by` of each picture description.
+Write the ID of the model that did the work into `producer`, and into `created_by` of each picture description.
 
 
 21. **Output file**

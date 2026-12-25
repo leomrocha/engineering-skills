@@ -104,7 +104,7 @@ class Loop(LoopCase):
         self.assertEqual(self.rows('SELECT subject FROM kb_fact'), [('ex:Gear',)])
 
     def test_pages_and_records_of_one_source(self):
-        self.pages('S0', page('S0'), page('S0', 2, in_discovery=True))
+        self.pages('S0', page('S0'), page('S0', 2, text=''))
         self.give('S0', records('S0', rules=[dict(rule_id='r', version=1, kind='kb', condition='c', action='a',
                                                   passage_id=pid('S0'), body=[['?x', 'rdf:type', 'ex:Gear']],
                                                   head=['?x', 'rdf:type', 'ex:Gear'])]), pages=False)
@@ -115,13 +115,13 @@ class Loop(LoopCase):
         self.assertEqual(self.rows('SELECT ordinal,locator FROM src_source_passage ORDER BY 1'),
                          [(1, 'PDF physical page 1'), (2, 'PDF physical page 2')])
         self.assertEqual(self.rows('SELECT page_number,language_status,text_status FROM discovery_record'),
-                         [(1, 'declared', 'native_text_candidate')])
+                         [(1, 'declared', 'native_text_candidate'), (2, 'declared', 'no_native_text')])
         self.assertEqual(self.rows("SELECT count(*) FROM discovery_fts WHERE discovery_fts MATCH 'teeth'"), [(1,)])
         self.assertEqual(self.rows("SELECT definition,json_extract(definitions,'$[0].\"@language\"') FROM kb_meaning"),
                          [('a wheel with teeth', 'en')])
         self.assertEqual(self.rows('SELECT kind,body_sql FROM kb_inference_rule WHERE rule_id=?', 'r'), [('case', None)])
         state = self.loaded('S0')
-        self.assertEqual((state['pages']['discovery_added'], state['records']['rules_as_case']), (1, 1))
+        self.assertEqual((state['pages']['discovery_added'], state['records']['rules_as_case']), (2, 1))
         listed = [json.loads(line) for line in (self.work / 'entities.jsonl').read_text().splitlines()]
         self.assertIn(dict(entity_id='ex:Gear', iri=None, kind='class', labels=[['gear', 'en', 'canonical']]), listed)
 
@@ -271,10 +271,88 @@ class Loop(LoopCase):
                          [(ordered,), ('a gear wheel with many teeth on the rim',)])
         self.assertEqual(self.rows("SELECT count(*) FROM discovery_fts WHERE discovery_fts MATCH 'coolant'"), [(1,)])
         evidence = json.loads(self.rows('SELECT evidence_json FROM discovery_record WHERE page_number=1')[0][0])
+        self.assertEqual(evidence['previous_content'], layout)
         self.assertEqual((evidence['method'], evidence['native_extraction_sha256'], evidence['layout_sha256']),
                          ('pdftotext', *(hashlib.sha256(t.encode()).hexdigest() for t in (ordered, layout))))
         self.assertEqual(self.rows('SELECT span_sha256 FROM src_source_passage WHERE ordinal=1'),
                          [(evidence['native_extraction_sha256'],)])
+
+    def evidence(self, number=1):
+        return json.loads(self.rows('SELECT evidence_json FROM discovery_record WHERE page_number=?', number)[0][0])
+
+    def test_a_stored_page_in_reading_order_gets_its_layout_text(self):
+        layout, ordered = 'Fault 1   Action 1', 'Fault 1 Action 1 in the order of the columns'
+        self.pages('S0', page('S0', text=layout))
+        self.run_loop()
+        self.pages('S0', page('S0', text=ordered, read_by='reading_order'))
+        self.run_loop()
+        with closing(sqlite3.connect(self.db_path)) as db, db:     # a record of an earlier version
+            old = self.evidence()
+            db.execute('UPDATE discovery_record SET evidence_json=?', (json.dumps({
+                k: v for k, v in old.items() if k != 'previous_content'}),))
+        self.pages('S0', page('S0', text=ordered, read_by='reading_order', layout_text=layout, page_layout='prose'))
+        self.run_loop()
+        self.assertEqual(self.loaded('S0')['pages']['evidence_updated'], 1)
+        self.assertEqual((self.evidence()['previous_content'], self.evidence()['page_layout']), (layout, 'prose'))
+        self.assertEqual(self.rows('SELECT content FROM discovery_record'), [(ordered,)])
+        # The table page takes its layout text back.
+        self.pages('S0', page('S0', text=layout, page_layout='table', method='pdftotext -layout'))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT content FROM discovery_record'), [(layout,)])
+        self.assertEqual(self.evidence()['previous_content'], ordered)
+        self.assertNotIn('layout_sha256', self.evidence())
+        self.assertEqual(self.rows('SELECT span_sha256 FROM src_source_passage'), [(hashlib.sha256(layout.encode()).hexdigest(),)])
+        self.assertEqual(self.error_lines(), [])
+        self.pages('S0', page('S0', text=layout, page_layout='table', method='pdftotext -layout', ordinal=1, extra='x'))
+        self.run_loop()
+        self.assertEqual(self.loaded('S0')['pages']['evidence_updated'], 0)
+
+    def test_a_page_with_an_equal_text_takes_the_changed_fields(self):
+        text = 'M10 steel 120 and thirty more characters of a table'
+        self.pages('S0', page('S0', text=text, page_kind='index'),
+                   page('S0', 2, text='MAX LOAD 12 kN on this hook', read_by='ocr', text_changed=True))
+        self.run_loop()
+        before = self.rows('SELECT content,span_sha256 FROM discovery_record JOIN src_source_passage ON ordinal=page_number ORDER BY 1')
+        self.pages('S0', page('S0', text=text), page('S0', 2, text='MAX LOAD 12 kN on this hook', read_by='ocr', text_changed=True,
+                                                     ocr_state='short', ocr_confidence=41, ocr_language='eng', ocr_language_absent='pol'))
+        self.run_loop()
+        self.assertEqual(self.loaded('S0')['pages']['evidence_updated'], 2)
+        self.assertEqual(self.evidence()['page_kind'], 'body')
+        self.assertEqual({k: self.evidence(2)[k] for k in ('ocr_state', 'ocr_confidence', 'ocr_language', 'ocr_language_absent')},
+                         dict(ocr_state='short', ocr_confidence=41, ocr_language='eng', ocr_language_absent='pol'))
+        self.assertEqual(self.rows('SELECT content,span_sha256 FROM discovery_record JOIN src_source_passage ON ordinal=page_number ORDER BY 1'), before)
+
+    def test_the_fields_of_a_reading_of_a_stored_page_go_to_the_reading(self):
+        self.pages('S0', page('S0', text=''))
+        self.run_loop()
+        reading = dict(text='torque of the shaft is 12 Nm in this drawing', read_by='ocr', text_changed=True)
+        self.pages('S0', page('S0', **reading))
+        self.run_loop()
+        self.pages('S0', page('S0', **reading, ocr_state='low_confidence', ocr_confidence=41))
+        self.run_loop()
+        self.assertEqual({k: self.evidence()['page_reading'][k] for k in ('ocr_state', 'ocr_confidence')},
+                         dict(ocr_state='low_confidence', ocr_confidence=41))
+        self.assertNotIn('ocr_state', self.evidence())
+
+    def test_the_database_decides_which_pages_are_absent(self):
+        first, second = page('S0'), page('S0', 2, in_discovery=True)
+        del first['in_discovery']
+        self.pages('S0', first, second)
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT page_number,content FROM discovery_record ORDER BY 1'),
+                         [(1, first['text']), (2, second['text'])])
+        self.pages('S0', first, second, page('S0', 3))
+        self.run_loop()
+        self.assertEqual(self.loaded('S0')['pages']['discovery_added'], 1)
+
+    def test_a_page_of_an_image_file_keeps_its_kind_and_its_locator(self):
+        self.list.write_text(json.dumps(dict(id='S0', path='s0.png', title='Drawing', url='https://example.org/', sha256=SHA)) + '\n')
+        line = page('S0', read_by='ocr')
+        del line['locator']
+        self.pages('S0', line)
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT source_kind,locator FROM discovery_record'), [('image', 'page 1')])
+        self.assertEqual(self.rows('SELECT source_kind FROM discovery_source'), [('image',)])
 
     def test_order_of_the_source_ids_decides_a_shared_record_id(self):
         """20 generated pairs of record files with shared IDs, each loaded in two time orders."""
@@ -330,10 +408,24 @@ class Loop(LoopCase):
     def test_evidence_names_the_reader_of_the_page(self):
         self.pages('S0', page('S0', method='pypdfium2 text layer'), page('S0', 2),
                    page('S0', 3, text='', method='pypdfium2 text layer', error='RuntimeError: broken page'))
-        self.run_loop()
+        _, result = self.run_loop()
+        self.assertIn('1 pages name no reader of their text (key method)', result['missing'][0])
         evidence = [json.loads(row[0]) for row in self.rows('SELECT evidence_json FROM discovery_record ORDER BY page_number')]
         self.assertEqual([(e['method'], e.get('error')) for e in evidence], [
-            ('pypdfium2 text layer', None), ('pdftotext -layout', None), ('pypdfium2 text layer', 'RuntimeError: broken page')])
+            ('pypdfium2 text layer', None), (None, None), ('pypdfium2 text layer', 'RuntimeError: broken page')])
+
+    def test_a_later_line_names_the_absent_reader_and_replaces_no_reader(self):
+        self.pages('S0', page('S0'), page('S0', 2, method='pypdfium2 text layer'))
+        self.run_loop()
+        self.pages('S0', page('S0', method='pdftotext'), page('S0', 2, method='pdftotext'))
+        self.run_loop()
+        self.assertEqual([self.evidence(n)['method'] for n in (1, 2)], ['pdftotext', 'pypdfium2 text layer'])
+
+    def test_a_source_without_a_title_names_no_title(self):
+        self.list.write_text(json.dumps(dict(id='S0', path='s0.pdf', publisher='Issuer', url='https://example.org/', sha256=SHA)) + '\n')
+        self.pages('S0')
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT title FROM source_document'), [(ingest_loop.load_sources.UNKNOWN,)])
 
     def test_text_of_a_scan_fills_the_stored_page(self):
         self.pages('S0', page('S0', text=''))
@@ -452,6 +544,21 @@ class Correction(LoopCase):
         with closing(ontology.open_db(self.db_path, 'load')) as db:
             ontology.use_as_of(db, ingest_loop.datetime.now(ingest_loop.timezone.utc).date().isoformat())
             self.assertEqual([row[0] for row in db.execute('SELECT object FROM current_fact')], ['6'])
+
+    def test_a_corrected_fact_keeps_the_history_of_each_statement_of_its_passage(self):
+        self.load(self.data(value='60'))
+        with closing(ontology.open_db(self.db_path, 'load')) as db:
+            ident, passage = db.execute("SELECT fact_id,passage_id FROM kb_fact WHERE object='60'").fetchone()
+            kept = db.execute("SELECT datatype FROM kb_fact WHERE object='60'").fetchone()[0]
+            for medium in ('water', 'oil'):
+                ontology.load(db, dict(facts=[dict(triple=['ex:Gear', 'ex:teeth', '60'], object_kind='literal', datatype=kept,
+                                                   passage_id=passage, annotations=dict(applicability=dict(medium=medium)))]))
+        statements = self.rows('SELECT count(*) FROM src_fact_passage')[0][0]
+        self.assertGreater(statements, 1)
+        self.load(self.data(value='6'))
+        ended = self.rows("SELECT count(*) FROM src_fact_passage WHERE status='withdrawn' OR valid_until IS NOT NULL")[0][0]
+        self.assertEqual((ended, self.rows("SELECT count(*) FROM hist_record_withdrawal WHERE table_name='src_fact_passage'")),
+                         (statements, [(statements,)]))
 
     def test_corrected_rule_gets_the_next_version_and_ends_the_earlier_rule(self):
         self.load(self.data(action='stop the gear'))

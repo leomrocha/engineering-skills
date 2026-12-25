@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS kb_domain(
 CREATE TABLE IF NOT EXISTS kb_entity(
   entity_id TEXT PRIMARY KEY,
   iri TEXT UNIQUE,
-  kind TEXT NOT NULL CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept','rdf_property')),
+  -- Null when no source states the kind of the entity.
+  kind TEXT CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept','rdf_property')),
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','deprecated')),
   replaced_by TEXT REFERENCES kb_entity,
   valid_from TEXT,
@@ -90,7 +91,8 @@ CREATE TABLE IF NOT EXISTS kb_meaning(
   entity_id TEXT NOT NULL REFERENCES kb_entity,
   domain_id TEXT NOT NULL REFERENCES kb_domain,
   definition TEXT NOT NULL,
-  definition_kind TEXT NOT NULL DEFAULT 'textual' CHECK(definition_kind IN ('textual','logical')),
+  -- Null when no record states the kind of the definition.
+  definition_kind TEXT CHECK(definition_kind IN ('textual','logical')),
   authority TEXT NOT NULL CHECK(authority IN ('domain_passage','domain_reference','general_reference')),
   passage_id TEXT REFERENCES src_source_passage,
   reference_title TEXT,
@@ -177,6 +179,7 @@ CREATE TABLE IF NOT EXISTS src_review_gap(
   _created_at TEXT,
   _last_updated_at TEXT,
   UNIQUE(edition_id,source_sha256,review_sha256,ordinal));
+-- as_of is the empty text for a run without a date.
 CREATE TABLE IF NOT EXISTS kb_reasoning_run(
   run_id TEXT PRIMARY KEY,
   as_of TEXT NOT NULL,
@@ -184,6 +187,8 @@ CREATE TABLE IF NOT EXISTS kb_reasoning_run(
   rounds INTEGER NOT NULL DEFAULT 0,
   derived INTEGER NOT NULL DEFAULT 0,
   inconsistencies INTEGER NOT NULL DEFAULT 0,
+  -- The digest of the assertions that the run read (kb/reasoning.py fact_digest). Null for a run of an earlier version.
+  fact_digest TEXT,
   _created_at TEXT,
   _last_updated_at TEXT);
 CREATE TABLE IF NOT EXISTS kb_fact(
@@ -219,9 +224,10 @@ CREATE TABLE IF NOT EXISTS src_fact_passage(
   valid_from TEXT,
   valid_until TEXT,
   annotations TEXT CHECK(annotations IS NULL OR (json_valid(annotations) AND json_type(annotations)='object')),
+  support_key TEXT NOT NULL DEFAULT '',
   _created_at TEXT,
   _last_updated_at TEXT,
-  PRIMARY KEY(fact_id,passage_id));
+  PRIMARY KEY(fact_id,passage_id,support_key));
 CREATE INDEX IF NOT EXISTS src_fact_passage_passage ON src_fact_passage(passage_id);
 CREATE TABLE IF NOT EXISTS kb_inference_rule(
   rule_id TEXT NOT NULL,
@@ -292,13 +298,14 @@ CREATE TABLE IF NOT EXISTS tmp_build_form_decision(
   PRIMARY KEY(document_id,normalized,language,written_form));
 CREATE INDEX IF NOT EXISTS tmp_build_form_decision_normalized ON tmp_build_form_decision(normalized,language);
 -- Candidate terms of one recognition run (kb/passages.py terms) per document. The closure check lists each
--- candidate whose normalized form has no meaning and no form decision.
+-- candidate whose normalized form has no meaning and no form decision. method and occurrences are null when the record
+-- states none.
 CREATE TABLE IF NOT EXISTS tmp_build_term_candidate(
   document_id TEXT NOT NULL REFERENCES source_document,
   normalized TEXT NOT NULL,
   language TEXT NOT NULL,
-  method TEXT NOT NULL CHECK(method IN ('parser','pattern','statistical','language_model','manual')),
-  occurrences INTEGER NOT NULL DEFAULT 1,
+  method TEXT CHECK(method IN ('parser','pattern','statistical','language_model','manual')),
+  occurrences INTEGER,
   passage_id TEXT REFERENCES src_source_passage,
   noise TEXT,
   _created_at TEXT,
@@ -345,42 +352,98 @@ CREATE TABLE IF NOT EXISTS tmp_build_decision_review(
   FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES tmp_build_form_decision);
 -- Current views. A record is current when the as-of date is inside its validity dates (valid_from, valid_until).
 -- A replaced record gets valid_until. as_of_date() is a function of the connection: ontology.py registers it with
--- the key as_of of checks.json in the folder of the database, or with --as-of DATE. A connection without the
--- function cannot read these views or the views that read them.
+-- the key as_of of checks.json in the folder of the database, or with --as-of DATE. as_of_date() NULL is a question
+-- without a date: each record counts, the ended ones too. A text that is no calendar date decides nothing. A connection
+-- without the function cannot read these views or the views that read them.
 CREATE VIEW IF NOT EXISTS current_entity AS
-  SELECT e.* FROM kb_entity e WHERE (e.valid_from IS NULL OR e.valid_from<=as_of_date())
-    AND (e.valid_until IS NULL OR e.valid_until>as_of_date());
+  SELECT e.* FROM kb_entity e WHERE (as_of_date() IS NULL OR (e.valid_from IS NULL OR e.valid_from<=as_of_date() OR date(e.valid_from) IS NOT e.valid_from)
+    AND (e.valid_until IS NULL OR e.valid_until>as_of_date() OR date(e.valid_until) IS NOT e.valid_until));
+-- An assertion is current when kb_fact or an active passage of src_fact_passage holds the date. The row then shows the
+-- passage, the dates and the annotations of that interval.
+CREATE VIEW IF NOT EXISTS current_assertion AS
+  SELECT f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.datatype,f.language,f.origin,
+         CASE WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until)) THEN f.passage_id ELSE (SELECT x.passage_id FROM src_fact_passage x WHERE x.fact_id=f.fact_id AND x.status='active' AND (as_of_date() IS NULL OR (x.valid_from IS NULL OR x.valid_from<=as_of_date() OR date(x.valid_from) IS NOT x.valid_from)
+    AND (x.valid_until IS NULL OR x.valid_until>as_of_date() OR date(x.valid_until) IS NOT x.valid_until)) ORDER BY x.valid_from,x.passage_id,x.rowid LIMIT 1) END AS passage_id,f.run_id,
+         CASE WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until)) THEN f.valid_from ELSE (SELECT x.valid_from FROM src_fact_passage x WHERE x.fact_id=f.fact_id AND x.status='active' AND (as_of_date() IS NULL OR (x.valid_from IS NULL OR x.valid_from<=as_of_date() OR date(x.valid_from) IS NOT x.valid_from)
+    AND (x.valid_until IS NULL OR x.valid_until>as_of_date() OR date(x.valid_until) IS NOT x.valid_until)) ORDER BY x.valid_from,x.passage_id,x.rowid LIMIT 1) END AS valid_from,
+         CASE WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until)) THEN f.valid_until ELSE (SELECT x.valid_until FROM src_fact_passage x WHERE x.fact_id=f.fact_id AND x.status='active' AND (as_of_date() IS NULL OR (x.valid_from IS NULL OR x.valid_from<=as_of_date() OR date(x.valid_from) IS NOT x.valid_from)
+    AND (x.valid_until IS NULL OR x.valid_until>as_of_date() OR date(x.valid_until) IS NOT x.valid_until)) ORDER BY x.valid_from,x.passage_id,x.rowid LIMIT 1) END AS valid_until,
+         CASE WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until)) THEN f.annotations ELSE (SELECT x.annotations FROM src_fact_passage x WHERE x.fact_id=f.fact_id AND x.status='active' AND (as_of_date() IS NULL OR (x.valid_from IS NULL OR x.valid_from<=as_of_date() OR date(x.valid_from) IS NOT x.valid_from)
+    AND (x.valid_until IS NULL OR x.valid_until>as_of_date() OR date(x.valid_until) IS NOT x.valid_until)) ORDER BY x.valid_from,x.passage_id,x.rowid LIMIT 1) END AS annotations,
+         f._created_at,f._last_updated_at
+  FROM kb_fact f WHERE (f.origin='asserted' AND ((as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) OR EXISTS(SELECT 1 FROM src_fact_passage x WHERE x.fact_id=f.fact_id AND x.status='active' AND (as_of_date() IS NULL OR (x.valid_from IS NULL OR x.valid_from<=as_of_date() OR date(x.valid_from) IS NOT x.valid_from)
+    AND (x.valid_until IS NULL OR x.valid_until>as_of_date() OR date(x.valid_until) IS NOT x.valid_until)))));
+-- The conclusions of the last run that the date can read: those of a run with the same date, those of a run without a date
+-- whose period holds the date, and all of them for a question without a date.
+CREATE VIEW IF NOT EXISTS current_conclusion AS
+  SELECT t.fact_id,t.run_id FROM kb_fact_trace t JOIN kb_fact f USING(fact_id) JOIN kb_reasoning_run u USING(run_id)
+  WHERE u.rowid=(SELECT max(rowid) FROM kb_reasoning_run) AND (as_of_date() IS NULL OR u.as_of=as_of_date()
+    OR u.as_of='' AND f.origin='derived' AND CASE WHEN json_type(f.annotations,'$.periods')='array'
+      THEN EXISTS(SELECT 1 FROM json_each(f.annotations,'$.periods') p WHERE COALESCE(json_extract(p.value,'$[0]')<=as_of_date(),1)
+        AND COALESCE(json_extract(p.value,'$[1]')>as_of_date(),1))
+      ELSE COALESCE(f.valid_from<=as_of_date(),1) AND COALESCE(f.valid_until>as_of_date(),1) END);
 -- current_fact also gives an assertion outside its validity dates that a trace of the last run supports. That row
 -- shows the derivation: origin 'derived', the run_id of the trace, and null for the passage, the dates and the
 -- annotations of the assertion. kb_fact keeps the assertion. The row needs each premise of the proof at as_of_date().
+-- The view has one table in FROM, so that SQLite can use the index of a joined column.
 CREATE VIEW IF NOT EXISTS current_fact AS
   SELECT f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.datatype,f.language,
-         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN 'derived' ELSE f.origin END AS origin,
-         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.passage_id END AS passage_id,
-         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date()
-           THEN (SELECT t.run_id FROM kb_fact_trace t WHERE t.fact_id=f.fact_id) ELSE f.run_id END AS run_id,
-         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.valid_from END AS valid_from,
-         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.valid_until END AS valid_until,
-         CASE WHEN f.valid_from>as_of_date() OR f.valid_until<=as_of_date() THEN NULL ELSE f.annotations END AS annotations,
+         CASE WHEN f.origin<>'asserted' THEN 'derived' WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) OR EXISTS(SELECT 1 FROM current_assertion a WHERE a.fact_id=f.fact_id) THEN 'asserted' ELSE 'derived' END AS origin,
+         CASE WHEN f.origin<>'asserted' THEN NULL WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) THEN f.passage_id ELSE (SELECT a.passage_id FROM current_assertion a WHERE a.fact_id=f.fact_id) END AS passage_id,
+         CASE WHEN f.origin='asserted' AND ((as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) OR EXISTS(SELECT 1 FROM current_assertion a WHERE a.fact_id=f.fact_id)) THEN f.run_id ELSE (SELECT t.run_id FROM kb_fact_trace t WHERE t.fact_id=f.fact_id) END AS run_id,
+         CASE WHEN f.origin<>'asserted' THEN f.valid_from WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) THEN f.valid_from ELSE (SELECT a.valid_from FROM current_assertion a WHERE a.fact_id=f.fact_id) END AS valid_from,
+         CASE WHEN f.origin<>'asserted' THEN f.valid_until WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) THEN f.valid_until ELSE (SELECT a.valid_until FROM current_assertion a WHERE a.fact_id=f.fact_id) END AS valid_until,
+         CASE WHEN f.origin<>'asserted' THEN f.annotations WHEN (as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) THEN f.annotations ELSE (SELECT a.annotations FROM current_assertion a WHERE a.fact_id=f.fact_id) END AS annotations,
          f._created_at,f._last_updated_at
-  FROM kb_fact f WHERE (f.origin='asserted' AND (f.valid_from IS NULL OR f.valid_from<=as_of_date())
-    AND (f.valid_until IS NULL OR f.valid_until>as_of_date()))
-    OR (EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=f.fact_id
-      AND t.run_id=(SELECT u.run_id FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1)
-      AND as_of_date()=(SELECT u.as_of FROM kb_reasoning_run u ORDER BY u.rowid DESC LIMIT 1))
-    -- No premise of the proof is outside its dates without a trace of its own.
-    AND NOT EXISTS(WITH RECURSIVE proof(fact_id) AS (
+  FROM kb_fact f WHERE (f.origin='asserted' AND ((as_of_date() IS NULL OR (f.valid_from IS NULL OR f.valid_from<=as_of_date() OR date(f.valid_from) IS NOT f.valid_from)
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date() OR date(f.valid_until) IS NOT f.valid_until))
+    AND NOT (as_of_date() IS NULL AND EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='withdrawn')
+      AND NOT EXISTS(SELECT 1 FROM src_fact_passage w WHERE w.fact_id=f.fact_id AND w.status='active')) OR EXISTS(SELECT 1 FROM src_fact_passage x WHERE x.fact_id=f.fact_id AND x.status='active' AND (as_of_date() IS NULL OR (x.valid_from IS NULL OR x.valid_from<=as_of_date() OR date(x.valid_from) IS NOT x.valid_from)
+    AND (x.valid_until IS NULL OR x.valid_until>as_of_date() OR date(x.valid_until) IS NOT x.valid_until)))))
+    OR (EXISTS(SELECT 1 FROM current_conclusion c WHERE c.fact_id=f.fact_id)
+    -- No premise of the proof is outside its dates without a trace of its own. The first test runs one time for each
+    -- query: it finds no such assertion at all in most databases, and no row then needs the walk through its proof.
+    AND (NOT EXISTS(SELECT 1 FROM kb_fact y WHERE y.origin='asserted'
+        AND NOT EXISTS(SELECT 1 FROM current_assertion a WHERE a.fact_id=y.fact_id)
+        AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=y.fact_id)
+        AND EXISTS(SELECT 1 FROM kb_fact_premise p WHERE p.premise_fact_id=y.fact_id))
+      OR NOT EXISTS(WITH RECURSIVE proof(fact_id) AS (
         SELECT f.fact_id
         UNION
-        SELECT p.premise_fact_id FROM proof JOIN kb_fact_premise p USING(fact_id) JOIN kb_fact x USING(fact_id)
-        WHERE x.fact_id=f.fact_id OR x.origin='derived' OR x.valid_from>as_of_date() OR x.valid_until<=as_of_date())
-      SELECT 1 FROM proof JOIN kb_fact y USING(fact_id)
-      WHERE (y.valid_from>as_of_date() OR y.valid_until<=as_of_date())
-        AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=y.fact_id)));
+        SELECT p.premise_fact_id FROM proof JOIN kb_fact_premise p USING(fact_id)
+        WHERE NOT EXISTS(SELECT 1 FROM current_assertion y WHERE y.fact_id=proof.fact_id))
+      SELECT 1 FROM proof WHERE NOT EXISTS(SELECT 1 FROM current_assertion y WHERE y.fact_id=proof.fact_id)
+        AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=proof.fact_id))));
 -- A meaning is current when it and its entity are current.
 CREATE VIEW IF NOT EXISTS current_meaning AS
   SELECT m.* FROM kb_meaning m JOIN current_entity e USING(entity_id)
-  WHERE (m.valid_from IS NULL OR m.valid_from<=as_of_date()) AND (m.valid_until IS NULL OR m.valid_until>as_of_date());
+  WHERE (as_of_date() IS NULL OR (m.valid_from IS NULL OR m.valid_from<=as_of_date() OR date(m.valid_from) IS NOT m.valid_from)
+    AND (m.valid_until IS NULL OR m.valid_until>as_of_date() OR date(m.valid_until) IS NOT m.valid_until));
 -- Read interface for competency questions.
 CREATE VIEW IF NOT EXISTS passage_citation AS
   SELECT p.passage_id,p.locator AS passage_locator,p.summary,p.statement_id,s.section_id,s.locator AS section_locator,
@@ -417,8 +480,7 @@ CREATE VIEW IF NOT EXISTS fact_explanation AS
 -- fact_explanation keep it.
 CREATE VIEW IF NOT EXISTS fact_source_passage AS
   SELECT DISTINCT root_id AS fact_id,passage_id FROM fact_explanation e WHERE passage_id IS NOT NULL
-    AND (rule_id IS NULL OR origin='derived' OR EXISTS(SELECT 1 FROM kb_fact f WHERE f.fact_id=e.fact_id
-      AND (f.valid_from IS NULL OR f.valid_from<=as_of_date()) AND (f.valid_until IS NULL OR f.valid_until>as_of_date())))
+    AND (rule_id IS NULL OR origin='derived' OR EXISTS(SELECT 1 FROM current_assertion a WHERE a.fact_id=e.fact_id))
   UNION SELECT DISTINCT root_id,rule_passage_id FROM fact_explanation WHERE rule_passage_id IS NOT NULL;
 CREATE VIEW IF NOT EXISTS unresolved_occurrence AS
   SELECT o.* FROM src_entity_occurrence o WHERE o.meaning_id IS NULL
@@ -494,16 +556,14 @@ CREATE VIEW IF NOT EXISTS cited_passage_without_summary AS
 -- Structure: classes without an asserted superclass, entities with no asserted fact other than a type,
 -- object properties without domain or range. The structure views read the current views.
 CREATE VIEW IF NOT EXISTS class_without_superclass AS
-  SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted'
-    AND f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
+  SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM current_assertion f WHERE f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
 -- Predicates that declare an entity and give no domain relation: the two fixed names rdf:type and
 -- rdfs:isDefinedBy. The view reads no table: no record of the knowledge base adds a declaration predicate.
 -- structure adds the predicates of the key declaration of checks.json (or of --declaration for one run).
 CREATE VIEW IF NOT EXISTS declaration_predicate AS
   SELECT 'rdf:type' AS predicate UNION SELECT 'rdfs:isDefinedBy';
 CREATE VIEW IF NOT EXISTS entity_without_relation AS
-  SELECT e.entity_id,e.kind FROM current_entity e WHERE NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted'
-    AND f.predicate NOT IN (SELECT predicate FROM declaration_predicate)
+  SELECT e.entity_id,e.kind FROM current_entity e WHERE NOT EXISTS(SELECT 1 FROM current_assertion f WHERE f.predicate NOT IN (SELECT predicate FROM declaration_predicate)
     AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity')));
 CREATE VIEW IF NOT EXISTS property_without_domain AS
   SELECT e.entity_id,e.kind FROM current_entity e WHERE e.kind IN ('object_property','datatype_property')

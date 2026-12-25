@@ -19,7 +19,8 @@ from harness.state import Store
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "scripts" / "eng_sk.py"
 RENDERER = ROOT / "skills" / "engineering-format" / "render.py"
-MEASUREMENT = "Four roof support contacts differ by 0.576 mm in the nominal model."
+MEASUREMENT = ("Four roof support contacts differ by 0.576 mm (nominal model).\n\n"
+               "Source — fixture-model (R1), Section 2")
 
 
 def pointer(ident, *, kind="project", revision="R1", locator="Section 2"):
@@ -42,7 +43,7 @@ def legacy(label):
 
 
 def measurement(**overrides):
-    data = dict(object="Four roof support contacts", quantity=0.576, unit="mm",
+    data = dict(object="Four roof support contacts", quantity=0.576, unit="mm", relationship="differ by",
                 conditions="nominal model", source=pointer("fixture-model"),
                 assessment=dict(status="OPEN"), tolerance=dict(status="UNDEFINED"))
     return section("measurement", dict(data, **overrides))
@@ -73,6 +74,10 @@ class ReportProjectionTests(unittest.TestCase):
                                 XDG_STATE_HOME=str(self.root / "state"), XDG_CONFIG_HOME=str(self.config))
         for key in ("ENGINEERING_SKILLS_BINDING", "ENGINEERING_SKILLS_RUNTIME"):
             self.environment.pop(key, None)
+        # A store of the test process writes its state below the temporary folder, not below the home folder of the user.
+        change = patch.dict(os.environ, self.environment, clear=True)
+        change.start()
+        self.addCleanup(change.stop)
         self.global_file = self.config / "engineering-skills" / "report-visibility.json"
         self.project_file = self.project / ".engineering-skills" / "report-visibility.json"
 
@@ -214,8 +219,9 @@ class ReportProjectionTests(unittest.TestCase):
                     self.assertIn(effect, restricted["markdown"])
                 with self.subTest(failure="vague limit"):
                     rejected = reporting.report(dict(task, delivery=[dict(record, notes="Fit remains provisional.")]))
-                    self.assertEqual(rejected["status"], "BLOCKED")
-                    self.assertNotIn("remains provisional", rejected["markdown"])
+                    self.assertEqual(rejected["status"], "REVIEW")
+                    self.assertNotIn("provisional", rejected["markdown"])
+                    self.assertIn("Fit is still open.", rejected["markdown"])
                     self.assertIn(effect, rejected["markdown"])
                     self.assertEqual(rejected["delivery"]["occurrences"][0]["notes"], "Fit remains provisional.")
                 wrong = reporting.report(dict(task, survey=dict(images={figure:"not a digest"})))
@@ -256,8 +262,10 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(len(repeated["delivery"]["proposals"]), 1)
         self.assertEqual(repeated["delivery"]["proposals"][0]["occurrences"], ["O-3", "O-7"])
         self.assertEqual(len(repeated["delivery"]["groups"]), 1)
-        with self.assertRaisesRegex(ValueError, "duplicate occurrence identifier"):
-            reporting.report(request(delivery=[rows[2], rows[2]]))
+        repeated_id = reporting.report(request(delivery=[rows[2], rows[2]]))
+        self.assertEqual(repeated_id["status"], "BLOCKED")
+        self.assertIn("record O-3: delivery[1].id: duplicate occurrence identifier", repeated_id["markdown"])
+        self.assertEqual([row["id"] for row in repeated_id["delivery"]["occurrences"]], ["O-3"])
         excluded_defect = dict(rows[2], id="O-8", scope_role="excluded",
                                conflict="Owner note excludes this subject.")
         self.assertEqual(reporting.report(request(delivery=[excluded_defect]))["delivery"]["proposals"], [])
@@ -471,8 +479,11 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertEqual(self.file_bytes(), before)
         self.control("/eng_sk_skills enable knowledge-search")
         awaiting = self.report(affected, code=1)
-        self.assertIn("supply the applicable evidence", awaiting.stderr)
-        self.assertEqual(awaiting.stdout, denied.stdout)
+        self.assertIn("the section supplies no evidence from this source", awaiting.stderr)
+        for output in (awaiting.stdout, denied.stdout):
+            self.assertIn("## Open points", output)
+            self.assertIn("required source required-feature-evidence", output)
+        self.assertEqual(awaiting.stdout.partition("## Open points")[0], denied.stdout.partition("## Open points")[0])
         dependent["required_lookup"]["evidence"] = dict(source, revision="wrong")
         self.assertIn("identity differs", self.report(affected, code=1).stderr)
         dependent["required_lookup"]["evidence"] = source
@@ -687,8 +698,13 @@ class ReportProjectionTests(unittest.TestCase):
             tolerance=dict(status="DEFINED", source=limit, value=10, unit="mm", **scope),
         )
         result = self.report(request(item, view="result", requested_fields=["assessment.status"])).stdout
-        self.assertIn("scalar tolerance applies only to the legacy symmetric difference", result)
+        self.assertIn("scalar tolerance applies only to the symmetric difference", result)
         self.assertNotIn("Physical assessment PASS", result)
+        del item["data"]["relationship"]
+        unstated = reporting.report(request(item, view="result", requested_fields=["assessment.status"]))
+        self.assertEqual(unstated["status"], "REVIEW")
+        self.assertIn("the measurement has no field relationship that states a difference", unstated["markdown"])
+        self.assertIn("Gauge contact is 9 mm (nominal model).", unstated["markdown"])
 
     def test_explicit_report_leaves_outweigh_visibility(self):
         first = measurement(assessment=dict(status="OPEN", finding="Review the contact geometry."),

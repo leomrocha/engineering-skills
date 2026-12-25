@@ -39,7 +39,7 @@ One JSON object, UTF-8, at the path `output`, with each key of this list.
 
 1. **`producer`**
 
-String. Your model ID.
+String. The ID of the model that did the work.
 
 
 2. **`source_id`, `sequence`, `start_page`, `end_page`**
@@ -128,7 +128,7 @@ Each other label fails the check.
 
 15. **Picture fields**
 
-`meta`: `{"description": {"text": "...", "created_by": "MODEL_ID"}}`. The description names what the picture shows. `MODEL_ID` is your model ID.
+`meta`: `{"description": {"text": "...", "created_by": "MODEL_ID"}}`. The description names what the picture shows. `MODEL_ID` is the ID of the model that did the work.
 
 ## Rules that fill the fields
 

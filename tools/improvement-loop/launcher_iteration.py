@@ -78,18 +78,32 @@ def iteration(ctx, index, round_number, launch=1, *, limits=None, add_sources=Tr
                     last_step=state.get("loop_step") or state.get("step", ""),
                     agents=agents, failures=failures)
 
+    def take(items, limit, what, effect):
+        """The first limit items. A failure entry names the rest: no agent works on them in this step."""
+        rest = items[limit:]
+        if rest:
+            entry = (f"{what}: {len(items)} open, {limit} agents; no agent for "
+                     f"{', '.join(map(str, rest))}; {effect}")
+            if entry not in failures:
+                failures.append(entry)
+        return items[:limit]
+
     prep = fixed("iteration-file", "iteration_file", index, name,
                  "--add-sources", bound["addSources"] if add_sources else 0,
                  "--pages", bound["addPages"] if add_sources else 0,
                  "--variant", ((round_number - 1) % 3) + 1)
+    if prep.get("refused_text"):
+        failures.append(prep["refused_text"])
     if not prep.get("ok"):
         failures.append(f"iteration file refused: {prep.get('refusals')}")
         return result("no iteration file", False)
 
     def decision_review(state):
         attempt = state.get("attempt")
-        numbers = sorted({n for n in state.get("open_numbers", [])
-                          if type(n) is int and n > 0})[:bound["readers"]]
+        numbers = sorted({n for n in state.get("open_numbers", []) if type(n) is int and n > 0})
+        if numbers:
+            numbers = take(numbers, bound["readers"], "decision-review batches",
+                           "their decisions become open work in the build state")
         if type(attempt) is not int or attempt < 1 or not numbers:
             failures.append("decision-review: missing attempt or open batch number")
             return
@@ -134,6 +148,8 @@ def iteration(ctx, index, round_number, launch=1, *, limits=None, add_sources=Tr
         last = runner()
         if last.get("denied") or last["exit_code"] not in (0, 3):
             end = f"exit code {last['exit_code']}"
+            if last.get("exit_code_cause"):
+                end += f" ({last['exit_code_cause']})"
             failures.append(f"runner call {calls}: {end}")
             break
         if last["complete"]:
@@ -146,8 +162,10 @@ def iteration(ctx, index, round_number, launch=1, *, limits=None, add_sources=Tr
                 end = "builder-change round limit"
                 failures.append(end)
                 break
-            count = min(max(1, last["builder_open"]), bound["builderTasks"])
-            for item in range(count):
+            positions = take(list(range(max(1, last["builder_open"]))), bound["builderTasks"],
+                             "builder-change task positions", "their findings stay open")
+            count = len(positions)
+            for item in positions:
                 role = ("writer", "reviewer", "fixer")[builder_round - 1]
                 task = (
                     f"Read {info('--tasks')}. Select open builder-change task at zero-based position {item}, "

@@ -20,21 +20,24 @@ RUN, and adds the key continued_run to the output line. The tool changes no file
 With no state file, with complete true, or when a file of the options does not exist, the tool uses the files of RUN.
 
 Detached call: the tool starts kb/improve.py in its own session, outside the process tree of the Bash call
-(common.start_detached), and records the process in LOOP_DIR/RUN/call.json with the keys pid, out, err, start and
-exit_code (null while kb/improve.py runs). With a start, LOG_PREFIX.out and LOG_PREFIX.err receive stdout and stderr;
-LOG_PREFIX.out ends with the line EXIT=N. With an attach, LOG_PREFIX.err holds one line that names the record file and
+(common.start_or_attach), and records it in LOOP_DIR/RUN/call.json with the keys pid (the wrapper process), child_pid
+and child_start (kb/improve.py), out, err, start and exit_code (null while kb/improve.py runs). With a start,
+LOG_PREFIX.out and LOG_PREFIX.err receive stdout and stderr; LOG_PREFIX.out ends with the line EXIT=N. With an attach, LOG_PREFIX.err holds one line that names the record file and
 the log files of the live call (keys out and err of the record), and LOG_PREFIX.out holds the line EXIT=N of the attached
-call after its end. Before a start, the tool reads each record LOOP_DIR/*/call.json. When a record holds
-exit_code null and its pid is a live process, the tool starts no second kb/improve.py and attaches: it waits for the
-end of that process and takes exit_code from its record. A record with exit_code null and a pid that is not alive counts
-as ended with exit_code -1. The wait has no time limit. When the harness ends the Bash call, only the waiting tool ends:
-kb/improve.py goes on, and the next call of the tool attaches to it. With a live process, --end-wait writes no file,
+call after its end. Before a start, the tool takes the lock LOOP_DIR/call.lock and reads each record
+LOOP_DIR/*/call.json. It releases the lock after the start. When a record holds exit_code null and its wrapper or its
+kb/improve.py is a live process, the tool starts no second kb/improve.py and attaches: it waits for the end of that
+process and takes exit_code from its record. A record with exit_code null and no live process counts as ended with
+exit_code -1 and the key exit_code_cause. When ps gives no answer on the host, a live pid counts as the process of the
+record, and one line to stderr states it. The wait has no time limit. When the harness ends the Bash call, only the
+waiting tool ends: kb/improve.py goes on, and the next call of the tool attaches to it. With a live process, --end-wait writes no file,
 writes no entry into to-review.md and sets no key end_wait_refused. At its start the tool prints one line to stderr with
 the pid and the record file.
 
 Output line (the contract of the workflow script; change no key):
   exit_code   exit code of kb/improve.py from the record file (-2 with --state-only, -1 when the process ended
               without an exit code)
+  exit_code_cause  only when no process recorded the exit code: the cause
   complete    true when DIR/state.json holds complete true for this run
   unfinished_steps  current iteration steps recorded as failed or not done, with the recorded reason
   iteration   the current iteration number
@@ -58,8 +61,8 @@ waits for the files of its agents)."""
 from pathlib import Path
 import sys
 
-from common import HELD_OUT, ROOT, WORK, build_state, emit, find_live_call, read_json, read_jsonl, run_paths, start_detached, \
-    targets, wait_detached
+from common import HELD_OUT, ROOT, WORK, build_state, emit, identity_note, read_json, read_jsonl, \
+    run_paths, start_or_attach, targets, wait_detached
 
 path, index, run, prefix = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 data, kbs = targets(path)
@@ -89,9 +92,11 @@ if continued_run is not None:
     print(f"loop_call.py: LOOP_DIR/state.json holds the unfinished run {continued_run} (complete false). The tool "
           f"continues that run with --iteration {iteration_path} and --run-config {run_config_path}, and does not use "
           f"the run name {run}.", file=sys.stderr, flush=True)
-live = None if state_only else find_live_call(loop_dir)
-attached = live is not None
-if '--end-wait' in sys.argv[5:] and not attached:
+
+
+def end_wait():
+    """Write end-wait.json for a loop that waits at step content-change. Else record the refusal in to-review.md."""
+    global end_wait_refused
     before = read_json(loop_dir / 'state.json', {}) or {}
     before_stop = before.get('stopped_at') or {}
     if before_stop.get('step') == 'content-change':
@@ -112,24 +117,35 @@ if '--end-wait' in sys.argv[5:] and not attached:
                          f"Cause: --end-wait with stopped_at.step {before_stop.get('step')!r}, not content-change. "
                          f"The tool wrote no file end-wait.json.\nFile: {loop_dir / 'state.json'}\n"
                          f"Command: loop_call.py {' '.join(sys.argv[1:])}\n")
+
+
+before_start = end_wait if '--end-wait' in sys.argv[5:] else None
+attached = False
+cause = None
+if state_only and before_start:
+    before_start()
 if not state_only:
+    record, attached = start_or_attach(
+        loop_dir, [sys.executable, '-B', 'kb/improve.py', '--iteration', iteration_path, '--run-config',
+                   run_config_path, '--out', kb['loop_dir']],
+        prefix + '.out', prefix + '.err', loop_dir / run / 'call.json', before_start)
+    value = read_json(record, {}) or {}
+    pid = value.get('pid')
     if attached:
-        record = live
-        value = read_json(record, {}) or {}
-        pid = value.get('pid')
         Path(prefix + '.err').parent.mkdir(parents=True, exist_ok=True)
         Path(prefix + '.err').write_text(
-            f"loop_call.py: attached to the live kb/improve.py, pid {pid}, record file {record}. "
+            f"loop_call.py: attached to the live kb/improve.py, wrapper pid {pid}, record file {record}. "
             f"Log files of the live call: out {value.get('out')}, err {value.get('err')}.\n", encoding='utf-8')
-    else:
-        record = loop_dir / run / 'call.json'
-        pid = start_detached([sys.executable, '-B', 'kb/improve.py', '--iteration', iteration_path, '--run-config',
-                              run_config_path, '--out', kb['loop_dir']],
-                             prefix + '.out', prefix + '.err', record)['pid']
-    print(f"loop_call.py: {'attached to' if attached else 'started'} kb/improve.py, pid {pid}, record file {record}. "
+    print(f"loop_call.py: {'attached to' if attached else 'started'} kb/improve.py, wrapper pid {pid}, record file {record}. "
           f"A second call of the same command attaches to the live process and starts no second kb/improve.py.",
           file=sys.stderr, flush=True)
+    note = identity_note(value)
+    if note:
+        print(f'loop_call.py: {note}.', file=sys.stderr, flush=True)
     code = wait_detached(record)
+    cause = (read_json(record, {}) or {}).get('exit_code_cause')
+    if cause:
+        print(f'loop_call.py: {cause}. Record file {record}.', file=sys.stderr, flush=True)
     if attached:
         Path(prefix + '.out').write_text(f'EXIT={code}\n', encoding='utf-8')
 state = read_json(loop_dir / 'state.json', {}) or {}
@@ -161,6 +177,8 @@ unfinished_steps = [
 ]
 line = dict(build, unfinished_steps=unfinished_steps, exit_code=code, complete=complete, iteration=iteration, loop_step=loop_step, wait=wait,
             builder_open=builder_open, attached=attached)
+if cause:
+    line['exit_code_cause'] = cause
 if end_wait_refused:
     line['end_wait_refused'] = True
 if continued_run is not None:

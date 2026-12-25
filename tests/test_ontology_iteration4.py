@@ -453,16 +453,20 @@ class AsOfTests(unittest.TestCase):
         self.assertNotIn(['ex:Old'], shape['class_without_superclass']['items'])
         self.assertNotIn(['ex:Old'], ontology.closure(db)['entity_without_definition']['items'])
 
-    def test_a_check_without_an_as_of_date_stops(self):
+    def test_a_check_without_an_as_of_date_reads_each_record_and_names_the_dates(self):
         db = dated_layer()
         fresh = sqlite3.connect(':memory:')
         db.backup(fresh)
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            ontology.closure(fresh)
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            ontology.structure(fresh)
         with self.assertRaisesRegex(sqlite3.OperationalError, 'as_of_date'):
             fresh.execute('SELECT count(*) FROM current_fact').fetchone()
+        self.assertIsNone(ontology.question_date(fresh))
+        ontology.closure(fresh)
+        shape = ontology.structure(fresh)
+        self.assertIn(['ex:Old'], shape['class_without_superclass']['items'])
+        self.assertIn('No date was given', shape['note'])
+        self.assertIn(('ex:Old', '2026-06-01'), {(row[1], row[3]) for row in shape['dated']['items']})
+        ontology.use_as_of(fresh, '2026-06-01')
+        self.assertNotIn('dated', ontology.structure(fresh))
         with self.assertRaisesRegex(ValueError, 'not a date'):
             ontology.use_as_of(fresh, '2026-6-1')
 
@@ -543,8 +547,32 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             listed = lambda as_of: [r['meaning_id'] for r in passages.quote_check(path, db, {'t': 'psg:t'}, as_of=as_of)['findings']]  # noqa: E731
             self.assertEqual(listed('2026-05-31'), ['m-ended', 'm-old-entity'])
             self.assertEqual(listed('2026-06-01'), ['m-late'])
-            with self.assertRaisesRegex(ValueError, 'no as-of date'):
-                passages.quote_check(path, db, {'t': 'psg:t'})
+            result = passages.quote_check(path, db, {'t': 'psg:t'})
+            self.assertEqual([r['meaning_id'] for r in result['findings']], ['m-ended', 'm-late', 'm-old-entity'])
+            self.assertIn('No date was given', result['note'])
+            self.assertEqual(result['dated'], dict(count=3, items=[
+                ['kb_entity', 'ex:Old', None, '2026-06-01'], ['kb_meaning', 'm-ended', None, '2026-06-01'],
+                ['kb_meaning', 'm-late', '2026-06-01', None]]))
+            self.assertNotIn('note', passages.quote_check(path, db, {'t': 'psg:t'}, as_of='2026-06-01'))
+
+    def test_a_checks_file_without_a_date_stops_no_passage_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, checks = Path(tmp) / 'kb.sqlite3', Path(tmp) / 'checks.json'
+            target = sqlite3.connect(path)
+            dated_layer().backup(target)
+            target.close()
+            checks.write_text(json.dumps(dict(upper=[])))
+            (Path(tmp) / 'g.html').write_text(GLOSSARY)
+            (Path(tmp) / 'map.json').write_text(json.dumps({'g': P3}))
+            for command in ('quote-check', 'support', 'find'):
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), '--checks', str(checks), command,
+                                      str(Path(tmp) / 'g.html'), '--db', str(path), '--map', str(Path(tmp) / 'map.json')],
+                                     capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertIn('No date was given', json.loads(out.stdout)['note'])
+            checks.write_text(json.dumps(dict(as_of='soon')))
+            with self.assertRaises(ValueError):
+                passages.checks_as_of(checks)
 
     def test_the_cli_reads_the_key_as_of_of_checks_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -565,8 +593,9 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
                 self.assertEqual(out.returncode, 0, out.stderr)
                 return json.loads(defects.read_text())['lists']['class_without_superclass']
             out = run('structure', '--defects', str(defects))
-            self.assertEqual(out.returncode, 2)
-            self.assertIn('no as-of date', out.stderr)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn('No date was given', json.loads(out.stdout)['note'])
+            self.assertIsNone(json.loads(defects.read_text())['as_of'])
             checks = Path(tmp) / 'checks.json'
             for as_of, expected in (('2026-05-31', False), ('2026-06-01', True)):
                 checks.write_text(json.dumps(dict(as_of=as_of)))
@@ -575,7 +604,9 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             self.assertEqual(json.loads(run('reason').stdout)['as_of'], '2026-06-01')
             self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
             checks.write_text(json.dumps(dict(upper=[])))
-            self.assertIn('no key as_of', run('structure', '--defects', str(defects)).stderr)
+            self.assertIn('No date was given', json.loads(run('structure', '--defects', str(defects)).stdout)['note'])
+            summary = json.loads(run('reason').stdout)
+            self.assertEqual((summary['as_of'], 'No date was given' in summary['note']), (None, True))
 
 
 def decision(written_form, reason, **fields):
@@ -1257,8 +1288,8 @@ class CheckOptionTests(unittest.TestCase):
                                       min_share=0.3))
         self.assertEqual(record['status'], 'STANDARD')
         self.write_checks(upper=[])
-        with self.assertRaisesRegex(ValueError, 'no key as_of'):
-            passages.check_options(dict(as_of=None))
+        values, record = passages.check_options(dict(as_of=None))
+        self.assertEqual((values, record['status']), (dict(as_of=None), 'NONSTANDARD'))
         self.assertEqual(passages.check_options(dict(min_count=None))[1]['status'], 'STANDARD')
 
     def test_an_equal_value_of_the_command_line_is_standard(self):
@@ -1486,6 +1517,15 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(options['nonstandard']['rules_file'],
                          dict(value=str(rules.resolve()), standard=str(self.folder.resolve() / 'triage_rules.json')))
 
+    def test_the_questions_of_another_date_name_the_conclusions_that_they_leave_out(self):
+        self.assertIsNone(ontology.gate(self.db, self.out, self.inputs)['derived']['cq']['derived_facts'])
+        self.write_checks(as_of='2031-01-01')
+        passages.use_checks(self.folder / 'checks.json')
+        note = ontology.gate(self.db, self.out, self.inputs)['derived']['cq']['derived_facts']
+        self.assertEqual((note['run_as_of'], note['as_of']), (AS_OF, '2031-01-01'))
+        self.assertGreater(note['count'], 0)
+        self.assertIn('date of the run', note['reason'])
+
     def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
         out = self.cli()
@@ -1541,6 +1581,38 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(oops['P02']['check'], 'oops.P02')
         lists = json.loads((self.out / 'defects' / 'oops.pitfalls.json').read_text())['lists']
         self.assertEqual(sorted(lists), pitfalls)
+
+    def test_a_gate_that_checked_nothing_gives_no_pass(self):
+        (self.folder / 'cq.sql').write_text('')
+        (self.folder / 'maps' / '_index.json').write_text('{}')
+        source = ontology.gate(self.db, self.out, self.inputs)['source']
+        self.assertEqual((source['cq']['status'], source['cq']['information'], source['cq']['blocks']),
+                         ('UNDETERMINED', 'INCOMPLETE', 0))
+        self.assertIn('no question of this level was checked. Questions without a block (1): CQ-T-01.', source['cq']['reason'])
+        for name in ('quote_check', 'support'):
+            self.assertEqual((source[name]['status'], source[name]['reason']), (
+                'UNDETERMINED', 'The map index names no document, so no definition was checked.'))
+        self.assertEqual(ontology.gate_oops(None, dict(checks=[], oops_not_detectable=['P01'])), dict(
+            status='UNDETERMINED', reason='The checks hold no check of kind oops, so no pitfall check ran.',
+            not_detectable=['P01']))
+
+    def test_a_question_that_no_block_or_level_covers_stands_beside_the_result(self):
+        (self.folder / 'questions.md').write_text(GATE_QUESTIONS + '| CQ-T-04 | L1 | Question four? |\n| Q-5 | L1 | Five? |\n')
+        expect = self.folder / 'expect.json'
+        expect.write_text(json.dumps([dict(id='CQ-T-06'), dict(id='Q-5', accepted_absence='No source answers it.')]))
+        (self.folder / 'cq.sql').write_text(GATE_CQ.replace('[[1]]', '[[2]]'))
+        found = ontology.gate(self.db, self.out, dict(self.inputs, cq_expect=str(expect)))['source']['cq']
+        self.assertEqual((found['status'], found['information']), ('PASS', 'INCOMPLETE'))
+        self.assertIn('Blocks without a level (1): CQ-T-03. Questions without a block (2): CQ-T-04, CQ-T-06.', found['reason'])
+        lists = json.loads((self.out / 'defects' / 'source.cq.json').read_text())['lists']
+        self.assertEqual(lists, dict(not_passed=[], no_level=[['CQ-T-03', 'FAIL']], without_block=[['CQ-T-04'], ['CQ-T-06']],
+                                     accepted_absence=[['Q-5', 'No source answers it.']]))
+
+    def test_a_gate_with_a_block_for_each_question_names_nothing_missing(self):
+        (self.folder / 'questions.md').write_text(GATE_QUESTIONS + '| CQ-T-03 | L1 | Question three? |\n')
+        found = ontology.gate(self.db, self.out, self.inputs)['source']['cq']
+        self.assertEqual((found['status'], found['blocks']), ('PASS', 2))
+        self.assertTrue({'information', 'reason'}.isdisjoint(found))
 
     def test_the_expectation_file_gives_the_level_of_a_question_that_the_questions_file_lacks(self):
         expect = self.folder / 'expect.json'

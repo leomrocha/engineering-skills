@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
 
 from resource_model import KINDS, OUTCOMES, valid
+from settings import count_limit
 from row_write import add_time_columns, content_columns, write
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 ROOT=Path(__file__).resolve().parent
 TABLES=('resource_revision','resource_dates','publication_dates','protocol_step','resource_checklist',
@@ -452,15 +455,90 @@ def rebuild_resource_index(db):
        FROM resource_revision r JOIN source_statement s USING(statement_id) ORDER BY r.resource_id,r.revision""")
 
 
-def applicability_dates(dates,day):
-    date.fromisoformat(day)
-    start,end=dates.get('applicable_from'),dates.get('applicable_until')
-    if (start and day<start) or (end and day>end):
-        return 'outside'
-    return 'inside' if start and end else 'unknown'
+# The field date_applicability of a reply, from the validity of harness/flags.py.
+DATE_APPLICABILITY=dict(VALID='inside',EXPIRED='outside',NOT_YET_VALID='outside',NO_DATE_IN_SOURCE='unknown')
 
 
-def discover(db,args):
+def superseded_by(db,statement):
+    """The IDs of the statements that supersede one statement."""
+    return [row[0] for row in db.execute("SELECT subject_id FROM statement_relationship WHERE predicate='supersedes' AND object_id=? "
+                                         'ORDER BY subject_id',(statement,))]
+
+
+class Hits(list):
+    """The rows of a search. search names the steps that ran with the total of each one, and the place of the rows."""
+    search=None
+
+
+# The default count of rows that hold only some words of the request. A caller can ask for any count, and 0 gives each one.
+WORD_ROWS=100
+
+
+def subject_words(text):
+    """The words of a text that name its subject, or all words when none does."""
+    from discovery import QUESTION_WORDS
+    words=list(dict.fromkeys(''.join(ch if ch.isalnum() else ' ' for ch in text.casefold()).split()))
+    return [word for word in words if word not in QUESTION_WORDS] or words
+
+
+def discover(db,args,all_words=True,any_word=True):
+    """The resources that match the request. When no resource holds all words of a keyword search, the rows hold any subject
+    word. all_words and any_word select the steps."""
+    from harness.flags import unread_date, validity
+    page={k:args[k] for k in ('limit','offset') if k in args}
+    args={k:v for k,v in args.items() if k not in page}
+    offset=page.get('offset',0)
+    require(type(offset) is int and offset>=0,'offset must be a nonnegative integer')
+    asked=args.get('as_of') or None
+    unread=unread_date(asked)       # a date text that is no ISO date removes no row, and the search names it
+    steps=[]
+    term=args.get('term','').replace('\0',' ')
+    keyword=args.get('method','keyword')=='keyword'
+    if all_words:
+        sql,values=discover_sql(dict(args,term=term))
+        name='all words' if term and keyword else args['method'] if term else 'exact'
+        steps.append((name,sql,values,count_limit(page.get('limit'))))
+    words=subject_words(term) if keyword and any_word else []
+    if words and (len(words)>1 or not all_words or words!=term.casefold().split()):
+        steps.append(('any subject word',*discover_sql(dict(args,term=term),words),count_limit(page.get('limit'),WORD_ROWS)))
+    why={k:v for k,v in args.items() if k!='facts'}
+    hits,ran,total,limit=Hits(),[],0,None
+    for name,sql,values,limit in steps:
+        total=db.execute('SELECT count(*) FROM ('+sql+')',values).fetchone()[0] if sql else 0
+        ran.append(dict(match=name,total=total,**({'words':words} if name=='any subject word' else {})))
+        if total:
+            break
+    if not total and all_words and any_word and (args.get('goal') or args.get('scope')):
+        # No resource has this goal and scope text. The rows then hold words of both texts.
+        hits=by_goal_words(db,args|page)
+        hits.search['steps']=ran+hits.search['steps']
+        return hits
+    for row in db.execute(sql+' ORDER BY '+('score,' if 'AS score' in sql else '')+'r.resource_id,r.revision LIMIT ? OFFSET ?',
+                          (*values,-1 if limit is None else limit,offset)) if total else ():
+        item=dict(row,match=name,selected_because=why)
+        dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
+        if asked or any(dates.values()):        # the row keeps its place and shows its dates
+            item['validity']=validity(dates,None if unread else asked)
+            if asked and not unread:
+                item['date_applicability']=DATE_APPLICABILITY[item['validity']['validity']]
+        hits.append(item)
+    following=offset+len(hits)
+    hits.search=dict(steps=ran,total=total,limit=limit or 0,offset=offset,next_offset=following if hits and following<total else None,
+                     **(dict(missing=[unread]) if unread else {}))
+    return hits
+
+
+def by_goal_words(db,args):
+    """The resources with any word of the goal, the scope and the term of a request. The other filters stay."""
+    words=subject_words(' '.join(args.get(k,'') for k in ('goal','scope','term')))
+    hits=discover(db,{k:v for k,v in args.items() if k not in ('goal','scope','term','method')}|dict(term=' '.join(words)),all_words=False)
+    for row in (*hits.search['steps'],*hits):
+        row['match']='words of goal and scope'
+    return hits
+
+
+def discover_sql(args,any_of=None):
+    """The statement of one step and its values, or None for a text without a word. any_of: one of these words is enough."""
     term=args.get('term','')
     mode=args.get('method','keyword')
     require(mode in ('keyword','phrase','exact'),'unsupported search method')
@@ -474,10 +552,10 @@ def discover(db,args):
     if bm:
         sql+=' JOIN resource_fts ON resource_fts.resource_id=r.resource_id AND resource_fts.revision=r.revision'
         parts=term.split() if mode=='keyword' else [term]
-        words=['"'+part.replace('"','""')+'"' for part in parts if any(ch.isalnum() for ch in part)]
-        if not words:return []
+        words=['"'+part.replace('"','""')+'"' for part in any_of or parts if any(ch.isalnum() for ch in part)]
+        if not words:return None,[]
         filters.append('resource_fts MATCH ?')
-        values.append(' AND '.join(words))
+        values.append((' OR ' if any_of else ' AND ').join(words))
     elif term:
         filters.append('(r.resource_id=? OR EXISTS(SELECT 1 FROM resource_rule pin WHERE pin.resource_id=r.resource_id AND pin.revision=r.revision AND pin.rule_id=?) OR c.statement_id=? OR c.edition_id=? OR c.document_id=? OR c.statement_id IN (SELECT statement_id FROM term_alias WHERE label=? COLLATE NOCASE))')
         values.extend([term]*6)
@@ -501,12 +579,4 @@ def discover(db,args):
            SELECT statement_id FROM statement_subject JOIN subjects ON subject_id=id)""")
         values.extend([args['subject']]*3)
     if filters:sql+=' WHERE '+' AND '.join(filters)
-    why={k:v for k,v in args.items() if k!='facts'}
-    hits=[]
-    for row in db.execute(sql+' ORDER BY '+('score,' if bm else '')+'r.resource_id,r.revision',values):
-        item=dict(row,selected_because=why)
-        if 'as_of' in args:
-            dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
-            item['date_applicability']=applicability_dates(dates,args['as_of'])
-        hits.append(item)
-    return hits
+    return sql,values

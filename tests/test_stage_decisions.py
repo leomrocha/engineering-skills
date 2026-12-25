@@ -375,8 +375,161 @@ class StageDecisions(unittest.TestCase):
         self.assertEqual(dispatch.reconcile(self.store, evidence), receipt)
         with self.assertRaisesRegex(ValueError, "receipt ID conflict"):
             dispatch.reconcile(self.store, dict(evidence, engineering_verdict="PASS"))
+        self.assertEqual(self.store.snapshot()["stage_results"][digest(self.ref("model"))]["engineering_verdict"], "FAIL")
+
+    def test_an_unknown_verdict_text_is_open_and_the_attempt_keeps_the_text(self):
+        evidence = dict(self.model_result("words"), engineering_verdict="pass with reservations")
+        receipt = dispatch.reconcile(self.store, evidence)
+        self.assertEqual(receipt["engineering_verdict"], "pass with reservations")
+        self.assertEqual(self.store.snapshot()["stage_results"][digest(self.ref("model"))]["engineering_verdict"], "OPEN")
+
+    def dependent_route(self, required):
+        """A second route revision: the entrance needs the stage fixing."""
+        self.route_revision = 2
+        route = self.request["routes"][0]
+        route["revision"] = 2
+        by_id = {row["id"]: row for row in route["stages"]}
+        by_id["entrance"]["prerequisites"] = ["fixing"]
+        if required:
+            by_id["fixing"]["engineering_verdict_required"] = True
+        self.write(self.case_path, self.request)
+        proposal = plan(self.request)
+        self.cli("decide", dict(self.choice, event_id="select-2", route_revision=2, plan_digest=proposal["digest"],
+                                route_digest=proposal["alternatives"][0]["digest"]))
+
+    def start_effects(self, job, effects):
+        ref = self.authorize("fixing", "cad-fixing", job, effects)
+        self.prepared("cad-fixing", job, ref)
+        return ref, {row["effect_id"]: operations.stage_check(
+            self.store, self.handoff("cad-fixing", job, ref, row))["handoff_id"] for row in effects}
+
+    def report(self, job, handoff, verdict="PASS", software="PASS"):
+        return operations.stage_result(self.store, dict(
+            request_id=job, handoff_id=handoff, result_digest=digest(handoff), software_status=software,
+            **(dict(engineering_verdict=verdict) if verdict else {})))
+
+    def stored_verdict(self):
+        return self.store.snapshot()["stage_results"].get(digest(self.ref("fixing")), {}).get("engineering_verdict")
+
+    def test_a_later_fail_replaces_an_earlier_pass_until_a_newer_repair(self):
+        self.dependent_route(False)
+        for number, verdict in enumerate(("PASS", "FAIL", "PASS")):
+            _, handoffs = self.start_effects(f"fix-{number}", [self.effect(f"e{number}")])
+            self.report(f"fix-{number}", handoffs[f"e{number}"], verdict)
+            stored = self.store.snapshot()["stage_results"][digest(self.ref("fixing"))]
+            self.assertEqual((stored["engineering_verdict"], stored["authorization"]), (verdict, f"auth-fix-{number}"))
+            if verdict == "FAIL":
+                with self.assertRaisesRegex(ValueError, "prerequisite engineering verdict is FAIL: fixing"):
+                    self.authorize("entrance", "cad-entrance", "door-fail", [self.effect("door-fail")])
+        self.start_cad("entrance", "cad-entrance", "door")
+
+    def test_the_verdict_of_a_stage_comes_from_all_its_effects_in_each_order(self):
+        self.dependent_route(False)
+        for number, order in enumerate((("FAIL", "PASS"), ("PASS", "FAIL"), ("PASS", "PASS"), ("PASS", "NOT_REQUIRED"))):
+            with self.subTest(order=order):
+                names = [f"a{number}", f"b{number}"]
+                _, handoffs = self.start_effects(f"both-{number}", [self.effect(name) for name in names])
+                self.report(f"both-{number}", handoffs[names[0]], order[0])
+                job = operations.job_action(self.store, "status", f"both-{number}")
+                self.assertEqual((job["status"], job.get("engineering_verdict")),
+                                 ("HANDED_OFF", "FAIL" if order[0] == "FAIL" else None))
+                self.assertEqual(operations.compact_job(job)["engineering_verdict"], "FAIL" if order[0] == "FAIL" else "OPEN")
+                self.report(f"both-{number}", handoffs[names[1]], order[1])
+                expected = "FAIL" if "FAIL" in order else "PASS"
+                self.assertEqual(self.stored_verdict(), expected)
+                task = operations.job_action(self.store, "status", f"both-{number}", detail="task")
+                self.assertEqual((task["status"], task["engineering_verdict"]), ("VERIFIED", expected))
+                rejected = "read the rejected result and authorize a correction"
+                self.assertEqual(task["control"].get("action") == rejected, expected == "FAIL")
+
+    def test_an_absent_verdict_of_one_effect_is_open_and_named(self):
+        for required in (True, False):
+            with self.subTest(required=required):
+                self.setUp()
+                self.dependent_route(required)
+                _, handoffs = self.start_effects("both", [self.effect("e1"), self.effect("e2")])
+                self.report("both", handoffs["e1"])
+                self.report("both", handoffs["e2"], None)
+                self.assertEqual(self.stored_verdict(), "OPEN")
+                if required:
+                    with self.assertRaisesRegex(ValueError, "verdict required: fixing. No verdict from effect e2"):
+                        self.authorize("entrance", "cad-entrance", "door", [self.effect("door")])
+                    continue
+                self.start_cad("entrance", "cad-entrance", "door")
+                job = operations.job_action(self.store, "status", "door")
+                self.assertEqual(operations.compact_job(job)["open_subjects"][0]["missing"], ["e2"])
+                self.assertIn("The receipt of the effect e2 states no verdict.", job["open_subjects"][0]["reason"])
+
+    def test_a_stage_without_any_verdict_names_each_effect(self):
+        self.dependent_route(False)
+        _, handoffs = self.start_effects("none", [self.effect("e1"), self.effect("e2")])
+        self.report("none", handoffs["e1"], None)
+        self.report("none", handoffs["e2"], None)
+        self.assertIsNone(self.stored_verdict())
+        compact = operations.compact_job(operations.job_action(self.store, "status", "none"))
+        self.assertEqual((compact["engineering_verdict"], compact["verdict_missing"]), ("OPEN", ["e1", "e2"]))
+        self.assertIn("The receipt of the effect e1, e2 states no engineering verdict.", compact["missing_evidence"])
+        self.start_cad("entrance", "cad-entrance", "door")
+        row, = operations.job_action(self.store, "status", "door")["open_subjects"]
+        self.assertEqual((row["stage"], row["engineering_verdict"], row["missing"]), ("fixing", None, ["e1", "e2"]))
+        self.assertIn("The result of the prerequisite stage fixing states no engineering verdict.", row["reason"])
+        with self.store.transaction() as state:  # a record of an earlier version names no effect
+            for result in state["stage_results"].values():
+                result.pop("verdict_missing", None)
+            found = operations.open_prerequisites({"fixing": dict(result=next(iter(state["stage_results"].values())))})
+        self.assertEqual((found[0]["missing"], found[0]["reason"]),
+                         ([], "The result of the prerequisite stage fixing states no engineering verdict."))
+
+    def test_a_cad_job_of_an_earlier_version_gives_the_verdict_of_its_receipts(self):
+        _, handoffs = self.start_effects("old", [self.effect("e1")])
+        self.report("old", handoffs["e1"], "FAIL")
         with self.store.transaction() as state:
-            self.assertNotIn(digest(self.ref("model")), state["stage_results"])
+            del state["jobs"]["old"]["engineering_verdict"]
+        task = operations.job_action(self.store, "status", "old", detail="task")
+        self.assertEqual((task["engineering_verdict"], task["control"]["action"]),
+                         ("FAIL", "read the rejected result and authorize a correction"))
+
+    def test_a_level_of_the_owner_holds_an_effect_of_another_program(self):
+        for number, (level, reason) in enumerate((("ask", "the owner reserved this item for a decision"),
+                                                  ("stop", "the owner stopped this item"),
+                                                  ("draft", "the level draft starts no effect outside the launcher"))):
+            key, effect = f"held-{number}", self.effect(f"h{number}")
+            ref = self.authorize("fixing", "cad-fixing", key, [effect])
+            self.prepared("cad-fixing", key, ref)
+            for preference in (level, "to_goal"):
+                operations.record_conflict_decision(self.store, dict(
+                    event_id=f"{key}-{preference}", action="preference", preference=preference, scope=dict(request_id=key)))
+                reply = operations.stage_check(self.store, self.handoff("cad-fixing", key, ref, effect))
+                if preference == level:
+                    self.assertEqual((reply["status"], reply["level"], reply["blockers"][0]["reason"]), ("BLOCKED", level, reason))
+                    self.assertEqual(self.store.snapshot()["stage_handoffs"].keys() & {effect["effect_id"]}, set())
+                    self.assertEqual(self.store.snapshot()["jobs"][key]["status"], "PENDING")
+            self.assertEqual(reply["status"], "AUTHORIZED")
+
+    def test_the_failure_of_one_effect_keeps_the_receipt_of_another_effect(self):
+        for number, order in enumerate((("FAILED", "PASS"), ("PASS", "FAILED"))):
+            with self.subTest(order=order):
+                key, names = f"mixed-{number}", [f"a{number}", f"b{number}"]
+                _, handoffs = self.start_effects(key, [self.effect(name) for name in names])
+                for name, software in zip(names, order):
+                    self.assertEqual(self.report(key, handoffs[name], software=software)["status"], "RECORDED")
+                before = operations.job_action(self.store, "status", key)
+                failed = names[order.index("FAILED")]
+                self.assertEqual((before["status"], before["gap"], before["effect_gaps"]),
+                                 ("FAILED", f"{failed}: FAILED", {failed: "FAILED"}))
+                for name, software in zip(names, order):
+                    repeated = self.report(key, handoffs[name], software=software)
+                    self.assertEqual((repeated["status"], repeated["current"]), ("RECORDED", True))
+                self.assertEqual(operations.job_action(self.store, "status", key), before)
+                self.assertIsNone(self.stored_verdict())
+
+    def test_a_cancelled_effect_after_a_failure_keeps_the_first_cause(self):
+        _, handoffs = self.start_effects("stop", [self.effect("e1"), self.effect("e2")])
+        self.report("stop", handoffs["e1"], software="FAILED")
+        operations.job_action(self.store, "cancel", "stop")
+        self.assertEqual(self.report("stop", handoffs["e2"])["status"], "QUARANTINED")
+        job = operations.job_action(self.store, "status", "stop")
+        self.assertEqual((job["gap"], sorted(job["effect_gaps"])), ("e1: FAILED", ["e1", "e2"]))
 
     def test_replaced_transitive_result_invalidates_prepared_and_inflight_dependents(
         self,

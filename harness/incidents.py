@@ -8,12 +8,13 @@ from pathlib import Path
 import secrets
 import stat
 
-from .state import unique_object
+from .state import printable, unique_object
 
 
 _PREFIX = "ENGSK-INCIDENT v1 "
 _SUFFIX = " END"
 _CONFIG = ".engineering-skills/capture.json"
+SIGNAL_LANGUAGES = ("en", "fr")
 
 
 def _project(store):
@@ -132,7 +133,7 @@ def _safe_fields(fields):
             if not _valid_goal_revisions(value):
                 raise ValueError("invalid shared goal revisions")
         elif isinstance(value, str):
-            if any(not char.isprintable() for char in value):
+            if not printable(value):
                 raise ValueError("incident fields cannot contain control characters")
         elif value is not None and type(value) not in (int, bool, float):
             raise ValueError("invalid incident field value")
@@ -280,7 +281,7 @@ def signal_matches(prompt):
     """Match direct user complaints and ignore quoted examples and technical discussion."""
     import re
 
-    revision = "direct-signals-4"
+    revision = "direct-signals-5"
     patterns = (
         ("wrong_result", 2, r"\b(?:you used the wrong|you got it wrong|this is wrong|wrong drawing|wrong result|the report is (?:wrong|unreadable|useless)|not what i asked)\b"),
         ("missing_work", 2, r"\b(?:you (?:didn't|did not) (?:do|finish)|you forgot|you left out|you missed|you failed(?: to)?|you omitted)\b"),
@@ -289,8 +290,19 @@ def signal_matches(prompt):
         ("correction", 1, r"\b(?:i corrected you|you ignored my correction|i said|i asked|fix this)\b"),
         ("frustration", 4, r"\b(?:i am exhausted|i['’]m exhausted|i give up|i am done|i['’]m done|i got tired and angry|you abandoned this|you left me without)\b"),
         ("frustration", 2, r"\b(?:i am frustrated|i['’]m frustrated)\b"),
-        ("rage", 4, r"\b(?:i am furious|i['’]m furious|i am enraged|i['’]m enraged|rage|raging|furious)\b"),
-        ("insult", 4, r"\b(?:idiot|idiotic|stupid|useless|incompetent|moron|jackass|fuckgin|fucking)\b"),
+        # "a furious wind" and "a useless member" are technical text. The sentence must speak of the user or the assistant.
+        ("rage", 4, r"\b(?:i(?:['’]m| am)(?: \w+)? (?:furious|enraged|raging)|(?:makes?|made|making|drives?|drove) me (?:furious|mad|rage)|(?:in|full of|pure) (?:a )?rage)\b"),
+        ("insult", 4, r"\b(?:idiot|idiotic|moron|jackass|fuckgin|fucking|(?:you(?:['’]re| are)|this is|that(?:['’]s| is)|it(?:['’]s| is))(?: \w+)? (?:stupid|useless|incompetent)"
+                      r"|(?:stupid|useless|incompetent) (?:assistant|agent|bot|machine|answer|reply|ai))\b"),
+        ("wrong_result", 2, r"\b(?:tu as utilisé le mauvais|vous avez utilisé le mauvais|(?:tu t['’]es|vous vous êtes) tromp[ée]e?s?|(?<!\bsi )c['’]est faux|(?:mauvais|faux) résultat|mauvais plan|le rapport est (?:faux|illisible|inutile)|(?:ce n['’]est|c['’]est) pas ce que j['’]ai demandé)\b"),
+        ("missing_work", 2, r"\b(?:tu (?:n['’])?as (?:pas (?:fait|fini|terminé)|oublié|omis)|vous (?:n['’])?avez (?:pas (?:fait|fini|terminé)|oublié|omis))\b"),
+        ("unauthorized_action", 3, r"\b(?:je (?:ne )?t['’]ai pas autorisé|je (?:ne )?vous ai pas autorisé|je n['’]ai pas autorisé|sans (?:ma permission|mon autorisation)|action non autorisée)\b"),
+        ("repeat_order", 2, r"\b(?:(?:je (?:te |vous )?l['’]|je t['’]|j['’])ai déjà dit|(?:combien de fois )?(?:dois-je|je dois) (?:encore )?(?:te |vous )?(?:le )?répéter|arrête de répéter)\b"),
+        ("correction", 1, r"\b(?:je t['’]ai corrigé|je vous ai corrigé|tu as ignoré ma correction|vous avez ignoré ma correction|j['’]ai (?:dit|demandé)|corrige (?:ça|cela))\b"),
+        ("frustration", 4, r"\b(?:je suis (?:épuisée?|à bout)|j['’]abandonne|j['’]en ai (?:marre|assez)|j['’]en peux plus)\b"),
+        ("frustration", 2, r"\bje suis (?:frustrée?|déçue?)\b"),
+        ("rage", 4, r"\b(?:je suis (?:\w+ )?(?:furieux|furieuse|enragée?|en (?:colère|rage))|ça me (?:rend (?:fou|folle)|met en (?:colère|rage)))\b"),
+        ("insult", 4, r"\b(?:imbécile|abruti|crétin|connard|(?:tu es|t['’]es|vous êtes)(?: \w+)? (?:nul(?:le)?|inutile|incompétente?)|(?:tu es|t['’]es|vous êtes|c['’]est)(?: \w+)? (?:stupide|débile|idiote?))\b"),
     )
     masked = [False] * len(prompt)
     spans = list(re.finditer(r"```[\s\S]*?(?:```|$)|`[^`]*`|\"[^\"]*\"|(?<!\w)'[^'\n]*'(?!\w)", prompt))

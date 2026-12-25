@@ -11,6 +11,8 @@ import unittest
 
 from test_multiclient import ROOT, RUNTIME, project_modules
 
+# The temporary folder can stand behind a symbolic link. BASELINE and RUNTIME then need one form of the path.
+RUNTIME = RUNTIME.resolve()
 
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
 BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
@@ -21,7 +23,7 @@ class ProjectUpgradeTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='engineering-project-upgrade-')
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.project = self.root / 'project'
         self.project.mkdir()
         (self.project / 'AGENTS.md').write_bytes(b'# Owner instructions\n\nRetain this text.\n')
@@ -335,7 +337,7 @@ class LegacyTransition(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.project = self.root/'project'
         self.project.mkdir()
         self.state = self.project/'.engineering-skills'
@@ -343,10 +345,8 @@ class LegacyTransition(unittest.TestCase):
         repo = ROOT.parents[1]
         files = ['engineering-package.json', 'installers/multiclient/adapter/run.py',
                  'kb/resources.py', 'kb/mcp_catalog.py', 'kb/mcp-catalog.json',
-                 'skills/engineering-writing/SKILL.md', 'contracts/engineering-commands.json',
-                 'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
-                 'harness/policy.py', 'harness/state.py']
-        files += sorted(str(p.relative_to(repo)) for p in (repo/'kb').glob('*.py')
+                 'skills/engineering-writing/SKILL.md', 'contracts/engineering-commands.json']
+        files += sorted(str(p.relative_to(repo)) for folder in ('harness', 'kb') for p in (repo/folder).glob('*.py')
                         if str(p.relative_to(repo)) not in files)
         for name in files:
             path = self.source/name
@@ -395,7 +395,7 @@ class LegacyTransition(unittest.TestCase):
 
     def test_enabled_retain_data_and_restore_owner_settings(self):
         before = [p.read_bytes() for p in (self.binding, self.config)]
-        os.utime(self.local, ns=(1, self.local.stat().st_mtime_ns))
+        self.local.chmod(0)  # Each attempt to open the old file fails. The access time also changes by a system process.
         st = self.local.stat()
         preview = json.loads(self.preview().stdout)
         self.assertIn('possible owner-only', preview['transition']['legacy_data'])
@@ -419,14 +419,15 @@ class LegacyTransition(unittest.TestCase):
         initialized = {'jsonrpc':'2.0', 'method':'notifications/initialized'}
         messages = ''.join(json.dumps(row)+'\n' for row in (initialize, initialized, request))
         response = subprocess.run([sys.executable, '-B', self.state/'run.py', 'kb/resources.py', 'mcp'],
-                                  input=messages, capture_output=True, text=True, check=True)
+                                  input=messages, capture_output=True, text=True, check=True, cwd=self.project,
+                                  env={k: v for k, v in os.environ.items()
+                                       if k not in ('ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME')})
         entries = json.loads(response.stdout.splitlines()[-1])['result']['structuredContent']['result']
         statuses = {row['kb']: row for row in entries}
         self.assertIn('statements', statuses['owner']['tools'])
         self.assertIn('error', statuses['engineering'])
         self.apply('rollback')
         self.assertEqual(before, [p.read_bytes() for p in (self.binding, self.config)])
-        self.assertEqual(st.st_atime_ns, self.local.stat().st_atime_ns)
         self.assertEqual((st.st_ino, st.st_ctime_ns), (self.local.stat().st_ino, self.local.stat().st_ctime_ns))
 
     def test_disabled_missing_db_and_stale_data_selection(self):

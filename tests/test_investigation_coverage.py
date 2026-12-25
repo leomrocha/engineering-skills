@@ -213,7 +213,8 @@ class InvestigationPaging(unittest.TestCase):
         row = operations.recall_required_item(call, "study",
             dict(term="strength", kind="statement", kb="spec", discovery_leads=True, claim_field="value"),
             dict(spec=dict(availability="available", revision="R")))
-        self.assertEqual(calls, list(range(0, last+1, 10)))
+        # The exact phase and the text phase each read all their pages.
+        self.assertEqual(calls, 2 * list(range(0, last+1, 10)))
         return row
 
     def test_inspect_later_pages_before_concluding(self):
@@ -227,8 +228,10 @@ class InvestigationPaging(unittest.TestCase):
         for error in ("interrupted", "stale", "duplicate", "repeated_hits"):
             with self.subTest(error=error):
                 row = self.retrieve(10, error)
-                self.assertEqual(row["status"], "UNKNOWN")
+                # The page with the wrong end also gives a second value for the same claim.
+                self.assertEqual(row["status"], "CONFLICT" if error == "duplicate" else "UNKNOWN")
                 self.assertEqual(row["provisions"][0]["claim"], 0)
+                self.assertEqual([phase["method"] for phase in row["phases_incomplete"]], ["authored-alias", "fts"])
                 self.assertTrue(row["next_lookup"])
 
     def test_later_page_can_disprove_an_earlier_claim(self):
@@ -271,6 +274,62 @@ class ProjectProcedures(unittest.TestCase):
                 self.assertEqual(len(helpers), 1)
         for actual, query in (("1.5", "1-5"), ("MΩ", "mΩ"), ("Mohm", "mohm"), ("mV", "MV")):
             self.assertFalse(operations.has_phrase(actual, query))
+
+    def documents(self, files, **retrieval):
+        with tempfile.TemporaryDirectory() as root:
+            for name, body in files.items():
+                (Path(root) / name).write_text(body)
+            return procedure.project_documents(
+                Path(root), dict(dict(subject="shaft", scope="release", project_indexes=["i.md"]), **retrieval))
+
+    def test_heading_with_a_procedure_word_keeps_its_steps(self):
+        steps = "\n1. Measure the shaft for release.\n- Reject a large shaft.\n2. Record the shaft for release.\n"
+        for title, notice in (
+            ("Shaft inspection procedure", False), ("Shaft inspection steps", False),
+            ("Procédure de contrôle de l’arbre", False), ("Mode ope\u0301ratoire: contrôle arbre", False),
+            ("Input shaft inspection procedure", True), ("Power source replacement procedure", True),
+            ("Procedure inputs", True),
+        ):
+            with self.subTest(title=title):
+                (document,), gaps = self.documents({"i.md": f"# Shaft release\n\n## {title}\n{steps}"})
+                self.assertEqual(([row["locator"] for row in document["passages"]], gaps), (["L5", "L7"], []))
+                self.assertEqual("notices" in document, notice)
+                if notice:
+                    row, = document["notices"]
+                    self.assertEqual((row["locator"], row["heading"], row["lines"]), ("L3", title, ["L5", "L7"]))
+                    self.assertIn("names a procedure and a reference", row["reason"])
+
+    def test_section_without_a_passage_names_its_numbered_lines(self):
+        for title, reason in (("Shaft inputs", "names a reference"), ("Wellenprüfung", "No heading names a procedure")):
+            with self.subTest(title=title):
+                files = {"i.md": f"# {title}\n1. Measure the shaft for release.\n2. Paint the door.\n"}
+                (document,), gaps = self.documents(files)
+                self.assertEqual((document["passages"], gaps), ([], []))
+                row, = document["notices"]
+                self.assertEqual((row["heading"], row["lines"]), (title, ["L2"]))
+                self.assertIn(reason, row["reason"])
+                (document,), _ = self.documents(files, procedure_headings=[title])
+                self.assertEqual(([row["locator"] for row in document["passages"]], "notices" in document), (["L2"], False))
+        files = {"i.md": "# Procedure list\n1. Measure the shaft for release.\n"}
+        (document,), _ = self.documents(files, reference_headings=["Procedure list"])
+        self.assertEqual((document["passages"], "notices" in document), ([], False))
+        (document,), _ = self.documents({"i.md": "1. Measure the shaft for release.\n"})
+        self.assertEqual((document["notices"][0]["heading"], document["notices"][0]["locator"]), ("", "L1"))
+
+    def test_unread_link_stands_in_a_notice(self):
+        files = {"i.md": "# Index\n[quality](q.md)\n", "q.md": "# Quality\n[controls](c.md)\n[again](c.md)\n[back](i.md)\n",
+                 "c.md": "# Shaft release procedure\n1. Measure the shaft for release.\n"}
+        (index, page), gaps = self.documents(files)
+        self.assertEqual((gaps, "notices" in index), ([], False))
+        row, = page["notices"]
+        self.assertEqual((row["locator"], row["link"]), ("L2", "c.md"))
+        self.assertIn("did not read the linked page", row["reason"])
+        files["i.md"] += "[controls](c.md)\n"
+        documents, _ = self.documents(files)
+        self.assertEqual([("notices" in row, len(row["passages"])) for row in documents], [(False, 0), (False, 0), (False, 1)])
+        files["q.md"] = "# Quality\n[controls](absent.md)\n[broken](%00.md)\n"
+        (_, page, _), gaps = self.documents(files)
+        self.assertEqual(([row["link"] for row in page["notices"]], gaps), (["absent.md", "%00.md"], []))
 
     def test_cyclic_index_and_repeated_links_do_not_hide_late_steps(self):
         with tempfile.TemporaryDirectory() as root:

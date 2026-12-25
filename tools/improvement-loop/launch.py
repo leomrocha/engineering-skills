@@ -137,8 +137,12 @@ def preflight():
         test_sandbox = {'available': True}
     except loop_sandbox.SandboxUnavailable as error:
         test_sandbox = {'available': False, 'reason': str(error)}
+    from launcher_benchmark import probe_runtime_error
+    cause = probe_runtime_error(ROOT)
+    probe_runtime = {'available': False, 'reason': cause} if cause else {'available': True}
     return {'errors': errors, 'missing_optional_held_out': missing_held_out,
-            'missing_benchmark_probes': missing_probes, 'candidate_test_sandbox': test_sandbox}
+            'missing_benchmark_probes': missing_probes, 'candidate_test_sandbox': test_sandbox,
+            'probe_runtime': probe_runtime}
 
 
 def config_identity():

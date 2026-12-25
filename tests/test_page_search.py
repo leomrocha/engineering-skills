@@ -102,17 +102,48 @@ class PageSearch(unittest.TestCase):
         for mode in ('exact', 'phrase'):
             self.assertEqual(self.found('MC/DC', mode=mode), [('A', 2)])
 
-    def test_shared_form_expands_each_current_entity(self):
+    def test_shared_form_expands_each_entity_and_shows_the_end_of_a_meaning(self):
         self.entity('x:Snapshot', [('snapshot', 'en', 'canonical'), ('table image', 'en', 'synonym')])
         self.entity('x:Checkpoint', [('checkpoint', 'en', 'canonical'), ('snapshot', 'en', 'synonym')])
         self.entity('x:Old', [('retired copy', 'en', 'canonical'), ('snapshot', 'en', 'synonym')], '2001-01-01')
         self.source('A', {1: 'A table image.', 2: 'A checkpoint.', 3: 'A retired copy.', 4: 'A snapshot.'})
         rows, state = self.search('Snapshot')
-        self.assertEqual({row['page_number'] for row in rows}, {1, 2, 4})
+        self.assertEqual({row['page_number'] for row in rows}, {1, 2, 3, 4})
         self.assertEqual(rows[0]['page_number'], 4)
         named = {row['page_number']: [item['entity_id'] for item in row.get('added_forms', [])] for row in rows}
-        self.assertEqual(named, {1: ['x:Snapshot'], 2: ['x:Checkpoint'], 4: []})
-        self.assertEqual([group['entity_id'] for group in state['added_forms']], ['x:Checkpoint', 'x:Snapshot'])
+        self.assertEqual(named, {1: ['x:Snapshot'], 2: ['x:Checkpoint'], 3: ['x:Old'], 4: []})
+        groups = {group['entity_id']: group['forms'] for group in state['added_forms']}
+        self.assertEqual(list(groups), ['x:Checkpoint', 'x:Old', 'x:Snapshot'])
+        # The question gives no date: the ended form keeps its place and shows its end, and no form gets a date.
+        self.assertEqual({name: [form.get('valid_until') for form in forms] for name, forms in groups.items()},
+                         {'x:Checkpoint': [None], 'x:Old': ['2001-01-01'], 'x:Snapshot': [None]})
+        old, = [row for row in rows if row['page_number'] == 3]
+        self.assertEqual(old['added_forms'][0]['valid_until'], '2001-01-01')
+        self.assertFalse(any('valid_from' in form for forms in groups.values() for form in forms))
+        tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        self.assertEqual([group['entity_id'] for group in discovery.expand_query(self.db, 'snapshot', tables, '2020-01-01')],
+                         ['x:Checkpoint', 'x:Snapshot'])
+
+    def test_a_form_shows_the_end_of_its_entity(self):
+        self.entity('x:Ended', [('zorkel', 'en', 'canonical'), ('blimpet', 'en', 'synonym')])
+        self.entity('x:Both', [('grommet', 'en', 'canonical'), ('eyelet', 'en', 'synonym')], '2012-01-01')
+        self.db.execute("UPDATE kb_entity SET valid_from='2001-01-01',valid_until='2015-01-01'")
+        self.source('A', {1: 'The blimpet turns.', 2: 'The eyelet holds.'})
+        for term, end in (('zorkel', '2015-01-01'), ('grommet', '2012-01-01')):
+            rows, state = self.search(term)
+            form, = state['added_forms'][0]['forms']
+            self.assertEqual((form['valid_from'], form['valid_until']), ('2001-01-01', end))
+            self.assertEqual(rows[0]['added_forms'][0]['valid_until'], end)
+
+    def test_a_singular_word_beside_an_absent_word_finds_the_plural(self):
+        self.source('A', {1: 'Gearboxes turn.', 2: 'A pump.'})
+        rows, state = self.search('gearbox zirconium')
+        self.assertEqual([row['page_number'] for row in rows], [1])
+        self.assertEqual(state['words']['beginning of any subject word'], 1)
+        self.source('B', {1: 'Zirconium is hard.'})
+        rows, state = self.search('gearbox zirconium')
+        self.assertEqual([(row['source_id'], row['page_number']) for row in rows], [('B', 1)])
+        self.assertEqual(state['subject_words_omitted'], ['gearbox', 'zirconium'])
 
     def test_uppercase_form_compares_with_case(self):
         self.entity('x:Technology', [('information technology', 'en', 'canonical'), ('IT', 'en', 'abbreviation')])

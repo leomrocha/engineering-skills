@@ -17,8 +17,9 @@ Commands (the first argument; the default is extract):
       .txt: a text document. The code writes one DoclingDocument JSON file OUT/docling/<id>.json (text_document):
         one text item per paragraph, in file order. A paragraph is a run of lines with text; a line with only white
         space ends it. The item meta key source__locator holds the locator "line N": N is the line number of the
-        first line of the paragraph, from 1. Only LF, CR and CR LF end a line (text_lines). The code reads UTF-8, or
-        UTF-16 or UTF-32 after the byte order mark of that encoding.
+        first line of the paragraph, from 1. Only LF, CR and CR LF end a line (text_lines). Encoding of a text file
+        (text_encoding): the byte order mark, else the key encoding of the entry, else UTF-8 with the Windows-1252 sign
+        of each byte outside UTF-8 and one text of source_gaps.
       .png, .jpg, .jpeg, .tif, .tiff, .bmp, .webp: kb/docling_convert.py reads the image with the OCR engine and the
         layout models. An image without a result gives the invalid source mark.
       .pdf: with --pdf-route docling (the default of the command), kb/docling_convert.py converts the PDF with local
@@ -45,7 +46,8 @@ Commands (the first argument; the default is extract):
         gets class `structured`: the reader writes one row file OUT/rows/<id>.jsonl (write_row_file) and the
         manifest keys "rows", "rows_sha256", "database" and "database_gaps". A file without the header gets class
         `unsupported` and the key class_reason "no SQLite header". Rules of the reader: read-only open (URI mode=ro
-        and immutable=1, query_only ON, trusted_schema OFF, no extension); each object of type table of PRAGMA
+        and immutable=1, or a hard link of the file and its write-ahead log: readable_database; query_only ON,
+        trusted_schema OFF, no extension); each object of type table of PRAGMA
         table_list of the schema main whose name does not start with sqlite_, in name order; no row of a virtual
         table, a shadow table, a view or an internal table; the columns of PRAGMA table_xinfo with hidden 0; row
         key: the declared primary key, else the first free name of rowid, _rowid_, oid; a rowid table with a NULL
@@ -60,21 +62,28 @@ Commands (the first argument; the default is extract):
       .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml, .json: table sources (table_rows). The reader writes one row
         file OUT/rows/<id>.jsonl (write_row_file), in the format of a database source. The manifest entry gets class
         `structured` and the keys rows, rows_sha256, tools (library and version), table (the list {table, rows,
-        read, header}; header: the lines of the table, for example the column names or the schema text) and notes
-        (the lines of the file that no table holds). The reader publishes the file only when read equals rows for
+        read, header, columns}; header: the lines of the table, for example the column names or the schema
+        text) and notes
+        (the lines of the file that no table holds). The key source_gaps holds one text for each point that the
+        source leaves open (kb/EXTRACT.md, section "Open points of a source"). A repeated column title gets its
+        position,
+        for example "unit (column 5)". The reader publishes the file only when read equals rows for
         each table. Readers:
-        .csv: separator from csv.Sniffer on the first 64 KiB among , ; tab |, else a comma; .tsv: tab. UTF-8, a
-          byte order mark removed. One table named after the file; the first CSV record gives the column names; row
+        .csv: separator from csv.Sniffer on the first 65536 characters among , ; tab |, else a comma; .tsv: tab. A
+          quotation mark without its closing mark takes no later row into its cell (_csv_records). One table
+          named after the file; the first CSV record gives the column names; row
           locator FILE {"row":N}, N from 1 for the first CSV record after the column names (a quoted field with a
           line break gives one record). A record with no value gives no row. Metadata block (metadata_block): the
           lines at the start of the file that start with # and form one YAML mapping, as in SSSOM/TSV. The reader
           reads no CSV record from these lines; the header line "metadata: JSON" of the table holds the mapping.
-        .xlsx: openpyxl, read_only and data_only, each worksheet (a chartsheet gives the note line "not read:
+        .xlsx: openpyxl, read_only and data_only, each worksheet to its last row, with the additional columns
+          "NAME (formula)", "NAME (format)" and "NAME (comment)" (_xlsx_tables; a chartsheet gives the note
+          line "not read:
           chartsheet NAME"). .xls: xlrd, on_demand. One table per sheet; the first row with a value gives the column
           names; row locator SHEET {"row":N} with N the sheet row number. A date becomes ISO 8601 text.
         .parquet: pyarrow ParquetFile.iter_batches of DATABASE_BATCH_ROWS rows. One table named after the file with
           the schema text in its header; row locator FILE {"row":N}, N from 1.
-        .tabs: UTF-8, separator ;. A line that starts with < starts a block: its fields without <, > and spaces at
+        .tabs: separator ;. A line that starts with < starts a block: its fields without <, > and spaces at
           the ends give the column names. Tables file, codes, then block K. Row locator BLOCK {"row":N}; a block
           with a column Code gives BLOCK {"code":CODE}, or BLOCK {"code":CODE,"row":N} when a code repeats in the
           block.
@@ -97,9 +106,11 @@ Commands (the first argument; the default is extract):
           Each other value of a top-level object gives one note line "PATH: TEXT". A repeated key of an object
           keeps its last value and gives the note line "repeated key KEY at PATH". A file without a table (a
           top-level scalar, null, [], {}, a list of lists) gets class unsupported and the key class_reason "no
-          list of objects". A .json file that does not parse, or that holds NaN, Infinity, -Infinity or a number
-          outside the range of a float, gives the invalid source mark with the reason "read failed: ...". The
-          reader parses the file once with json.load and writes the rows from a generator. The code import of the
+          list of objects". A .json file that does not parse gives the invalid source mark with the reason "read
+          failed: ...". A number keeps the text of the source; NaN, Infinity, -Infinity and a number outside
+          the range of
+          a float stay as text with one text of source_gaps. The
+          reader parses the file once and writes the rows from a generator. The code import of the
           build reads a JSON source only through a map with kb:status reviewed (kb/table_import.py JSON_SUFFIXES).
         An error of a reader gives the invalid source mark with the reason "read failed: ...". A write error of the
         row file stops publication with "table output failed: ...".
@@ -126,9 +137,10 @@ Commands (the first argument; the default is extract):
       aside gives a new conversion of that source. A changed file under an existing id is another edition:
       register it with a new id. The manifest keys "extracted" (the ids that the run read and converted or listed
       anew) and "kept" (the ids of the kept entries) follow the order of the source list; each id of "files" is in
-      one of them. With --extractions, the command also copies each kept DoclingDocument file whose source list
-      entry holds no extraction value or names a missing or stale copy. The command prints "N entries listed,
-      K kept".
+      one of them. The key "not_read" holds {id: reason} of each source that the run left out. With
+      --extractions, the command also copies each kept DoclingDocument file whose source list
+      entry holds no extraction value or names a missing or stale copy. The command prints each error
+      and each open point of a source, the sources without a publisher (report_lines) and "N entries listed, K kept".
       Invalid source mark: the command appends one line to the log OUT/extract-log.jsonl (JSON Lines) for each
       entry that it cannot read or convert, and leaves the entry out of the manifest. The line holds time, id,
       path, "status": "invalid-source", reason and run. Causes: the entry holds the mark of kb/acquire.py (the
@@ -196,8 +208,10 @@ import sqlite3
 import sys
 import tempfile
 import textwrap
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
 from datetime import time as dt_time
+from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -212,6 +226,7 @@ DOCLING_DIR = "docling"
 EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of a run, one JSON object per line
 EXTRACTED = "extracted"  # status of the log line of a finished conversion
 PDF_DIR = "pdf"
+EARLIER_PDF_DIR = "pdf-earlier"  # OUT/pdf-earlier/<id>/<digest>/: the PDF state of an earlier file (keep_state)
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
 # Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
@@ -236,7 +251,7 @@ TABLE_SUFFIXES = (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".tabs", ".xml", 
 ROW_SUFFIXES = DATABASE_SUFFIXES + TABLE_SUFFIXES  # suffixes of a source of class structured with a row file
 # Tables of an engineering-skills knowledge base: a database source with these tables is a knowledge base.
 KB_TABLES = ("kb_entity", "kb_meaning", "kb_fact", "src_source_passage")
-CSV_SNIFF_BYTES = 65536  # bytes of a .csv file that csv.Sniffer reads to find the separator
+CSV_SNIFF_CHARACTERS = 65536  # characters of a .csv file that csv.Sniffer reads to find the separator
 CSV_SEPARATORS = ",;\t|"  # separators of a .csv file that csv.Sniffer accepts
 TABS_TABLE_NAMES = ("file", "codes")  # table names of the first two blocks of a .tabs file
 TABS_CODE_COLUMN = "Code"  # column of a .tabs block that gives the row locator BLOCK {"code":CODE}
@@ -353,11 +368,11 @@ def convert_other(path):
     return converter().convert(str(path)).document
 
 
-def text_document(src, source_id, digest):
+def text_document(src, source_id, digest, stated=None):
     """DoclingDocument of the text document src (suffix TEXT_SUFFIX), with the name source_id and the SHA-256 digest
-    of src in its origin. The function reads src line by line (text_lines): UTF-8, or UTF-16 or UTF-32 after the
-    byte order mark of that encoding. The function replaces each byte that the encoding does not decode. The
-    document holds one text item per paragraph, in file order. A paragraph is a run of lines with text; a line with
+    of src in its origin. The function reads src line by line (text_lines) with the encoding of text_encoding;
+    stated is the key encoding of the source list entry. The document holds one text item per paragraph, in file
+    order. A paragraph is a run of lines with text; a line with
     only white space ends it. The text of an item holds the lines of the paragraph without the white space at their
     end. The item meta key LOCATOR_META holds the locator "line N": N is the line number of the first line of the
     paragraph, from 1. A file with no line of text gives a document with no item."""
@@ -366,7 +381,7 @@ def text_document(src, source_id, digest):
     document = DoclingDocument(name=source_id, origin=DocumentOrigin(
         mimetype=TEXT_MIMETYPE, binary_hash=int(digest[:16], 16), filename=Path(src).name))
     paragraph, start = [], None
-    for number, line in text_lines(src):
+    for number, line in text_lines(src, stated):
         if line.strip():
             if not paragraph:
                 start = number
@@ -383,17 +398,106 @@ TEXT_BYTE_ORDER_MARKS = ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, 
                          (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
 
 
-def text_lines(src):
-    """The lines of the text file src as (N, line): N is the line number from 1, and the line has no line end. Only
-    the line ends LF, CR and CR LF end a line: a form feed, a vertical tab or U+2028 stays in its line, as in the
-    line count of grep -n. The function reads the file line by line. The encoding is UTF-32 or UTF-16 after the
-    byte order mark of that encoding (TEXT_BYTE_ORDER_MARKS), else UTF-8 with an optional byte order mark. After the
-    last line, the function gives one empty line, so that the last paragraph ends."""
+def windows_1252_bytes(error):
+    """Error handler of codecs: the Windows-1252 sign of each byte that the encoding does not decode. A byte that
+    Windows-1252 does not define gives U+FFFD."""
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    return error.object[error.start:error.end].decode("cp1252", errors="replace"), error.end
+
+
+codecs.register_error("windows_1252_bytes", windows_1252_bytes)
+
+
+def number_ranges(numbers):
+    """Text of the ascending integers numbers, with a run as "A-B": "1, 3-5"."""
+    parts = []
+    for number in numbers:
+        if parts and number == parts[-1][1] + 1:
+            parts[-1][1] = number
+        else:
+            parts.append([number, number])
+    return ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in parts)
+
+
+def _bytes_outside_utf8(line):
+    """(count of the bytes of line that are no UTF-8, count of its characters above U+007F that are UTF-8)."""
+    count, valid = 0, 0
+    while line:
+        try:
+            return count, valid + sum(sign > "\x7f" for sign in line.decode("utf-8"))
+        except UnicodeDecodeError as error:
+            valid += sum(sign > "\x7f" for sign in line[:error.start].decode("utf-8"))
+            count += error.end - error.start
+            line = line[error.end:]
+    return count, valid
+
+
+def text_encoding(src, stated=None):
+    """(encoding, error handler, gaps) of the text file src with the stated encoding (_text_encoding). The function
+    reads an unchanged file once."""
+    status = Path(src).stat()
+    encoding, handler, gaps = _text_encoding(str(src), stated, (status.st_ino, status.st_size, status.st_mtime_ns))
+    return encoding, handler, list(gaps)
+
+
+@lru_cache(maxsize=16)
+def _text_encoding(src, stated, _status):
+    """(encoding, error handler, gaps) of the text file src. The encoding is UTF-32 or UTF-16 after the byte order
+    mark of that encoding (TEXT_BYTE_ORDER_MARKS), else stated (the key encoding of the source list entry), else
+    UTF-8. Without a stated encoding, each byte outside UTF-8 takes its Windows-1252 sign (windows_1252_bytes), and
+    each UTF-8 sequence stays. gaps: one text for each fact that the file leaves open, with its lines."""
+    gaps = []
     with open(src, "rb") as handle:
         head = handle.read(4)
-    encoding = next((name for mark, name in TEXT_BYTE_ORDER_MARKS if head.startswith(mark)), "utf-8-sig")
+    encoding = next((name for mark, name in TEXT_BYTE_ORDER_MARKS if head.startswith(mark)), None)
+    if encoding is None and stated is not None:
+        try:
+            "".encode(stated)
+            encoding = "utf-8-sig" if codecs.lookup(stated).name == "utf-8" else stated
+        except (LookupError, TypeError, UnicodeError):  # the codec undefined raises UnicodeError for each text
+            gaps.append(f"the source list states the encoding {stated!r}, and no decoder of this name reads text")
+    try:
+        with open(src, encoding=encoding or "utf-8-sig", newline="") as handle:
+            while handle.read(1 << 20):
+                pass
+        return encoding or "utf-8-sig", "strict", gaps
+    except UnicodeError:
+        pass
+    if encoding is not None:
+        with open(src, encoding=encoding, errors="replace", newline=None) as handle:
+            lines = [number for number, line in enumerate(handle, 1) if "\ufffd" in line]
+        gaps.append(f"the encoding {encoding} does not decode each byte of the file; the text holds the sign U+FFFD, "
+                    f"and the original characters are unknown (lines: {number_ranges(lines)})")
+        return encoding, "replace", gaps
+    count, lines, valid_lines, number = 0, [], [], 0
+    with open(src, "rb") as handle:
+        for block in handle:
+            for line in block.splitlines():
+                number += 1
+                bad, valid = _bytes_outside_utf8(line)
+                count += bad
+                if bad:
+                    lines.append(number)
+                if valid:
+                    valid_lines.append(number)
+    text = (f"the file holds bytes that are no UTF-8, and the source list states no encoding (bytes: {count}, lines: "
+            f"{number_ranges(lines)}); the text holds their Windows-1252 signs, so a unit sign, a tolerance sign or a "
+            "letter on these lines can differ from the source")
+    if valid_lines:
+        text += f"; the reader read other signs as UTF-8 (lines: {number_ranges(valid_lines)})"
+    return "utf-8-sig", "windows_1252_bytes", gaps + [text]
+
+
+def text_lines(src, stated=None):
+    """The lines of the text file src as (N, line): N is the line number from 1, and the line has no line end. Only
+    the line ends LF, CR and CR LF end a line: a form feed, a vertical tab or U+2028 stays in its line, as in the
+    line count of grep -n. The function reads the file line by line, with the encoding of text_encoding (stated: the
+    key encoding of the source list entry). After the last line, the function gives one empty line, so that the last
+    paragraph ends."""
+    encoding, handler, _ = text_encoding(src, stated)
     number = 0
-    with open(src, encoding=encoding, errors="replace", newline=None) as handle:
+    with open(src, encoding=encoding, errors=handler, newline=None) as handle:
         for number, line in enumerate(handle, 1):
             yield number, line.rstrip("\n")
     yield number + 1, ""
@@ -442,13 +546,21 @@ def _first(mapping, keys):
     return None
 
 
+def _add_stated(out, **values):
+    """Add each value of values that the source states to the metadata out. An author, a site name or a program is no
+    publisher, so each one has its own key."""
+    out.update({key: value for key, value in values.items() if value})
+
+
 def html_metadata(raw):
     parser = _HeadParser()
     parser.feed(raw)
     m = parser.meta
     out = blank_metadata()
     out["title"] = (" ".join(parser.title.split()) if parser.title else None) or _first(m, ("dc.title", "dcterms.title", "og:title"))
-    out["publisher"] = _first(m, ("dc.publisher", "dcterms.publisher", "citation_publisher", "publisher", "og:site_name", "author"))
+    out["publisher"] = _first(m, ("dc.publisher", "dcterms.publisher", "citation_publisher", "publisher"))
+    _add_stated(out, author=_first(m, ("author", "citation_author", "dc.creator", "dcterms.creator")),
+                site_name=m.get("og:site_name"))
     out["edition"] = _first(m, ("dc.hasversion", "dcterms.hasversion", "edition", "version", "dc.identifier.version"))
     out["url"] = parser.canonical or _first(m, ("og:url", "dc.identifier", "dcterms.identifier"))
     out["licence"] = _first(m, ("dc.rights", "dcterms.license", "dcterms.rights", "license", "licence"))
@@ -456,8 +568,9 @@ def html_metadata(raw):
 
 
 def pdf_metadata(pdf, errors=None):
-    """Title and publisher of the PDF document information (PdfDocument.get_metadata_dict() of pypdfium2). The
-    edition stays None: the document information holds no edition key, and the key Subject holds a topic. errors: a
+    """Title, author and authoring program (key created_with) of the PDF document information
+    (PdfDocument.get_metadata_dict() of pypdfium2). The publisher and the edition stay None: the document information
+    holds no key for them, and the key Subject holds a topic. errors: a
     list that takes the message of a pypdfium2 error."""
     import pypdfium2
     out = blank_metadata()
@@ -473,7 +586,7 @@ def pdf_metadata(pdf, errors=None):
     finally:
         document.close()
     out["title"] = fields.get("Title")
-    out["publisher"] = fields.get("Author") or fields.get("Creator")
+    _add_stated(out, author=fields.get("Author"), created_with=fields.get("Creator"))
     return out
 
 
@@ -490,7 +603,8 @@ def markdown_metadata(text):
                 if sep and value.strip():
                     front[key.strip().lower()] = value.strip().strip("\"'")
             out["title"] = front.get("title")
-            out["publisher"] = _first(front, ("publisher", "author"))
+            out["publisher"] = front.get("publisher")
+            _add_stated(out, author=front.get("author"))
             out["edition"] = _first(front, ("edition", "version"))
             out["url"] = _first(front, ("url", "source"))
             out["licence"] = _first(front, ("licence", "license"))
@@ -552,7 +666,8 @@ def _ontology_metadata(graph, out):
         return None
 
     out["title"] = value(DCTERMS.title, DC.title, RDFS.label)
-    out["publisher"] = value(DCTERMS.publisher, DC.publisher, DCTERMS.creator, DC.creator)
+    out["publisher"] = value(DCTERMS.publisher, DC.publisher)
+    _add_stated(out, creator=value(DCTERMS.creator, DC.creator))
     out["edition"] = value(OWL.versionInfo, OWL.versionIRI)
     out["licence"] = value(DCTERMS.license, DC.rights, DCTERMS.rights)
     if isinstance(ontology, URIRef):
@@ -560,6 +675,11 @@ def _ontology_metadata(graph, out):
     return out
 
 
+
+
+# Suffixes of the files whose metadata reader has METADATA_REVISION (manifest key metadata_reader).
+METADATA_SUFFIXES = (".pdf", ".md", ".html", ".htm", *STRUCTURED)
+METADATA_REVISION = 2
 
 
 def source_metadata(src, entry, errors=None, digest=None):
@@ -611,21 +731,74 @@ def has_database_header(src):
         return stream.read(len(DATABASE_HEADER)) == DATABASE_HEADER
 
 
+def _log_file(src):
+    """The write-ahead log SRC-wal of the SQLite file src when it holds bytes, else None."""
+    log = Path(str(src) + "-wal")
+    return log if log.is_file() and log.stat().st_size else None
+
+
+def log_digest(src):
+    """The SHA-256 of the write-ahead log of the SQLite file src (_log_file), or None without a log."""
+    log = _log_file(src)
+    return sha256_file(log) if log else None
+
+
+@contextmanager
+def readable_database(src, folder=None):
+    """The URI of the SQLite file src for a read that changes no file of the source folder. Without a write-ahead log,
+    the URI names src with immutable=1. SQLite ignores the log of an immutable file, so a file with a log gets a hard
+    link of the file and of its log in a temporary folder inside folder; a copy replaces a link that the file system
+    refuses. SQLite writes its index file into that folder, and the context removes it."""
+    src = Path(src).absolute()
+    if _log_file(src) is None:
+        yield src.as_uri() + "?mode=ro&immutable=1"
+        return
+    with tempfile.TemporaryDirectory(dir=folder) as temporary:
+        linked = Path(temporary) / src.name
+        for source, target in ((src, linked), (_log_file(src), Path(str(linked) + "-wal"))):
+            try:
+                os.link(source, target)
+            except OSError:
+                shutil.copyfile(source, target)
+        yield linked.as_uri() + "?mode=ro"
+
+
+JOURNAL_HEADER = bytes.fromhex("d9d505f920a163d7")  # first 8 bytes of a rollback journal of an unfinished write
+
+
+def _journal_gaps(src):
+    """One gap text when the rollback journal SRC-journal holds an unfinished write."""
+    journal = Path(str(src) + "-journal")
+    if not journal.is_file():
+        return []
+    with journal.open("rb") as stream:
+        if stream.read(len(JOURNAL_HEADER)) != JOURNAL_HEADER:
+            return []
+    return [f"the file {journal.name} holds an unfinished write; the reader read the main file only, so a row can hold a "
+            "value of the unfinished write"]
+
+
 def is_knowledge_base(src):
     """True when the file src is a SQLite database with each table of KB_TABLES (a knowledge base of
-    engineering-skills)."""
+    engineering-skills), in the main file or in its write-ahead log."""
     src = Path(src)
     if src.suffix.lower() not in DATABASE_SUFFIXES or not src.is_file() or not has_database_header(src):
         return False
-    try:
-        connection = sqlite3.connect(src.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)
+
+    def holds_tables(uri):
         try:
-            names = {name for name, in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        finally:
-            connection.close()
-    except sqlite3.Error:
+            with closing(sqlite3.connect(uri, uri=True)) as connection:
+                names = {name for name, in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        except sqlite3.Error:
+            return False
+        return set(KB_TABLES) <= names
+
+    if holds_tables(src.absolute().as_uri() + "?mode=ro&immutable=1"):
+        return True
+    if _log_file(src) is None:
         return False
-    return set(KB_TABLES) <= names
+    with readable_database(src) as uri:
+        return holds_tables(uri)
 
 
 def _quote(name):
@@ -670,13 +843,15 @@ def _publish(target, write):
 
 
 def database_rows(src, target):
-    """Stream the rows of a read-only SQLite source into the row file target (write_row_file). Return database and
-    database_gaps. Publish the file only after every keyed table matches its source count."""
+    """Stream the rows of a read-only SQLite source into the row file target (write_row_file), with the committed rows
+    of its write-ahead log (readable_database). Return database, database_gaps and the gap texts. Publish the file only
+    after every keyed table matches its source count."""
     if sqlite3.sqlite_version_info < (3, 37, 0):
         raise ValueError(f"PRAGMA table_list needs SQLite 3.37 or later; the library is {sqlite3.sqlite_version}")
     src = Path(src)
-    connection = sqlite3.connect(src.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)
-    try:
+    texts, before = _journal_gaps(src), log_digest(src)
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    with readable_database(src, Path(target).parent) as uri, closing(sqlite3.connect(uri, uri=True)) as connection:
         connection.text_factory = lambda data: data.decode("utf-8", errors="replace")
         connection.execute("PRAGMA query_only=ON")
         connection.execute("PRAGMA trusted_schema=OFF")
@@ -713,14 +888,15 @@ def database_rows(src, target):
             tables.append(table)
         _publish(target, lambda output: write_row_file(output, tables, (sqlite3.Error, OSError),
                                                        _database_failure))
-    finally:
-        connection.close()
+    if log_digest(src) != before:
+        texts.append(f"another program changed the file {src.name}-wal during the read; the row file can lack rows of "
+                     "that change")
     database = {"tables": [{key: t[key] for key in ("table", "rows", "read", "key", "columns", "sql")}
                            for t in tables], "not_read": not_read}
     gaps = {"truncated_tables": [{key: t[key] for key in ("table", "rows", "read")} for t in tables
                                  if t["read"] < t["rows"]],
             "tables_without_row_key": without_key, "tables_with_null_key": null_key}
-    return database, gaps
+    return database, gaps, texts
 
 
 def _database_failure(message, error):
@@ -807,12 +983,26 @@ def _table_failure(message, error):
 
 def _column_names(values):
     """Column names of a header row: the text of each value without spaces at the ends; "column N" (N from 1) for
-    an empty value."""
+    an empty value; a repeated title gets its position (_distinct_names)."""
     names = []
     for index, value in enumerate(values, 1):
         text = _cell_text(value)
         names.append(text.strip() if text and text.strip() else f"column {index}")
-    return names
+    return _distinct_names(names)
+
+
+def _distinct_names(names):
+    """names with " (column N)" (N from 1) after the second and each later equal name, so that each column has its
+    own name."""
+    taken, used, distinct = set(names), set(), []
+    for index, name in enumerate(names, 1):
+        if name in used:
+            while name in taken:
+                name += f" (column {index})"
+            taken.add(name)
+        used.add(name)
+        distinct.append(name)
+    return distinct
 
 
 def _cell_text(value):
@@ -858,8 +1048,10 @@ def _pairs(columns, texts):
             for index, text in enumerate(texts) if text is not None and text != ""]
 
 
-def _table(name, rows, header, rows_of):
-    return {"table": name, "rows": rows, "expected": rows, "read": 0, "header": header, "rows_of": rows_of}
+def _table(name, rows, header, rows_of, columns=None):
+    """A table for write_row_file. columns: the column names, or None for a table without a list of its columns."""
+    table = {"table": name, "rows": rows, "expected": rows, "read": 0, "header": header, "rows_of": rows_of}
+    return table if columns is None else dict(table, columns=list(columns))
 
 
 def _python_tools():
@@ -879,18 +1071,24 @@ def _yaml_available():
     return True
 
 
-def _starts_with_hash(src):
-    with open(src, encoding="utf-8-sig", newline="") as stream:
+def _open_text(src, stated=None):
+    """The text stream of the file src with the encoding of text_encoding and each line end as it is."""
+    encoding, handler, _ = text_encoding(src, stated)
+    return open(src, encoding=encoding, errors=handler, newline="")
+
+
+def _starts_with_hash(src, stated=None):
+    with _open_text(src, stated) as stream:
         return stream.read(1) == "#"
 
 
-def metadata_block(src):
+def metadata_block(src, stated=None):
     """(count, metadata) of the metadata block of the delimited file src: the lines at the start of the file that
     start with # (the metadata block of SSSOM/TSV). metadata: the YAML mapping of these lines without the first # of
     each line (PyYAML safe_load). (0, None) when the file has no such lines, when the text is no YAML mapping or when
     PyYAML is missing: the lines then stay CSV records."""
     lines = []
-    with open(src, encoding="utf-8-sig", newline="") as stream:
+    with _open_text(src, stated) as stream:
         for line in stream:
             if not line.startswith("#"):
                 break
@@ -910,100 +1108,340 @@ def metadata_block(src):
     return len(lines), data
 
 
-def _csv_records(src, separator, skip=0):
+class _CsvLines:
+    """Iterator of the lines of a text stream for csv.reader. taken holds the lines since the last record, and
+    give_back returns lines to the front."""
+
+    def __init__(self, stream):
+        self.stream, self.waiting, self.taken = stream, [], []
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = self.waiting.pop() if self.waiting else next(self.stream)
+        self.taken.append(line)
+        return line
+
+    def give_back(self, lines):
+        self.waiting.extend(reversed(lines))
+
+
+def _unquoted(line, separator):
+    """The fields of one line without quotation rules."""
+    return next(csv.reader([line], delimiter=separator, quoting=csv.QUOTE_NONE), [])
+
+
+def _loose_record(lines, separator):
+    """The fields of the lines lines by the rules of csv.reader without strict, or None when a cell stays open at the
+    end of the lines."""
+    reader = csv.reader([*lines, "end"], delimiter=separator)
+    fields = next(reader)
+    return fields if reader.line_num == len(lines) else None
+
+
+def _csv_records(src, separator, skip=0, stated=None, marks=None):
     """Iterator of (number, fields) of the CSV records of the file src after the first skip lines (the metadata
     block): number 0 for the first record, then 1 for the next record. A quoted field with a line break gives one
-    record. Encoding UTF-8; the reader removes a byte order mark."""
-    with open(src, encoding="utf-8-sig", newline="") as stream:
-        for _ in range(skip):
-            stream.readline()
-        yield from enumerate(csv.reader(stream, delimiter=separator))
+    record. The encoding comes from text_encoding.
+    A record whose quotation marks break the rules of CSV keeps its data. A record in one line, or a record of more
+    than one line that has the cell count of the first record and whose later lines all have another count, stays one
+    record. For each other record, the first line gives one record without quotation rules, and the next line starts
+    the next record: a missing closing mark then takes no later row into its cell.
+    marks (a dict) takes the line numbers for the gaps of _csv_gaps: loose, open (with the cell count), after (the
+    lines after an open line, with their cell count, up to the next line with the count of a row) and joined.
+    The limit of the size of a field is the size of the file."""
+    limit = csv.field_size_limit()
+    csv.field_size_limit(max(limit, Path(src).stat().st_size + 1))
+    marks = marks if marks is not None else {}
+    try:
+        with _open_text(src, stated) as stream:
+            for _ in range(skip):
+                stream.readline()
+            lines, start, number, width, after = _CsvLines(stream), skip + 1, 0, None, False
+            reader = csv.reader(lines, delimiter=separator, strict=True)
+            while True:
+                lines.taken.clear()
+                try:
+                    fields, broken = next(reader), False
+                except StopIteration:
+                    return
+                except csv.Error:
+                    fields, broken = _loose_record(lines.taken, separator), True
+                    reader = csv.reader(lines, delimiter=separator, strict=True)
+                taken = list(lines.taken)
+                many = len(taken) > 1
+                counts = [len(_unquoted(line, separator)) for line in taken if line.strip()] if many else []
+                if broken and (fields is None or (many and (len(fields) != width or width in counts[1:]))):
+                    fields = _unquoted(taken[0], separator)
+                    lines.give_back(taken[1:])
+                    taken = taken[:1]
+                    marks.setdefault("open", []).append((start, len(fields)))
+                    after = True
+                elif broken:
+                    marks.setdefault("loose", []).append((start, start + len(taken) - 1))
+                elif many and width is not None and width > 1 and width in counts[1:]:
+                    marks.setdefault("joined", []).append((start, start + len(taken) - 1))
+                if number == 0:
+                    width = len(fields)
+                if after and not broken and fields:
+                    after = len(fields) != width
+                    if after:
+                        marks.setdefault("after", []).append((start, len(fields)))
+                yield number, fields
+                number += 1
+                start += len(taken)
+    finally:
+        csv.field_size_limit(limit)
 
 
-def csv_separator(src, skip=0):
+def _csv_gaps(marks, width):
+    """The gap texts of the line numbers marks of _csv_records. width: the cell count of the column names."""
+    gaps = []
+    if marks.get("open"):
+        lines = marks["open"]
+        text = ("a quotation mark opens a cell, and no mark closes it by the rules of CSV (lines: "
+                f"{number_ranges([line for line, _ in lines])}); each of these lines gives one row that holds the "
+                "quotation marks as text")
+        other = [f"line {line}: {count}" for line, count in lines if count != width]
+        if other:
+            text += (f"; the header has {width} cells, and these lines have another count, so their values can stand "
+                     f"in a wrong column: {', '.join(other)}")
+        if marks.get("after"):
+            text += ("; the next lines also have another count, so they can be parts of the open cell, and the row file "
+                     f"holds each one as a row: {', '.join(f'line {line}: {count}' for line, count in marks['after'])}")
+        gaps.append(text)
+    if marks.get("loose"):
+        lines = [line for first, last in marks["loose"] for line in range(first, last + 1)]
+        text = ("text follows a closing quotation mark inside a cell (lines: "
+                f"{number_ranges(lines)}); the row file holds these cells without these quotation marks")
+        many = [f"{first}-{last}" for first, last in marks["loose"] if last > first]
+        if many:
+            text += f"; each of these line ranges gives one row: {', '.join(many)}"
+        gaps.append(text)
+    if marks.get("joined"):
+        gaps.append("a quoted cell holds more than one line, and a later line has the cell count of a row (lines: "
+                    f"{', '.join(f'{first}-{last}' for first, last in marks['joined'])}); the row file holds each of "
+                    "these line ranges as one row, and the source does not show if the later lines are rows")
+    return gaps
+
+
+def csv_separator(src, skip=0, stated=None):
     """The separator of the delimited file src: tab for the suffix .tsv; for .csv, the separator that csv.Sniffer
-    finds in the first CSV_SNIFF_BYTES bytes after the first skip lines among CSV_SEPARATORS, else a comma."""
+    finds in the first CSV_SNIFF_CHARACTERS characters after the first skip lines among CSV_SEPARATORS, else a
+    comma."""
     if Path(src).suffix.lower() == ".tsv":
         return "\t"
-    with open(src, "rb") as stream:
+    with _open_text(src, stated) as stream:
         for _ in range(skip):
             stream.readline()
-        sample = stream.read(CSV_SNIFF_BYTES).decode("utf-8-sig", errors="ignore")
+        sample = stream.read(CSV_SNIFF_CHARACTERS)
     try:
         return csv.Sniffer().sniff(sample, delimiters=CSV_SEPARATORS).delimiter
     except csv.Error:
         return ","
 
 
-def _delimited_tables(src, parsed=None):
+def _delimited_tables(src, parsed=None, stated=None):
     """One table named after the file: the first CSV record after the metadata block (metadata_block) gives the
     column names, each later record with a value is one row. Row locator FILE {"row":N}, N from 1 for the first CSV
     record after the column names; a quoted field with a line break gives one record. A metadata block gives the
     header line "metadata: JSON" (kb/sssom.py table_metadata). A file that starts with # gives the note
-    YAML_MISSING_NOTE when PyYAML is missing."""
-    skip, metadata = metadata_block(src)
-    separator = csv_separator(src, skip)
-    columns, rows = [], 0
-    for number, fields in _csv_records(src, separator, skip):
+    YAML_MISSING_NOTE when PyYAML is missing. The key gaps holds the texts of text_encoding and _csv_gaps."""
+    skip, metadata = metadata_block(src, stated)
+    separator = csv_separator(src, skip, stated)
+    columns, rows, marks = [], 0, {}
+    for number, fields in _csv_records(src, separator, skip, stated, marks):
         if number == 0:
             columns = _column_names(fields)
         elif any(field.strip() for field in fields):
             rows += 1
 
     def rows_of():
-        for number, fields in _csv_records(src, separator, skip):
+        for number, fields in _csv_records(src, separator, skip, stated):
             if number and any(field.strip() for field in fields):
                 yield _row_locator(src.name, ["row"], [number]), _pairs(columns, [_cell_text(f) for f in fields])
 
     header = ["columns: " + ", ".join(columns), "separator: " + json.dumps(separator)]
     if metadata is not None:
         header.append(METADATA_HEADER + json.dumps(metadata, ensure_ascii=False, default=str))
-    notes = [YAML_MISSING_NOTE] if skip == 0 and _starts_with_hash(src) and not _yaml_available() else []
-    return {"tools": {"csv": platform.python_version()},
-            "notes": notes, "tables": [_table(src.name, rows, header, rows_of)]}
+    notes = [YAML_MISSING_NOTE] if skip == 0 and _starts_with_hash(src, stated) and not _yaml_available() else []
+    return {"tools": {"csv": platform.python_version()}, "notes": notes,
+            "gaps": text_encoding(src, stated)[2] + _csv_gaps(marks, len(columns)),
+            "tables": [_table(src.name, rows, header, rows_of, columns)]}
+
+
+def _cell_name(row, index):
+    """Name of a sheet cell, for example C2. row counts from 1 and index from 0."""
+    letters, index = "", index + 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        letters = chr(65 + rest) + letters
+    return f"{letters}{row}"
+
+
+FORMAT_PARTS = re.compile(r'"([^"]*)"|\\(.)|_.|\*.|\[\$([^\]-]*)[^\]]*\]|\[[^\]]*\]|([%‰$€£¥])')
+
+
+def _format_text(number_format):
+    """The number format of a cell when it shows a unit, a percent sign, a currency sign or another word beside the
+    number, else None. Signs that only place or separate the number give None."""
+    shown = "".join("".join(filter(None, parts)) for parts in FORMAT_PARTS.findall(number_format or ""))
+    return number_format if shown.strip(" -+.,:;/()'") else None
 
 
 def _sheet_tables(names, sheet_rows):
-    """Tables of a workbook: one table per sheet in workbook order. sheet_rows(name) returns an iterator of
-    (sheet row number, [cell text]). The first row with a value gives the column names; each later row with a value
-    is one row. Row locator SHEET {"row":N} with N the sheet row number."""
-    tables = []
+    """(tables, gaps) of a workbook: one table per sheet in workbook order. sheet_rows(name) returns an iterator of
+    (sheet row number, [cell text], [(column index, kind, text, place)]). The first row with a text gives the column
+    names; each later row with a text or an addition is one row. Row locator SHEET {"row":N} with N the sheet row
+    number. The additions of a cell (kind formula, format or comment) give the pair "COLUMN (KIND)" after the pair of
+    the cell. A comment in or above the row of the column names gives a line of the table header. gaps: one text per
+    sheet with a formula without a stored result (place: the cell or the cell range)."""
+    tables, gaps = [], []
     for name in names:
-        columns, header_row, rows = None, None, 0
-        for number, texts in sheet_rows(name):
-            if not any(text is not None and text.strip() for text in texts):
-                continue
+        columns, header_row, rows, formulas, comments, added = None, None, 0, [], [], {}
+        for number, texts, additions in sheet_rows(name):
+            formulas += [place for _, kind, _, place in additions if kind == "formula"]
+            texted = any(text is not None and text.strip() for text in texts)
             if columns is None:
-                columns, header_row = _column_names(texts), number
-            else:
+                comments += [f"comment of the cell {_cell_name(number, index)}: {text}"
+                             for index, kind, text, _ in additions if kind == "comment"]
+                if texted:
+                    columns, header_row = _column_names(texts), number
+            elif texted or additions:
                 rows += 1
+                for index, kind, _, _ in additions:
+                    if (index, kind) not in added:
+                        title = f"{columns[index] if index < len(columns) else f'column {index + 1}'} ({kind})"
+                        while title in columns or title in added.values():
+                            title += f" (column {index + 1})"
+                        added[index, kind] = title
 
-        def rows_of(name=name, columns=columns, header_row=header_row):
-            for number, texts in sheet_rows(name):
-                if header_row is not None and number > header_row \
-                        and any(text is not None and text.strip() for text in texts):
-                    yield _row_locator(name, ["row"], [number]), _pairs(columns, texts)
+        def rows_of(name=name, columns=columns, header_row=header_row, added=added):
+            for number, texts, additions in sheet_rows(name):
+                if header_row is None or number <= header_row or not (
+                        additions or any(text is not None and text.strip() for text in texts)):
+                    continue
+                pairs = [(index, 0, pair) for index, text in enumerate(texts)
+                         for pair in _pairs(columns, [None] * index + [text])]
+                pairs += [(index, 1, (added[index, kind], text)) for index, kind, text, _ in additions]
+                yield (_row_locator(name, ["row"], [number]),
+                       [pair for _, _, pair in sorted(pairs, key=lambda item: item[:2])])
 
-        header = ["columns: " + ", ".join(columns or []), f"header row: {header_row}"]
-        tables.append(_table(name, rows, header, rows_of))
-    return tables
+        columns = [*(columns or []), *added.values()]
+        tables.append(_table(name, rows, ["columns: " + ", ".join(columns), f"header row: {header_row}", *comments],
+                             rows_of, columns))
+        if formulas:
+            gaps.append(f"sheet {name}: the file stores no result for the formulas in {', '.join(formulas)}; the row "
+                        "file holds the text of each formula below the row of the column names, a formula in or above "
+                        "that row has no text there, and the values of these cells are unknown")
+    return tables, gaps
 
 
-def _xlsx_tables(src, parsed=None):
-    """XLSX reader: openpyxl.load_workbook with read_only and data_only (the cached value of a formula). The reader
-    reads each worksheet. Each chartsheet adds the note line "not read: chartsheet NAME"."""
+def _formula(cell):
+    """(text, place) of the openpyxl cell cell that holds a formula. place: the cell range of an array formula or a data
+    table, else the name of the cell."""
+    value = cell.value
+    if isinstance(value, str):
+        return value, cell.coordinate
+    place = value.ref or cell.coordinate
+    if hasattr(value, "text"):
+        return f"{value.text} (array formula of {place})", place
+    inputs = [name for name in (value.r1, value.r2) if name]
+    return f"data table of {place}" + (f", input cells {', '.join(inputs)}" if inputs else ""), place
+
+
+XLSX_FORMULA = re.compile(rb"<(?:\w+:)?f[\s/>]")
+
+
+def _xlsx_parts(src):
+    """(formulas, comments) of the XLSX file src: True when a worksheet holds a formula element, and True when the file
+    holds cell comments."""
+    import zipfile
+    with zipfile.ZipFile(src) as archive:
+        names = archive.namelist()
+        formulas = False
+        for name in names:
+            if formulas or not re.match(r"xl/worksheets/[^/]+\.xml$", name):
+                continue
+            with archive.open(name) as stream:
+                rest = b""
+                while block := stream.read(1 << 20):
+                    if XLSX_FORMULA.search(rest + block):
+                        formulas = True
+                        break
+                    rest = block[-64:]
+        return formulas, any(re.match(r"xl/(threadedC|c)omments", name) for name in names)
+
+
+def _xlsx_comments(src):
+    """{sheet name: {row: [(column index, text)]}} of the cell comments. openpyxl reads no comment in read-only
+    mode, so this function loads the workbook whole."""
     import openpyxl
+    comments = {}
+    book = openpyxl.load_workbook(src)
+    try:
+        for sheet in book.worksheets:
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.comment is not None and (cell.comment.text or "").strip():
+                        comments.setdefault(sheet.title, {}).setdefault(cell.row, []).append(
+                            (cell.column - 1, cell.comment.text.strip()))
+    finally:
+        book.close()
+    return comments
 
-    def open_book():
-        return openpyxl.load_workbook(src, read_only=True, data_only=True)
+
+def _xlsx_tables(src, parsed=None, stated=None):
+    """XLSX reader: openpyxl.load_workbook with read_only and data_only (the stored result of a formula). The reader
+    reads each worksheet to its last row: the range that the file states does not limit it, and a value outside that
+    range gives a note. Each chartsheet adds the note line "not read: chartsheet NAME". Additions of a cell
+    (_sheet_tables): the text of a formula without a stored result, the number format of a number when the format shows
+    a unit or another sign (_format_text), and the comment. The value stays the value of the file."""
+    import openpyxl
+    has_formulas, has_comments = _xlsx_parts(src)
+    comments, gaps, outside = {}, [], {}
+    if has_comments:
+        try:
+            comments = _xlsx_comments(src)
+        except Exception as error:  # openpyxl raises errors of several unrelated classes
+            gaps.append(f"the comments of the cells are unread: {error_text(error)}")
+
+    def open_book(data_only=True):
+        return openpyxl.load_workbook(src, read_only=True, data_only=data_only)
 
     def sheet_rows(name):
-        book = open_book()
+        books = [open_book()] + ([open_book(data_only=False)] if has_formulas else [])
         try:
-            for number, values in enumerate(book[name].iter_rows(values_only=True), 1):
-                yield number, [_cell_text(value) for value in values]
+            sheets = [book[name] for book in books]
+            last_row, last_column = sheets[0].max_row, sheets[0].max_column
+            for sheet in sheets:
+                sheet.reset_dimensions()
+            noted = dict(comments.get(name, {}))
+            formula_rows = sheets[1].iter_rows() if has_formulas else iter(())
+            number = 0
+            for number, cells in enumerate(sheets[0].iter_rows(), 1):
+                texts = [_cell_text(cell.value) for cell in cells]
+                additions = []
+                for index, cell in enumerate(next(formula_rows, ())):
+                    # The data type str without a value is the stored result "" of a formula.
+                    if cell.data_type == "f" and cells[index].value is None and cells[index].data_type != "str":
+                        text, place = _formula(cell)
+                        additions.append((index, "formula", text, place))
+                for index, cell in enumerate(cells):
+                    if isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool):
+                        if shown := _format_text(cell.number_format):
+                            additions.append((index, "format", shown, None))
+                    if cell.value is not None and last_row and last_column \
+                            and (number > last_row or index >= last_column):
+                        outside[name] = (_cell_name(last_row, last_column - 1), _cell_name(number, index))
+                additions += [(index, "comment", text, None) for index, text in noted.pop(number, [])]
+                yield number, texts, additions
+            for number in sorted(row for row in noted if row > number):
+                yield number, [], [(index, "comment", text, None) for index, text in noted[number]]
         finally:
-            book.close()
+            for book in books:
+                book.close()
 
     book = open_book()
     try:
@@ -1011,33 +1449,64 @@ def _xlsx_tables(src, parsed=None):
         notes = [f"not read: chartsheet {sheet.title}" for sheet in book.chartsheets]
     finally:
         book.close()
-    return {"tools": {"openpyxl": openpyxl.__version__}, "notes": notes,
-            "tables": _sheet_tables(names, sheet_rows)}
+    tables, formula_gaps = _sheet_tables(names, sheet_rows)
+    notes += [f"sheet {name}: the file states {stated_cell} as the last cell; the reader read the values up to {last}"
+              for name, (stated_cell, last) in outside.items()]
+    return {"tools": {"openpyxl": openpyxl.__version__}, "notes": notes, "gaps": gaps + formula_gaps, "tables": tables}
 
 
-def _xls_tables(src, parsed=None):
-    """XLS reader: xlrd.open_workbook with on_demand; the reader loads one sheet at a time."""
+def _xls_tables(src, parsed=None, stated=None):
+    """XLS reader: xlrd.open_workbook with on_demand; the reader loads one sheet at a time. Additions of a cell
+    (_sheet_tables): the number format of a number (_format_text) and the comment. A workbook whose formats xlrd cannot
+    read gives its values and one gap."""
     import xlrd
+    gaps = []
+
+    def open_book(formats=True):
+        return xlrd.open_workbook(str(src), on_demand=True, formatting_info=formats)
+
+    def number_format(book, sheet, row, column):
+        try:
+            return book.format_map[book.xf_list[sheet.cell_xf_index(row, column)].format_key].format_str
+        except (IndexError, KeyError):
+            return None
 
     def sheet_rows(name):
-        book = xlrd.open_workbook(str(src), on_demand=True)
+        book = open_book(not gaps)
         try:
             sheet = book.sheet_by_name(name)
-            for index in range(sheet.nrows):
-                yield index + 1, [_xls_cell_text(cell, book.datemode) for cell in sheet.row(index)]
+            noted = {}
+            for (row, column), note in sorted(getattr(sheet, "cell_note_map", {}).items()):
+                if (note.text or "").strip():
+                    noted.setdefault(row, []).append((column, "comment", note.text.strip(), None))
+            for index in range(max(sheet.nrows, *(row + 1 for row in noted)) if noted else sheet.nrows):
+                cells = sheet.row(index) if index < sheet.nrows else []
+                additions = [(column, "format", shown, None) for column, cell in enumerate(cells)
+                             if cell.ctype == xlrd.XL_CELL_NUMBER and not gaps
+                             and (shown := _format_text(number_format(book, sheet, index, column)))]
+                yield index + 1, [_xls_cell_text(cell, book.datemode) for cell in cells], \
+                    additions + noted.get(index, [])
         finally:
             book.release_resources()
 
-    book = xlrd.open_workbook(str(src), on_demand=True)
     try:
+        book = open_book()
         names = list(book.sheet_names())
+        for name in names:
+            book.sheet_by_name(name)
+    except Exception as error:  # xlrd raises errors of several unrelated classes
+        book = open_book(False)
+        names = list(book.sheet_names())
+        gaps.append(f"the number formats of the cells are unread: {error_text(error)}; a unit or a percent sign of a "
+                    "format is absent from the row file")
     finally:
-        book.release_resources()
-    return {"tools": {"xlrd": xlrd.__version__}, "notes": [],
-            "tables": _sheet_tables(names, sheet_rows)}
+        if "book" in locals():
+            book.release_resources()
+    tables, _ = _sheet_tables(names, sheet_rows)
+    return {"tools": {"xlrd": xlrd.__version__}, "notes": [], "gaps": gaps, "tables": tables}
 
 
-def _parquet_tables(src, parsed=None):
+def _parquet_tables(src, parsed=None, stated=None):
     """Parquet reader: one table named after the file, the columns of the schema, the schema text in the table
     header, batches of DATABASE_BATCH_ROWS rows (ParquetFile.iter_batches of pyarrow). Row locator FILE {"row":N},
     N from 1. A null value gives no pair."""
@@ -1045,7 +1514,8 @@ def _parquet_tables(src, parsed=None):
     import pyarrow.parquet as parquet
     source = parquet.ParquetFile(str(src))
     try:
-        rows, columns, schema = source.metadata.num_rows, list(source.schema_arrow.names), str(source.schema_arrow)
+        rows, schema = source.metadata.num_rows, str(source.schema_arrow)
+        columns = _distinct_names(source.schema_arrow.names)
     finally:
         source.close()
 
@@ -1064,22 +1534,22 @@ def _parquet_tables(src, parsed=None):
             reader.close()
 
     return {"tools": {"pyarrow": pyarrow.__version__}, "notes": [],
-            "tables": [_table(src.name, rows, schema.split("\n"), rows_of)]}
+            "tables": [_table(src.name, rows, schema.split("\n"), rows_of, columns)]}
 
 
-def _tabs_lines(src):
+def _tabs_lines(src, stated=None):
     """Iterator of (block index, fields) of the .tabs file src: fields None for the header line of a block. A line
-    that starts with < starts a block. Encoding UTF-8, separator ;. TableReadError for a row before the first
+    that starts with < starts a block. Encoding: text_encoding; separator ;. TableReadError for a row before the first
     header line."""
     block = -1
-    with open(src, encoding="utf-8-sig", newline="") as stream:
+    with _open_text(src, stated) as stream:
         for number, line in enumerate(stream, 1):
             line = line.rstrip("\r\n")
             if not line.strip():
                 continue
             if line.startswith("<"):
                 block += 1
-                yield block, None, [field.strip().strip("<>").strip() for field in line.split(";")]
+                yield block, None, _distinct_names([field.strip().strip("<>").strip() for field in line.split(";")])
             elif block < 0:
                 raise TableReadError(f"line {number}: a row before the first header line")
             else:
@@ -1091,13 +1561,13 @@ def tabs_table_name(index):
     return TABS_TABLE_NAMES[index] if index < len(TABS_TABLE_NAMES) else f"block {index + 1}"
 
 
-def _tabs_tables(src, parsed=None):
+def _tabs_tables(src, parsed=None, stated=None):
     """.tabs reader. The fields of a header line without <, > and spaces at the ends give the column names. Each
     later line until the next header line is one row. Row locator BLOCK {"row":N}, N from 1 in the block. A block
     with a column TABS_CODE_COLUMN gets the row locator BLOCK {"code":CODE} when each code of the block is unique,
     else BLOCK {"code":CODE,"row":N}."""
     blocks = []
-    for index, fields, columns in _tabs_lines(src):
+    for index, fields, columns in _tabs_lines(src, stated):
         if columns is not None:
             blocks.append({"columns": columns, "rows": 0, "codes": set(), "unique": True})
             continue
@@ -1114,7 +1584,7 @@ def _tabs_tables(src, parsed=None):
         columns = blocks[wanted]["columns"]
         position = columns.index(TABS_CODE_COLUMN) if TABS_CODE_COLUMN in columns else None
         name, number = tabs_table_name(wanted), 0
-        for index, fields, header in _tabs_lines(src):
+        for index, fields, header in _tabs_lines(src, stated):
             if index != wanted or header is not None:
                 continue
             number += 1
@@ -1127,8 +1597,8 @@ def _tabs_tables(src, parsed=None):
             yield locator, _pairs(columns, [_cell_text(field.strip()) for field in fields])
 
     tables = [_table(tabs_table_name(index), block["rows"], ["columns: " + ", ".join(block["columns"])],
-                     lambda index=index: rows_of(index)) for index, block in enumerate(blocks)]
-    return {"tools": _python_tools(), "notes": [], "tables": tables}
+                     lambda index=index: rows_of(index), block["columns"]) for index, block in enumerate(blocks)]
+    return {"tools": _python_tools(), "notes": [], "gaps": text_encoding(src, stated)[2], "tables": tables}
 
 
 class _StopScan(Exception):
@@ -1258,7 +1728,7 @@ def _claml_pairs(element, marks):
     return [(column, text) for column, text in pairs if text]
 
 
-def _claml_tables(src, parsed=None):
+def _claml_tables(src, parsed=None, stated=None):
     """ClaML reader. A pyexpat pass checks the file (no entity declaration), counts the rows and reads Meta,
     Identifier and Title into the notes. Then xml.etree.ElementTree.iterparse reads each table in one more pass.
     Tables: Modifier (row locator Modifier {"code":CODE}), ModifierClass (row locator ModifierClass
@@ -1320,36 +1790,92 @@ def _json_object(pairs):
     return record
 
 
-def _json_constant(name):
-    """parse_constant of read_json_source: NaN, Infinity and -Infinity are no JSON numbers and raise ValueError."""
-    raise ValueError(f"no JSON number: {name}")
+class _JsonNumber(float):
+    """A JSON number with a fraction or an exponent, NaN, Infinity, -Infinity or a text of _json_integer. text: the text
+    of the source."""
+    __slots__ = ("text",)
+
+    def __new__(cls, text):
+        number = super().__new__(cls, text)
+        number.text = text
+        return number
 
 
-def _json_float(text):
-    """parse_float of read_json_source: a number outside the range of a float raises ValueError."""
-    value = float(text)
-    if math.isinf(value):
-        raise ValueError(f"number outside the range of a float: {text}")
-    return value
+LONE_SURROGATE = re.compile(r"\\\\|\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|"
+                            r"\\(u[dD][89a-fA-F][0-9a-fA-F]{2})")
 
 
-def read_json_source(src):
-    """The JSON value of the file src (UTF-8; the reader removes a byte order mark). A parse error raises. NaN,
-    Infinity, -Infinity and a number outside the range of a float raise ValueError. A repeated key of an object keeps
-    its last value (_json_object)."""
-    with open(src, encoding="utf-8-sig") as stream:
-        return json.load(stream, object_pairs_hook=_json_object, parse_constant=_json_constant,
-                         parse_float=_json_float)
+def _json_integer(text):
+    """The integer of the JSON text text. An integer whose value does not give the text back, for example -0 or a text
+    above the digit limit of int(), gives a _JsonNumber with the text."""
+    try:
+        number = int(text)
+        return number if str(number) == text else _JsonNumber(text)
+    except ValueError:
+        return _JsonNumber(text)
+
+
+def read_json_source(src, stated=None):
+    """(data, gaps) of the file src: the JSON value and the gap texts of the reader. The encoding comes from
+    text_encoding. JSON text that does not parse raises. A number keeps the text of the source (_JsonNumber). An
+    escape of half a surrogate pair stands for no character: the value holds the six characters of the escape. A
+    repeated key of an object keeps its last value (_json_object)."""
+    encoding, handler, gaps = text_encoding(src, stated)
+    with open(src, encoding=encoding, errors=handler) as stream:
+        text = stream.read()
+    lines = []
+
+    def escaped(match):
+        if match.group(1) is None:
+            return match.group()
+        lines.append(text.count("\n", 0, match.start()) + 1)
+        return "\\\\" + match.group(1)
+
+    data = json.loads(LONE_SURROGATE.sub(escaped, text), object_pairs_hook=_json_object, parse_constant=_JsonNumber,
+                      parse_float=_JsonNumber, parse_int=_json_integer)
+    if lines:
+        gaps.append("an escape of half a surrogate pair names no character (lines: "
+                    f"{number_ranges(sorted(set(lines)))}); the value holds the text of the escape, and the character is "
+                    "unknown")
+    names = {}
+    for path, number in _json_numbers(data, ""):
+        if not math.isfinite(number):
+            names.setdefault(number.text, []).append(path or "the file")
+    gaps += [f"the value {name} is no number of JSON or is outside the range of a 64-bit number, at {', '.join(places)}; "
+             "the row file holds its text, and no calculation can use it as a number" for name, places in names.items()]
+    return data, gaps
+
+
+def _json_numbers(value, path):
+    """Iterator of (path, number) of each _JsonNumber of the JSON value value. A position in a list counts from 1."""
+    if isinstance(value, _JsonNumber):
+        yield path, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _json_numbers(item, f"{path}.{_json_key(key)}" if path else _json_key(key))
+    elif isinstance(value, list):
+        for position, item in enumerate(value, 1):
+            yield from _json_numbers(item, f"{path}[{position}]")
+
+
+def _json_dump(value):
+    """JSON text of value with the source text of each _JsonNumber."""
+    if isinstance(value, _JsonNumber):
+        return value.text
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{json.dumps(key, ensure_ascii=False)}: {_json_dump(item)}"
+                               for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_json_dump, value)) + "]"
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _json_text(value):
     """Text of a JSON scalar value, or None for null and an empty string: true and false in lower case, a number
-    as its JSON text, a string as it is."""
+    as its text in the source, a string as it is."""
     if value is None or value == "":
         return None
-    if isinstance(value, str):
-        return value
-    return json.dumps(value)
+    return value if isinstance(value, str) else _json_dump(value)
 
 
 def _json_key(key):
@@ -1406,7 +1932,7 @@ def _json_pairs(record, prefix="", visit=None):
         if isinstance(value, dict):
             pairs.extend(_json_pairs(value, path + ".", visit))
             continue
-        text = json.dumps(value, ensure_ascii=False) if isinstance(value, list) and value else (
+        text = _json_dump(value) if isinstance(value, list) and value else (
             None if isinstance(value, list) else _json_text(value))
         if text is not None:
             pairs.append((path, text))
@@ -1465,7 +1991,7 @@ def _json_rows(name, items, kind):
         yield _row_locator(name, ["row"], [number]), pairs
 
 
-def _json_tables(src, parsed=NOT_PARSED):
+def _json_tables(src, parsed=NOT_PARSED, stated=None):
     """Generic JSON reader (no fixed schema). A list gives a table when an item is an object (one row per object) or
     else when an item is a string, a number, true or false (one row per such value, column value). A top-level list
     gives one table named after the file. A top-level object gives one table per such list that it holds, also in a
@@ -1477,7 +2003,7 @@ def _json_tables(src, parsed=NOT_PARSED):
     Each value of a top-level object outside a table gives one note line (_json_lists). A file without a table gives
     the note line "not read: no list of objects"; table_class gives it the class_reason JSON_NO_TABLE.
     The rows come from a generator at write time (_json_rows); a first pass keeps only the column names."""
-    data = read_json_source(src) if parsed is NOT_PARSED else parsed
+    data, gaps = read_json_source(src, stated) if parsed is NOT_PARSED else parsed
     lists, notes, seen = _json_layout(data, src.name)
     if not lists:
         notes.append("not read: " + JSON_NO_TABLE)
@@ -1498,8 +2024,20 @@ def _json_tables(src, parsed=NOT_PARSED):
             elif _json_text(item) is not None:
                 columns["value"] = None
         tables.append(_table(name, count, ["columns: " + ", ".join(columns)],
-                             lambda name=name, items=items, kind=kind: _json_rows(name, items, kind)))
-    return {"tools": {"json": platform.python_version()}, "notes": notes, "tables": tables}
+                             lambda name=name, items=items, kind=kind: _json_rows(name, items, kind), columns))
+    return {"tools": {"json": platform.python_version()}, "notes": notes, "gaps": gaps, "tables": tables}
+
+
+# Revision of the reader of a suffix. kept_entry reads a source again when its manifest entry names another revision.
+READER_REVISIONS = {suffix: 3 if suffix in (".csv", ".tsv", ".json") else 2
+                    for suffix in (*TABLE_SUFFIXES, TEXT_SUFFIX) if suffix != ".xml"}
+
+
+def reader_state(src, item):
+    """The value of the manifest key reader of the source file src: the revision of its reader and the key encoding of
+    the source list entry item. None for a suffix without a revision."""
+    revision = READER_REVISIONS.get(Path(src).suffix.lower())
+    return revision and {"revision": revision, "encoding": item.get("encoding")}
 
 
 TABLE_READERS = {".csv": _delimited_tables, ".tsv": _delimited_tables, ".xlsx": _xlsx_tables, ".xls": _xls_tables,
@@ -1507,31 +2045,33 @@ TABLE_READERS = {".csv": _delimited_tables, ".tsv": _delimited_tables, ".xlsx": 
                  ".json": _json_tables}
 
 
-def table_class(src):
+def table_class(src, stated=None):
     """(parsed, class_reason) of a table source src. An .xml file without the ClaML root element gets the reason
     "no ClaML root element". A .json file without a table (_json_layout: a top-level scalar, null, [], {}, a list of
-    lists) gets the reason JSON_NO_TABLE. parsed holds the JSON value of a .json file with a table
+    lists) gets the reason JSON_NO_TABLE. parsed holds the JSON value and the gap texts of a .json file with a table
     (read_json_source), else NOT_PARSED. A read error of the file raises: a .json file that does not parse gives
     the invalid source mark "read failed: ..."."""
     suffix = Path(src).suffix.lower()
     if suffix == ".xml":
         return NOT_PARSED, None if claml_root(src) else "no ClaML root element"
     if suffix == ".json":
-        data = read_json_source(src)
-        if not _json_layout(data, Path(src).name)[0]:
+        parsed = read_json_source(src, stated)
+        if not _json_layout(parsed[0], Path(src).name)[0]:
             return NOT_PARSED, JSON_NO_TABLE
-        return data, None
+        return parsed, None
     return NOT_PARSED, None
 
 
-def table_rows(src, target, parsed=NOT_PARSED):
+def table_rows(src, target, parsed=NOT_PARSED, stated=None):
     """Write the row file target (write_row_file) of the table source src (TABLE_READERS by suffix). Returns (tables,
-    tools, notes): tables is the list {table, rows, read, header}, tools the library and its version, notes the
-    lines of the file that no table holds. Publish the file only after each table matches its row count; else raise
+    tools, notes, gaps): tables is the list {table, rows, read, header, columns}, tools the library and its version,
+    notes the lines of the file that no table holds, gaps the texts of the data that the reader could not read or
+    that the source leaves open. stated: the key encoding of the source list entry. Publish the file only after
+    each table matches its row count; else raise
     TableReadError and keep target as it was. An OSError of the output file raises TableOutputError."""
     src = Path(src)
     try:
-        spec = TABLE_READERS[src.suffix.lower()](src, parsed)
+        spec = TABLE_READERS[src.suffix.lower()](src, parsed, stated)
     except OSError as error:
         raise TableReadError(error_text(error)) from error
     try:
@@ -1539,8 +2079,9 @@ def table_rows(src, target, parsed=NOT_PARSED):
                                                        _table_failure))
     except OSError as error:
         raise TableOutputError(error_text(error)) from error
-    tables = [{key: table[key] for key in ("table", "rows", "read", "header")} for table in spec["tables"]]
-    return tables, spec["tools"], spec["notes"]
+    tables = [{key: table[key] for key in ("table", "rows", "read", "header", "columns") if key in table}
+              for table in spec["tables"]]
+    return tables, spec["tools"], spec["notes"], spec.get("gaps", [])
 
 
 def error_text(error):
@@ -1572,15 +2113,22 @@ def has_extractions_key(folder):
     return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("extractions") is not None
 
 
+def _listed_entries(source_list, ids):
+    """The entries of the source list. ValueError for an id of ids that the list does not hold."""
+    entries = acquire.read_source_list(source_list)
+    missing = sorted(set(ids) - {entry["id"] for entry in entries})
+    if missing:
+        raise ValueError(f"{source_list}: no entry with the id {', '.join(missing)}")
+    return entries
+
+
 def record_extractions(source_list, documents, extractions):
     """Copy each DoclingDocument file of documents ({source id: file}) to EXTRACTIONS/<id>.json and write the location
     of the copy into the key extraction of the entry of the source list: the path relative to the folder of the
-    source list. The other entries and keys stay. Returns {source id: location}. ValueError for an id that the
+    source list. The other entries and keys stay: the function reads the list again after the copies, and holds
+    acquire.source_list_lock from that read to the write. Returns {source id: location}. ValueError for an id that the
     source list does not hold."""
-    entries = acquire.read_source_list(source_list)
-    missing = sorted(set(documents) - {entry["id"] for entry in entries})
-    if missing:
-        raise ValueError(f"{source_list}: no entry with the id {', '.join(missing)}")
+    _listed_entries(source_list, documents)
     folder = Path(extractions).absolute()
     folder.mkdir(parents=True, exist_ok=True)
     list_dir = Path(source_list).absolute().parent
@@ -1597,11 +2145,13 @@ def record_extractions(source_list, documents, extractions):
         except OSError as error:
             raise OSError(f"copy output failed for {source_id} at {target}: {error}") from error
         locations[source_id] = os.path.relpath(target, list_dir)
-    for entry in entries:
-        if entry["id"] in locations:
-            entry["extraction"] = locations[entry["id"]]
     try:
-        acquire.write_source_list(source_list, entries)
+        with acquire.source_list_lock(source_list):
+            entries = _listed_entries(source_list, documents)
+            for entry in entries:
+                if entry["id"] in locations:
+                    entry["extraction"] = locations[entry["id"]]
+            acquire.write_source_list(source_list, entries)
     except OSError as error:
         raise OSError(f"registration failed for {list(documents)} at {source_list}: {error}") from error
     return locations
@@ -1755,7 +2305,9 @@ def entry_errors(entry):
     record None is an error of the whole file. A class unsupported gives one error of the whole file with the
     class_reason, else with the suffix. The key metadata_error of an RDF source gives one error of the whole file: no
     syntax parses the file, and no later step reads it (kb/error_document.py failed_files). The key metadata_error of
-    another source gives the record "metadata". A truncated table and a table without a row key of a database source
+    another source gives the record "metadata". Each text of the key source_gaps gives the record "content". Each
+    text of the key unpack_gaps of an archive gives the record "archive". A
+    truncated table and a table without a row key of a database source
     (key database_gaps) give the record "table NAME". A table without a row key gives one line only, also when the
     list truncated_tables holds it. A failure of kb/docling_convert.py gives the record "conversion", and each failed
     page gives the record "page N"."""
@@ -1769,6 +2321,8 @@ def entry_errors(entry):
             errors.append((None, "RDF parse failed: " + entry["metadata_error"]))
         else:
             errors.append(("metadata", "metadata read failed: " + entry["metadata_error"]))
+    errors += [("content", gap) for gap in entry.get("source_gaps") or []]
+    errors += [("archive", gap) for gap in entry.get("unpack_gaps") or []]
     conversion = entry.get("conversion") or {}
     if conversion.get("error"):
         errors.append(("conversion", "local PDF conversion failed: " + conversion["error"]))
@@ -1783,6 +2337,28 @@ def entry_errors(entry):
     for name in gaps.get("tables_without_row_key") or []:
         errors.append((f"table {name}", "table without a row key: no row read"))
     return errors
+
+
+def report_lines(manifest):
+    """The lines that the command extract prints for the reader: one line per source that the run left out (key
+    not_read), per error of a manifest entry (entry_errors) and per state of an earlier file (keep_state), and one line
+    with each source without a publisher."""
+    lines = [f"source {source_id}: not read: {reason}" for source_id, reason in manifest.get("not_read", {}).items()]
+    for entry in manifest["files"]:
+        lines += [f"source {entry['id']}" + (f", {record}" if record else "") + f": {reason}"
+                  for record, reason in entry_errors(entry)]
+        if entry.get("earlier_state"):
+            lines.append(f"source {entry['id']}: the PDF file changed; the page texts of the earlier file lie in "
+                         f"{entry['earlier_state']}")
+    unnamed = []
+    for entry in manifest["files"]:
+        if entry["class"] != "unsupported" and not entry["metadata"].get("publisher"):
+            stated = [f"{key.replace('_', ' ')} {entry['metadata'][key]}" for key in
+                      ("author", "creator", "site_name", "created_with") if entry["metadata"].get(key)]
+            unnamed.append(entry["id"] + (f" (the file states: {', '.join(stated)})" if stated else ""))
+    if unnamed:
+        lines.append(f"no publisher in the file or in the source list, {len(unnamed)} sources: {'; '.join(unnamed)}")
+    return lines
 
 
 def log_entry_errors(out_dir, files):
@@ -1851,6 +2427,16 @@ def kept_entry(earlier, item, src, digest, kind, out_dir, pdf_route="windows"):
     if pdf and (not earlier.get("pdf") or item.get("source_checks", []) != earlier.get("source_checks", [])):
         return None
     base = kind == "structured" and earlier.get("knowledge_base") is True
+    reader = reader_state(src, item)
+    if reader and kind != "unsupported" and earlier.get("reader") != reader:
+        # A text document of an earlier reader stays when the encoding leaves nothing open: the text is the same.
+        if src.suffix.lower() != TEXT_SUFFIX or "reader" in earlier \
+                or text_encoding(src, item.get("encoding"))[:2] not in {(name, "strict") for name in
+                                                                       ("utf-8-sig", "utf-16", "utf-32")}:
+            return None
+    if kind == "structured" and src.suffix.lower() in DATABASE_SUFFIXES and not base \
+            and log_digest(src) != earlier.get("log_sha256"):
+        return None
     rows = kind == "structured" and src.suffix.lower() in ROW_SUFFIXES and not base
     if rows and not rows_file_holds(out_dir, earlier):
         return None
@@ -1866,15 +2452,20 @@ def kept_entry(earlier, item, src, digest, kind, out_dir, pdf_route="windows"):
         tables = earlier.get("table")
         if tables is None or any(t["read"] != t["rows"] for t in tables):
             return None
-        if src.suffix.lower() in (".csv", ".tsv") and metadata_block(src)[1] is not None and not any(
+        if src.suffix.lower() in (".csv", ".tsv") and metadata_block(src, item.get("encoding"))[1] is not None and not any(
                 line.startswith(METADATA_HEADER) for t in tables for line in t.get("header") or []):
             return None
     holds = docling_file_holds(out_dir, earlier)
     if kind == "docling" and not holds and (not pdf or pdf_route == "docling"):
         return None
     entry = copy.deepcopy(earlier)
-    if not isinstance(entry.get("source_metadata"), dict):
+    if reader and kind != "unsupported":
+        entry["reader"] = reader
+    dated = src.suffix.lower() in METADATA_SUFFIXES
+    if not isinstance(entry.get("source_metadata"), dict) or (dated and entry.get("metadata_reader") != METADATA_REVISION):
         errors = []
+        if dated:
+            entry["metadata_reader"] = METADATA_REVISION
         entry["source_metadata"] = source_metadata(src, {}, errors, digest)
         if errors:
             entry["metadata_error"] = "; ".join(errors)
@@ -2027,12 +2618,15 @@ def _convert_with_models(src, source_id, out_dir, entry, language, run):
     return target
 
 
-def convert_source(src, source_id, digest, out_dir, entry, version, run, pdf_route="windows", language=None):
+def convert_source(src, source_id, digest, out_dir, entry, version, run, pdf_route="windows", language=None,
+                   encoding=None):
     """Read one document before publishing its serialized bytes."""
     suffix = src.suffix.lower()
     if suffix == ".pdf":
         entry["tools"] = {"pypdfium2": version("pypdfium2")}
         entry["pdf"] = pdf_record(src)
+        if moved := keep_state(out_dir, source_id, digest):
+            entry["earlier_state"] = moved
         return _convert_with_models(src, source_id, out_dir, entry, language, run) if pdf_route == "docling" else None
     if suffix in IMAGE_SUFFIXES:
         return _convert_with_models(src, source_id, out_dir, entry, language, run)
@@ -2043,8 +2637,10 @@ def convert_source(src, source_id, digest, out_dir, entry, version, run, pdf_rou
         entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
         entry["source_gaps"] = inventory["gaps"]
     elif suffix == TEXT_SUFFIX:
-        document = text_document(src, source_id, digest)
+        document = text_document(src, source_id, digest, encoding)
         entry["tools"] = {"docling-core": version("docling-core")}
+        if gaps := text_encoding(src, encoding)[2]:
+            entry["source_gaps"] = gaps
     else:
         document = convert_other(src)
         entry["tools"] = {"docling": "Docling, no OCR"}
@@ -2059,13 +2655,13 @@ def convert_source(src, source_id, digest, out_dir, entry, version, run, pdf_rou
     return target
 
 
-def _convert_rows(src, target, database, parsed, run):
+def _convert_rows(src, target, database, parsed, run, stated=None):
     stage = "database" if database else "table"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target.parent) as folder:
             pending = Path(folder) / target.name
-            record = database_rows(src, pending) if database else table_rows(src, pending, parsed)
+            record = database_rows(src, pending) if database else table_rows(src, pending, parsed, stated)
             return record, _publish_conversion(target.parent.parent, run, pending, target)
     except (OSError, TableOutputError) as error:
         raise OutputFailure(f"{stage} output failed: {src} at {target}: {error}") from error
@@ -2198,6 +2794,22 @@ def main(source_list, out_dir, extractions=None, pdf_route="windows"):
         _recover_replacements(out_dir)
 
 
+LONGEST_OUTPUT_SUFFIX = ".json.spans.json"  # longest text that a step adds to a source id (kb/load_sources.py)
+
+
+def output_name_error(source_id, folder):
+    """The reason why the id source_id gives no output file name in folder, or None."""
+    if not isinstance(source_id, str):
+        return "the source id is no text"
+    if source_id in ("", ".", "..") or "\x00" in source_id or Path(source_id).name != source_id:
+        return "the source id holds a path character, so it gives no output file name"
+    size, limit = len(os.fsencode(source_id + LONGEST_OUTPUT_SUFFIX)), os.pathconf(folder, "PC_NAME_MAX")
+    if size > limit:
+        return (f"the source id gives a file name of {size} bytes, and the file system of the output folder takes "
+                f"{limit} bytes")
+    return None
+
+
 def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
@@ -2246,26 +2858,43 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
     out_dir.mkdir(parents=True, exist_ok=True)
     error_document.clear(out_dir, "extract")
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
-    files, documents, extracted, kept = [], {}, [], []
+    files, documents, extracted, kept, not_read = [], {}, [], [], {}
+
+    def leave_out(source_id, path, reason):
+        """Record the invalid source mark of a source and go on with the next one."""
+        not_read[source_id] = reason
+        log_invalid_source(out_dir, source_id, path, reason, run)
+
+    def add_entry(entry, item):
+        """Add the manifest entry with the present unpack_gaps of the source list entry item (kb/acquire.py)."""
+        entry.pop("unpack_gaps", None)
+        if item.get("unpack_gaps"):
+            entry["unpack_gaps"] = item["unpack_gaps"]
+        files.append(entry)
+
     for item in entries:
-        if not isinstance(item["id"], str) or Path(item["id"]).name != item["id"] or item["id"] in ("", ".."):
-            raise ValueError("unsafe source id for extraction output")
+        reason = output_name_error(item["id"], out_dir)
+        if reason is not None:
+            # The run log takes only an id that names a file, so the error document alone holds this line.
+            not_read[str(item["id"])] = reason
+            error_document.append(out_dir, "extract", item["id"], [(None, reason)])
+            continue
         # Normalize relative parent components before a path enters the manifest. Otherwise paths.dumps() can
         # rewrite an embedded home-directory component as `~` while leaving the prefix before it intact.
         try:
             src = acquire.entry_path(source_list, item).resolve(strict=False)
         except (OSError, ValueError, TypeError) as error:
-            log_invalid_source(out_dir, item["id"], item["path"], f"read failed: {error_text(error)}", run)
+            leave_out(item["id"], item["path"], f"read failed: {error_text(error)}")
             continue
         if item.get("status") == acquire.INVALID_SOURCE:
-            log_invalid_source(out_dir, item["id"], src, item.get("reason"), run)
+            leave_out(item["id"], src, item.get("reason") or acquire.INVALID_SOURCE)
             continue
         if not src.is_file():
-            log_invalid_source(out_dir, item["id"], src, "file missing", run)
+            leave_out(item["id"], src, "file missing")
             continue
         reason, digest = read_reason(src)
         if reason is not None:
-            log_invalid_source(out_dir, item["id"], src, reason, run)
+            leave_out(item["id"], src, reason)
             continue
         errors = []
         kind = entry_class(src)
@@ -2283,16 +2912,16 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
                 entry = kept_entry(previous, item, src, digest, previous.get("class"), out_dir)
             if entry is None:
                 try:
-                    parsed, class_reason = table_class(src)
+                    parsed, class_reason = table_class(src, item.get("encoding"))
                 except Exception as error:  # the readers raise errors of several unrelated classes
-                    log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}", run)
+                    leave_out(item["id"], src, f"read failed: {error_text(error)}")
                     continue
                 if class_reason is not None:
                     kind = "unsupported"
         if entry is None:
             entry = kept_entry(earlier.get(item["id"]), item, src, digest, kind, out_dir, pdf_route)
         if entry is not None:
-            files.append(entry)
+            add_entry(entry, item)
             kept.append(item["id"])
             # A stopped run wrote the DoclingDocument file of a recovered entry and copied it to no folder.
             if extractions is not None and entry.get("docling") and (
@@ -2300,15 +2929,16 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
                 documents[item["id"]] = out_dir / entry["docling"]
             continue
         database_record = table_record = None
+        log_sha256 = log_digest(src) if database else None
         knowledge_base = database and kind == "structured" and is_knowledge_base(src)
         if (database or table) and kind == "structured" and not knowledge_base:
             target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
             try:
-                record, row_digest = _convert_rows(src, target, database, parsed, run)
+                record, row_digest = _convert_rows(src, target, database, parsed, run, item.get("encoding"))
             except OutputFailure:
                 raise
             except Exception as error:
-                log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}", run)
+                leave_out(item["id"], src, f"read failed: {error_text(error)}")
                 continue
             if database:
                 database_record = record
@@ -2317,6 +2947,8 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
             parsed = NOT_PARSED
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
                  "source_metadata": source_metadata(src, {}, errors, digest)}
+        if src.suffix.lower() in METADATA_SUFFIXES:
+            entry["metadata_reader"] = METADATA_REVISION
         entry["metadata"] = dict(entry["source_metadata"])
         entry["metadata"].update({key:item[key] for key in METADATA_FIELDS if item.get(key)})
         if src.suffix.lower() == ".pdf" and item.get("source_checks"):
@@ -2326,44 +2958,56 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         if class_reason is not None:
             entry["class_reason"] = class_reason
         entry["docling"] = None
+        if reader_state(src, item) and kind != "unsupported":
+            entry["reader"] = reader_state(src, item)
         if knowledge_base:
             entry["tools"] = {"sqlite3": sqlite3.sqlite_version}
             entry["knowledge_base"] = True
         elif database_record is not None:
-            record, gaps = database_record
+            record, gaps, texts = database_record
             entry["tools"] = {"sqlite3": sqlite3.sqlite_version}
             entry["rows"] = str(target.relative_to(out_dir))
             entry["rows_sha256"] = row_digest
             entry["database"] = record
             entry["database_gaps"] = gaps
+            if texts:
+                entry["source_gaps"] = texts
+            if log_sha256 is not None:
+                entry["log_sha256"] = log_sha256
         elif table_record is not None:
-            tables, tools, notes = table_record
+            tables, tools, notes, gaps = table_record
             entry["tools"] = tools
             entry["rows"] = str(target.relative_to(out_dir))
             entry["rows_sha256"] = row_digest
             entry["table"] = tables
             entry["notes"] = notes
+            if gaps:
+                entry["source_gaps"] = gaps
         elif kind == "structured":
             entry["tools"] = {"rdflib": "metadata only, listed for kb/rdfimport.py"}
         elif kind == "unsupported":
             entry["tools"] = {}
         else:
+            if src.suffix.lower() == ".pdf" and (earlier.get(item["id"]) or {}).get("source_sha256"):
+                note_seen_file(out_dir, item["id"], earlier[item["id"]]["source_sha256"])
             try:
                 converted = convert_source(src, item["id"], digest, out_dir, entry, version, run, pdf_route,
-                                           item.get("language"))
+                                           item.get("language"), item.get("encoding"))
             except OutputFailure:
                 raise
             except Exception as error:  # Docling, docling-core and pypdfium2 raise errors of unrelated classes
-                log_invalid_source(out_dir, item["id"], src,
-                                   f"conversion failed: {type(error).__name__}: {error_text(error)}", run)
+                leave_out(item["id"], src,
+                                   f"conversion failed: {type(error).__name__}: {error_text(error)}")
                 continue
             if converted is not None:
                 documents[item["id"]] = converted
-        files.append(entry)
+        add_entry(entry, item)
         extracted.append(item["id"])
         log_extracted(out_dir, entry, src, run)
     manifest = {"run_date": date.today().isoformat(), "run": run, "extracted": extracted, "kept": kept,
                 "files": files}
+    if not_read:
+        manifest["not_read"] = not_read
     try:
         write_json(out_dir / "manifest.json", manifest, 2)
     except Exception as error:
@@ -2405,6 +3049,47 @@ def pdf_folder(out_dir, source_id):
     return Path(out_dir) / PDF_DIR / source_id
 
 
+def state_digest(folder):
+    """The SHA-256 of the PDF of the state folder, or None. A state of an earlier program has source_sha256 null: its
+    key seen_sha256 holds the digest of the PDF of the last run with this state (plan, note_seen_file)."""
+    path = Path(folder) / "plan.json"
+    data = read_json(path) if path.is_file() else {}
+    return data.get("source_sha256") or data.get("seen_sha256")
+
+
+def note_seen_file(out_dir, source_id, digest):
+    """Write the SHA-256 digest of the earlier manifest into the key seen_sha256 of a state without a digest."""
+    path = pdf_folder(out_dir, source_id) / "plan.json"
+    if path.is_file() and state_digest(path.parent) is None:
+        write_json(path, dict(read_json(path), seen_sha256=digest))
+
+
+def keep_state(out_dir, source_id, digest):
+    """Give OUT/pdf/<id> the state of the PDF with the SHA-256 digest. A state of another digest (state_digest)
+    moves to OUT/pdf-earlier/<id>/<its digest>, and the state of digest moves back when an earlier run left one there.
+    Returns the new place of the state that left, relative to OUT, or None. A state without a digest stays."""
+    folder, earlier, moved = pdf_folder(out_dir, source_id), Path(out_dir) / EARLIER_PDF_DIR / source_id, None
+    stored = state_digest(folder)
+    if stored and stored != digest:
+        earlier.mkdir(parents=True, exist_ok=True)
+        folder.rename(earlier / stored)
+        moved = str((earlier / stored).relative_to(out_dir))
+    if not folder.exists() and (earlier / digest).is_dir():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        (earlier / digest).rename(folder)
+    return moved
+
+
+def state_difference(out_dir, entry):
+    """The text for the reader when the page texts of OUT/pdf/<id> come from another PDF than the manifest entry entry,
+    else None."""
+    stored = state_digest(pdf_folder(out_dir, entry["id"]))
+    if stored and stored != entry["source_sha256"]:
+        return (f"the page texts come from the PDF with the SHA-256 {stored}, and the present PDF has the SHA-256 "
+                f"{entry['source_sha256']}; no document of the present PDF exists")
+    return None
+
+
 def sequences(record, short_pdf_pages, page_ranges=None):
     """The sequences of one PDF (key "pdf" of its manifest entry): [{sequence, start_page, end_page}]."""
     pages = record["pages"]
@@ -2443,8 +3128,16 @@ def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES, page_ranges=None):
         record = entry["pdf"]
         selected = page_ranges.get(entry["id"]) if isinstance(page_ranges, dict) else page_ranges
         parts = [] if converted_pdf(entry) else sequences(record, short_pdf_pages, selected)
-        write_json(pdf_folder(out_dir, entry["id"]) / "plan.json",
-                   {"source_id": entry["id"], "pdf": record["path"], "pages": record["pages"],
+        keep_state(out_dir, entry["id"], entry["source_sha256"])
+        folder = pdf_folder(out_dir, entry["id"])
+        # A state of an earlier program names no digest, so the PDF of its page texts stays unknown.
+        unknown = (folder / "progress.json").is_file() and not (
+            (folder / "plan.json").is_file() and read_json(folder / "plan.json").get("source_sha256"))
+        digest = {"source_sha256": None, "seen_sha256": entry["source_sha256"]} if unknown else {
+            "source_sha256": entry["source_sha256"]}
+        write_json(folder / "plan.json",
+                   {"source_id": entry["id"], **digest,
+                    "pdf": record["path"], "pages": record["pages"],
                     "short_pdf_pages": short_pdf_pages, "page_ranges": selected,
                     "sequences": parts})
         report[entry["id"]] = len(parts)
@@ -3193,6 +3886,13 @@ def open_recovery(out_dir, source_id):
     return recovery_input(out_dir, source_id)
 
 
+def gap_pages(data):
+    """The pages of the original PDF that the stitch data leaves to the recovery: each failed page and each page of an
+    unresolved overlap."""
+    return {failed["page"] for failed in data["failed_pages"]} | {
+        page for overlap in data["overlaps"] if not overlap["resolved"] for page in overlap["pages"]}
+
+
 def recovery_windows(recovery):
     """{file name of the window file: side of the recovery input} for each side with a window file."""
     return {Path(side["window_file"]).name: side for side in (recovery or {}).get("outputs", [])
@@ -3390,8 +4090,11 @@ def _review_document(out_dir, source_id, entry, body):
 
 def assemble(out_dir, source_id, source_list=None, extractions=None):
     """Join the accepted outputs of one PDF, in page order, without the items that stitch dropped, into one
-    DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each page that
-    it holds; the extraction items of that page are dropped. Code converts the page numbers of each output to the
+    DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each gap page
+    (gap_pages) that it holds; an extraction item whose pages all lie there is dropped. Each other extraction item
+    stays. pdf_gaps names each recovery item without a gap page, which the document leaves out (key outside_gap), and
+    each item that covers a gap page and another page, whose text the document can hold two times (key
+    shared_pages). ValueError when the page texts come from another PDF (state_difference). Code converts the page numbers of each output to the
     pages of the original PDF (read_output, recovery_to_original). The document holds the body tree, texts, tables,
     pictures, the pages with the page sizes of the manifest and the origin with the SHA-256 of the PDF. Each item
     gets the meta key pdf__producer. Validates the document with DoclingDocument.model_validate, writes
@@ -3408,12 +4111,17 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
     entry = next(e for e in manifest["files"] if e["id"] == source_id)
     if converted_pdf(entry):
         return entry["pdf_gaps"]
+    difference = state_difference(out_dir, entry)
+    if difference:
+        raise ValueError(f"{source_id}: {difference}")
     record = entry["pdf"]
     heights = {number: size[1] for number, size in enumerate(record["page_sizes"], 1)}
     checked = recovery_state(out_dir, source_id)
     recovery = recovery_to_original(read_json(checked["output"]), recovery_input(out_dir, source_id)) \
         if checked and not checked["defects"] else None
-    recovered = {page for kind in ITEM_LISTS for item in (recovery or {}).get(kind, []) for page in item_pages(item)}
+    gap = gap_pages(data)
+    recovered = {page for kind in ITEM_LISTS for item in (recovery or {}).get(kind, []) for page in item_pages(item)} & gap
+    outside_gap, shared = [], []
     parts, not_found = [], []
     for window in data["outputs"]:
         output = read_output(window)
@@ -3428,8 +4136,14 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
         for kind, index in ordered_items(output, heights):
             item = output[kind][index]
             page = min(item_pages(item))
-            if index in drop.get(kind, []) or (not from_recovery and page in recovered):
+            pages = set(item_pages(item))
+            if index in drop.get(kind, []) or (not from_recovery and pages <= recovered):
                 continue
+            if from_recovery and not pages & gap:
+                outside_gap.append({"page": page, "item": f"#/{kind}/{index}", "text": item_key(kind, item)})
+                continue
+            if pages & recovered and pages - recovered:
+                shared.append({"pages": sorted(pages), "text": item_key(kind, item)})
             entries.append((page, len(entries), number, kind, index, item, output["producer"]))
     entries.sort(key=lambda e: e[:2])
     document = DoclingDocument(name=source_id, origin=DocumentOrigin(
@@ -3460,6 +4174,13 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
             "not_found": not_found,
             "unresolved_overlaps": [{key: o[key] for key in ("before", "after", "pages")} for o in data["overlaps"]
                                     if not o["resolved"] and not set(o["pages"]) <= recovered]}
+    if outside_gap:
+        gaps["outside_gap"] = outside_gap
+    if shared:
+        gaps["shared_pages"] = shared
+    if read_json(folder / "plan.json").get("source_sha256") is None:
+        gaps["unknown_file"] = ("an earlier program read the page texts and recorded no SHA-256 of the PDF; the equality "
+                                "of that PDF and the present PDF is unknown for each page")
     gaps.update(_review_document(out_dir, source_id, entry, body))
     entry.update(docling=str(target.relative_to(out_dir)), docling_sha256=sha256_file(target), pdf_gaps=gaps)
     write_json(out_dir / "manifest.json", manifest, 2)
@@ -3520,6 +4241,8 @@ if __name__ == "__main__":
             if extractions is None:
                 extractions = kb_extractions(Path(args.source_list).absolute().parent)
             result = main(args.source_list, args.out, extractions, args.pdf_route)
+            for line in report_lines(result):
+                print(line)
             print(f'{len(result["files"])} entries listed, {len(result["kept"])} kept')
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))

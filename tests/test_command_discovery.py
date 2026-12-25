@@ -16,7 +16,7 @@ if __name__ == "__main__":
 from installers.native.build import json_file
 
 from harness import commands
-from harness.cli import prompt_hook
+from harness.cli import control, prompt_hook
 from harness.state import Store
 from installers.native import command_skills
 
@@ -182,6 +182,28 @@ class GeneratedCommandSkills(unittest.TestCase):
             yaml.unlink()
             with self.assertRaisesRegex(ValueError, "command skill directories"):
                 command_skills.verify(root, manifest)
+
+    def test_an_ordinary_sentence_with_the_words_of_a_control_is_no_control(self):
+        for prompt in ("Engineering status of the pump station: the second pump leaks.", "Engineering harness design for the wire loom",
+                       "Engineering plan for the new hall", "VPN check off the list, now the firewall"):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(commands.malformed_natural_family(prompt))
+                self.assertIsNone(commands.similar_control(prompt))
+        for prompt, family in (("ENGINEERING HARNESS UNKNOWN", "harness"), ("VPN CHECK OFF now", "vpn"), ("engineering harness of", "harness")):
+            self.assertEqual(commands.malformed_natural_family(prompt), family)
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=str(Path(work).resolve() / "state")):
+            project = Path(work).resolve() / "project"
+            project.mkdir()
+            store = Store(project)
+
+            def hook(prompt):
+                return prompt_hook(store, dict(hook_event_name="UserPromptSubmit", prompt=prompt))
+
+            text = hook("Engineering status report")["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("This text starts like a control of the family status and is no control. /eng_sk_help status lists", text)
+            self.assertEqual(hook("ENGINEERING HARNESS UNKNOWN")["decision"], "block")
+            control(store, "/eng_sk_hook off")
+            self.assertEqual(hook("Engineering status report"), {})
 
     def test_prompt_origin_controls_preview_and_discussion_stays_inert(self):
         with tempfile.TemporaryDirectory() as folder:

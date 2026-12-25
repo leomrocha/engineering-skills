@@ -107,6 +107,19 @@ def reviewed_digest(root, number, launch, slot):
     return digest
 
 
+def executed_tests(result):
+    """The count of the tests that ran: the key executed. A result of an earlier version gives tests minus skips."""
+    if isinstance(result.get('executed'), int):
+        return result['executed']
+    return (result.get('tests') or 0) - (result.get('skips') or 0)
+
+
+def clean_tests(result):
+    """True when at least one test ran and the run holds no failure and no error."""
+    return (result.get('exit_code') == 0 and result.get('failures') == 0 and result.get('errors') == 0
+            and executed_tests(result) > 0)
+
+
 def require_test_receipt(root, number, launch, slot, digest):
     op = 'test-run-stop-2' if slot == '7' else f'round-change-{slot}-tests'
     rel = WORK / 'dispatch' / f'round-{number}-L{launch}' / 'operations' / f'{op}.json'
@@ -114,8 +127,7 @@ def require_test_receipt(root, number, launch, slot, digest):
     receipt = json.loads(path.read_text()) if path.is_file() else {}
     result = receipt.get('result', {})
     if (receipt.get('status') != 'done' or result.get('candidate_sha256') != digest or
-            result.get('sandbox_unavailable') or result.get('exit_code') != 0 or result.get('errors') != 0 or
-            result.get('failures') != 0 or not result.get('tests')):
+            result.get('sandbox_unavailable') or not clean_tests(result)):
         raise ValueError('no successful secured test receipt for the reviewed patch')
 
 

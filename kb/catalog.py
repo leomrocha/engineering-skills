@@ -10,7 +10,7 @@ import sqlite3
 from urllib.parse import quote
 
 from relational import ROOT, insert, rebuild_index
-from resource_store import BASE_TABLES as TABLES, TABLES as RESOURCE_TABLES, public_only, rebuild_resource_index, verify_common
+from resource_store import BASE_TABLES as TABLES, MERGE_RECEIPT, TABLES as RESOURCE_TABLES, merge_receipt_contract, public_only, rebuild_resource_index, verify_common
 from row_write import add_time_columns, content_columns
 
 def tokens(s):
@@ -78,9 +78,14 @@ def query(db,a):
     aliases={r[0] for r in db.execute('SELECT statement_id FROM term_alias WHERE label=? COLLATE NOCASE',(a.term,))}
     answer=[]
     for i,(r,text) in enumerate(zip(rows,texts)):
-        date=a.as_of or datetime.date.today().isoformat()
+        date=a.as_of
         start=r['applicable_from'];end=r['applicable_until']
-        if (start and date<start) or (end and date>end):state='not_applicable'
+        if not date:
+            # A question without a date: the dates of the edition decide nothing, and the reply names them.
+            state='unknown'
+            r['applicability_reason']=('the question names no date'+(f"; the edition applies from {start}" if start else '')
+                                       +(f"; the edition applies until {end}" if end else ''))
+        elif (start and date<start) or (end and date>end):state='not_applicable'
         elif start and a.scope==r['scope']:state='applicable'
         else:state='unknown'
         r['applicability']=state
@@ -105,6 +110,10 @@ def exchange(db):
         # The exchange records hold the content columns: the row time columns stay out.
         for row in db.execute(f"SELECT {','.join(content_columns(db,table))} FROM {table} ORDER BY {','.join(keys)}"):
             yield table,dict(row),keys
+    if merge_receipt_contract(db):
+        # A merged database needs its receipt: verify_common reads it.
+        for row in db.execute('SELECT * FROM kb_merge_receipt ORDER BY version'):
+            yield 'kb_merge_receipt',dict(row),['version']
 
 
 def main():
@@ -152,6 +161,11 @@ def main():
                     for ddl in (ROOT/'resources.sql').read_text().split(';'):
                         if ddl.strip():db.execute(ddl)
                     has_resources=True
+                if t=='kb_merge_receipt':
+                    if not merge_receipt_contract(db):db.execute(MERGE_RECEIPT)
+                    db.execute(f"INSERT INTO kb_merge_receipt({','.join(row['fields'])}) VALUES({','.join('?'*len(row['fields']))})",
+                               tuple(row['fields'].values()))
+                    continue
                 if t not in TABLES+RESOURCE_TABLES:raise ValueError('unknown table')
                 if t=='source_representation':db.execute((ROOT/'source_representation.sql').read_text())
                 cols=content_columns(db,t)

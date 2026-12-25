@@ -263,7 +263,7 @@ class RdfText(unittest.TestCase):
             with mock.patch.object(Graph, 'parse', side_effect=AssertionError('whole load')):
                 self.assertEqual(build.rdf_text(folder, 'x', FIXTURES / 'stream.rdf'), ('xml', FIXTURES / 'stream.rdf'))
                 fmt, text = build.rdf_text(folder, 'n', FIXTURES / 'stream.nt')
-            self.assertEqual((fmt, text), ('nt', Path(folder) / build.TERMS_INPUT_DIR / 'n.rdf'))
+            self.assertEqual((fmt, text), ('nt', Path(folder) / build.TERMS_INPUT_DIR / f"n.{build.acquire.sha256_file(FIXTURES / 'stream.nt')[:16]}.rdf"))
             copy, source = Graph(), Graph()
             copy.parse(str(text), format='xml')
             source.parse(str(FIXTURES / 'stream.nt'), format='nt')
@@ -272,6 +272,26 @@ class RdfText(unittest.TestCase):
             fmt, turtle = build.rdf_text(folder, 't', FIXTURES / 'stream.ttl')
             self.assertEqual(fmt, 'turtle')
             self.assertTrue(turtle.exists())
+
+    def test_a_changed_source_gets_a_new_copy_and_leaves_one_copy_for_its_id(self):
+        import build
+        label = '<http://e.example/a> <http://www.w3.org/2000/01/rdf-schema#label> "{} label" .\n'
+        for suffix in ('ttl', 'nt'):
+            with self.subTest(suffix), tempfile.TemporaryDirectory() as folder:
+                source, copies = Path(folder) / f'a.{suffix}', Path(folder) / build.TERMS_INPUT_DIR
+                copies.mkdir()
+                # The copy of an earlier version, and the copies of two other IDs.
+                for name in ('a.rdf', 'a.b.rdf', 'ba.rdf'):
+                    (copies / name).write_text('stored')
+                source.write_text(label.format('old'))
+                first = build.rdf_text(folder, 'a', source)[1]
+                self.assertIn('old label', first.read_text())
+                self.assertEqual(build.rdf_text(folder, 'a', source)[1], first)
+                source.write_text(label.format('new'))
+                second = build.rdf_text(folder, 'a', source)[1]
+                self.assertIn('new label', second.read_text())
+                self.assertNotIn('old label', second.read_text())
+                self.assertEqual({p.name for p in copies.iterdir()}, {second.name, 'a.b.rdf', 'ba.rdf'})
 
     def test_ntriples_copy_feeds_the_rdf_cut(self):
         import build

@@ -19,7 +19,7 @@ class MultiSourceTests(unittest.TestCase):
         with client('mcp') as send:
             response = send('tools/call', {
                 'name': 'search_kbs',
-                'arguments': {'sources': ['engineering'], 'term': 'R-SEH-VERIFY-READY', 'access': 'local'},
+                'arguments': {'sources': ['engineering'], 'term': 'R-SEH-VERIFY-READY', 'access': 'local', 'mode': 'auto'},
             })
         self.assertFalse(response['isError'])
         result = response['structuredContent']['result']
@@ -85,9 +85,11 @@ class MultiSourceTests(unittest.TestCase):
             databases = {'private-location':private,'resource-location':resources}
 
             def dispatch(_, name, args):
-                if name=='private_records':
-                    from mcp_catalog import private_records
-                    return {'result':private_records(private,args['term'])}
+                from mcp_catalog import private_candidates, private_records
+                if name=='private_candidates':
+                    return {'result':private_candidates(private,args['term'],args['limit'])}
+                if name=='private_record_exact':
+                    return {'result':private_records(private,{'term':args['id']})[0]}
                 if name in ('get','discover'):
                     return {'result':query(resources,name,{k:v for k,v in args.items() if k!='kb'})}
                 return {'result':records(resources,name,{'id':args['id']})}

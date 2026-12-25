@@ -61,6 +61,21 @@ class Words(unittest.TestCase):
         self.assertEqual(items.absent_lines(second, ['x']), [])
 
 
+class ReadingLanguage(unittest.TestCase):
+    def test_an_image_page_names_the_language_of_its_reading(self):
+        run = record(2)
+        run['pages'][0].update(route='ocr', ocr_state='read', ocr_confidence=90.0)
+        texts = document([text('Tekst strony po polsku', 1), text('Text of the layer', 2)], pages=2)
+        for more, expected in (
+                (dict(ocr_languages=['eng'], ocr_language_absent='pol'), ('eng', 'pol')),
+                (dict(ocr_languages=['eng'], notes=['OCR language data absent: pol; used: eng']), ('eng', 'pol')),
+                (dict(ocr_languages=['eng'], notes=[]), ('eng', None)), ({}, (None, None))):
+            lines = items.lines_of(dict(run, **more), texts, {})
+            self.assertEqual((lines[1].get('ocr_language'), lines[1].get('ocr_language_absent')), expected)
+            self.assertEqual('ocr_language' in lines[1], bool(more))
+            self.assertNotIn('ocr_language', lines[2])
+
+
 class Units(unittest.TestCase):
     def test_number_before_the_unit(self):
         for value, start in (('Flow 40 I/min now', 8), ('40I/h', 2), ('Flow\t2,5\tI/s', 9)):

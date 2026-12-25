@@ -64,9 +64,10 @@ In a project with a binding, run these read-only commands from the project root 
 ```sh
 python -B .engineering-skills/run.py scripts/eng_sk.py inspect
 python -B .engineering-skills/run.py scripts/eng_sk.py status REQUEST_ID --detail task
+python -B .engineering-skills/run.py scripts/eng_sk.py status REQUEST_ID --detail decisions
 ```
 
-The first command reports the local configuration. The second shows the request's recorded state, relevant references and recovery information. Reading status never resumes execution. A plain chat turn may have no launcher request.
+The first command reports the local configuration. The second shows the request's recorded state, relevant references and recovery information. The third lists each decision behind the request with its reason, and each source. Reading status never resumes execution. A plain chat turn may have no launcher request.
 
 If a command is absent from the chat menu, check the [operator controls](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#installation-and-controls). The launcher provides a terminal path independent of menu discovery. If evidence is missing, check which collection the project exposes and whether the reader reached the original source. Preserve existing results while resolving the affected input.
 

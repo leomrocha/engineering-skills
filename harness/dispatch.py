@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from . import components, operations, providers
+from .commands import slash
 from .policy import resolve, require_research
 from .state import digest, text, require
 
@@ -27,8 +28,8 @@ TASKS = {
 def select(state, policy, request):
     require(request["task"] in TASKS, "unsupported task")
     for key in ("request_id", "purpose", "output", "data_class"):
-        text(request[key])
-    deployment = text(request.get("deployment"))
+        text(request[key], strict=True)
+    deployment = text(request.get("deployment"), strict=True)
     require(deployment in state["models"], "unknown deployment")
     route = providers.eligibility(state, policy, deployment, request)
     require(
@@ -63,6 +64,7 @@ def usage(state):
             send_handoffs=0,
             confirmed_calls=0,
             uncertain_sends=0,
+            incomplete_answers=0,
         )
     )
     for record in state["attempts"].values():
@@ -84,6 +86,7 @@ def usage(state):
             "CLAIMED",
             "PENDING",
         )
+        row["incomplete_answers"] += record.get("complete") is False
         row["reserved"] += record["reservation"] or 0
         row["elapsed_s"] += record.get("elapsed_s", 0)
         if record.get("charge") is None:
@@ -142,6 +145,27 @@ def disclose(record):
 EXCEPTIONS = {"vision": "image-region", "procedure": "passage-extraction"}
 
 
+def answer_end(reply, model):
+    """The reason that the provider gives for the end of its answer, and what it says about the answer.
+
+    A reply of an adapter without the field gives nothing."""
+    if "finish_reason" not in reply:
+        return {}
+    reason = reply["finish_reason"]
+    found = dict(finish_reason=reason, complete={"stop": True, "length": False, "content_filter": False}.get(
+        reason if type(reason) is str else None))
+    if reason == "length":
+        found["notice"] = (f"The provider ended the answer at the output limit. The field max_output_tokens of the "
+                           f"deployment {model['id']} is {model['max_output_tokens']}. The result holds the received part.")
+    elif reason == "content_filter":
+        found["notice"] = "A content filter of the provider ended the answer. The result holds the received part."
+    elif reason is None:
+        found["notice"] = "The provider gives no reason for the end of the answer. The answer can be incomplete."
+    elif reason != "stop":
+        found["notice"] = "The reason for the end of the answer does not say that the answer is complete."
+    return found
+
+
 def model_exception(request, authority):
     exception = request.get("exception")
     require(
@@ -160,7 +184,7 @@ def model_exception(request, authority):
         text(value)
     require(
         authority.get("dispatch_exception") == exception
-        and authority.get("cad_request_id") == text(request["cad_request_id"]),
+        and authority.get("cad_request_id") == text(request["cad_request_id"], strict=True),
         "dispatch exception differs from the authorized input scope",
     )
     operations.sha256(request["evidence_digest"])
@@ -222,6 +246,7 @@ def reserve(store, request, resume=False):
                 return old, False
             require(not old.get("effect_handoff"), "model effect already handed off")
         require(policy["harness"], "harness off")
+        require_level(store, state, request)
         components.require_skills(store, state, components.ROUTER)
         route = select(state, policy, request)
         model, service = route["model"], route["service"]
@@ -273,7 +298,44 @@ def reserve(store, request, resume=False):
         return row, True
 
 
+class LevelHold(ValueError):
+    """A level of the owner holds a model request."""
+
+    def __init__(self, blockers):
+        super().__init__("the request waits: " + "; ".join(
+            f"{row['goal_id']}: {row['reason']}" if row.get("goal_id") else row["reason"] for row in blockers))
+        self.blockers = blockers
+
+
+def requested_job(state, request):
+    """The prepared job of a model request, or its identity without one."""
+    job = state["jobs"].get(request["request_id"])
+    if job and job.get("runner") == "model":
+        return job
+    scope = request["input"] if type(request.get("input")) is dict else {}
+    return dict(request_id=request["request_id"], operation=request["task"], input_digest=digest(request["input"]),
+                request=dict(input=scope, conditions=request.get("conditions") or {}), stage_ref=request.get("stage_ref") or {})
+
+
+def require_level(store, state, request):
+    if blockers := operations.effect_blockers(store, state, requested_job(state, request)):
+        raise LevelHold(blockers)
+
+
 def dispatch(store, request, resume=False, notify=disclose):
+    """Send one model request. A level of the owner that holds it gives a reply with the level and starts no call."""
+    try:
+        return _dispatch(store, request, resume, notify)
+    except LevelHold as held:
+        state = store.snapshot()
+        job = requested_job(state, request)
+        reply = dict(status="BLOCKED", request_id=request["request_id"], task=request["task"], gap=str(held),
+                     blockers=held.blockers)
+        operations.record_owner_level(store, state, job, reply)
+        return operations.with_level(store, state, job, reply)
+
+
+def _dispatch(store, request, resume, notify):
     row, owned = reserve(store, request, resume)
     if not owned:
         return row
@@ -290,6 +352,7 @@ def dispatch(store, request, resume=False, notify=disclose):
                 active.update(status="HELD", reservation=0)
                 return active
             require(policy["harness"], "harness off")
+            require_level(store, state, request)
             components.require_skills(store, state, components.ROUTER)
             route = select(state, policy, dict(request, deployment=row["deployment"]))
             require(
@@ -309,6 +372,8 @@ def dispatch(store, request, resume=False, notify=disclose):
         with store.transaction() as state:
             state["attempts"][key].update(status="HELD", reservation=0)
         raise
+
+    codex = route.get("provider", {}).get("protocol") == "codex"
 
     def cancelled():
         with store.transaction() as state:
@@ -351,11 +416,14 @@ def dispatch(store, request, resume=False, notify=disclose):
             confirmed_calls=1,
             uncertain_sends=0,
             calls=1,
+            **answer_end(reply, route["model"]),
         )
         if charge is not None:
             changes["reservation"] = 0
     except Exception as exc:
         changes = dict(status="UNKNOWN", error=type(exc).__name__, calls=None)
+        if not codex:
+            changes["reason"] = operations.safe_failure(exc)["reason"]
     with store.transaction() as state:
         active = state["attempts"][key]
         if active["status"] == "SENT":
@@ -373,9 +441,17 @@ def dispatch(store, request, resume=False, notify=disclose):
                 changes.update(status="QUARANTINED", error=str(exc))
                 state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
             active.update(changes, elapsed_s=time.monotonic() - start)
-            if active["status"] == "UNKNOWN":
+            stopped = active.get("cancel_requested") and active.get("error") == "TimeoutError" and not codex
+            if active["status"] == "UNKNOWN" and stopped:
+                active.update(cancelled=True, notice=(
+                    f"A stop order ended this call. The deployment {row['deployment']} stays enabled."))
+            elif active["status"] == "UNKNOWN" and row["deployment"] in state["models"]:
                 state["models"][row["deployment"]]["enabled"] = False
                 state["generation"] += 1
+                if not codex:
+                    active.update(deployment_disabled=True, notice=(
+                        f"The result of this call is unknown. The launcher disabled the deployment {row['deployment']}. "
+                        f"The command eng_sk {slash('models')} enable {row['deployment']} enables it."))
         return active
 
 

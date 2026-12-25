@@ -19,7 +19,7 @@ The coordinator gives you the values of `next.inputs` and the marker path: `skil
 
 ## Commands
 
-Run each command from the repository root as `uv run python -B kb/ontology.py --db DB COMMAND ...`.
+Run each command as `RUN kb/ontology.py --db DB COMMAND ...`. `RUN` is the start of each command: the value of the input `command`. When the step gives no input `command`, `RUN` is `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is then `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the value of the input `runtime` (in a bound project, a path that starts in the project folder), else the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`.
 
 
 1. **Check of the imported records**
@@ -47,7 +47,7 @@ The marker file: a JSON object with the keys `step` (`link`), `producer`, `links
 
 ## Producer
 
-Write your model ID into the key `producer` of the marker file. The records of the database hold no producer field.
+Write the ID of the model that did the work into the key `producer` of the marker file. The records of the database hold no producer field.
 
 ## Exclusions
 

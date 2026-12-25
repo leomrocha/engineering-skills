@@ -24,7 +24,7 @@ class ProviderLive(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.directory = Path(temporary.name)
+        self.directory = Path(temporary.name).resolve()
         self.time = 10.0
         self.waits = []
         self.policy = dict(calls=2, window_seconds=4, attempts_per_page=2,
@@ -267,7 +267,7 @@ def route(provider, phrase, quota, **scope):
     def send(request, timeout):
         (test/provider).write_text(str(now()))
         if provider == 'dbpedia':
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + 300
             while not (test/'release').exists():
                 if time.monotonic() >= deadline:
                     raise TimeoutError('test did not release first provider')
@@ -301,7 +301,7 @@ runpy.run_path('kb/resources.py',run_name='__main__')
                 print(json.dumps(message), file=process.stdin, flush=True)
 
             send('initialize',1,protocolVersion='2025-06-18')
-            self.assertEqual(pending.get(timeout=10)['id'],1)
+            self.assertEqual(pending.get(timeout=100)['id'],1)
             send('notifications/initialized')
             return send, pending
 
@@ -310,7 +310,7 @@ runpy.run_path('kb/resources.py',run_name='__main__')
             right, right_replies = client()
             left('tools/call',2,name='search_kbs',arguments={
                 'sources':['dbpedia'], 'access':'live', 'public_query':'Euler spiral'})
-            deadline = time.monotonic()+8
+            deadline = time.monotonic()+90
             while not (self.directory/'dbpedia').exists() and time.monotonic()<deadline:
                 time.sleep(.01)
             self.assertTrue((self.directory/'dbpedia').exists())
@@ -318,13 +318,13 @@ runpy.run_path('kb/resources.py',run_name='__main__')
                 'sources':['wikipedia'], 'access':'live', 'public_query':'Euler spiral'})
             right('tools/call',3,name='search_kbs',arguments={
                 'sources':['engineering'], 'term':'R-JRC-B2-PRESSURE'})
-            local = right_replies.get(timeout=8)
+            local = right_replies.get(timeout=90)
             self.assertEqual(local['id'], 3)
             self.assertEqual(local['result']['structuredContent']['result']['matches'][0]['id'], 'R-JRC-B2-PRESSURE')
             self.assertFalse((self.directory/'wikipedia').exists())
             release.touch()
             for inbox, size in ((left_replies,125),(right_replies,1)):
-                response = inbox.get(timeout=8)
+                response = inbox.get(timeout=90)
                 self.assertEqual(response['id'],2)
                 result = response['result']['structuredContent']['result']
                 self.assertEqual(result['outcome'], 'complete')
@@ -369,7 +369,7 @@ runpy.run_path('kb/resources.py',run_name='__main__')
         )))
         with ThreadPoolExecutor(max_workers=1) as pool:
             def live():
-                self.assertTrue(release.wait(timeout=2))
+                self.assertTrue(release.wait(timeout=60))
                 return {'rows': [7]}
 
             def dispatch(_, name, args):

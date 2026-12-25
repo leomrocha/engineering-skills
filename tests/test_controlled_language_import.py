@@ -406,6 +406,33 @@ class PrivateEdition(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             lang.lookup(p.private, p.query())
 
+    def test_promotion_reads_the_configured_file_of_each_snapshot(self):
+        p = self.p
+        old = p.publish()["snapshot"]
+        added = unit("later-rule", "rule", roles=["heading"], **p.s["units"][1]["data"])
+        p.s = seed()
+        p.s["units"].append(added)
+        inv = inventory(p.s)
+        pin = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(pin)
+        p.save()
+        p.build_req.update(seed=p.s, inventory=inv, inventory_digest=pin)
+        new = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+        p.cfg["snapshot_files"] = {old: "old.sqlite3", new: "new.sqlite3"}
+        p.save()
+        for name, file in ((old, "old.sqlite3"), (new, "new.sqlite3")):
+            (p.private / (name + ".sqlite3")).rename(p.private / file)
+        request = {**p.req, "snapshot": new, "previous": old}
+        bytes_of_old = (p.private / "old.sqlite3").read_bytes()
+        (p.private / "old.sqlite3").chmod(0o600)
+        (p.private / "old.sqlite3").write_bytes(b"other bytes")
+        with self.assertRaisesRegex(lang.Failure, "snapshot_corrupt"):
+            lang.select(p.private, request, "promote")
+        (p.private / "old.sqlite3").write_bytes(bytes_of_old)
+        selected = lang.select(p.private, request, "promote")
+        self.assertEqual((selected["snapshot"], selected["file"], selected["history"]), (new, "new.sqlite3", [old]))
+
     def test_source_word_totals_and_printed_entry_inventory(self):
         words = [
             {"id": "entry", "kind": "word", "locator": "p/row",
@@ -623,7 +650,7 @@ class PrivateEdition(unittest.TestCase):
             self.assertRaisesRegex(lang.Failure, "pin_conflict"),
         ):
             lang.dispatch(p.private, select, "promote")
-        self.assertNotIn(mock.call(p.private, first), opened.call_args_list)
+        self.assertNotIn(first, [call.args[1] for call in opened.call_args_list])
         self.assertEqual(lang.lookup(p.private, p.query())["snapshot"], first)
         promote["inventories"].append(p.ipin)
         p.save()

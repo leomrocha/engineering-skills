@@ -61,7 +61,7 @@ const ITER_MECHANICAL = 2 + 5   // iteration file, loader, 5 writers of empty ou
 const MAX = {
   [HARDEST]: 1,
   [STANDARD]: LIMIT.maxTargets * ITER_STANDARD + 3 * LIMIT.roundTasks + 1 + (LIMIT.reverts + 1) + 1,
-  [MECHANICAL]: 3 + LIMIT.maxTargets * ITER_MECHANICAL + 1 + LIMIT.roundTasks + 2 + 1 + LIMIT.failureWriters,
+  [MECHANICAL]: 3 + LIMIT.maxTargets * ITER_MECHANICAL + 1 + LIMIT.roundTasks + 2 + (LIMIT.reverts + 1) + 1 + LIMIT.failureWriters,
   [COMMIT]: 1 + 2 * LIMIT.roundTasks + 1 + LIMIT.roundTasks,
 }
 const MAX_TOTAL = MAX[HARDEST] + MAX[STANDARD] + MAX[MECHANICAL] + MAX[COMMIT]
@@ -117,29 +117,37 @@ const run = async (prompt, options) => {
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('invalid step result')
     return result
   } catch (error) {
-    log(`agent ${options.label}: ${String(error).slice(0, 200)}`)
+    log(`agent ${options.label}: ${String(error)}`)
     return null
   }
 }
 const NOTE = { type: 'string', description: 'a remark that reports no failed operation; "" when none' }
 const ERR = { type: 'string', description: 'text of a failed operation; "" when none' }
 
+const DETAIL_LENGTH = 25000   // characters of the detail of one failure entry
 let failureWriters = 0
 const APPEND_SCHEMA = { type: 'object', properties: { appended: { type: 'boolean' }, note: NOTE, error: ERR }, required: ['appended', 'note', 'error'] }
 const fail = async (step, title, detail) => {
-  const entry = { step, title, detail: String(detail == null ? '' : detail).slice(0, 2500), written: false }
+  const text = String(detail == null ? '' : detail)
+  const entry = { step, title, detail: text.length > DETAIL_LENGTH ? `${text.slice(0, DETAIL_LENGTH)} ... (the first ${DETAIL_LENGTH} of ${text.length} characters)` : text, written: false }
   failures.push(entry)
   log(`FAILURE (${step}): ${title}`)
   if (failureWriters >= LIMIT.failureWriters) return
   failureWriters += 1
-  const text = `\n\n### ${TAGNAME}, failure ${failures.length}, step ${step}: ${title}\n\n${entry.detail}\n`.split('ENTRY_END').join('ENTRY-END')
+  const section = `\n\n### ${TAGNAME}, failure ${failures.length}, step ${step}: ${title}\n\n${entry.detail}\n`.split('ENTRY_END').join('ENTRY-END')
   const r = await run(`${AUTH}
 Role: writer of one failure entry. Mechanical task. Repository ${R}. Change no other file. Run the command below one time, from ${R}, in one Bash call, byte for byte, and run no other command.
 uv run python -B ${TOOLS}/append_text.py ${TREL}/to-review.md <<'ENTRY_END'
-${text}
+${section}
 ENTRY_END
 Return appended (true when the command ended with exit code 0) and error ("" when none).`, { label: `failure-writer-${failureWriters}`, phase: 'Report', model: MECHANICAL, schema: APPEND_SCHEMA })
   entry.written = !!(r && r.appended)
+}
+
+// The first items of a list, up to a fixed agent count. A failure entry names the rest: no agent works on them here.
+const take = async (step, items, limit, what, effect) => {
+  if (items.length > limit) await fail(step, `${items.length - limit} of ${items.length} ${what} above the limit ${limit}`, `No agent for: ${items.slice(limit).join(', ')}. ${effect}`)
+  return items.slice(0, limit)
 }
 
 // Commits run one after another (one Git index). Git derives the paths from a path specification of code.
@@ -165,7 +173,7 @@ Role: commit agent "${name}". Mechanical task. Repository ${R}. No push. No othe
 Never stage or commit .gitignore, AGENTS.md, CLAUDE.md or a path under tmp/ or _local/. Use no other path list. When a command fails, do not repair it and run no other git command: return committed false, no_change false and the error text.
 Return committed, no_change, hash (the output of command 4, "" when none), error.`, { label: `commit-${name}`, phase: phaseName, model: COMMIT, schema: COMMIT_SCHEMA })
   if (!c) await fail(`commit ${name}`, 'Commit agent returned no result', `Path specification: ${spec}. The changes stay uncommitted.`)
-  else if (!c.committed && !c.no_change) await fail(`commit ${name}`, 'Git made no commit', `Path specification: ${spec}. Error: ${String(c.error).slice(0, 600)}`)
+  else if (!c.committed && !c.no_change) await fail(`commit ${name}`, 'Git made no commit', `Path specification: ${spec}. Error: ${String(c.error)}`)
   return c
 })
 const gitOne = (name, command, phaseName) => serial(() => run(`${AUTH}
@@ -221,28 +229,33 @@ Return changed, not_done and error.`, { label: `fixer-${id}`, phase: item.phase,
   if (!writer) await fail(item.id, 'Writer returned no result', `Item: ${item.title}.`)
   let c = null
   if (!item.noCommit) c = await commit(id, item.spec, item.subject, item.phase)
-  return { id: item.id, title: item.title, writer_not_done: writer ? String(writer.not_done).slice(0, 300) : 'no result', fixer_not_done: fixer ? String(fixer.not_done).slice(0, 300) : '', findings: review ? review.findings : null, commit: c && c.hash ? c.hash : '' }
+  return { id: item.id, title: item.title, writer_not_done: writer ? String(writer.not_done) : 'no result', fixer_not_done: fixer ? String(fixer.not_done) : '', findings: review ? review.findings : null, commit: c && c.hash ? c.hash : '' }
 }
 
 // Test run of the test ID files of a folder, 1 fixer, second run on the same IDs, commit.
 const TEST_SCHEMA = { type: 'object', properties: {
   ids: { type: 'number' }, exit_code: { type: 'number' }, tests: { type: 'number' }, failures: { type: 'number' },
-  errors: { type: 'number' }, skips: { type: 'number' }, note: NOTE, error: ERR },
-  required: ['ids', 'exit_code', 'tests', 'failures', 'errors', 'skips', 'note', 'error'] }
+  errors: { type: 'number' }, skips: { type: 'number' }, executed: { type: 'number' }, note: NOTE, error: ERR },
+  required: ['ids', 'exit_code', 'tests', 'failures', 'errors', 'skips', 'executed', 'note', 'error'] }
 const testRun = (name, k, folder, phaseName) => fixed(`test-run-${name}-${k}`, phaseName,
   `uv run python -B ${TOOLS}/test_ids.py ${folder} ${LOGS}/tests-${name}-${k}.txt`, TEST_SCHEMA)
-const clean = (t) => !!t && t.exit_code === 0 && t.failures === 0 && t.errors === 0
+const executed = (t) => Number.isInteger(t.executed) ? t.executed : (t.tests || 0) - (t.skips || 0)
+const clean = (t) => !!t && t.exit_code === 0 && t.failures === 0 && t.errors === 0 && executed(t) > 0
+const noTest = (t) => !!t && executed(t) < 1 && [0, 5].includes(t.exit_code) && t.failures === 0 && t.errors === 0
+const noTestText = (t, folder) => `Folder of the test IDs: ${folder}. Test identifiers ${t.ids}, tests ${t.tests}, skipped ${t.skips}.`
 const testCycle = async (name, folder, phaseName) => {
   const run1 = await testRun(name, 1, folder, phaseName)
   if (!run1) { await fail(`tests ${name}`, 'Test run 1 returned no result', `Folder of the test IDs: ${folder}.`); return { run1: null, run2: null } }
   if (clean(run1)) return { run1, run2: null }
+  if (noTest(run1)) { await fail(`tests ${name}`, 'No test ran', noTestText(run1, folder)); return { run1, run2: null, blocked: 'no test ran' } }
   const fixer = await run(`${RULES}
 Role: test fixer (${name}). Read each failed and errored test ID and its error lines in ${R}/${LOGS}/tests-${name}-1.txt. Fix the cause in the code or in the test. Run only the failed test cases in the foreground. Change no expected answer of a competency question. A failure that comes from a missing record of a knowledge base is open work: leave it and state it in not_done.
 Write ${T}/changes/${TAGNAME}-test-fix-${safe(name)}.md: each failure with its cause and its fix, or the cause when you left it.
 Return changed, not_done and error.`, { label: `test-fixer-${name}`, phase: phaseName, model: STANDARD, schema: CHANGE_SCHEMA })
   const run2 = await testRun(name, 2, folder, phaseName)
   if (fixer && fixer.changed) await commit(`test-fix-${safe(name)}`, SPEC_ALL, `fix(kb): test failures of the improvement loop work (${name})`, phaseName)
-  if (!clean(run2)) await fail(`tests ${name}`, 'Test run 2 holds failures or errors', `File: ${LOGS}/tests-${name}-2.txt. ${run2 ? `failures ${run2.failures}, errors ${run2.errors}` : 'no result'}. Not done of the fixer: ${fixer ? String(fixer.not_done).slice(0, 600) : 'no result'}`)
+  if (noTest(run2)) await fail(`tests ${name}`, 'No test ran in test run 2', noTestText(run2, folder))
+  else if (!clean(run2)) await fail(`tests ${name}`, 'Test run 2 holds failures or errors', `File: ${LOGS}/tests-${name}-2.txt. ${run2 ? `failures ${run2.failures}, errors ${run2.errors}` : 'no result'}. Not done of the fixer: ${fixer ? String(fixer.not_done) : 'no result'}`)
   return { run1, run2 }
 }
 
@@ -344,14 +357,16 @@ const drive = async (d) => {
     calls.push({ n, exit: st.exit_code, status: st.status, step: st.step, wait: st.wait, loop_step: st.loop_step })
     log(`${d.name} call ${n}: exit ${st.exit_code}, ${d.kind === 'loop' ? `loop step ${st.loop_step || '-'}, wait ${st.wait}, ` : ''}build ${st.status} at ${st.step || '-'}, open batches ${st.open_batches}, windows ${st.windows}`)
     const exitOk = st.exit_code === 0 || (d.kind === 'loop' && st.exit_code === 3)
-    if (st.denied || !exitOk) { await fail(d.name, st.denied ? `Harness denied the command of runner call ${n}` : `Command of runner call ${n} ended with exit code ${st.exit_code}`, `Logs: ${d.log}-call-${n}.out and .err. Error: ${String(st.error).slice(0, 600)}. A second call has the same input, so this unit ends here.`); end = `exit code ${st.exit_code}`; break }
+    if (st.denied || !exitOk) { await fail(d.name, st.denied ? `Harness denied the command of runner call ${n}` : `Command of runner call ${n} ended with exit code ${st.exit_code}`, `Logs: ${d.log}-call-${n}.out and .err. Error: ${String(st.error)}. A second call has the same input, so this unit ends here.`); end = `exit code ${st.exit_code}`; break }
     if (d.kind === 'loop' ? st.complete : st.status === 'complete') { end = 'complete'; break }
     if (n === 1 && d.afterFirst) await d.afterFirst(st)
     const wait = d.kind === 'build' ? (st.status === 'waiting' ? 'build' : 'unknown') : st.wait
     if (wait === 'builder') {
       builderRounds += 1
       if (builderRounds > LIMIT.builderRounds) { await fail(d.name, `Step builder-change waits after ${LIMIT.builderRounds} rounds`, 'The step has 1 work round, 1 review and 1 fix. The iteration ends here; its open tasks stay open findings.'); end = 'builder-change round limit'; break }
-      const k = Math.max(1, Math.min(st.builder_open || 1, LIMIT.builderTasks))
+      const open = [...Array(Math.max(1, st.builder_open || 1)).keys()]
+      const k = builderRounds === 1 ? (await take(d.name, open, LIMIT.builderTasks, 'open tasks of step builder-change (positions)', 'Their findings stay open.')).length
+        : Math.min(open.length, LIMIT.builderTasks)
       const tasks = []
       for (let i = 0; i < k; i++) tasks.push(builderAgent(d, i, k, builderRounds))
       agentsStarted += k
@@ -378,7 +393,7 @@ const drive = async (d) => {
       agentsStarted += 1
       const r = await mapsAgent(d)
       if (!r) await fail(d.name, 'Agent of step maps returned no result', 'No second agent runs for this step.')
-      else if (r.open_work || r.error) await fail(d.name, 'Agent of step maps left maps open', `Maps written: ${r.done}. open_work: ${r.open_work}. Error: ${String(r.error || '(none)').slice(0, 1000)}`)
+      else if (r.open_work || r.error) await fail(d.name, 'Agent of step maps left maps open', `Maps written: ${r.done}. open_work: ${r.open_work}. Error: ${String(r.error || '(none)')}`)
       continue
     }
     if (!WAIT_STEPS.includes(step)) { await fail(d.name, `Build waits at step ${step}, and the step list of this workflow does not hold it`, `Step list: pdf, pdf-recovery, maps, ${WAIT_STEPS.join(', ')}.`); end = `waits at ${step}`; break }
@@ -388,15 +403,12 @@ const drive = async (d) => {
         const attempt = Number.isInteger(st.attempt) && st.attempt >= 1 ? st.attempt : 0
         let numbers = [...new Set((Array.isArray(st.open_numbers) ? st.open_numbers : []).filter(v => Number.isInteger(v) && v >= 1))].sort((a, b) => a - b)
         if (!attempt || !numbers.length) await fail(d.name, 'Runner returned no attempt number or no open batch number for step decision-review', `attempt ${st.attempt}, open batches ${st.open_batches}. The script starts no reader. Code writes the output files without records in the next call.`)
-        if (numbers.length > d.readers) {
-          log(`${d.name}: ${numbers.length - d.readers} open batches above the reader limit ${d.readers}: their decisions become open work`)
-          numbers = numbers.slice(0, d.readers)
-        }
+        numbers = await take(d.name, numbers, d.readers, 'open batches of step decision-review', 'Their decisions become open work in the build state.')
         if (attempt && numbers.length) {
           agentsStarted += numbers.length + 1
           const results = await parallel(numbers.map(n2 => reader(d, attempt, n2)))
           const missing = numbers.filter((n2, i) => !results[i] || !results[i].done)
-          if (missing.length) await fail(d.name, `${missing.length} readers wrote no output file`, `Batches: ${missing.join(', ').slice(0, 1200)}. No second reader runs for these batches: their decisions become open work.`)
+          if (missing.length) await fail(d.name, `${missing.length} readers wrote no output file`, `Batches: ${missing.join(', ')}. No second reader runs for these batches: their decisions become open work.`)
           const ld = await loader(d, attempt, numbers)
           if (!ld) await fail(d.name, 'Loader returned no result', `Log folder: ${d.log}-load/.`)
           else {
@@ -405,7 +417,7 @@ const drive = async (d) => {
             for (const n2 of failedNumbers) {   // one database writer at a time
               agentsStarted += 1
               const fx = await loadFixer(d, attempt, n2)
-              if (!fx || !fx.done) await fail(d.name, `Load of batch ${n2} failed, also after the one correction`, `Files: ${d.log}-load/load-${attempt}-${n2}.err. Error: ${fx ? String(fx.error).slice(0, 300) : 'no result'}`)
+              if (!fx || !fx.done) await fail(d.name, `Load of batch ${n2} failed, also after the one correction`, `Files: ${d.log}-load/load-${attempt}-${n2}.err. Error: ${fx ? String(fx.error) : 'no result'}`)
             }
           }
         }
@@ -413,11 +425,11 @@ const drive = async (d) => {
         agentsStarted += 1
         const r = await stepAgent(d, step)
         if (!r) await fail(d.name, `Agent of step ${step} returned no result`, 'No second agent runs for this step.')
-        else if (!r.done || r.error) await fail(d.name, `Agent of step ${step} reported a failure`, `Marker written: ${r.done}. open_work: ${r.open_work}. Error: ${String(r.error || '(none)').slice(0, 1000)}`)
+        else if (!r.done || r.error) await fail(d.name, `Agent of step ${step} reported a failure`, `Marker written: ${r.done}. open_work: ${r.open_work}. Error: ${String(r.error || '(none)')}`)
       }
     } else if (stepRuns[step] === 2) {
       const e = await fixed(`empty-outputs-${d.name}-${step}`, d.phase, `uv run python -B ${TOOLS}/empty_outputs.py ${TARGETS} ${d.sel}`, EMPTY_SCHEMA)
-      if (!e || !e.written) await fail(d.name, `Build waits at step ${step} again, and code wrote no empty output file`, `Error: ${e ? String(e.error).slice(0, 400) : 'no result'}. The next call shows the state.`)
+      if (!e || !e.written) await fail(d.name, `Build waits at step ${step} again, and code wrote no empty output file`, `Error: ${e ? String(e.error) : 'no result'}. The next call shows the state.`)
     } else { await fail(d.name, `Build waits at step ${step} a third time`, 'The script has no other input for this step. This unit ends here; the steps after it did not run.'); end = `waits at ${step} a third time`; break }
   }
   // An iteration whose build still waits: one last call ends the wait, so that steps measure-after, close and report
@@ -432,13 +444,14 @@ const drive = async (d) => {
 }
 
 // One iteration of the improvement loop on the target with the index i.
-const PREP_SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' }, new_sources: { type: 'number' }, target_kind: { type: 'string' }, held_out: { type: 'boolean' }, note: NOTE, error: ERR }, required: ['ok', 'new_sources', 'target_kind', 'held_out', 'note', 'error'] }
+const PREP_SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' }, new_sources: { type: 'number' }, target_kind: { type: 'string' }, held_out: { type: 'boolean' }, refused_text: { type: 'string', description: 'key refused_text; "" when the line holds none' }, note: NOTE, error: ERR }, required: ['ok', 'new_sources', 'target_kind', 'held_out', 'refused_text', 'note', 'error'] }
 const iteration = async (i, runName, phaseName, variant, addSources) => {
   const name = `${runName}`
   const prep = await fixed(`iteration-file-${name}`, phaseName,
     `uv run python -B ${TOOLS}/iteration_file.py ${TARGETS} ${i} ${runName} --add-sources ${addSources ? LIMIT.addSources : 0} --pages ${addSources ? LIMIT.addPages : 0} --variant ${variant}`, PREP_SCHEMA,
     'Put the texts of the key refusals of the line into the field note.')
-  if (!prep || !prep.ok) { await fail(name, 'Iteration file not written or refused', `Note: ${prep ? String(prep.note).slice(0, 800) : 'no result'}. The iteration does not start.`); return { name, end: 'no iteration file', complete: false, calls: 0, last_step: '', agents: 0 } }
+  if (prep && prep.refused_text) await fail(name, 'Staged sources not registered', prep.refused_text)
+  if (!prep || !prep.ok) { await fail(name, 'Iteration file not written or refused', `Note: ${prep ? String(prep.note) : 'no result'}. The iteration does not start.`); return { name, end: 'no iteration file', complete: false, calls: 0, last_step: '', agents: 0 } }
   return drive({ kind: 'loop', sel: `index:${i}`, index: i, runName, name, phase: phaseName, log: `${LOGS}/${name}`, maxCalls: LIMIT.loopCalls, readers: LIMIT.readers, pdfPasses: LIMIT.pdfPassesIteration })
 }
 
@@ -446,7 +459,7 @@ const reportAgent = (file, sections, data) => run(`${RULES}
 Role: report of the launch ${TAGNAME}. Change no file except ${file} and ${T}/to-review.md.
 First append to ${T}/to-review.md each entry of this list that has written false, one section each (command of the rules above): ${JSON.stringify(failures.map(f => ({ step: f.step, title: f.title, written: f.written })))}.
 Then write ${file}. Read ${SPEC} (section "Workflow"), the files of this launch under ${T}/ (logs/${TAGNAME}/, rounds/round-${ROUND}/, to-review.md) and git log --oneline -40. When a file does not exist, state that.
-Values of the script: ${JSON.stringify(data).slice(0, 12000)}.
+Values of the script: ${JSON.stringify(data)}.
 Sections: ${sections}. Each part of the round gets its result: done with its commit and its check, or not done with the cause. Separate the failures of the process and the code from the open work of the content of a knowledge base. Name the agents and models that did the work (this file is untracked).
 Return changed (true when the report file exists), not_done and error.`, { label: `report-${TAGNAME}`, phase: 'Report', model: STANDARD, schema: CHANGE_SCHEMA })
 
@@ -481,13 +494,14 @@ const latinOrder = (n, r, seed) => {
   const count = await fixed('target-count', 'Schedule', `uv run python -B ${TOOLS}/targets.py check ${TARGETS}`, COUNT_SCHEMA, 'Put the texts of the key errors of the line into the field note.')
   const n = count && Number.isInteger(count.targets) ? Math.min(count.targets, LIMIT.maxTargets) : 0
   if (n < LIMIT.minTargets) {
-    await fail('schedule', 'The target list holds fewer than 2 targets', `Result: ${count ? JSON.stringify(count).slice(0, 400) : 'none'}. The rule for a generic change needs 2 targets. The launch ends here.`)
+    await fail('schedule', 'The target list holds fewer than 2 targets', `Result: ${count ? JSON.stringify(count) : 'none'}. The rule for a generic change needs 2 targets. The launch ends here.`)
     return { round: ROUND, stop: 'No round ran: fewer than 2 targets in the target list.', failures: failures.length }
   }
-  if (count && !count.ok) await fail('schedule', 'targets.json holds errors', `Errors: ${String(count.note).slice(0, 800)}. An iteration of a target with an error can fail; the round goes on.`)
-  const PROBE_SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' }, kbs: { type: 'number' }, files: { type: 'number' }, note: NOTE, error: ERR }, required: ['ok', 'kbs', 'files', 'note', 'error'] }
+  if (count.targets > n) await fail('schedule', `${count.targets - n} of ${count.targets} targets above the limit ${n}`, `No iteration runs for the target indexes ${n} to ${count.targets - 1} in this round.`)
+  if (count && !count.ok) await fail('schedule', 'targets.json holds errors', `Errors: ${String(count.note)}. An iteration of a target with an error can fail; the round goes on.`)
+  const PROBE_SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' }, kbs: { type: 'number' }, files: { type: 'number' }, coverage_text: { type: 'string', description: 'key coverage_text' }, note: NOTE, error: ERR }, required: ['ok', 'kbs', 'files', 'coverage_text', 'note', 'error'] }
   const probes = await fixed('probe-sets', 'Schedule', `uv run python -B ${TOOLS}/probe_sets.py ${TARGETS}`, PROBE_SCHEMA)
-  if (!probes || !probes.ok) await fail('schedule', 'Probe sets not written', `The generalization check of the round stop reads ${TREL}/probe/*.json. Result: ${probes ? JSON.stringify(probes).slice(0, 400) : 'none'}.`)
+  if (!probes || !probes.ok) await fail('schedule', 'Probe sets not written', `The generalization check of the round stop reads ${TREL}/probe/*.json. Result: ${probes ? JSON.stringify(probes) : 'none'}.`)
   const order = latinOrder(n, ROUND, SEED)
   log(`round ${ROUND}: ${n} targets, seed ${SEED}, order of the target indexes ${order.join(' ')}. No agent brief names this order.`)
   const tag = await gitOne(`round-tag-${ROUND}`, `git tag round-start/improvement-loop-${ROUND}-L${LAUNCH}`, 'Schedule')
@@ -515,7 +529,7 @@ const latinOrder = (n, r, seed) => {
     held: { type: 'number', description: 'count of proposals that stay proposals' }, note: NOTE, error: ERR }, required: ['tasks', 'held', 'note', 'error'] }
   const decision = await run(`${RULES}
 Role: manager of the stop at the end of round ${ROUND}. Hardest-task class: you decide. Change no tracked file. Write ${ROUND_DIR}/decision.md.
-Read ${ROUND_DIR}/collect.json (proposals, builder findings, reopened findings, check names with findings in 2 or more targets, the report.md and to-review.md of each iteration), the reports and proposal files that it names, ${T}/to-review.md (the entries of this launch ${TAGNAME}) and the decision files of the earlier rounds (${T}/rounds/). Values of the script: ${JSON.stringify(iterations).slice(0, 3000)}.
+Read ${ROUND_DIR}/collect.json (proposals, builder findings, reopened findings, check names with findings in 2 or more targets, the report.md and to-review.md of each iteration), the reports and proposal files that it names, ${T}/to-review.md (the entries of this launch ${TAGNAME}) and the decision files of the earlier rounds (${T}/rounds/). Values of the script: ${JSON.stringify(iterations)}.
 Decide at most ${LIMIT.roundTasks} tasks, the tasks with the largest effect on the measures first:
 1. kind apply-proposal, scope generic: a proposal that changes generic code, a prompt file or a generic rule file, only when findings with the same cause exist in at least 2 targets (this round or an earlier round; state the 2 findings in the decision file). A proposal with evidence from 1 target stays a proposal: count it in held and record it for the later rounds.
 2. kind apply-proposal, scope kb: a proposal that changes only files under kb/NAME/ of the knowledge base of its finding.
@@ -523,7 +537,9 @@ Decide at most ${LIMIT.roundTasks} tasks, the tasks with the largest effect on t
 4. kind revert: a commit of the stop of an earlier round, when a finding that this commit closed has the status reopened in this round, or when a measure of another target moved in its bad direction after it.
 A rule for one domain never goes into a generic script. Lean and each other validation language are out of scope. Take no decision from a licence.
 Return tasks, held and error.`, { label: `manager-round-${ROUND}`, phase: 'Round stop', model: HARDEST, schema: DECISION_SCHEMA })
-  const tasks = decision && Array.isArray(decision.tasks) ? decision.tasks.slice(0, LIMIT.roundTasks) : []
+  const listed = decision && Array.isArray(decision.tasks) ? decision.tasks : []
+  await take('round stop', listed.map(t => t.title), LIMIT.roundTasks, 'tasks of the manager', `The decision file ${ROUND_DIR}/decision.md holds them.`)
+  const tasks = listed.slice(0, LIMIT.roundTasks)
   if (!decision) await fail('round stop', 'Manager returned no result', 'No proposal and no change gets applied in this round. The proposals stay in the loop folders.')
   const APPLY_SCHEMA = { type: 'object', properties: { applied: { type: 'boolean' }, exit_code: { type: 'number' }, hash: { type: 'string' }, note: NOTE, error: ERR }, required: ['applied', 'exit_code', 'hash', 'note', 'error'] }
   const applied = []
@@ -533,12 +549,17 @@ Return tasks, held and error.`, { label: `manager-round-${ROUND}`, phase: 'Round
       const r = await serial(() => fixed(`apply-${k + 1}`, 'Round stop', `uv run python -B ${TOOLS}/apply_proposal.py ${t.proposal} ${LOGS}/apply-${k + 1} --targets ${TARGETS}`, APPLY_SCHEMA))
       if (!r || !r.applied) await fail('round stop', `Proposal not applied: ${t.title}`, `File ${t.proposal}. Logs ${LOGS}/apply-${k + 1}.out and .err. The command applies nothing when the patch check or a test fails; the proposal stays.`)
       applied.push({ id: t.id, kind: t.kind, scope: t.scope, title: t.title, hash: r && r.applied ? r.hash : '' })
+    } else if (t.kind === 'change' && t.scope !== 'loop') {
+      // A task of the kind change repairs the loop. A generic change needs findings in 2 targets and the comparison.
+      const cause = `kind change with the scope ${t.scope}. A change outside the loop needs a proposal for kb/improve.py apply: the proposal holds its findings, and the generalization check compares it.`
+      await fail('round stop', `Task held: ${t.title}`, `Cause: ${cause} Task: ${t.task}`)
+      applied.push({ id: t.id, kind: t.kind, scope: t.scope, title: t.title, hash: '', status: 'held', cause })
     } else if (t.kind === 'change' && t.task) {
       const r = await change({ id: `r${ROUND}-${t.id}`, title: t.title, phase: 'Round stop', ids: `${IDS}/stop`, paths: 'each tracked file of code, tests, skills and instructions, except .gitignore, AGENTS.md, CLAUDE.md and the database files', spec: SPEC_ALL, subject: `fix(kb): round ${ROUND}, ${String(t.title).slice(0, 80)}`, task: `Source: ${ROUND_DIR}/decision.md.\nTask: ${t.task}` })
       applied.push({ id: t.id, kind: t.kind, scope: t.scope, title: t.title, hash: r.commit })
     } else if (t.kind === 'revert' && /^[0-9a-f]{7,40}$/.test(t.commit)) {
       const r = await gitOne(`revert-${k + 1}`, `git revert --no-edit ${t.commit}`, 'Round stop')
-      if (!r || !r.committed) await fail('round stop', `Revert failed: ${t.title}`, `Commit ${t.commit}. Error: ${r ? String(r.error).slice(0, 300) : 'no result'}`)
+      if (!r || !r.committed) await fail('round stop', `Revert failed: ${t.title}`, `Commit ${t.commit}. Error: ${r ? String(r.error) : 'no result'}`)
       applied.push({ id: t.id, kind: t.kind, scope: t.scope, title: t.title, hash: r && r.committed ? r.hash : '' })
     } else await fail('round stop', `Task of the manager without a valid value: ${t.title}`, `kind ${t.kind}, proposal "${t.proposal}", commit "${t.commit}".`)
   }
@@ -547,18 +568,26 @@ Return tasks, held and error.`, { label: `manager-round-${ROUND}`, phase: 'Round
   // Generalization check: 1 time per round on the generic changes; on a failed check 1 revert, newest first, then
   // the check again with one change fewer (another input), at most LIMIT.reverts times; then the rest in one step.
   const generic = applied.filter(a => a.scope === 'generic' && a.kind === 'apply-proposal' && a.hash)
-  const GEN_SCHEMA = { type: 'object', properties: { ran: { type: 'boolean' }, passed: { type: 'boolean' }, bad_measures: { type: 'number' }, note: NOTE, error: ERR }, required: ['ran', 'passed', 'bad_measures', 'note', 'error'] }
+  const GEN_SCHEMA = { type: 'object', properties: { ran: { type: 'boolean', description: 'true when the 2 result folders before and after exist' }, note: NOTE, error: ERR }, required: ['ran', 'note', 'error'] }
+  const COMPARE_SCHEMA = { type: 'object', properties: { passed: { type: ['boolean', 'null'] }, worse: { type: 'array', items: { type: 'string' } }, unavailable: { type: 'array', items: { type: 'string' } }, note: NOTE, error: ERR }, required: ['passed', 'worse', 'unavailable', 'note', 'error'] }
+  const coverage = (probes && probes.coverage_text) || 'coverage of the source types not recorded'
   const generalization = []
   let live = generic.slice()
   for (let g = 0; g <= LIMIT.reverts && live.length; g++) {
-    const check = await run(`${RULES}
-Role: generalization check ${g + 1} of at most ${LIMIT.reverts + 1} of round ${ROUND} (${SPEC}, section "Benchmark knowledge base"; ${R}/${SKILL}, section "Measuring a built knowledge base with the benchmark"). Change no tracked file. Work folder: ${ROUND_DIR}/generalization/check-${g + 1}/.
+    const before = `${ROUND_DIR}/generalization/check-1/before`
+    const after = `${ROUND_DIR}/generalization/check-${g + 1}/after`
+    const build = await run(`${RULES}
+Role: builds of the generalization check ${g + 1} of at most ${LIMIT.reverts + 1} of round ${ROUND} (${SPEC}, section "Benchmark knowledge base"; ${R}/${SKILL}, section "Measuring a built knowledge base with the benchmark"). Change no tracked file. Work folder: ${ROUND_DIR}/generalization/check-${g + 1}/.
 Probe set: the source files of the key targets of each file ${T}/probe/*.json. State before the changes: the tag round-start/improvement-loop-${ROUND}-L${LAUNCH}; create one Git worktree of this tag under the work folder with git worktree add --detach (this one git command is allowed)${g ? ' or use the folder before of check 1 when it exists' : ''}. State after the changes: the work tree of ${R}.
-Run uv run python -B kb/benchmark.py run --targets FILE... --out OUT/before --db OUT/before/kb.sqlite3 in the worktree of the tag${g ? ' (not again when OUT/before of check 1 exists: copy nothing, name its path)' : ''}, the same command with OUT/after in ${R}, then uv run python -B kb/benchmark.py compare OUT/before OUT/after. Do the agent work of the benchmark build yourself by the prompt file skills/knowledge-curation/agents/benchmark-builder.md; start no agent. The check passes when no measure of M1 to M5 and no test count moves in its bad direction.
+BEFORE is ${before} and AFTER is ${after}, both under ${R}. Run uv run python -B kb/benchmark.py run --targets FILE... --out BEFORE --db BEFORE/kb.sqlite3 in the worktree of the tag${g ? ' (not again when BEFORE exists)' : ''}, and the same command with AFTER in ${R}. Run no comparison: the workflow runs it. Do the agent work of the benchmark build yourself by the prompt file skills/knowledge-curation/agents/benchmark-builder.md; start no agent.
 Write ${ROUND_DIR}/generalization/check-${g + 1}/result.md: each measure before and after.
-Return ran (true when the compare command gave a result), passed, bad_measures (count) and error.`, { label: `generalization-${g + 1}`, phase: 'Round stop', model: STANDARD, schema: GEN_SCHEMA })
-    generalization.push({ check: g + 1, changes: live.length, ran: !!(check && check.ran), passed: !!(check && check.passed) })
-    if (!check || !check.ran) { await fail('round stop', `Generalization check ${g + 1} gave no result`, `Folder ${ROUND_DIR}/generalization/check-${g + 1}/. The ${live.length} generic changes of the round stay applied without this check. The round report lists this point.`); break }
+Return ran (true when both result folders hold a result.json) and error.`, { label: `generalization-${g + 1}`, phase: 'Round stop', model: STANDARD, schema: GEN_SCHEMA })
+    // Code decides the result: kb/benchmark.py compare. passed null states that the comparison has no result.
+    const check = build && build.ran ? await fixed(`generalization-compare-${g + 1}`, 'Round stop', `uv run python -B kb/benchmark.py compare ${before} ${after}`, COMPARE_SCHEMA,
+      'The command prints one JSON object over several lines. Return its keys passed (true, false or null), worse and unavailable. The exit codes 1 and 3 are results of the comparison, not errors.') : null
+    const ran = !!check && typeof check.passed === 'boolean'
+    generalization.push({ check: g + 1, changes: live.length, ran, passed: ran && check.passed, worse: check ? check.worse : [], unavailable: check ? check.unavailable : [], coverage })
+    if (!ran) { await fail('round stop', `Generalization check ${g + 1} gave no result`, `Measures without a value: ${check && check.unavailable.length ? check.unavailable.join(', ') : 'not recorded'}. Error: ${String((check || build || {}).error || '(none)')}. Folder ${ROUND_DIR}/generalization/check-${g + 1}/. The ${live.length} generic changes of the round stay applied without this check. The round report lists this point.`); break }
     if (check.passed) break
     const victims = g < LIMIT.reverts ? [live[live.length - 1]] : live.slice().reverse()
     for (const v of victims) {
@@ -576,7 +605,7 @@ Return ran (true when the compare command gave a result), passed, bad_measures (
 
   phase('Report')
   const data = { round: ROUND, seed: SEED, order, iterations, collect, decision_tasks: tasks.map(t => ({ id: t.id, kind: t.kind, scope: t.scope, title: t.title })), held: decision ? decision.held : null, applied, tests, generalization, started }
-  await reportAgent(`${ROUND_DIR}/report-L${LAUNCH}.md`, '"Order of the round (seed, order)", "Iterations" (each target: measures before and after, findings opened, closed and reopened, open work), "Changes and proposals" (applied, held, reverted, with the 2 targets of each generic change), "Generalization check", "Tests", "Failures", "Stop for the coordinator"', data)
+  await reportAgent(`${ROUND_DIR}/report-L${LAUNCH}.md`, '"Order of the round (seed, order)", "Iterations" (each target: measures before and after, findings opened, closed and reopened, open work), "Changes and proposals" (applied, held, reverted, with the 2 targets of each generic change), "Generalization check (each result with its coverage: the source types with a probe and the source types without a probe)", "Tests", "Failures", "Stop for the coordinator"', data)
   return { round: ROUND, order, iterations: iterations.map(it => `target ${it.target}: ${it.end}`), applied: applied.length, held: decision ? decision.held : null, generalization,
     stop: `Round ${ROUND} ended. Read ${TREL}/rounds/round-${ROUND}/report-L${LAUNCH}.md. Next launch: args {round: ${ROUND + 1}}.`, failures: failures.length, started }
 }

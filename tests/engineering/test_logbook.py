@@ -34,10 +34,10 @@ def citation_database(path,locator,statement='ST1'):
     with contextlib.closing(sqlite3.connect(path)) as db,db:
         db.executescript('CREATE TABLE document_edition(edition_id TEXT,revision TEXT,url TEXT);'
                          'CREATE TABLE document_section(section_id TEXT,edition_id TEXT,locator TEXT);'
-                         'CREATE TABLE source_statement(statement_id TEXT,section_id TEXT);')
+                         'CREATE TABLE source_statement(statement_id TEXT,section_id TEXT,statement_text TEXT);')
         db.execute("INSERT INTO document_edition VALUES('E1','1','u')")
         db.execute("INSERT INTO document_section VALUES('S1','E1',?)",(locator,))
-        db.execute("INSERT INTO source_statement VALUES(?,'S1')",(statement,))
+        db.execute("INSERT INTO source_statement VALUES(?,'S1','The torque limit is 60 N m.')",(statement,))
     return path
 
 
@@ -62,7 +62,7 @@ class LogbookHostTests(unittest.TestCase):
             return value
         with patch.object(log.hashlib,'file_digest',replace_after_digest):
             result=log.source_resolution({'ref':'r','sources':['ST1'],'versions':['E1']},config)
-        self.assertEqual((result['state'],result['citations'][0]['locator']),('verified','checked'),result)
+        self.assertEqual((result['state'],result['citations'][0]['locator']),('resolved','checked'),result)
 
     def test_resolution_keeps_no_partial_citation_after_failure(self):
         for i in range(3):
@@ -75,6 +75,110 @@ class LogbookHostTests(unittest.TestCase):
                                 (dict(row,versions=[]),config),(row,dict(config,sha256='x')),(row,None)]:
                 bad=log.source_resolution(request,pin)
                 self.assertEqual((bad['state'],bad['citations']),('unresolved',[]))
+
+    def test_a_resolved_citation_returns_the_statement_and_names_an_unused_edition(self):
+        path=self.database('kb.sqlite3','page 1')
+        config=dict(path=str(path),sha256=log.digest(path.read_bytes()))
+        row=dict(ref='r',text='The torque limit is 80 N m.',sources=['ST1'],versions=['E1','E9'])
+        result=log.source_resolution(row,config)
+        self.assertEqual((result['state'],result['claim_compared'],result['versions_without_source']),
+                         ('resolved',False,['E9']))
+        self.assertEqual(result['citations'][0]['statement_text'],'The torque limit is 60 N m.')
+        self.assertIn('No comparison of the claim with statement_text ran.',result['text'])
+        self.assertIn('No cited statement belongs to these editions: E9.',result['text'])
+        self.assertNotIn('E9',log.source_resolution(dict(row,versions=['E1']),config)['text'])
+
+    def closed_batch(self,resolution='resolved'):
+        """A store with one compressed segment, one knowledge candidate and one finished batch."""
+        reader=self.base/'reader.json'
+        reader.write_text(json.dumps(CONFIG))
+        root=self.base/'log'
+        with patch.object(sys,'argv',['logbook',str(root),'init','--reader',str(reader),'--reserve','0']):
+            log.main()
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            store.append(dict(kind='correction',author='A',text='claim',candidate='knowledge',
+                              sources=['ST1'],versions=['E1']),log.tokenizer(CONFIG))
+            store.new_segment()
+            store.compress(1)
+            store.finish_boundary()
+            job=dict(segments=[1],state='success',attempts=1,improvement=None)
+            handoff=log.build_handoff(store,job)
+            handoff['knowledge_candidates'][0]['resolution']=dict(state=resolution)
+            data=log.encode(handoff)
+            store.put('handoff-1.json',data)
+            job.update(handoff=log.digest(data),receipts=handoff['receipts'])
+            store.state['jobs']['1']=job
+            store.save()
+        claim=dict(handoff=job['handoff'],owner='O',outcome='replayed',test_ref='tests ok',status='closed',
+                   dispositions={'1:1':'accepted'})
+        def send(**more):
+            with patch.object(sys,'argv',['logbook',str(root),'result','1']), \
+                    patch.object(sys,'stdin',io.StringIO(json.dumps(dict(claim,**more)))):
+                return log.main()
+        def plan():
+            # A host without file leases has no cleanup. The plan is the subject here, so the lease is left out.
+            with log.directory(root) as fd,patch.object(log.Store,'locked',lambda *a,**k:contextlib.nullcontext(1)):
+                found=log.load(fd).preview()
+            return [i['path'] for i in found['items']],{b['path']:b['reason'] for b in found['blocked']}
+        def job():
+            return json.loads((root/'state.json').read_text())['jobs']['1']
+        return send,plan,job
+
+    def test_a_closed_result_accepts_a_stored_handoff_with_the_earlier_state_name(self):
+        send,_,_=self.closed_batch('verified')
+        self.assertEqual(send()['status'],'closed')
+
+    def test_a_closed_result_with_an_unresolved_pin_is_refused(self):
+        send,_,_=self.closed_batch('unresolved')
+        with self.assertRaisesRegex(ValueError,'knowledge pin unresolved'):
+            send()
+
+    def test_a_closed_result_without_verified_evidence_keeps_its_segment(self):
+        send,plan,job=self.closed_batch()
+        kept=([],{log.seg(1):'closed result without verified evidence'})
+        reply=send()
+        self.assertIn('The result names no evidence file.',reply['text'])
+        self.assertIn('the cleanup keeps its segments',reply['text'])
+        self.assertEqual(plan(),kept)
+        file=self.base/'run.log'
+        entry=dict(path=str(file),sha256=log.digest(b'failed, then passed'))
+        reply=send(evidence=[entry])
+        self.assertIn(f'Evidence not verified: {file} (absent file).',reply['text'])
+        self.assertEqual(plan(),kept)
+        self.assertNotIn('text',job()['improvement'])
+        file.write_bytes(b'other content')
+        self.assertIn('(other digest)',send(evidence=[entry])['text'])
+        self.assertEqual(plan(),kept)
+        file.write_bytes(b'failed, then passed')
+        reply=send(evidence=[entry])
+        self.assertEqual(reply['text'],'Each evidence file has the given digest.')
+        self.assertEqual(plan(),([log.seg(1)],{}))
+        # A repeated result adds no history.
+        entries=len(job()['history'])
+        send(evidence=[entry])
+        self.assertEqual(len(job()['history']),entries)
+        # One verified file releases the segment, and the reply still names each other file.
+        reply=send(evidence=[entry,dict(path=str(self.base)),dict(sha256='x'),'log'])
+        self.assertIn(f'{self.base} (no regular file)',reply['text'])
+        self.assertIn('evidence without a path (no path given)',reply['text'])
+        self.assertNotIn('the cleanup keeps',reply['text'])
+        self.assertEqual(plan()[0],[log.seg(1)])
+
+    def test_a_closed_result_takes_more_evidence_and_no_other_difference(self):
+        send,_,_=self.closed_batch()
+        first=dict(path=str(self.base/'a'),sha256='x')
+        send(evidence=[first])
+        send(evidence=[first,dict(path=str(self.base/'b'),sha256='y')])
+        for change in (dict(evidence=[first]),dict(),dict(evidence=[first,dict(path=str(self.base/'b'),sha256='y')],outcome='other')):
+            with self.subTest(change=change),self.assertRaisesRegex(ValueError,'conflicting closed result'):
+                send(**change)
+
+    def test_a_result_cannot_state_its_own_evidence_check(self):
+        send,plan,job=self.closed_batch()
+        send(evidence_check=dict(files=[dict(path='a',state='verified')]))
+        self.assertNotIn('evidence_check',job()['improvement'])
+        self.assertEqual(plan()[0],[])
 
     def test_relocate_rejects_a_destination_inside_the_store(self):
         reader=self.base/'reader.json'
@@ -284,7 +388,9 @@ class LogbookTests(unittest.TestCase):
             s.finish_boundary()
 
     def close_result(self,job,**args):
-        report=dict(dict(handoff=job['handoff'],owner='owner',outcome='replayed',test_ref='case:17',
+        proof=self.base/'replay.log'
+        proof.write_text('replayed')
+        report=dict(dict(evidence=[dict(path=str(proof),sha256=log.digest(proof.read_bytes()))],handoff=job['handoff'],owner='owner',outcome='replayed',test_ref='case:17',
                          status='closed',dispositions={}),**args)
         return self.cli('result',1,data=report)
 
@@ -413,7 +519,8 @@ class LogbookTests(unittest.TestCase):
         job=self.batch(groups)
         hand=self.cli('improvement-start',1)
         citation=hand['knowledge_candidates'][0]['resolution']
-        self.assertEqual((citation['state'],citation['citations'][0]['locator']),('verified',self.locator))
+        self.assertEqual((citation['state'],citation['citations'][0]['locator']),('resolved',self.locator))
+        self.assertTrue(citation['citations'][0]['statement_text'])
         self.assertEqual(hand['signals']['correction']['confirmed'],2)
         self.assertEqual(hand['signals']['frustration']['unconfirmed'],1)
         self.assertEqual(hand['originals_needed'],['7:1'])

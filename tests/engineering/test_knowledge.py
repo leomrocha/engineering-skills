@@ -1,5 +1,6 @@
 """Offline tests through the installed knowledge commands."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -42,7 +43,9 @@ class Knowledge(unittest.TestCase):
 
     @needs_old_schema
     def test_chain(self):
-        case = json.loads((ROOT/'kb/example.json').read_text())
+        # kb/promote.py gives the rule versions of the previous snapshot: a new version can need another input.
+        case = dict(json.loads((ROOT/'kb/example.json').read_text()),
+                    rule_versions=json.loads(os.environ.get('KB_TEST_RULE_VERSIONS') or '{}'))
         path = self.work/'case.json'
         for values,scope,expected in [([True],'applicable','PASS'),([False],'applicable','FAIL'),
                                       ([],'applicable','UNKNOWN'),([True,False],'applicable','CONFLICT'),

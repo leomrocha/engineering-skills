@@ -21,7 +21,7 @@ Identify the source of the changed item: the parent requirement, the source edit
 
 3. **Change method**
 
-Call `select` of `knowledge-search` with the kind, the goal and the scope of the project baseline. Evaluate `R-SEH-CHANGE-IMPACT` with `evaluate` when its scope fits the change. For a search that completes with no applicable method, report "absent method" with the query. For a search that stops at a limit, report "unresolved" with the limit.
+Call `select` of `knowledge-search` with the kind, the goal and the scope of the project baseline. Evaluate `R-SEH-CHANGE-IMPACT` with `evaluate` when its scope fits the change. A row with the `match` value `words of goal and scope` is a candidate without an evaluation. When `select` gives no applicable method, call `search_kbs` with the words of the goal. When this search also completes with no applicable method, report "absent method" with both queries. For a search that stops at a limit, report "unresolved" with the limit.
 
 
 4. **List of dependents**

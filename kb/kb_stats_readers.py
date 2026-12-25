@@ -52,13 +52,14 @@ REASONS = {
     'journal': 'committed content waits in a write-ahead log that SQLite can read only with a new file beside the store',
     'unknown_schema': 'no reader knows the schema',
     'no_relation': 'the store has no table or column for this count',
-    'no_date_in_question': 'the request gives no date for validity counts',
     'needs_exact': 'fast mode reads row counts only; exact mode gives this count',
+    'no_date_in_question': 'the request gives no date (--as-of), and this count needs one',
     'budget': 'the time budget ended; run the store again with a larger --seconds or without it',
     'interrupted': 'the operator stopped the observation',
     'no_record': 'the store holds no record that gives this value',
     'not_recorded': 'no table records this property',
     'no_index': 'the index file is absent',
+    'vector_definition': 'the vector model that kb.json or the settings name has a fault; kb/vector_index.py models --db PATH names it',
     'unsupported': 'the SQLite library lacks the function that this count needs',
     'adapter': 'the catalog has no query adapter for this file format',
     'read_error': 'SQLite refuses the statement',
@@ -75,7 +76,6 @@ def metric(id, group, definition, relation, where='', key='', *, distinct=False,
     METRICS.append(Metric(id, group, definition, relation, where, key, distinct, by, value))
 
 
-CURRENT = '(valid_from IS NULL OR valid_from<=:as_of) AND (valid_until IS NULL OR valid_until>:as_of)'
 LIFECYCLE = ("CASE WHEN valid_until<=:as_of THEN 'ended' WHEN valid_from>:as_of THEN 'future' ELSE 'current' END")
 PASSAGE_EDITION = '{src_source_passage} p JOIN {document_section} s USING(section_id)'
 
@@ -225,6 +225,12 @@ metric('facts_by_validity', 'quality', 'Facts for each state of their validity d
        key='fact_id', by=LIFECYCLE)
 metric('stale_facts', 'quality', 'Facts whose validity ended on or before the as-of date.', '{kb_fact}',
        'valid_until<=:as_of', 'fact_id')
+metric('facts_with_start_date', 'quality', 'Facts with a recorded start date of their validity.', '{kb_fact}',
+       "coalesce(valid_from,'')<>''", 'fact_id')
+metric('facts_with_end_date', 'quality', 'Facts with a recorded end date of their validity.', '{kb_fact}',
+       "coalesce(valid_until,'')<>''", 'fact_id')
+metric('facts_without_dates', 'quality', 'Facts without a start date and without an end date.', '{kb_fact}',
+       "coalesce(valid_from,'')='' AND coalesce(valid_until,'')=''", 'fact_id')
 metric('superseded_editions', 'quality', 'Editions with a recorded successor.', '{edition_successor}',
        key='previous_edition_id', distinct=True)
 metric('withdrawals_by_table', 'quality', 'Removed records that the history table keeps, for each table.',
@@ -642,14 +648,14 @@ def read_metric(reader, item, mode, approximate):
             found[row[0]] = found.get(row[0], 0) + 1
         return dict(rows=[dict(key=key, value=found[key]) for key in sorted(found)], status='exact')
     relation, where = reader.expand(item.relation), reader.expand(item.where)
+    if reader.as_of is None and ':as_of' in item.where + (item.by or ''):
+        raise StoreError('no_date_in_question')
     if plain(item):
         return row_count(reader, relation.strip('"').replace('""', '"'), approximate and mode == 'fast')
     if mode != 'exact':
         raise StoreError('needs_exact')
     count = item.value or (f'count(DISTINCT {item.key})' if item.distinct else 'count(*)')
     values = {name: reader.as_of for name in ('as_of',) if ':as_of' in relation + where + (item.by or '')}
-    if values and reader.as_of is None:
-        raise StoreError('no_date_in_question')
     tail = f' FROM {relation}' + (f' WHERE {where}' if where else '')
     if item.by:
         return dict(rows=groups(reader.rows(f'SELECT {item.by},{count}{tail} GROUP BY 1 ORDER BY 2 DESC,1', values)),
@@ -775,15 +781,25 @@ def word_index(source, token, mode, as_of, deadline):
     return index_file(path, source, read)
 
 
+def vector_set(key, value, state, token):
+    """One set of vectors from its mark. The key is NAME@COMMIT, or sha256:<32> for the choice of a project."""
+    key, _, size = key.removeprefix('ready:').rpartition(':')
+    name, _, revision = key.rpartition('@')
+    if not name:
+        name, revision = json.loads(state.get(f'definition_text:{key}', '{}')).get('name', ''), key
+    return dict(model=name, model_revision=revision, size=int(size), state='ready' if value == token else 'stale')
+
+
 def vector_index(source, token, mode, as_of, deadline):
-    path = local_models.vector_index_path(source)
+    try:
+        path = Path(local_models.vector_model(local_models.settings(), source)['index'])
+    except ValueError:
+        return dict(state='unavailable', reason='vector_definition', metrics={})
 
     def read(result):
         with closing(Reader(path, as_of=as_of, deadline=deadline)) as reader:
             state = dict(tuple(row) for row in reader.rows('SELECT key,value FROM vector_state'))
-            sets = [dict(model=key.split(':', 2)[1].rpartition('@')[0], model_revision=key.split(':', 2)[1].rpartition('@')[2],
-                         size=int(key.rsplit(':', 1)[1]), state='ready' if value == token else 'stale')
-                    for key, value in sorted(state.items()) if key.startswith('ready:')]
+            sets = [vector_set(key, value, state, token) for key, value in sorted(state.items()) if key.startswith('ready:')]
             result.update(version=state.get('version'), sets=sets, reason=None,
                           state='ready' if sets and all(item['state'] == 'ready' for item in sets) else
                           'stale' if sets else 'incomplete')

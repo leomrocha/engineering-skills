@@ -611,6 +611,88 @@ class Planning(unittest.TestCase):
         result = plan(request)
         self.assertIn("cycle", result["unavailable"][0]["prerequisite"])
 
+    def procedure(self, key, **fields):
+        return dict(stage(key, "Use " + key, "Clearance finding"), scope="gap", source_refs=["source"], **fields)
+
+    def procedures(self, *rows, **fields):
+        return plan(case(fields.pop("routes", []), procedures=list(rows),
+                         evidence=[dict(id="source", revision="S1", applicable=True)], **fields))
+
+    def test_procedure_that_supports_the_requested_purpose_is_an_alternative(self):
+        result = self.procedures(
+            self.procedure("main"),
+            self.procedure("second", purpose="Check fatigue", supported_purposes=["Check installed fit"]),
+            self.procedure("other", purpose="Check fatigue", supported_purposes=["Check wear"]),
+            self.procedure("alone", purpose="Check fatigue"))
+        self.assertEqual({row["id"]: row["purpose"] for row in result["alternatives"]},
+                         {"main": "Check installed fit", "second": "Check installed fit"})
+        self.assertEqual({row["id"]: row["prerequisite"] for row in result["unavailable"]}, {
+            "other": "Procedure purpose differs: Check fatigue", "alone": "Procedure purpose differs: Check fatigue"})
+
+    def test_supplied_route_with_the_id_of_a_procedure_names_the_procedure_that_stays_out(self):
+        supplied = route("main", "local_check", "Clearance finding",
+                         [stage("measure", "Measure the gap", "Clearance finding", observations=["source"])])
+        result = self.procedures(self.procedure("main"), routes=[supplied])
+        self.assertEqual([row["kind"] for row in result["alternatives"]], ["local_check"])
+        row, = result["unavailable"]
+        self.assertEqual(row["id"], "main")
+        self.assertIn("the plan shows the supplied route", row["prerequisite"])
+        self.assertEqual(self.procedures(self.procedure("main"))["unavailable"], [])
+
+    def test_conditions_compare_by_value_and_unit(self):
+        force = lambda value, unit: dict(value=value, unit=unit)
+        for requested, declared, applies in (
+            (20, 20.0, True), (force(5, "kN"), force(5000, "N"), True), (force(5, "kN"), force(8, "kN"), False),
+            (force(5, "kN"), force(5, None), False), (True, 1, False), ("007", 7, False), (None, 20, False),
+        ):
+            with self.subTest(requested=requested, declared=declared):
+                conditions = {} if requested is None else dict(load=requested)
+                supplied = route("a", "local_check", "Clearance finding", [
+                    stage("measure", "Measure the gap", "Clearance finding", observations=["source"])],
+                    conditions=dict(load=declared))
+                result = self.procedures(self.procedure("b", conditions=dict(load=declared)),
+                                         routes=[supplied], conditions=conditions)
+                self.assertEqual([row["id"] for row in result["alternatives"]], ["a", "b"] if applies else [])
+                reasons = {row["id"]: row["prerequisite"] for row in result["unavailable"]}
+                self.assertEqual(reasons, {} if applies else {
+                    "a": "route operating conditions differ",
+                    "b": "Procedure context " + ("missing" if requested is None else "different") + " load"})
+
+    def test_evidence_of_another_condition_stands_beside_the_request(self):
+        rows = [stage("measure", "Measure the gap", "Clearance finding", observations=["source"])]
+
+        def planned(declared, **fields):
+            return plan(case([route("a", "local_check", "Clearance finding", rows)], conditions=dict(temperature=20), evidence=[
+                dict(id="source", revision="S1", applicable=True), dict(id="hot", revision=1, applicable=True, conditions=declared, **fields)]))
+
+        result = planned(dict(temperature=80))
+        self.assertEqual([row["value"] for row in result["functional_context"]["competing"]["temperature"]], [20, 80])
+        self.assertIn("The values of temperature differ: 20 (request.conditions), 80 (evidence.hot).", result["recommendation"]["reason"])
+        self.assertEqual([row["id"] for row in result["alternatives"]], ["a"])
+        self.assertIn("80 (unit not stated) (evidence.hot)",
+                      planned(dict(temperature=dict(value=80, unit=None)))["recommendation"]["reason"])
+        for same in (planned(dict(temperature=20.0)), planned({}), planned(dict(temperature=80), purpose="another purpose")):
+            self.assertEqual(same["functional_context"]["competing"], {})
+        self.assertEqual(planned(dict(temperature=[80]))["functional_context"]["competing"]["temperature"][1]["value"], [80])
+
+    def test_a_stage_output_path_names_its_purpose_and_the_rule(self):
+        row = dict(stage("measure", "Measure the gap", "Clearance finding"), write=dict(path="out.yaml"))
+        result = plan(case([route("a", "local_check", "Clearance finding", [row])]))
+        self.assertEqual(result["unavailable"][0]["prerequisite"], "stage output out.yaml: the launcher accepts .json files only")
+
+    def test_chain_of_any_length_gives_a_plan(self):
+        rows = [stage(f"s{index}", "Step", "Clearance finding" if index == 3000 else "part",
+                      prerequisites=[f"s{index - 1}"] if index else []) for index in range(3001)]
+        result = plan(case([route("long", "local_check", "Clearance finding", rows)]))
+        found, = result["alternatives"]
+        self.assertEqual([row["id"] for row in found["stages"]], [row["id"] for row in rows])
+        rows[0]["prerequisites"] = ["s3000"]
+        self.assertEqual(plan(case([route("long", "local_check", "Clearance finding", rows)]))["unavailable"],
+                         [dict(id="long", prerequisite="stage dependency cycle at s0")])
+        rows[0]["prerequisites"] = ["zz"]
+        self.assertEqual(plan(case([route("long", "local_check", "Clearance finding", rows)]))["unavailable"],
+                         [dict(id="long", prerequisite="missing stage zz")])
+
     def test_route_edits(self):
         request = pump()
         request["routes"][0]["input_versions"] = {"drawing": "A"}

@@ -310,25 +310,13 @@ $('search').onsubmit = e => {
   if(args.annotation_filters&&args.access!=='local'){
     $('notice').textContent='Fact annotation filters require local indexed search.';return;
   }
-  if (['semantic','hybrid'].includes(args.mode)) {
-    $('notice').textContent='Semantic and hybrid search are unavailable in this runtime. Choose a lexical search mode.';
-    return;
-  }
   if ($('kind').value) args.kinds=[$('kind').value];
   if ($('subject').value.trim()) args.subject=$('subject').value.trim();
   if ($('language').value.trim()) args.language=$('language').value.trim();
   const names = [...new Set([$('source').value,...$('sources').value.split(',')].map(s=>s.trim()).filter(Boolean))];
   if (names.length) args.sources = names;
-  if (args.access !== 'local') {
-    args.public_query = $('phrase').value;
-    delete args.page_size;
-    delete args.offset;
-  }
+  if (args.access !== 'local') args.public_query = $('phrase').value;
   if (args.access === 'live' && $('resource').value) args.dbpedia_resource = $('resource').value;
-  if (args.access !== 'local' && ['semantic','hybrid'].includes(args.mode)) {
-    $('notice').textContent='Semantic and hybrid modes require local indexed search.';
-    return;
-  }
   search(args,{trail:[]});
 };
 function closeSuggestions(){
@@ -342,7 +330,7 @@ function queryHistory(){
   try{return JSON.parse(sessionStorage.getItem('kb-search-history')||'[]').filter(x=>x&&typeof x.term==='string');}
   catch{return [];}
 }
-function rememberQuery(args){
+function rememberQuery({snapshot,...args}){
   if(args.access!=='local')return;
   const history=queryHistory().filter(item=>JSON.stringify(item)!==JSON.stringify(args));
   history.unshift({...args});
@@ -408,15 +396,7 @@ $('term').addEventListener('keydown',event=>{
   }
 });
 document.addEventListener('click',event=>{if(!event.target.closest('.search-query'))closeSuggestions();});
-$('access').addEventListener('change',()=>{
-  for(const option of $('search-mode').options)if(['semantic','hybrid'].includes(option.value))option.disabled=true;
-  if($('access').value!=='local'&&['semantic','hybrid'].includes($('search-mode').value))$('search-mode').value='auto';
-});
 async function search(args, options={}) {
-  if (['semantic','hybrid'].includes(args.mode)) {
-    $('notice').textContent='Semantic and hybrid search are unavailable in this runtime. Choose a lexical search mode.';
-    return;
-  }
   const serial = ++searchSerial;
   searchAbort?.abort();searchAbort=new AbortController();
   $('notice').textContent = 'Searching… Follow the request in My activity.';
@@ -429,15 +409,21 @@ async function search(args, options={}) {
       if(!args.offset)rememberQuery(args);
     }
   } catch (e) {
-    if (serial === searchSerial&&e.name!=='AbortError') $('notice').replaceChildren(
+    // The records changed after the first page. A new list starts at its first page, and the shown page stays.
+    if (serial === searchSerial&&args.snapshot&&e.message.includes('search snapshot mismatch')) {
+      const {snapshot,...restart}=args;
+      $('notice').replaceChildren(document.createTextNode('The knowledge base changed after the first page. The results below come from the earlier state. '),
+        button('Restart search',()=>search({...restart,offset:0},{trail:[]})));
+    } else if (serial === searchSerial&&e.name!=='AbortError') $('notice').replaceChildren(
       document.createTextNode(e.message+' Previous results remain available. '),
       button('Retry search',()=>search(args,options)));
   } finally {if(serial===searchSerial)$('search-submit').disabled=false;}
 }
 function searchPage(offset){
   const w=work;if(!w||!w.args.page_size)return;
-  const trail=[...(w.searchTrail||[]),{...w.args}].slice(-20);
-  search({...w.args,offset},{trail});
+  // The snapshot keeps each page in the list of the first page.
+  const snapshot=w.data.page?.snapshot,args={...w.args,...(snapshot?{snapshot}:{})};
+  search({...args,offset},{trail:[...(w.searchTrail||[]),args].slice(-20)});
 }
 function restoreSearch(index){
   const entry=work?.searchTrail?.[index];if(!entry)return;
@@ -452,7 +438,7 @@ function searchPagination(data,trail=[]){
   back.disabled=page.offset===0;
   const next=button('Next results',()=>searchPage(page.next_offset??page.offset+page.page_size));
   next.disabled=!page.has_more;
-  controls.append(back,sub('Results '+(page.offset+1)+'–'+(page.offset+data.matches.length)),next);
+  controls.append(back,sub('Results '+(page.offset+1)+'–'+(page.offset+data.matches.length)+(page.total==null?'':' of '+page.total)),next);
   if(trail.length){
     const history=el('div','search-back-history',label('Search navigation'));
     history.append(...trail.map((entry,index)=>button(entry.term+' · '+(entry.offset||0),()=>restoreSearch(index),'history-chip')));
@@ -1487,7 +1473,7 @@ function monitor() {
   }
   if (!current) {
     panel.replaceChildren(h(selected?'Request unavailable in this view':scope.length?'No matching event':'No calls to display'),
-      sub(purple?'Connect a Streamable HTTP client to '+location.origin+'/mcp. Independent stdio calls are outside this log.':'Browse or search to see your own calls here.'));
+      sub(purple?'Connect a Streamable HTTP client to '+location.origin+'/mcp. Independent stdio calls are outside this log.':'A search or an opened record adds its calls here.'));
     if (selected) panel.append(button('Return to list',() => {selected=null;monitor();}));
     return;
   }

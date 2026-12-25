@@ -42,6 +42,13 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(rows[0]["session"], "session-a")
         self.assertEqual(rows[0]["project"], "project-a")
 
+    def test_a_no_break_space_stays_and_a_line_break_writes_no_event(self):
+        value = "10\u202f000 l/min\u00a0: refused"
+        self.assertIsNotNone(incidents.emit(self.store, "interaction.signal", reason=value))
+        self.assertIsNone(incidents.emit(self.store, "interaction.signal", reason="line 1\nline 2"))
+        rows, diagnostics = incidents.events(self.store)
+        self.assertEqual((diagnostics, [row["reason"] for row in rows]), ([], [value]))
+
     def test_reader_ignores_markdown_and_deduplicates_retry(self):
         event = dict(event_id="stable", project="project-a", session="session-a", kind="submission",
                      captured_at="first", source_event_id="host-1")
@@ -96,6 +103,19 @@ class IncidentTests(unittest.TestCase):
         for prompt in ("I'm exhausted.", "I give up.", "I got tired and angry.",
                        "I am enraged.", "Fuckgin useless idiot."):
             self.assertTrue(any(row["severity"] == 4 for row in incidents.signal_matches(prompt)), prompt)
+
+    def test_signals_read_english_and_french_and_no_technical_sentence(self):
+        for prompt in ("The furious wind load useless member check", "Incompetent rock at 5 m", "The raging river scour",
+                       "C'est inutile de souder ici ?", "Le moment nul au n\u0153ud", "V\u00e9rifie si c'est faux", "Le vent furieux"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(incidents.signal_matches(prompt), [])
+        for prompt, signal in (("You are useless.", "insult"), ("I'm furious", "rage"), ("Tu t'es tromp\u00e9 de plan", "wrong_result"),
+                               ("Tu as oubli\u00e9 le toit", "missing_work"), ("Je n'ai pas autoris\u00e9 \u00e7a", "unauthorized_action"),
+                               ("Je te l'ai d\u00e9j\u00e0 dit", "repeat_order"), ("J'en ai marre", "frustration"),
+                               ("Je suis furieux", "rage"), ("Tu es nul", "insult")):
+            with self.subTest(prompt=prompt):
+                self.assertEqual([row["signal"] for row in incidents.signal_matches(prompt)], [signal])
+        self.assertEqual(incidents.SIGNAL_LANGUAGES, ("en", "fr"))
 
     def test_signal_rules_keep_offsets_and_ignore_quoted_examples(self):
         prompt = 'You used the wrong drawing. Example: "you are an idiot" I corrected you.'

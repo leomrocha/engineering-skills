@@ -795,7 +795,7 @@ class ProjectRecords(unittest.TestCase):
         self.put("twice.json", b'{"terms": {"a": "1"}, "terms": {"a": "2"}}')
         self.put("nan.json", b'{"terms": {"a": NaN}}')
         self.put("list.json", [1])
-        (self.root / "outside.json").write_text('{"terms": {"a": "outside"}}')
+        (self.root / "outside.json").write_text('{"terms": {"a": "content of another folder"}}')
         (self.project / "link.json").symlink_to(self.root / "outside.json")
         cases = {
             "readable direct project file": [dict(path=name) for name in (
@@ -814,7 +814,9 @@ class ProjectRecords(unittest.TestCase):
                     self.assertIn(reason, gap["reason"])
                     self.assertEqual([row["section"] for row in result["evidence"]], [1])
                     self.assertIn("Post \u2014 support", result["markdown"])
-                    self.assertNotIn("outside", result["markdown"])
+                    self.assertNotIn("content of another folder", result["markdown"])
+                    self.assertIn("## Open points\n\n- Section 1 (dictionary)", result["markdown"])
+                    self.assertNotIn(str(self.root), result["markdown"])
         both = self.render(dict(section("dictionary", terms={"a": "b"}), record=dict(path="good.json")), expected=1)
         self.assertIn("not both", both["gaps"][0]["reason"])
         shape = self.render(dict(kind="dictionary", record=dict(path="list.json")), expected=1)

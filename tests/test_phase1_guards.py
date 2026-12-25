@@ -134,10 +134,10 @@ class GuardTests(unittest.TestCase):
         ref = self.authorize_measure("alias-write", alias.name)
         self.assertEqual(self.governed("alias-write", ref, alias.name)["status"], "PENDING")
         alias.symlink_to(real.name)
-        with self.assertRaisesRegex(ValueError, "direct project JSON"):
+        with self.assertRaisesRegex(ValueError, "a link leads to another file"):
             self.authorize_measure("indirect", alias.name, digest(real.read_bytes()))
         with patch.object(registry, "invoke") as worker:
-            with self.assertRaisesRegex(ValueError, "direct project JSON"):
+            with self.assertRaisesRegex(ValueError, "a link leads to another file"):
                 self.run_job("alias-write")
             worker.assert_not_called()
         ref = self.authorize_measure("wrong-digest", real.name, digest(real.read_bytes()), "1" * 64)
@@ -317,8 +317,8 @@ class GuardTests(unittest.TestCase):
         recheck = self.conversion("recheck", recheck={"reason": "verify repaired fixture", "previous_request_id": "failed"})
         self.assertEqual(recheck["status"], "PENDING")
         recovered = self.run_job("recheck")
-        self.assertEqual(recovered["status"], "PROVISIONAL")
-        self.assertEqual(recovered["technical_status"], "VERIFIED")
+        self.assertEqual((recovered["status"], recovered["technical_status"]), ("CONFLICT", "VERIFIED"))
+        self.assertIn("The receipts disagree on", recovered["gap"])
         after_recheck = self.conversion("after-recheck")
         self.assertEqual(after_recheck["status"], "CONFLICT")
         self.assertNotIn("reuse", after_recheck)
@@ -336,6 +336,285 @@ class GuardTests(unittest.TestCase):
         corrected = self.run_job("after-recheck")
         self.assertEqual(corrected["reuse"]["id"], "recheck")
         self.assertEqual(corrected["status"], "VERIFIED")
+
+    def die(self, ident, name, action):
+        """End the process of a run at one point. The system frees the lock of its claim."""
+        with patch.object(operations, name, side_effect=action), self.assertRaises(KeyboardInterrupt):
+            self.run_job(ident)
+
+    def dead_worker(self, ident):
+        with patch.object(registry, "invoke", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_job(ident)
+
+    def test_a_dead_run_and_a_live_run_have_different_replies(self):
+        self.conversion("dead")
+        self.dead_worker("dead")
+        for reply in (operations.job_action(self.store, "status", "dead"),
+                      self.run_job("dead"), operations.continue_goal(self.store, "dead")):
+            self.assertEqual((reply["status"], reply["claim_state"], reply["available_commands"]), ("CLAIMED", "ENDED", ["eng_sk recover dead"]))
+            self.assertRegex(reply["gap"], r"^The process \d+ that ran this request since .*Z ended without a result\.$")
+            self.assertEqual(cli.exit_code("status", reply), 1)
+        task = operations.job_action(self.store, "status", "dead", detail="task")
+        self.assertEqual((task["control"]["claim_state"], task["control"]["next"]), (
+            "ENDED", "eng_sk recover dead sets the request to INTERRUPTED. eng_sk resume dead then runs it again."))
+        # A killed process leaves its lock file without a lock.
+        claim = self.store.base / "claims" / (self.store.snapshot()["jobs"]["dead"]["claim"] + ".lock")
+        self.assertFalse(claim.exists())
+        claim.write_bytes(b"")
+        self.assertEqual(operations.job_action(self.store, "status", "dead")["claim_state"], "ENDED")
+        recovered = self.invoke("recover", request_id="dead", force=False)
+        self.assertEqual((recovered["status"], recovered["gap"]), ("INTERRUPTED", "The process that ran this request ended without a result."))
+        self.assertEqual(self.run_job("dead")["status"], "VERIFIED")
+
+    def test_a_claim_of_an_earlier_version_names_both_commands(self):
+        self.conversion("old-claim")
+        with self.store.transaction() as state:
+            state["jobs"]["old-claim"].update(status="CLAIMED", claim="a" * 64)
+        reply = operations.job_action(self.store, "status", "old-claim")
+        self.assertEqual((reply["claim_state"], reply["available_commands"]), ("UNKNOWN", ["eng_sk recover old-claim", "eng_sk cancel old-claim"]))
+        self.assertEqual(reply["gap"], "A run claimed this request at a time that the record does not give. The record names no "
+                                       "process, so its state is unknown.")
+
+    def test_recover_keeps_a_live_run_and_a_forced_recovery_names_the_replaced_one(self):
+        self.conversion("live")
+        seen, calls, invoke = [], [], registry.invoke
+
+        def worker(snapshot, inputs):
+            calls.append(inputs)
+            if len(calls) == 1:
+                seen.append(self.invoke("recover", request_id="live", force=False))
+                seen.append(self.invoke("status", request_id="live", detail=None, since=None, reference=None))
+                self.assertEqual(self.store.snapshot()["jobs"]["live"]["status"], "CLAIMED")
+                seen.append(self.invoke("recover", request_id="live", force=True))
+                seen.append(self.run_job("live"))
+            return invoke(snapshot, inputs)
+
+        with patch.object(registry, "invoke", side_effect=worker):
+            first = self.run_job("live")
+        running, shown, forced, second = seen
+        self.assertEqual([row["claim_state"] for row in (running, shown)], ["RUNNING", "RUNNING"])
+        self.assertIn(f"The process {running['runner_process']['pid']} runs this request since ", running["gap"])
+        self.assertEqual((running["available_commands"], running["next"]), (
+            ["eng_sk cancel live"], "eng_sk recover live --force ends the claim of a process that does not answer."))
+        self.assertEqual((forced["status"], second["status"], len(calls)), ("INTERRUPTED", "VERIFIED", 2))
+        self.assertEqual((first["status"], first["current"], first["gap"], cli.exit_code("resume", first)),
+                         ("INTERRUPTED", False, "another claim replaced this run", 1))
+        state = self.store.snapshot()
+        self.assertEqual((state["jobs"]["live"]["status"], [row["reason"] for row in state["quarantine"]]),
+                         ("VERIFIED", ["another claim replaced this run"]))
+
+    def test_a_governed_request_without_a_publication_resumes_or_ends_after_a_dead_run(self):
+        for action, status in (("resume", "VERIFIED"), ("cancel", "CANCELLED")):
+            with self.subTest(action=action):
+                name = f"dead-{action}.json"
+                self.prepare_write(f"dead-{action}", name)
+                self.dead_worker(f"dead-{action}")
+                self.assertTrue(self.store.snapshot()["jobs"][f"dead-{action}"]["effect_handoff"])
+                self.assertEqual(self.invoke("recover", request_id=f"dead-{action}", force=False)["status"], "INTERRUPTED")
+                self.assertEqual(self.invoke(action, request_id=f"dead-{action}")["status"], status)
+                self.assertEqual((self.project / name).exists(), action == "resume")
+
+    def test_cancel_names_the_file_that_a_dead_run_already_replaced(self):
+        self.prepare_write("replaced", "replaced.json")
+        publish = operations.publish_candidate
+
+        def stop_after(path, receipt):
+            publish(path, receipt)
+            raise KeyboardInterrupt
+
+        self.die("replaced", "publish_candidate", stop_after)
+        self.invoke("recover", request_id="replaced", force=False)
+        reply = self.invoke("cancel", request_id="replaced")
+        output = reply["published_output"]
+        self.assertEqual((reply["status"], output["target"], output["digest"], output["state"]),
+                         ("CANCELLED", "replaced.json", digest({"result": 2}), "PUBLISHED"))
+        self.assertIn("The file replaced.json holds the output of this request.", reply["gap"])
+        self.assertEqual((reply["publication"]["status"], json.loads((self.project / "replaced.json").read_text())),
+                         ("PUBLISHED_BEFORE_CANCEL", {"result": 2}))
+        control = operations.job_action(self.store, "status", "replaced", detail="task")["control"]
+        self.assertEqual(control["published_output"]["target"], "replaced.json")
+
+    def test_no_output_candidate_of_a_dead_run_stays_without_a_report(self):
+        foreign = self.project / ".eng-sk-x.pending"
+        foreign.write_bytes(b"foreign")
+        stage = operations.stage_publication
+
+        def before_journal(path, data, claim):
+            stage(path, data, claim)
+            raise KeyboardInterrupt
+
+        def before_replace(path, receipt):
+            raise KeyboardInterrupt
+
+        for ident, name, stop, action, status in (
+                ("orphan", "stage_publication", before_journal, "resume", "VERIFIED"),
+                ("orphan-cancel", "stage_publication", before_journal, "cancel", "CANCELLED"),
+                ("registered", "publish_candidate", before_replace, "cancel", "CANCELLED")):
+            with self.subTest(ident=ident):
+                self.prepare_write(ident, ident + ".json")
+                self.die(ident, name, stop)
+                pending = [path.name for path in self.project.glob(".eng-sk-*.pending") if path != foreign]
+                self.assertEqual(len(pending), 1)
+                self.invoke("recover", request_id=ident, force=False)
+                reply = self.invoke(action, request_id=ident)
+                self.assertEqual((reply["status"], reply["removed_candidate"]), (status, pending[0]))
+                self.assertEqual(list(self.project.glob(".eng-sk-*.pending")), [foreign])
+                self.assertEqual((self.project / (ident + ".json")).exists(), action == "resume")
+
+    def test_a_write_to_a_record_of_the_stage_control_waits_for_an_authorization(self):
+        for number, (name, role) in enumerate({"versions.json": "version record", "Versions.json": "version record",
+                                               "architect.json": "reviewer record of the role architect",
+                                               "case.json": "case of the active route"}.items()):
+            with self.subTest(name=name):
+                path = self.project / name
+                if name == "Versions.json" and not path.exists():
+                    continue  # This file system separates the two spellings.
+                before = path.read_bytes() if path.exists() else None
+                previous = {} if before is None else {"previous_digest": digest(before)}
+                self.conversion(f"control-{number}", output_path=name, **previous)
+                reply = self.run_job(f"control-{number}")
+                self.assertEqual((reply["status"], reply["result"]), ("INTERRUPTED", {"result": 2}))
+                self.assertTrue(reply["gap"].startswith(f"The file {name} is a record of the stage control: {role}. "))
+                self.assertIn(f"eng_sk cancel control-{number} ends this request.", reply["gap"])
+                self.assertEqual(path.read_bytes() if path.exists() else None, before)
+                self.assertEqual(self.run_job(f"control-{number}")["status"], "INTERRUPTED")
+                self.assertEqual(self.invoke("cancel", request_id=f"control-{number}")["status"], "CANCELLED")
+        self.conversion("ordinary", output_path="ordinary.json")
+        self.assertEqual(self.run_job("ordinary")["status"], "VERIFIED")
+
+    def test_a_record_of_another_condition_stands_beside_the_value_of_the_request(self):
+        request = {"conditions": {"temperature_C": 80}, "input": {}}
+        rows = [dict(field="temperature_C", value=20, source="evidence.E1")]
+        found = state_module.functional_context(request, differing=rows)
+        self.assertEqual((found["conditions"]["temperature_C"], found["competing"]), (80, {"temperature_C": [
+            dict(value=80, source="request.conditions"), dict(value=20, source="evidence.E1")]}))
+        self.assertEqual(state_module.functional_context(request)["competing"], {})
+
+    def test_conditions_with_one_quantity_agree_and_an_unread_value_has_a_name(self):
+        force = lambda value, unit: dict(value=value, unit=unit)
+
+        def context(first, second):
+            return state_module.functional_context({"conditions": {"load": first}}, [("evidence.E1", {"conditions": {"load": second}})])
+
+        for first, second, agree in ((20, 20.0, True), (force(5, "kN"), force(5000, "N"), True), (force(5, "kN"), force(9, "kN"), False),
+                                     (force(5, "kN"), force(5, None), False), (True, 1, False), ("20", 20, False)):
+            with self.subTest(first=first, second=second):
+                found = context(first, second)
+                self.assertEqual((found["conditions"], list(found["competing"])), ({"load": first}, []) if agree else ({}, ["load"]))
+                self.assertNotIn("unread", found)
+        found = context(5, [5, 6])
+        self.assertEqual((found["conditions"], found["unread"]),
+                         ({"load": 5}, [dict(field="load", source="evidence.E1", reason="unsupported value type")]))
+
+    def test_a_no_break_space_is_text_and_no_part_of_an_id(self):
+        for value in ("10\u202f000 N", "Quel d\u00e9bit\u00a0?"):
+            self.assertEqual(state_module.text(value), value)
+            with self.assertRaises(ValueError):
+                state_module.text(value, strict=True)
+        for value in ("a\nb", "a\u200bb", "\u00a0", "", None, 3):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                state_module.text(value)
+        with self.assertRaisesRegex(ValueError, "expected text"):
+            self.conversion("job\u00a01")
+
+    def test_a_failure_of_the_host_is_not_reused_and_the_messages_of_a_procedure_stay_with_the_job(self):
+        entry = self.project / "fixture-conversion.py"
+        entry.write_text('import json, sys\nsys.stderr.write("warning: extrapolated")\nprint(json.dumps({"result": 2}))\n')
+        contract = dict(entry=entry.name, owner="fixture", source="fixture", role="mechanical-engineer",
+                        operation="fixture-conversion", term="fixture check", conditions=self.conditions, checks=["result"],
+                        cases=[dict(input={"value": 2}, expected={"result": 2})])
+        staged = registry.stage(self.store, contract)
+        self.assertEqual(staged["cases"][0]["messages"]["text"], "warning: extrapolated")
+        registry.activate(self.store, "fixture-conversion", staged["revision"], self.store.snapshot()["active"]["fixture-conversion"],
+                          "reviewer")
+        self.conversion("host-1")
+        killed = ["/bin/sh", "-c", f"printf '{registry.STARTED.strip()}\\n' >&2; kill -9 $$"]
+        with patch.object(registry, "command", return_value=killed):
+            failed = self.run_job("host-1")
+        self.assertEqual((failed["status"], failed["stable_failure"], failed["gap"]),
+                         ("FAILED", False, "signal 9 ended the procedure"))
+        self.conversion("host-2")
+        for ident in ("host-2", "host-1"):
+            reply = self.run_job(ident)
+            self.assertEqual((reply["status"], (reply.get("receipt") or reply)["procedure_messages"]["text"]),
+                             ("VERIFIED", "warning: extrapolated"))
+        self.assertEqual(operations.compact_job(self.store.snapshot()["jobs"]["host-2"])["procedure_messages"]["bytes_total"], 21)
+
+    def test_a_result_names_absent_limits_and_keeps_stated_ones(self):
+        self.conversion("no-limits")
+        reply = self.run_job("no-limits")
+        self.assertEqual((reply["limits"], reply["limits_missing"]), (None, "the procedure states no limits of its result"))
+        self.install_helper("limited", self.conditions, {"value": 2}, limits="up to 40 C")
+        self.invoke("prepare", dict(request_id="limited", input={"value": 2}, conditions=self.conditions), operation="limited")
+        reply = self.run_job("limited")
+        self.assertEqual(reply["limits"], "up to 40 C")
+        self.assertNotIn("limits_missing", reply)
+
+    def test_the_journal_keeps_the_text_of_a_route_one_time(self):
+        for ident in ("route-1", "route-2", "route-old"):
+            prepared = self.conversion(ident, input={"value": ident})
+            self.assertEqual(digest(prepared["route"]), prepared["route_digest"])
+        state = self.store.snapshot()
+        jobs = [state["jobs"][ident] for ident in ("route-1", "route-2")]
+        self.assertEqual([list(state["route_texts"])] * 2, [[job["route_digest"]] for job in jobs])
+        self.assertTrue(all("route" not in job and len(encode(job)) < 8000 for job in jobs))
+        self.assertEqual(self.run_job("route-1")["status"], "VERIFIED")
+        # A job of an earlier version holds the text and stays usable.
+        with self.store.transaction() as state:
+            old = state["jobs"]["route-old"]
+            old["route"] = state["route_texts"][old.pop("route_digest")]
+        self.assertEqual(self.run_job("route-old")["status"], "VERIFIED")
+        with patch.dict(self.store.snapshot()["jobs"]["route-2"]), self.store.transaction() as state:
+            state["jobs"]["route-2"]["route_digest"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "route changed"):
+            self.run_job("route-2")
+
+    def test_a_calculation_gives_its_result_without_a_knowledge_source(self):
+        patch.stopall()
+        self.install_helper("bare", self.conditions, {"value": 2})
+        self.install_helper("no-source", self.conditions, {"value": 2}, aliases=[])
+        self.install_helper("needs-source", self.conditions, {"value": 2}, require_search=True)
+
+        def absent(_, tool, arguments):
+            self.assertEqual(tool, "list_kbs")
+            return dict(aliases=[dict(kb="engineering", availability="absent")])
+
+        def found(_, tool, arguments):
+            if tool == "list_kbs":
+                return dict(aliases=[dict(kb="engineering", revision="R1")])
+            return dict(outcome="complete", matches=[dict(kb="engineering", id="m", revision=1)],
+                        sources=[dict(kb="engineering", revision="R1", outcome="complete")])
+
+        def job(operation, ident, value=2):
+            return self.invoke("prepare", dict(request_id=ident, input={"value": value}, conditions=self.conditions), operation=operation)
+
+        with patch("mcp_catalog.coordinator") as coordinator:
+            coordinator.return_value.__enter__.return_value = (absent, None)
+            prepared = job("bare", "b1")
+            self.assertEqual((prepared["status"], prepared["evidence"]["evidence_status"]), ("PENDING", "UNKNOWN"))
+            gap = prepared["evidence"]["catalog_gaps"][0]
+            self.assertIn("knowledge source engineering: absent.", gap)
+            self.assertIn("data_root", gap)
+            reply = self.run_job("b1")
+            self.assertEqual((reply["status"], reply["result"]), ("VERIFIED", {"result": 2}))
+            compact = operations.compact_job(reply)
+            self.assertEqual(compact["evidence_status"], "UNKNOWN")
+            self.assertTrue(any("engineering" in str(row) for row in compact["missing_evidence"]))
+            self.assertEqual(job("no-source", "n1")["evidence"]["evidence_status"], "NOT_REQUIRED")
+            self.assertEqual(self.run_job("n1")["status"], "VERIFIED")
+            held = job("needs-source", "s1")
+            self.assertEqual((held["status"], held["gap"]), ("BLOCKED", "unknown or unavailable knowledge source"))
+            # A failed inventory gives the same result as an absent source.
+            coordinator.return_value.__enter__.side_effect = OSError("no catalogue")
+            self.assertEqual(job("bare", "b2")["evidence"]["catalog_gaps"], ["no catalogue"])
+            coordinator.return_value.__enter__.side_effect = None
+            coordinator.return_value.__enter__.return_value = (found, None)
+            job("bare", "b3", 3)
+            self.assertNotIn("evidence_check", self.run_job("b3"))
+            again = self.run_job("b3")
+        check = again["evidence_check"]
+        self.assertEqual((again["status"], check["state"], check["recorded_at"]), ("VERIFIED", "RECORDED_NOT_CHECKED", again["prepared_at"]))
+        self.assertNotIn("evidence_check", self.store.snapshot()["jobs"]["b3"])
 
     def test_receipt_comparison_is_order_independent_and_keeps_equal_sources(self):
         first = self.conversion("comparison-first")
@@ -473,7 +752,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual({source["id"] for alt in comparison["alternatives"]
                           for source in alt["sources"]}, {"terminal-original", "terminal-second"})
 
-    def test_g7_withdrawal_during_worker_keeps_late_result_provisional(self):
+    def test_g7_withdrawal_during_worker_keeps_the_late_result_open(self):
         self.conversion("g7-first")
         self.assertEqual(self.run_job("g7-first")["status"], "VERIFIED")
         self.conversion("g7-second", recheck={
@@ -505,7 +784,8 @@ class GuardTests(unittest.TestCase):
         with patch.object(registry, "invoke", side_effect=late_worker), \
                 patch.object(registry, "check_output", return_value=[]):
             late = self.run_job("g7-late")
-        self.assertEqual(late["status"], "PROVISIONAL")
+        self.assertEqual((late["status"], late["technical_status"], late["result"]), ("CONFLICT", "VERIFIED", {"result": 9}))
+        self.assertIn("No decision of the owner selects one.", late["gap"])
         self.assertEqual(digest(self.store.snapshot()["jobs"]["g7-first"]), prior_digest)
 
     def test_goal_revision_change_blocks_late_effect(self):

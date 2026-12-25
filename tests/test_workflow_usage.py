@@ -276,6 +276,25 @@ class WorkflowUsageTests(unittest.TestCase):
                 self.assertEqual(result["operations"]["transitions"], len(times))
                 self.assertEqual(result["operations"]["by_caller"], {"direct": len(times)})
 
+    def test_partial_route_values_give_no_total(self):
+        for request, times, total, observed in (
+            ("all", [20] * 10, 200, 200), ("part", [20] * 4 + [None] * 6, "UNKNOWN", 80), ("zero", [0], 0, 0),
+            ("none", [None, None], "UNKNOWN", "UNKNOWN"),
+        ):
+            with self.subTest(request=request):
+                for value in times:
+                    fields = {} if value is None else dict(duration_ms=value, response_bytes=value)
+                    incidents.emit(self.store, "route", request_id=request, outcome="routed", **fields)
+                result = self.run_cli("--request-id", request)
+                known = len(times) - times.count(None)
+                self.assertEqual(result["routes"], dict(
+                    count=len(times), outcomes={"routed": len(times)}, duration_ms=total, observed_ms=observed, timed=known,
+                    response_bytes=total, observed_bytes=observed, sized=known))
+                for name in ("route timing", "route response size"):
+                    self.assertEqual(name in result["missing_coverage"], known < len(times))
+                self.assertNotIn("route events", result["missing_coverage"])
+        self.assertEqual(result["interactions"]["signal_languages"], ["en", "fr"])
+
     def test_conflicting_entries_in_another_scope_do_not_suppress_local_evidence(self):
         for i, (project, session) in enumerate([("other", "session-a"), ("project-a", "other"),
                                                 ("foreign", "foreign")]):

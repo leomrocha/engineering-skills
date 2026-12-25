@@ -15,7 +15,7 @@ from mcp_catalog import records as retrieve
 import ontology
 from preflight import hash_file, json_bytes
 from rdfimport import Parsed
-from relational import identity
+from relational import allow_empty_kinds, identity
 from remap_review import records, verified_db
 from row_write import write
 from stage_nasa_definitions import INPUTS
@@ -30,6 +30,7 @@ SHACL_FILES = {'ed:OC-S016-shacl':'OC-S016-shacl.ttl'}
 SHACL_BASELINE = '9c6e4533c5df0205c6e3b0c748238a3446b9e2e1'
 SHACL_ONTOLOGY = '4ae042d08ab7464f0ebcb7f331cfd238cd0072a27adbaf43cedcab8d7bdb840b'
 OWNER = 'ontology-engineering'
+LIMITS = 'Publisher vocabulary wording. No local OWL kind, axiom, or change to the selected meaning.'
 
 
 def verified_definitions(archive, inventory, db, root, ledger, files):
@@ -87,7 +88,7 @@ def verified_definitions(archive, inventory, db, root, ledger, files):
             raise ValueError('stored lexical link lacks the exact publisher label')
         result.append(dict(id=mid,term=meaning['entity_id'],iri=iri,text=meaning['definition'],edition=edition,
                            locator=locator,raw_digest=raw_digest,passage_id=meaning['passage_id'],
-                           labels=label_rows,legacy_forms=[(r['form_id'],r['form_type']) for r in archived_links]))
+                           statement_kind='definition',limits=LIMITS,labels=label_rows,legacy_forms=[(r['form_id'],r['form_type']) for r in archived_links]))
     expected = 3 if files==SHACL_FILES else 11
     if len(result)!=expected or sum(len(r['labels']) for r in result)!=expected:
         raise ValueError('reviewed definition or lexical link count differs')
@@ -122,6 +123,9 @@ def snapshot(db):
 
 
 def apply(db,data,alternate):
+    """Store the statement of each record of data. An absent statement_kind or limits stays empty, and the lists
+    statement_kind_not_stated and limits_not_stated of the result name the statements."""
+    allow_empty_kinds(db)
     as_of, = db.execute('SELECT DISTINCT as_of FROM kb_reasoning_run').fetchone()
     ontology.use_as_of(db,as_of)
     graph = ontology.export_turtle(db,include_derived=True)
@@ -137,8 +141,8 @@ def apply(db,data,alternate):
         old[pid] = span['_last_updated_at']
         section = identity('sec',edition,locator)
         write(db,'document_section',(section,edition,locator))
-        kind = source.get('statement_kind','definition')
-        limits = source.get('limits','Publisher vocabulary wording. No local OWL kind, axiom, or change to the selected meaning.')
+        kind = source.get('statement_kind')
+        limits = source.get('limits') or ''
         write(db,'source_statement',(sid,section,kind,source['text'],
                 f"W3C vocabulary description for {source['iri']}",
                 limits,
@@ -194,7 +198,9 @@ def apply(db,data,alternate):
             or db.execute('PRAGMA integrity_check').fetchone()[0]!='ok'
             or db.execute('PRAGMA foreign_key_check').fetchone()):
         raise ValueError('the public domain graph or SQLite integrity differs')
+    absent = {key+'_not_stated':[r['id'] for r in data if not r.get(key)] for key in ('statement_kind','limits')}
     return dict(definitions=[{k:r[k] for k in r if k!='text'} for r in data],alternate=alternate,
+                **{key:ids for key,ids in absent.items() if ids},
                 ontology_content_sha256=ontology.rows_digest(db))
 
 

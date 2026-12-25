@@ -1,5 +1,7 @@
 """Search invented text rules for a task. Every database is new and holds invented rows."""
+from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -14,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 import ontology
 import rule_search
+from mcp_catalog import catalog_dispatch
 from test_ontology import AS_OF, new_db
 
 TASK = 'We build a pump for a hospital. The motor gets hot after one hour. The bolts of the housing come loose.'
@@ -229,7 +232,227 @@ class RuleSearch(unittest.TestCase):
             result = json.loads(done.stdout)
             self.assertEqual(names(result), ['now'])
             self.assertTrue(result['entries'][0]['rules'][0]['source'])
+            self.assertEqual(result['as_of'], AS_OF)
+            self.assertNotIn('dated', result)
             self.assertEqual(path.read_bytes(), before)
+
+    def test_a_request_without_a_date_gives_each_rule_with_its_dates(self):
+        db = new_db()
+        row = lambda name, **fields: dict(dict(rule_id=name, version=1, kind='case', condition='A motor gets hot.',
+                                               action='Act ' + name + '.', passage_id='psg:TEST-OD101-S4'), **fields)
+        ontology.load(db, dict(rules=[row('now'), row('ended', valid_until='2020-12-31'), row('later', valid_from='2999-01-01')]))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict('os.environ', XDG_CONFIG_HOME=folder):
+            path, task = Path(folder) / 'kb.sqlite3', Path(folder) / 'task.txt'
+            with sqlite3.connect(path) as copy:
+                db.backup(copy)
+            self.addCleanup(copy.close)
+            task.write_text(TASK, encoding='utf-8')
+            done = subprocess.run([sys.executable, '-B', ROOT / 'kb/rule_search.py', path, task, '--vectors', 'off'],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for result in (json.loads(done.stdout), self.tool(copy)):
+                self.assertIsNone(result['as_of'])
+                self.assertEqual(sorted(names(result)), ['ended', 'later', 'now'])
+                self.assertEqual(result['validity'], 'NO_DATE_IN_QUESTION')
+                self.assertEqual({item['id']: (item['valid_from'], item['valid_until']) for item in result['dated']},
+                                 {'ended': (None, '2020-12-31'), 'later': ('2999-01-01', None)})
+                self.assertIn('The question gives no date. 2 of the 3 records', result['dated_text'])
+                self.assertIn('ended until 2020-12-31', result['dated_text'])
+                shown = {rule['rule_id']: rule for entry in result['entries'] for rule in entry['rules']}
+                self.assertFalse({'valid_from', 'valid_until'} & shown['now'].keys())
+            dated = self.tool(copy, as_of='2020-01-01')
+            self.assertEqual((dated['as_of'], sorted(names(dated)), 'dated' in dated), ('2020-01-01', ['ended', 'now'], False))
+            self.assertEqual(dated['rules_outside_date'], 1)
+            self.assertIn('1 of 3 active rules are not valid on 2020-01-01', dated['rules_outside_date_text'])
+            self.assertNotIn('rules_outside_date', self.tool(copy))
+            done = subprocess.run([sys.executable, '-B', ROOT / 'kb/rule_search.py', path, task, '--vectors', 'off', '--as-of', '2026-01-01'],
+                                  capture_output=True, text=True)
+            self.assertEqual(json.loads(done.stdout)['rules_outside_date'], 2)
+
+
+class RelatedRules(unittest.TestCase):
+    """A search of invented documents: one inspection record in two editions, and the documents that state rules."""
+    DOCUMENTS = (('REC', 'Inspection record of the yard', ('REC-1', 'edition 1'), ('REC-2', 'edition 2')),
+                 ('RUL', 'Rules for tanks', ('RUL-1', 'edition 1')), ('HB', 'Operation handbook', ('HB-1', 'edition 1')),
+                 ('PA', 'Rules for paint', ('PA-1', 'edition 1')))
+    STATEMENTS = (('old', 'REC-1', 'scope_description', 'Item T-9 has an outlet valve for 4 bar.'),
+                  ('new', 'REC-2', 'scope_description', 'Item T-9 has an outlet valve for 5 bar.'),
+                  ('valve', 'RUL-1', 'scope_description', 'Each outlet valve closes at 90 % of its nominal pressure.'),
+                  ('pause', 'RUL-1', 'scope_description', 'A stop of less than 5 min is a pause.'),
+                  ('sign', 'HB-1', 'requirement', 'The operator marks each outlet valve.'),
+                  ('note', 'HB-1', 'reported_result', 'The operator saw one outlet valve.'),
+                  ('coat', 'PA-1', 'scope_description', 'A second coat follows after 8 h.'))
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name).resolve() / 'store.sqlite3'
+        change = mock.patch.dict(os.environ, XDG_CACHE_HOME=folder.name + '/cache', XDG_CONFIG_HOME=folder.name + '/config')
+        change.start()
+        self.addCleanup(change.stop)
+        with closing(sqlite3.connect(self.path)) as db:
+            for name in ('schema.sql', 'ontology.sql', 'discovery.sql'):
+                db.executescript((ROOT / 'kb' / name).read_text(encoding='utf-8'))
+            for document, title, *editions in self.DOCUMENTS:
+                db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES(?,'Fixture',?)", (document, title))
+                for edition, revision in editions:
+                    db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES(?,?,?,'fixture',?)",
+                               (edition, document, revision, 'urn:' + edition))
+            for number, (ident, edition, kind, text) in enumerate(self.STATEMENTS):
+                db.execute('INSERT INTO document_section(section_id,edition_id,locator) VALUES(?,?,?)', ('s-' + ident, edition, f'section {number}'))
+                db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                           "VALUES(?,?,?,?,'','','active','fixture')",
+                           (ident, 's-' + ident, kind, text))
+                db.execute('INSERT INTO src_source_passage(passage_id,section_id,statement_id,locator,summary) VALUES(?,?,?,?,?)',
+                           ('p-' + ident, 's-' + ident, ident, f'section {number}', text))
+            db.execute("INSERT INTO edition_successor(previous_edition_id,next_edition_id) VALUES('REC-1','REC-2')")
+            db.execute("INSERT INTO edition_timing(edition_id,publication_date) VALUES('REC-2','2025-03-01')")
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) VALUES('k','x:T-9','x:hasPart','x:valve','asserted','p-old')")
+            db.execute("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id,valid_from) VALUES"
+                       "('leak',1,'case','An outlet valve leaks.','Close the inlet.','p-pause','2025-01-01')")
+            db.execute("INSERT INTO kb_rule_exception(rule_id,version,position,negated_predicate,description) VALUES"
+                       "('leak',1,0,'x:drained','The tank is empty.')")
+            db.commit()
+
+    def write(self, *statements):
+        with closing(sqlite3.connect(self.path)) as db:
+            for statement in statements:
+                db.execute(statement)
+            db.commit()
+
+    def call(self, tool, term=None, **args):
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            dispatch = catalog_dispatch({'store': {'tools': ['statements', 'statement_source', 'passages', 'passage_source', 'facts',
+                                                             'fact_record']}}, None)
+            args.update({'sources': ['store']} if tool == 'search_kbs' else {'kb': 'store'}, **({'term': term} if term else {}))
+            return dispatch({'store': db}, tool, args)
+
+    def test_a_found_record_shows_the_rules_of_its_subject_with_source_and_reason(self):
+        reply = self.call('statements', 'T-9')
+        self.assertEqual([row['statement_id'] for row in reply['result']], ['new', 'old'])
+        related = reply['related_rules']
+        rules = {row['id']: row for row in related['rules']}
+        self.assertEqual([row['relation'] for row in related['rules']], ['shared words'] * 3)
+        self.assertEqual(set(rules), {'leak', 'sign', 'valve'})
+        self.assertEqual({name: rules['valve'][name] for name in ('kb', 'kind', 'text', 'source', 'edition', 'locator', 'reason', 'related_records')},
+                         dict(kb='store', kind='statement', text='Each outlet valve closes at 90 % of its nominal pressure.',
+                              source='Rules for tanks', edition='edition 1', locator='section 2', related_records=2,
+                              reason='The rule and the statement new share the words: outlet valve.'))
+        self.assertEqual({name: rules['leak'][name] for name in ('condition', 'action', 'exceptions', 'passage_id', 'valid_from')},
+                         dict(condition='An outlet valve leaks.', action='Close the inlet.', exceptions=['The tank is empty.'],
+                              passage_id='p-pause', valid_from='2025-01-01'))
+        self.assertIn('matches of this page: 3 (shared words: 3). This reply shows 3.', related['text'])
+        self.assertIn('A relation does not say that the rule applies.', related['text'])
+        self.assertIn('further rules without such a relation, with the count of each document: Rules for tanks (1).', related['text'])
+        self.assertEqual(related['information'], 'COMPLETE')
+
+    def test_the_words_of_the_rule_title_relate_when_the_text_of_the_rule_shares_none(self):
+        self.write("UPDATE source_statement SET statement_text='The tank T-9 is green.' WHERE statement_id IN ('new','old')")
+        related = self.call('statements', 'T-9')['related_rules']
+        self.assertEqual({row['id']: row['relation'] for row in related['rules']},
+                         {name: 'word of the title' for name in ('valve', 'pause', 'leak')})
+        self.assertEqual(related['rules'][0]['reason'],
+                         'The title of the rule document and the statement new share the words: tank.')
+
+    def test_a_stored_link_comes_first_and_reads_both_directions(self):
+        for link in ("'new','explains','coat'", "'coat','explains','new'"):
+            with self.subTest(link=link):
+                self.write('DELETE FROM statement_relationship', 'INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) '
+                           f"VALUES({link},'')")
+                first = self.call('statements', 'T-9')['related_rules']['rules'][0]
+                self.assertEqual((first['id'], first['relation'], first['reason']),
+                                 ('coat', 'stored link', 'A stored link explains connects the rule and the statement new.'))
+
+    def test_a_pattern_and_a_passage_relate_a_rule_to_a_fact(self):
+        self.write("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,body_pattern,body_sql,head_predicate,passage_id) VALUES"
+                   "('part',1,'kb','Some item.','Some result.','{\"body\":[[\"?t\",\"x:hasPart\",\"x:valve\"]]}','SELECT 1','x:r','p-coat'),"
+                   "('same',1,'kb','Some item.','Some result.','{\"body\":[[\"?t\",\"rdf:type\",\"x:Other\"]]}','SELECT 1','x:r','p-old')")
+        related = self.call('facts', 'x:T-9')['related_rules']
+        self.assertEqual([(row['id'], row['relation']) for row in related['rules'][:2]],
+                         [('part', 'term of the pattern'), ('same', 'one passage')])
+        self.assertEqual(related['rules'][0]['reason'], 'The pattern of the rule reads x:valve, the object of the fact k.')
+
+    def test_the_search_adds_the_rules_and_keeps_its_matches(self):
+        for detail in ('full', 'references'):
+            with self.subTest(detail=detail):
+                reply = self.call('search_kbs', 'T-9', detail=detail, page_size=100)
+                with mock.patch('rule_search.related_rules', side_effect=ValueError('no read')):
+                    plain = self.call('search_kbs', 'T-9', detail=detail, page_size=100)
+                self.assertTrue(reply['matches'])
+                self.assertEqual(reply['matches'], plain['matches'])
+                self.assertEqual({row['id'] for row in reply['related_rules']['rules']}, {'leak', 'sign', 'valve'})
+                self.assertEqual((plain['related_rules']['information'], plain['related_rules']['gaps']),
+                                 ('INCOMPLETE', [dict(kb='store', reason='no read')]))
+                self.assertIn('The comparison is incomplete: store: no read.', plain['related_rules']['text'])
+
+    def test_a_compact_reply_shows_a_linked_rule_and_the_dates_of_its_facts(self):
+        self.write("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('new','explains','coat','')",
+                   "UPDATE kb_fact SET valid_from='2025-02-01'")
+        full = self.call('search_kbs', 'T-9', page_size=100)
+        self.assertIn('coat', {row['id'] for row in full['linked']})
+        self.assertNotIn('coat', {row['id'] for row in full['related_rules']['rules']})
+        compact = self.call('search_kbs', 'T-9', page_size=100, detail='references')
+        self.assertEqual(compact['related_rules']['rules'][0]['id'], 'coat')
+        self.assertEqual({row['id']: row['metadata'].get('valid_from') for row in compact['matches'] if row['kind'] == 'fact'}, {'k': '2025-02-01'})
+
+    def test_a_rule_among_the_matches_stands_there_only(self):
+        related = self.call('search_kbs', 'outlet valve', page_size=100)
+        found = {row['id'] for row in related['matches'] if row['kind'] == 'statement'}
+        self.assertLessEqual({'valve', 'sign'}, found)
+        self.assertFalse(found & {row['id'] for row in related['related_rules']['rules'] if row['kind'] == 'statement'})
+
+    def test_a_caller_reads_each_rule_and_sets_the_count(self):
+        whole = self.call('statements', 'T-9', related_limit=0)['related_rules']['rules']
+        for tool in ('statements', 'search_kbs'):
+            read, offset = [], 0
+            while offset is not None:
+                part = self.call(tool, 'T-9', related_limit=1, related_offset=offset)['related_rules']
+                self.assertEqual((len(part['rules']), part['page']['total']), (1, len(whole)))
+                read += part['rules']
+                offset = part['page']['next_offset']
+            self.assertEqual({row['id'] for row in read}, {row['id'] for row in whole})
+        for args in (dict(related_limit=-1), dict(related_offset=-1)):
+            with self.assertRaises(ValueError):
+                self.call('statements', 'T-9', **args)
+
+    def test_a_small_reply_keeps_the_references_and_states_the_total(self):
+        self.write(*(f"INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('n{n}',1,'case',"
+                     f"'An outlet valve has the state {n}. {'Text. ' * 40}','Write it.','p-pause')" for n in range(40)))
+        whole = self.call('search_kbs', 'T-9', detail='references', page_size=100, related_limit=0)
+        small = self.call('search_kbs', 'T-9', detail='references', page_size=100, related_limit=0, reply_bytes=16384)
+        self.assertEqual(small['matches'], whole['matches'])
+        shown, page = small['related_rules']['rules'], small['related_rules']['page']
+        self.assertTrue(0 < len(shown) < len(whole['related_rules']['rules']) == 43)
+        self.assertEqual((page['total'], page['next_offset'], page['has_more']), (43, len(shown), True))
+        self.assertIn(f'This reply shows {len(shown)}.', small['related_rules']['text'])
+
+    def test_a_file_without_a_related_rule_says_so(self):
+        self.write("DELETE FROM kb_rule_exception", "DELETE FROM kb_inference_rule", "UPDATE source_statement SET statement_kind='reported_result'",
+                   "UPDATE source_document SET title='Notes'")
+        related = self.call('statements', 'T-9')['related_rules']
+        self.assertEqual((related['rules'], related['text']),
+                         ([], 'No stored rule and no rule statement has a relation to the found records.'))
+        self.assertNotIn('related_rules', self.call('statements', 'absent words'))
+        self.assertNotIn('related_rules', self.call('statements'))
+
+    def test_a_record_of_a_replaced_edition_names_the_later_edition_and_gets_no_end_date(self):
+        later = [dict(edition_id='REC-2', edition='edition 2', publication_date='2025-03-01')]
+        for tool, key, old in (('statements', 'statement_id', 'old'), ('passages', 'passage_id', 'p-old'), ('facts', 'fact_id', 'k')):
+            with self.subTest(tool=tool):
+                rows = {row[key]: row for row in self.call(tool)['result']}
+                self.assertEqual({name: row['replaced_by_editions'] for name, row in rows.items() if 'replaced_by_editions' in row}, {old: later})
+        self.assertIsNone(self.call('facts')['result'][0]['valid_until'])
+        self.assertEqual(self.call('statement_source', id='old')['result']['replaced_by_editions'], later)
+        self.assertEqual(self.call('passage_source', id='p-old')['result']['replaced_by_editions'], later)
+        for detail, place in (('full', 'record'), ('references', 'metadata')):
+            rows = {(row['kind'], row['id']): row[place] for row in self.call('search_kbs', 'T-9', detail=detail, page_size=100)['matches']}
+            self.assertEqual({key for key, row in rows.items() if row.get('replaced_by_editions') == later},
+                             {('statement', 'old'), ('passage', 'p-old'), ('fact', 'k')})
+        self.write("DELETE FROM edition_timing")
+        self.assertEqual(self.call('statement_source', id='old')['result']['replaced_by_editions'], [dict(edition_id='REC-2', edition='edition 2')])
+        self.write("DROP VIEW rule_review", "DROP TABLE edition_successor")     # a file of an earlier version
+        self.assertNotIn('replaced_by_editions', self.call('statement_source', id='old')['result'])
 
 
 if __name__ == '__main__':

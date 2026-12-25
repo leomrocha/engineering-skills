@@ -243,7 +243,8 @@ class RecallTests(RecallProject):
         state["jobs"]["legacy"] = legacy
         self.write(state)
         before = self.journal.read_bytes()
-        self.assertEqual(self.cli("status", "original"), state["jobs"]["original"])
+        self.assertEqual(self.cli("status", "original"),
+                         dict(state["jobs"]["original"], level="through_stage", level_set_by=dict(by="default")))
         self.cli("status", "private", success=False)
         self.cli("status", "private", "--detail", "task", success=False)
         task = self.task()
@@ -739,6 +740,20 @@ class RelatedWorkTests(RecallProject):
                 self.assertNotIn(self.ANCHOR, json.dumps(page))
                 self.cli("recall", "wall anchor A-12", "--task", "task-0", success=False)
 
+    def test_the_work_of_another_session_gives_a_count_and_no_identity(self):
+        self.open(self.ANCHOR, session="other", status="VERIFIED", completed=77.0)
+        summary = dict(count=1, newest_at=77.0, statuses={"VERIFIED": 1})
+        page = self.cli("recall", "wall anchor A-12")
+        self.assertEqual((page["total"], page["other_sessions"]), (0, summary))
+        self.assertEqual(self.ask("Review the drawing of wall anchor A-12.")["other_sessions"], summary)
+        prepared = operations.prepare(self.store, "audit", dict(request_id="mine", input={}, conditions={"object": self.ANCHOR}))
+        self.assertEqual(prepared["other_sessions"], summary)
+        for reply in (page, prepared):
+            self.assertNotIn("task-0", json.dumps(reply))
+        self.assertNotIn("other_sessions", self.cli("recall", "pump P-7"))
+        self.open(self.ANCHOR, session="other", actor="other")
+        self.assertNotIn("other_sessions", self.cli("recall", "wall anchor A-12"))
+
     def test_controls_stop_recall_and_recovery_restores_it(self):
         self.open(self.TARIFF)
         prompt = "Look at the tariff spreadsheet import again."
@@ -1058,9 +1073,10 @@ class SourceRecallTests(RecallProject):
 
         found = rules("--operation", "audit")
         self.assertEqual({key: value[0] for key, value in found.items()}, {
-            "plain": "ELIGIBLE", "same-object": "ELIGIBLE", "purpose": "UNKNOWN", "phase": "UNKNOWN", "unless": "UNKNOWN"})
-        for name, field in (("purpose", "purpose"), ("phase", "phase"), ("unless", "phase")):
-            self.assertTrue(found[name][1].endswith("does not give: " + field), found[name])
+            "plain": "UNKNOWN", "same-object": "UNKNOWN", "purpose": "UNKNOWN", "phase": "UNKNOWN", "unless": "UNKNOWN"})
+        for name, fields in (("plain", "domain"), ("purpose", "domain, purpose"), ("phase", "domain, phase"),
+                             ("unless", "domain, phase")):
+            self.assertTrue(found[name][1].endswith("does not give: " + fields), found[name])
         found = rules()
         self.assertEqual(set(found), {"plain", "same-object", "purpose", "phase", "unless", "other-operation"})
         self.assertEqual({value[0] for value in found.values()}, {"UNKNOWN"})
@@ -1125,6 +1141,9 @@ class SourceRecallTests(RecallProject):
         state = self.store.empty()
         contract = dict(operation="ledger-import", term="invoice ledger", conditions={"object": self.LEDGER}, role="clerk")
         state["stages"]["r1"] = dict(contract=contract)
+        state["stages"]["g1"] = dict(contract=dict(operation="op-7", term="t", role="clerk", conditions={}, definition=dict(
+            goal="Reconcile the freight invoices of a quarter", subject="freight invoices")))
+        state["stages"]["g2"] = dict(contract=dict(operation="op-8", term="t", role="clerk", conditions={}, definition="text"))
         self.write(state)
 
         def rows(text, *names):
@@ -1146,6 +1165,9 @@ class SourceRecallTests(RecallProject):
         page = rows("Repeat the invoice ledger import.", "procedures")
         row = next(row for row in page["references"] if row["reference"]["id"] == "ledger-import")
         self.assertEqual((row["reference"]["revision"], row["active"], row["available"]), ("r1", False, False))
+        found = rows("Reconcile the freight invoices.", "procedures")["references"]
+        self.assertIn("g1", [row["reference"]["revision"] for row in found])
+        self.assertNotIn("g2", [row["reference"]["revision"] for row in found])
         row = rows("Render an engineering report from typed records.", "procedures")["references"][0]
         self.assertIn(row["available"], (True, False))
         self.assertTrue(row["availability_reason"] and row["entry_point"])
@@ -1379,6 +1401,30 @@ class SourceRecallTests(RecallProject):
         cli.control(self.store, "/eng_sk_mcp disable engineering-knowledge")
         state = self.source(page(), "knowledge")
         self.assertEqual((state["outcome"], state["total"]), ("unavailable", 0))
+
+    def test_a_provision_of_a_long_page_and_of_twelve_sources_is_complete(self):
+        names = [f"base{number:02}" for number in range(12)]
+        folder = self.knowledge(names, 1)
+        text = "dosing pump DP-3 " + "x" * 25_000 + " end"
+        with closing(sqlite3.connect(folder / "base11.sqlite3")) as db:
+            db.execute("UPDATE discovery_record SET content=?", (text,))
+            db.commit()
+        spec = dict(kb="base11", kind="discovery", record_id="d0", term="dosing pump DP-3")
+        found = operations.evidence(dict(aliases=names, term="dosing pump DP-3", source="S", evidence_requirements=dict(note=spec)), {}, store=self.store)
+        self.assertEqual(len(found["aliases"]), 12)
+        self.assertEqual(found["catalog_gaps"], [])
+        provision, = found["required_evidence"][0]["provisions"]
+        self.assertEqual(provision["content_sha256"], digest(text))
+
+    def test_an_unavailable_source_gives_the_cause_of_the_server(self):
+        self.knowledge(("first",), 1)
+        spec = dict(kb="gone", kind="discovery", record_id="d0", term="DP-3")
+        found = operations.evidence(dict(aliases=["first", "gone"], term="DP-3", source="S", evidence_requirements=dict(note=spec)), {}, store=self.store)
+        self.assertRegex(found["required_evidence"][0]["reason"], "^source unavailable or unpinned: gone: .+; .+")
+        required = operations.evidence(dict(aliases=["gone"], term="DP-3", source="S", require_search=True), {}, store=self.store)
+        self.assertRegex(" ".join(required["catalog_gaps"]), "^gone: .+; .+")
+        optional = operations.evidence(dict(aliases=["gone"], term="DP-3", source="S"), {}, store=self.store, procedure_revision="r1")
+        self.assertRegex(optional["catalog_gaps"][0], r"^knowledge source gone: [a-z_]+ \(.+; .+\)\. The result uses no record of it\.")
 
     def test_a_knowledge_record_that_cannot_be_read_keeps_its_place(self):
         self.knowledge(("first",), 30)

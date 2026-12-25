@@ -31,6 +31,196 @@ def json_rule_paths(store):
     return SYSTEM_POLICY, store.project / ".engineering-skills/policy.json"
 
 
+VPN = re.compile(r"\bvpns?\b")
+# A noun beside VPN names a thing, such as a control or a page. The sentence then says nothing readable about its use.
+VPN_THING = re.compile(
+    r"\bvpns?(?:'s)? (?:\w+ )?(?:controls?|commands?|settings?|status|states?|menus?|options?|switch(?:es)?|flags?|fields?|"
+    r"documentation|docs?|pages?|sections?|sentences?|rules?|code|modules?|tests?|clients?|servers?|providers?|keys?|tokens?|"
+    r"passwords?|logs?|scripts?|icons?|names?|address(?:es)?)\b"
+    r"|\b(?:status|state|logs?|names?|password|configuration|address|settings?) of (?:the |a )?vpns?\b"
+    r"|\b(?:commandes?|statut|état|menus?|options?|réglages?|paramètres?|clients?|serveurs?|clés?|journal|adresse|"
+    r"mot de passe) (?:du |de la |des |de |d'un )?vpns?\b")
+NEGATION = re.compile(
+    r"\b(?:no|not|never|nothing|without|optional(?:ly)?|unnecessary|needless|cannot|ne|pas|non|sans|aucune?|jamais|"
+    r"facultati(?:f|ve|vement)|optionnel(?:le|lement)?|inutile)\b|n't\b|\bn'")
+# Words that start a condition or a relative clause. A negation after them says nothing about the order before them.
+CONDITION = (r"(?:if|when|whenever|unless|while|where|until|except|because|since|whether|that|which|who|whose|si|quand|"
+             r"lorsque|lorsqu'|sauf|tant que|à moins|parce|car|qui|dont)")
+# An exception reverses a sentence without a requirement: "no VPN unless the site is external".
+EXCEPTION = re.compile(r"\b(?:unless|except|until|only|sauf|à moins|jusqu'|uniquement|seulement|hors)\b")
+VPN_VERB = (r"(?:(?:re)?connect(?: to)?|use|enable|activate|confirm|check|verify|start|turn on|switch on|open|join|establish|"
+            r"require|ensure|make sure|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active[zr]|confirme[zr]?|vérifie[zr]?|"
+            r"lance[zr]?|démarre[zr]?|allume[zr]?|établi(?:r|ssez)|assure[zr]?(?:-vous)?)")
+VPN_OFF = (r"(?:off|down|disconnected|disabled|inactive|unavailable|(?:not|n't|not yet) (?:on|up|connected|active|enabled|running)|"
+           r"éteint|coupé|déconnecté|désactivé|inactif|pas (?:connecté|actif|activé))")
+VPN_STATE_OFF = re.compile(rf"\bvpns?\b(?: \S+){{0,3}}? {VPN_OFF}\b|\bvpn isn't (?:on|up|connected|active)\b")
+# Two negations that leave a requirement: "never search without the VPN", "do not forget to connect the VPN".
+VPN_KEPT = re.compile(
+    r"\b(?:no|not|never|nothing|cannot|ne|pas|jamais|aucune?|interdite?s?|forbidden|prohibited|refuse)\b.*"
+    r"\b(?:without|unless|until|before|except|sans|avant|sauf|tant que)\b.*\bvpn"
+    r"|\b(?:not|never|ne|jamais)\b.{0,24}\b(?:forget|omit|skip|bypass|disable|disconnect|turn off|oubli\w+|désactiv\w+|"
+    r"déconnect\w+|contourn\w+)\b.*\bvpn|\bn'oubli\w+\b.*\bvpn"
+    r"|\bvpn\b.*\b(?:not optional|never optional|pas (?:facultatif|optionnel)|non facultatif)\b"
+    r"|\bvpn\b.*\b(?:not|never|ne|jamais)\b.{0,16}\b(?:(?:be|stay|remain) (?:off|disabled|disconnected|skipped|bypassed|turned off)|"
+    r"(?:être|rester) (?:désactivé|déconnecté|contourné))\b"
+    r"|\bno vpn, no\b|\bpas de vpn, pas\b"
+    r"|\b(?:without|sans) (?:the |a |an |le |un )?(?:active )?vpn\b.*\b(?:forbidden|prohibited|refused|denied|blocked|"
+    r"not (?:allowed|permitted)|interdite?s?|refusée?s?)\b")
+# A stop of the web work while the VPN is off is a requirement: "it is forbidden to search while the VPN is off".
+STOP = re.compile(r"\b(?:no|not|never|cannot|forbidden|prohibited|stop|refuse|ne|jamais|aucune?|interdite?s?|arrête[zr]?)\b|n't\b|\bn'")
+WEB_WORK = re.compile(
+    r"\b(?:search\w*|brows\w+|access\w*|research\w*|download\w*|connect|start|fetch\w*|open\w*|send\w*|work\w*|upload\w*|request\w*|"
+    r"visit\w*|quer(?:y|ies)|cherche\w*|recherche\w*|navigu\w+|télécharge\w*|accès|accède\w*|travaille\w*)\b")
+WHILE_VPN_OFF = re.compile(
+    r"\b(?:while|when|whenever|if|as long as|with|si|quand|lorsque|tant que|avec) (?:the |a |le |un )?"
+    rf"vpn\b(?: \S+){{0,2}}? {VPN_OFF}\b")
+PLACE = re.compile(r"\b(?:for|on|in|at|to|with|before|during|pour|sur|dans|avec|avant|à)\b")
+VPN_FREE = re.compile(r"\b(?:no need|not? need|not? necessary|not? required|not? mandatory|not? needed|not? obligatory|need not|"
+                      r"needn't|pas besoin|pas nécessaire|pas obligatoire|pas requis|pas exigé)\b|n't (?:need|required|necessary)\b")
+# A negation on the VPN itself. Another negation beside a VPN stays undecided.
+VPN_NONE = re.compile(
+    r"\b(?:optional(?:ly)?|unnecessary|needless|facultati(?:f|ve|vement)|optionnel(?:le|lement)?|inutile)\b"
+    r"|\b(?:no|aucune?|pas de|pas d'|non) (?:\w+ ){0,2}?vpn"
+    rf"|(?:\b(?:not|never|cannot|ne|jamais|pas) |n't |\bn')(?:\S+ ){{0,2}}?{VPN_VERB}\b(?: (?!{CONDITION}\b)\S+){{0,4}}? vpn"
+    r"|\bvpn\b(?: \S+){0,3}? (?:not|never|jamais|pas)\b(?: \S+){0,2}? (?:used?|necessary|allowed|permitted|nécessaire|"
+    r"obligatoire|utilisé|autorisé)\b|\b(?:n'est|n'est pas|ne sont pas) .{0,16}\bvpn")
+VPN_ONLY = re.compile(r"\b(?:only|exclusively|uniquement|seulement|exclusivement)\b.*\bvpn|"
+                      r"\b(?:over|through|via|with|par|avec|sur) (?:the |a |le |un )?vpn (?:only|uniquement|seulement)\b")
+VPN_WISH = re.compile(r"\bif (?:you |the \w+ )?(?:want|like|prefer|wish)|\bsi (?:vous|tu) (?:voulez|veux|préfér\w+)")
+VPN_CHOICE = re.compile(
+    rf"\b(?:can|may|might|could|peut|peuvent|pouvez|peux) (?:\w+ )?(?:{VPN_VERB}|skip|omit)\b(?: (?!{CONDITION}\b)\S+){{0,3}}? vpn"
+    r"|\bvpn\b(?: \w+){0,2}? (?:can|may|might|could|peut)\b")
+VPN_DUTY = re.compile(
+    r"\b(?:must|shall|should|mandatory|required|obligatory|compulsory|needed|necessary|essential|have to|has to|needs? to|"
+    r"always|doit|doivent|devez|dois|devrai(?:t|ent)|obligatoires?|requise?s?|exigée?s?|nécessaires?|indispensables?|"
+    r"il faut|impérati\w+|toujours)\b"
+    r"|\b(?:requires?|needs?|exige(?:nt)?|nécessite(?:nt)?|demande(?:nt)?) (?:\w+ ){0,3}vpn")
+VPN_LEAD = (r"(?:(?:please|first|then|always|and|also|you|veuillez|d'abord|puis|ensuite|et|toujours|pensez à|"
+            r"remember to|be sure to|(?:remind|ask|tell|instruct) (?:\w+ ){1,3}?to|"
+            r"(?:rappelez|demandez|dites) (?:à |au |aux )?(?:\w+ ){1,3}?(?:de|d')) )*")
+# Words before the order. A subject or a negation directly before the verb makes no order: "when you connect the VPN".
+VPN_START = (r"^(?P<lead>(?:(?:before|for|after|during|pour|avant|après|pendant) (?:\S+ ){1,8}?"
+             r"|(?:when|if|si|quand|lorsque) (?:\S+ ){1,8}?(?:is|are|has|have|exists?|needs?|est|sont) (?:\S+ ){1,6}?)"
+             r"(?<!you )(?<!they )(?<!we )(?<!not )(?<!never )(?<!to )(?<!vous )(?<!pas )(?<!de ))?" + VPN_LEAD)
+VPN_ORDER = re.compile(rf"{VPN_START}{VPN_VERB}\b(?! of\b)"
+                       r"(?: (?!vpn|when\b|while\b|unless\b|before\b|after\b|until\b|without\b|instead\b)\S+){0,6}? ?\bvpn")
+VPN_SET = re.compile(
+    VPN_START + r"(?:(?:turn|switch|put|get|bring|keep|leave|have|hold) (?:\S+ ){0,2}?vpns? (?:\w+ ){0,2}?"
+    r"(?:on|up|connected|active|activated|enabled|running|open|started)"
+    r"|(?:stay|remain|keep|work|search|browse|go|route|do|run|navigate|download) (?:\S+ ){0,4}?"
+    r"(?:on|behind|over|through|via|inside|within|with|to) (?:the |a |an )?(?:active )?vpns?(?! (?:is|are|was|has)\b)"
+    r"|(?:mett(?:ez|re)|mets|garde[zr]?|laisse[zr]?|maint(?:enez|enir|iens)) (?:\S+ ){0,2}?vpn (?:\w+ )?"
+    r"(?:en marche|en route|en service|actif|activé|connecté|allumé|ouvert)"
+    r"|(?:reste[zr]?|passe[zr]?|travaille[zr]?|navigue[zr]?|cherche[zr]?) (?:\S+ ){0,4}?"
+    r"(?:sur|par|via|avec|derrière) (?:le |un )?vpn(?! est\b))(?!\w)")
+VPN_END = re.compile(
+    rf"^{VPN_LEAD}(?:(?:turn off|switch off|disconnect|disable|deactivate|stop|close|leave|exit|quit|éteign\w+|éteindre|coupe[zr]?|"
+    r"désactive[zr]?|déconnecte[zr]?|quitte[zr]?)\b(?: from)? (?:\w+ ){0,2}?vpn"
+    r"|(?:turn|switch|put|keep|leave) (?:\S+ ){0,2}?vpn off\b)")
+VPN_DESCRIBED = re.compile(
+    r"\b(?:describes?|shows?|displays?|lists?|contains?|explains?|mentions?|includes?|documents|décri(?:t|vent)|affichent?|"
+    r"montrent?|contient|contiennent|expliquent?|mentionnent?)\b(?: \S+){0,6}? ?\bvpn")
+VPN_YES = {"yes", "on", "true", "required", "mandatory", "always", "oui", "obligatoire", "requis"}
+VPN_NO = {"no", "off", "false", "none", "optional", "never", "non", "aucun", "facultatif"}
+VPN_UNREAD = re.compile(rf"\b{VPN_VERB}\b")
+
+
+def _stops_without_vpn(line):
+    condition = WHILE_VPN_OFF.search(line)
+    stop = STOP.search(line, 0, condition.start()) if condition else None
+    return bool(stop and WEB_WORK.search(line, stop.end(), condition.start()))
+
+
+def _vpn_clause(clause, earlier):
+    """Read one clause that names a VPN. `earlier` says that a negation stands in a clause before it."""
+    first = VPN.search(clause)
+    cut = re.search(rf"\b{CONDITION}\b", clause[first.end():])
+    main = clause[:first.end() + cut.start()].strip() if cut else clause
+    order = VPN_ORDER.search(main) or VPN_SET.search(main)
+    if VPN_WISH.search(clause):
+        return False
+    if order and order["lead"]:
+        main = main[len(order["lead"]):]
+        order = VPN_ORDER.search(main) or VPN_SET.search(main)
+    elif re.match(rf"{CONDITION}\b", main) and not VPN_ONLY.search(clause):
+        return None
+    if VPN_ONLY.search(clause) and not NEGATION.search(main):
+        return True
+    if VPN_NONE.search(main) or VPN_FREE.search(main):
+        return None if EXCEPTION.search(clause) else False
+    if VPN_END.search(main) and not VPN_SET.search(main):
+        return False
+    if order and not NEGATION.search(order.group()):
+        return None if earlier or VPN_STATE_OFF.search(main) else True
+    negation, duty = NEGATION.search(main), VPN_DUTY.search(main)
+    if VPN_STATE_OFF.search(main):
+        return None
+    # "The VPN is required for hosts not in the list": the negation stands after the duty and names a place.
+    if negation and not (duty and PLACE.search(main, duty.end(), negation.start())):
+        return None
+    if VPN_CHOICE.search(main):
+        return False
+    if duty:
+        return None if earlier else True
+    return False if VPN_DESCRIBED.search(main) else None
+
+
+def vpn_rule(sentence):
+    """Read one sentence on a VPN: True for an order or an obligation, False for none, None when the code cannot decide.
+
+    False needs a sentence that the code understands: a negation of the VPN, a free choice, an order to end the
+    connection, a heading or a description. Each other sentence gives None. The words are English and French.
+    """
+    line = " ".join(sentence.casefold().replace("\u2019", "'").replace("*", " ").replace("`", " ").replace("_", " ").split())
+    heading = line.startswith("#")
+    line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line)
+    if not VPN.search(line):
+        return False
+    if value := re.fullmatch(r"vpn ?[:=|] ?(\w+)[ .!|]*", line):
+        return True if value[1] in VPN_YES else False if value[1] in VPN_NO else None
+    line = re.sub(r"\bvpn ?[:=|] ?", "vpn is ", line).rstrip(" .!|")
+    if line.endswith("?"):
+        return None
+    if VPN_THING.search(line):
+        rest = VPN_THING.sub("it", line)
+        if not VPN.search(rest):
+            if VPN_DESCRIBED.search(line) or not any(rule.search(line) for rule in (VPN_DUTY, NEGATION, VPN_UNREAD)):
+                return False
+            return False if re.match(r"optional\b", line) else None
+        line = rest
+    # "Not only A but B" states both. "Without delay" and "no exception" deny nothing on the VPN.
+    line = re.sub(r"\b(?:not only|non seulement) (.{1,60}?),? (?:but|mais)\b", r"\1 and", line)
+    line = re.sub(r"\b(?:without (?:delay|exceptions?|fail)|no exceptions?|sans (?:délai|exceptions?|faute))\b", "", line).strip()
+    if _stops_without_vpn(line) or VPN_KEPT.search(line) and not VPN_FREE.search(line):
+        return True
+    found, earlier = [], False
+    for clause in re.split(r"[,;:]| (?:but|mais|–|—|-) ", line):
+        clause = clause.strip()
+        if VPN.search(clause):
+            found.append(_vpn_clause(clause, earlier))
+        else:
+            earlier = earlier or bool(NEGATION.search(re.split(rf"\b{CONDITION}\b", clause)[0]))
+    if True in found:
+        return True
+    return None if None in found and not (heading and len(line.split()) < 5) else False
+
+
+def vpn_sentences(source):
+    """The sentences of an instruction file that name a VPN. A line break inside a paragraph ends no sentence."""
+    blocks, open_block = [], False
+    for line in source.splitlines():
+        start = re.match(r"\s*(?:[-*+>|#]|\d+[.)]\s)", line)
+        if not line.strip():
+            open_block = False
+        elif open_block and not start:
+            blocks[-1] += " " + line.strip()
+        else:
+            blocks.append(line.strip())
+            open_block = not re.match(r"\s*[#|]", line)
+    return [sentence for block in blocks for sentence in re.split(r"(?<=[.!?;])\s+", block)
+            if VPN.search(sentence.casefold())]
+
+
 def resolve(store, state):
     settings = dict(harness=True, llm=False, vpn=False, location="any")
     settings.update(state["preferences"])
@@ -49,15 +239,10 @@ def resolve(store, state):
         data = path.read_bytes()
         pins[str(path)] = digest(data)
         if path.name == "AGENTS.md":
-            rules = {
-                "require_vpn": bool(
-                    re.search(
-                        r"\b(?:connect (?:the )?VPN|VPN (?:check |confirmation )?(?:is )?(?:mandatory|required)|require (?:the )?VPN|confirm (?:the )?VPN)\b",
-                        " ".join(data.decode().split()),
-                        re.I,
-                    )
-                )
-            }
+            read = [(sentence, vpn_rule(sentence)) for sentence in vpn_sentences(data.decode())]
+            rules = {"require_vpn": any(required for _, required in read)}
+            restrictions += [dict(rule="vpn_sentence", source=str(path), state="not decided", text=sentence)
+                             for sentence, required in read if required is None]
         else:
             rules = json.loads(data)
             require(
@@ -129,20 +314,26 @@ def resolve(store, state):
 
 def resolve_decision_rule(state, *, project, domain, operation, field, purpose,
                           conditions=None, now=None):
-    """Return the latest active exact-field owner rule and its source revision."""
+    """Return the latest active exact-field owner rule and its source revision.
+
+    A domain or a purpose of None is absent in the request. `rule_missing` names the absent values of the rule that
+    decides. A rule for one stated purpose decides nothing without the purpose of the request: `undetermined` holds it.
+    """
     import time
 
     conditions = {} if conditions is None else conditions
     now = time.time() if now is None else now
-    matched = []
+    matched, undetermined, absent = [], [], []
     for revisions in state.get("decision_rules", {}).values():
         for item in revisions:
             rule = item.get("rule", {})
             if not item.get("active"):
                 continue
             if any(rule.get(key) != value for key, value in
-                   (("project", project), ("domain", domain), ("operation", operation),
-                    ("field", field), ("purpose", purpose))):
+                   (("project", project), ("operation", operation), ("field", field))):
+                continue
+            missing = _absent_scope(rule, dict(domain=domain, purpose=purpose))
+            if missing is None:
                 continue
             expiry = rule.get("expiry")
             if isinstance(expiry, (int, float)) and expiry <= now:
@@ -152,14 +343,32 @@ def resolve_decision_rule(state, *, project, domain, operation, field, purpose,
             if any(all(conditions.get(key) == value for key, value in exclusion.items())
                    for exclusion in rule.get("exclusions", [])):
                 continue
-            matched.append(item)
+            (undetermined if "purpose" in missing else matched).append(item)
+            absent += [] if "purpose" in missing else [name for name in missing if name not in absent]
     if not matched:
-        return dict(rule=None, matches=[], reason="no active applicable project rule")
+        return dict(rule=None, matches=[], undetermined=undetermined, rule_missing=["purpose"] if undetermined else [],
+                    reason="no active applicable project rule" + (
+                        "; a rule for one purpose can apply, and the request gives no purpose" if undetermined else ""))
     if len(matched) != 1:
-        return dict(rule=None, matches=matched,
+        return dict(rule=None, matches=matched, undetermined=undetermined, rule_missing=absent,
                     reason="multiple current rules match; owner decision required")
-    return dict(rule=matched[0]["rule"], matches=matched,
-                reason="one current rule matches the exact typed field and conditions")
+    return dict(rule=matched[0]["rule"], matches=matched, undetermined=undetermined, rule_missing=absent,
+                reason="one current rule matches the exact typed field and conditions" + (
+                    "; the request does not give: " + ", ".join(absent) if absent else ""))
+
+
+def _absent_scope(rule, given):
+    """The absent values that decide the scope of a rule, or None when a given value differs from the rule.
+
+    A rule with the purpose `unspecified` limits no purpose, so an absent purpose decides nothing there."""
+    missing = []
+    for key, value in given.items():
+        if value is None:
+            if key != "purpose" or rule.get(key) != "unspecified":
+                missing.append(key)
+        elif rule.get(key) != value:
+            return None
+    return missing
 
 
 def rule_applicability(rule, given, conditions, *, objects=None, now):
@@ -172,14 +381,9 @@ def rule_applicability(rule, given, conditions, *, objects=None, now):
     expiry = rule.get("expiry")
     if isinstance(expiry, (int, float)) and expiry <= now:
         return None
-    defaults = {"domain": "engineering", "purpose": "unspecified"}
-    missing = []
-    for key in ("project", "domain", "operation", "purpose"):
-        if given.get(key) is None:
-            if rule.get(key) != defaults.get(key, object):
-                missing.append(key)
-        elif rule.get(key) != given[key]:
-            return None
+    missing = _absent_scope(rule, {key: given.get(key) for key in ("project", "domain", "operation", "purpose")})
+    if missing is None:
+        return None
 
     def compare(key, value):
         """Return True or False, or None and the name of the value that decides."""
@@ -210,12 +414,14 @@ def rule_applicability(rule, given, conditions, *, objects=None, now):
 
 def change(store, state, name, action):
     if action != "status":
-        key = "location" if action in ("local", "host") else name
-        value = action if key == "location" else action == "on"
+        key = "location" if action in ("local", "host", "any") else name
         selected = state["sessions"].get(store.session, {}) if store.session else state["preferences"]
         default = {"harness": True, "llm": False, "vpn": False, "location": "any"}[key]
         current = selected.get(key, state["preferences"].get(key, default))
-        overrides = [entry for entry in state["sessions"].values() if key in entry] if not store.session else []
+        # A stop holds and cancels requests. It changes no saved permission.
+        value = action if key == "location" else current if action == "stop" else action == "on"
+        overrides = ([entry for entry in state["sessions"].values() if key in entry]
+                     if not store.session and action != "stop" else [])
         changed = current != value or bool(overrides)
         if changed:
             target = state["sessions"].setdefault(store.session, {}) if store.session else state["preferences"]
@@ -237,8 +443,12 @@ def change(store, state, name, action):
                     changed = True
         if changed:
             state["generation"] += 1
+    policy = resolve(store, state)
     return dict(
-        policy=resolve(store, state),
+        **(dict(detail=f"The command holds queued requests and asks for the cancellation of sent requests. The model "
+                       f"permission stays " + ("on. The command /eng_sk_llm off sets it to off." if policy["llm"] else "off."))
+           if action == "stop" else {}),
+        policy=policy,
         outstanding=[
             dict(
                 attempt_id=k,

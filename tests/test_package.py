@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from zipfile import ZipFile
 
@@ -88,6 +90,51 @@ class InstallerRecordTests(unittest.TestCase):
                     self.assertIsNone(re.search('[0-9a-f]{64}', line), line)
 
 
+class PackageDocumentTests(unittest.TestCase):
+    """The settings example, the version and the documents of a release."""
+
+    def test_example_settings_hold_the_defaults_of_the_code(self):
+        example = (ROOT / '.env.example').read_text()
+        shown = dict(re.findall(r'^(?:# )?([A-Z_]+)=(.*)$', example, re.M))
+        read = {}
+        for path in [*sorted((ROOT / 'kb').glob('*.py')), *sorted((ROOT / 'tools').rglob('*.py'))]:
+            for key, default in re.findall(r"""settings\.(?:value|path)\(["'](\w+)["'], ["']([^"']*)["']""",
+                                           path.read_text(encoding='utf-8')):
+                read[key] = default
+        self.assertGreater(len(read), 15)
+        self.assertEqual({key: shown.get(key) for key in read}, read)
+        self.assertEqual(set(shown) - set(read), {'APPLY_CHANGES', 'AGENT_COMMAND'})
+
+    def test_one_version_in_the_manifest_the_project_and_the_lock(self):
+        version = json.loads((ROOT / 'engineering-package.json').read_text())['version']
+        project = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']
+        locked, = [row for row in tomllib.loads((ROOT / 'uv.lock').read_text())['package']
+                   if row['name'] == project['name']]
+        self.assertEqual((project['version'], locked['version']), (version, version))
+
+    def test_installation_documents_name_no_fixed_release(self):
+        for name in ('MANUAL-VALIDATION.md', 'installers/multiclient/README.md'):
+            text = (ROOT / name).read_text()
+            self.assertEqual(re.findall(r'engineering-skills-\d[\w.-]*', text), [], name)
+            self.assertIn('engineering-skills-VERSION.zip.sha256', text)
+        manual = (ROOT / 'MANUAL-VALIDATION.md').read_text()
+        self.assertRegex(manual, r'KB_TEST_DB=\S+ uv run .*scripts/run_tests\.py --fail-on-skip '
+                                 r'tests/engineering/test_installed_structural_footing\.py')
+        self.assertNotIn('bundled database', manual)
+
+    def test_broken_links_names_each_absent_target(self):
+        package = runpy.run_path(str(ROOT / 'scripts/package.py'))
+        pages = {'docs/a.md': '[b](b.md#part) [up](../README.md) [folder](../docs) [gone](gone.md) [web](https://x.y/z.md) '
+                              '`[code](none.md)` <img src="gone.svg">\n```\n[block](none.md)\n```\n', 'docs/b.md': '[top](#here)',
+                 'README.md': ''}
+        self.assertEqual(package['broken_links'](pages, pages.get), {'count': 2, 'items': [
+            {'file': 'docs/a.md', 'link': 'gone.md'}, {'file': 'docs/a.md', 'link': 'gone.svg'}]})
+        pages = {'a.md': "[r]: gone.md\n[s]: <b c.md> 'Title'\n[w]: https://x.y/z.md\n[t](b%20c.md) [u](<b c.md>) "
+                         "[v](lost%20c.md) <a href='lost.html'>x</a>\n", 'b c.md': ''}
+        self.assertEqual({row['link'] for row in package['broken_links'](pages, pages.get)['items']},
+                         {'gone.md', 'lost%20c.md', 'lost.html'})
+
+
 class PackageTests(unittest.TestCase):
     def test_candidate_archive_receipt(self):
         metas=[json.loads((ROOT/'installers'/name/'CANDIDATE.json').read_text()) for name in ('codex-cli','multiclient')]
@@ -106,7 +153,7 @@ class PackageTests(unittest.TestCase):
         self.work = Path(temp.name).resolve()
         self.install = self.work / 'installed'
         self.archive = self.work / 'release.zip'
-        invoke(ROOT, self.work, 'build', self.archive)
+        self.build = invoke(ROOT, self.work, 'build', self.archive)
         self.manifest = json.loads((ROOT / 'engineering-package.json').read_text())
         with ZipFile(self.archive) as archive:
             self.assertEqual(sorted(archive.namelist()), sorted(self.manifest['files']))
@@ -114,6 +161,22 @@ class PackageTests(unittest.TestCase):
                 self.assertFalse({'_local','.git','__pycache__'}.intersection(Path(name).parts))
                 self.assertNotIn(str(ROOT.parent).encode(), archive.read(name))
             archive.extractall(self.install)
+
+    def test_build_writes_a_receipt_and_leaves_no_local_settings_and_no_broken_link(self):
+        receipt = self.work / 'release.zip.sha256'
+        self.assertEqual((self.build['receipt'], self.build['broken_links']), (str(receipt), {'count': 0, 'items': []}))
+        self.assertEqual(receipt.read_text(), f"{hashlib.sha256(self.archive.read_bytes()).hexdigest()}  release.zip\n")
+        self.assertTrue((self.install / '.env.example').is_file())
+        self.assertFalse([path for name in ('.env', '.env.local') for path in self.install.rglob(name)])
+        # The installed copy builds a package too. A manifest with a local settings file stops the build with its name.
+        self.archive.unlink()
+        invoke(self.install, self.work, 'build', self.archive, error='digest receipt already exists')
+        self.assertFalse(self.archive.exists())
+        for name in ('.env', 'tools/.env.local'):
+            (self.install / name).write_text('KEY=private\n')
+            save(self.install / 'engineering-package.json', dict(self.manifest, files=[*self.manifest['files'], name]))
+            invoke(self.install, self.work, 'build', self.work / 'other.zip', error=name + '. It holds .env.example')
+            self.assertFalse((self.work / 'other.zip').exists())
 
     def test_all_bundled_components_and_independent_location_mappings(self):
         for entry in self.manifest['components']:
@@ -211,6 +274,22 @@ class PackageTests(unittest.TestCase):
                                capture_output=True, text=True)
         self.assertEqual(bound.returncode, 0, bound.stderr)
         helper = project/'.engineering-skills/run.py'
+        def routed(detail):
+            reply = subprocess.run([sys.executable, '-B', str(helper), 'scripts/package.py', 'route', 'architect',
+                                    '--detail', detail], cwd=project, capture_output=True, text=True)
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            return json.loads(reply.stdout), reply.stderr
+        self.assertNotIn('runtime_state', routed('full')[0])
+        changed = 'README.md'
+        edited = project/json.loads(bound.stdout)['runtime_path']/changed
+        original = edited.read_bytes()
+        edited.write_bytes(original + b'\nchanged\n')
+        for detail in ('full', 'compact'):
+            reply, message = routed(detail)
+            self.assertEqual((reply['runtime_state'], reply['runtime_changed_files']), ('MODIFIED', [changed]))
+            self.assertIn('1 files of this runtime differ', reply['runtime_message'])
+            self.assertIn(changed, message)
+        edited.write_bytes(original)
         help_result = subprocess.run([sys.executable, '-B', str(helper), 'kb/search_index.py', '--help'],
                                      cwd=self.work, capture_output=True, text=True)
         self.assertEqual(help_result.returncode, 0, help_result.stderr)

@@ -6,6 +6,8 @@ Terms:
   package database: the database file with the same path in a new package.
   installed_at: the UTC time of the install of the user database (key installed_at of the binding file
     .engineering-skills/binding.json).
+  package_time: the newest row time of the package database that gave the user database (option --package-time). Without
+    the option, update-kbs takes the newest _created_at of the user database that is not after installed_at.
   row times: the columns _created_at and _last_updated_at of each table (kb/row_write.py). A null _created_at of a
     package row counts as a time before every install. The discovery tables have no row times: a package row without
     a user row enters the user database, and a user row with another content stays and is listed as a conflict. A null _last_updated_at of a user row means that the user
@@ -13,9 +15,10 @@ Terms:
 
 For each table of the package database, update-kbs compares each package row with the user row with the same
 primary key:
-  1. A package row without a user row, with _created_at after installed_at: update-kbs adds the row.
-  2. A package row without a user row, with _created_at before installed_at: the user deleted the row.
-     update-kbs does not add the row back.
+  1. A package row without a user row, with _created_at after package_time: update-kbs adds the row.
+  2. A package row without a user row, with _created_at at or before package_time, or without a _created_at: the
+     installed package held the row, and the user deleted it. update-kbs does not add the row back, and the result lists
+     its table and key under deleted_by_user.
   3. A user row with _last_updated_at before installed_at (the user did not change the row since the install):
      update-kbs writes the content and the row times of the package row into the user row.
   4. A user row with _last_updated_at at or after installed_at (the user changed the row since the install):
@@ -30,7 +33,8 @@ database keeps both. The passage of a kb_fact row without a row in src_fact_pass
 times of the kb_fact row, and rules 1 to 5 apply to it. update-kbs then writes the passage, the dates and the annotations
 of kb_fact from these rows (ontology.settle_fact), so these columns of kb_fact give no conflict. A package row whose fact
 or passage the user database does not hold stays out and counts as deleted_by_user. A user table that this merge creates
-holds no deleted row: each package row enters it.
+holds no deleted row: each package row enters it. The result key reasoning states that the last reasoning run is earlier
+than a changed assertion or rule.
 
 A package table that the user database does not hold: update-kbs creates it. A package
 column that a user table does not hold: update-kbs adds it. A package index or view that the user database does not
@@ -52,8 +56,15 @@ _last_updated_at of each user row that the user changed since the install to thi
 installed_at of the binding file. The next update-kbs then reads these rows as changed rows, and reads the rows of
 this merge as rows of the install.
 
+Next package time (next_package_time): the newest _created_at of the package database. The caller gives it as
+--package-time of the next update-kbs. package_time_source is `given`, `derived` (from the user database) or
+`installed_at` (the user database holds no row time of an install).
+
 Commands (one value of --db, --package-db and --output for each database, in the same order):
-  update_kbs.py --db USER_DB --package-db PACKAGE_DB --installed-at TIME [--output TARGET_DB]
+  update_kbs.py --db USER_DB --package-db PACKAGE_DB --installed-at TIME [--package-time TIME]
+                [--deleted COUNT|all] [--output TARGET_DB]
+--package-time: one value for each --db, in the same order. --deleted: the number of printed keys of deleted_by_user for
+each database (default 1000); deleted_by_user_total gives the number of all keys.
 --output: write the merged database to a new file and keep USER_DB. Without --output, update-kbs writes into
 USER_DB.
 """
@@ -155,7 +166,7 @@ def _settled_facts(db):
                                          "WHERE origin='asserted'")}
 
 
-def _merge_supports(db, installed, next_time, now, result, created):
+def _merge_supports(db, installed, package_time, next_time, now, result, created):
     """Merge the package rows of src_fact_passage and the package passages of kb_fact without such a row, then settle
     each fact with rows. created: the result of _first_supports."""
     import ontology
@@ -163,29 +174,30 @@ def _merge_supports(db, installed, next_time, now, result, created):
         return
     columns = content_columns(db, SUPPORTS)
     explicit = db.execute(f"SELECT 1 FROM {PACKAGE}.sqlite_schema WHERE name='{SUPPORTS}'").fetchone()
-    names = ','.join(columns)
+    given = content_columns(db, f'{PACKAGE}.{SUPPORTS}') if explicit else columns
+    names = ','.join(c if c in given else "''" for c in columns)
     rows = db.execute(f"SELECT {names},{','.join(TIME_COLUMNS)} FROM {PACKAGE}.{SUPPORTS}").fetchall() if explicit else []
     annotations = 'p.annotations' if 'annotations' in content_columns(db, f'{PACKAGE}.kb_fact') else 'NULL'
     times = ','.join('p.' + c for c in TIME_COLUMNS) if has_times(db, f'{PACKAGE}.kb_fact') else 'NULL,NULL'
     held = f' AND NOT EXISTS(SELECT 1 FROM {PACKAGE}.{SUPPORTS} s WHERE s.fact_id=p.fact_id AND s.passage_id=p.passage_id)'
     implicit = db.execute(
-        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},{times} FROM {PACKAGE}.kb_fact p "
+        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},'',{times} FROM {PACKAGE}.kb_fact p "
         f"WHERE p.origin='asserted' AND p.fact_id IN (SELECT fact_id FROM main.{SUPPORTS})"
         + (held if explicit else '')).fetchall()
     first = {row[:2] for row in implicit}
 
     def enters(key):
         if not db.execute('SELECT 1 FROM main.kb_fact f,main.src_source_passage p WHERE f.fact_id=? AND '
-                          "f.origin='asserted' AND p.passage_id=?", key).fetchone():
+                          "f.origin='asserted' AND p.passage_id=?", key[:2]).fetchone():
             return False
-        return True if created or key in first else None
-    _merge_table(db, SUPPORTS, installed, next_time, result, package=(columns, ['fact_id', 'passage_id'], rows + implicit),
-                 enters=enters)
+        return True if created or key[:2] in first else None
+    _merge_table(db, SUPPORTS, installed, package_time, next_time, result,
+                 package=(columns, ['fact_id', 'passage_id', 'support_key'], rows + implicit), enters=enters)
     for fact in sorted(_settled_facts(db)):
         ontology.settle_fact(db, fact, (None, now))
 
 
-def _merge_table(db, table, installed, next_time, result, package=None, enters=lambda key: None, settled=()):
+def _merge_table(db, table, installed, package_time, next_time, result, package=None, enters=lambda key: None, settled=()):
     """Apply rules 1 to 5 to one table. package: (columns, key columns, rows with their row times), default the package
     table. enters: a function of the key of a package row without a user row: True adds the row, False leaves it out,
     None applies rules 1 and 2. settled: the facts whose columns SETTLED come from src_fact_passage."""
@@ -214,7 +226,7 @@ def _merge_table(db, table, installed, next_time, result, package=None, enters=l
         if mine is None:
             entry = enters(key_values)
             if entry is None:
-                entry = not (user_times or package_times) or created is not None and parse_time(created) > installed
+                entry = not (user_times or package_times) or created is not None and parse_time(created) > package_time
             if entry:
                 try:
                     write(db, table, content, columns=columns, times=(created, updated) if package_times else None)
@@ -225,6 +237,7 @@ def _merge_table(db, table, installed, next_time, result, package=None, enters=l
                 counts['added'] += 1
             else:
                 counts['deleted_by_user'] += 1
+                result['deleted_by_user'].append(dict(table=table, key=dict(zip(key, key_values))))
             continue
         user_content, _, user_updated = mine
         if key_values[0] in settled:
@@ -263,6 +276,13 @@ def _merge_table(db, table, installed, next_time, result, package=None, enters=l
         result['totals'][name] = result['totals'].get(name, 0) + counts[name]
 
 
+def newest_row_time(db, schema='main', until=None):
+    """The newest _created_at of the tables of a schema that is not after the time until, or None."""
+    times = [row[0] for table in time_tables(db, schema) if has_times(db, f'{schema}.{table}')
+             for row in db.execute(f'SELECT DISTINCT _created_at FROM {schema}.{table} WHERE _created_at IS NOT NULL')]
+    return max((time for time in times if until is None or parse_time(time) <= until), key=parse_time, default=None)
+
+
 def _rebuild_indexes(db):
     """Rebuild the FTS5 search indexes of the user database from its rows."""
     names = {r[0] for r in db.execute("SELECT name FROM main.sqlite_schema WHERE type='table'")}
@@ -288,11 +308,12 @@ def _upgrade_marks(db):
     return True
 
 
-def update(user_db, package_db, installed_at, output=None, now=None):
+def update(user_db, package_db, installed_at, output=None, now=None, package_time=None):
     """Merge the package database into the user database (see the module text). Return the result record.
 
     output: the path of a new file for the merged database; the user database then stays as it is.
-    now: the UTC time of the merge; default: the current time."""
+    now: the UTC time of the merge; default: the current time.
+    package_time: the newest row time of the installed package; default: derived from the user database."""
     user_db, package_db = Path(user_db), Path(package_db)
     if not user_db.is_file():
         raise ValueError(f'{user_db}: no such file')
@@ -311,7 +332,7 @@ def update(user_db, package_db, installed_at, output=None, now=None):
                 closing(sqlite3.connect(target)) as copy:
             source.backup(copy)
     result = dict(db=str(user_db), package_db=str(package_db), output=str(target), installed_at=installed_at,
-                  next_installed_at=binding_time(next_time), tables={}, totals={}, conflicts=[])
+                  next_installed_at=binding_time(next_time), tables={}, totals={}, conflicts=[], deleted_by_user=[])
     db = sqlite3.connect(target.resolve().as_uri() + '?mode=rw', uri=True)
     try:
         db.execute('PRAGMA foreign_keys=OFF')
@@ -321,13 +342,22 @@ def update(user_db, package_db, installed_at, output=None, now=None):
             result['time_columns_added'] = add_time_columns(db)
             result['created'], result['columns_added'] = _sync_schema(db)
             add_time_columns(db)
+            derived = None if package_time else newest_row_time(db, until=installed)
+            result.update(package_time=package_time or derived or installed_at,
+                          package_time_source='given' if package_time else 'derived' if derived else 'installed_at',
+                          next_package_time=newest_row_time(db, PACKAGE))
+            packaged = parse_time(result['package_time'])
+            if db.execute(f"SELECT 1 FROM main.sqlite_schema WHERE name='{SUPPORTS}'").fetchone():
+                import ontology
+                ontology.add_support_table(db)
             created = _first_supports(db, result['created'])
             settled = _settled_facts(db) if created is not None else ()
             for table in time_tables(db, PACKAGE):
                 if table != SUPPORTS or created is None:
-                    _merge_table(db, table, installed, next_time, result, settled=settled if table == 'kb_fact' else ())
+                    _merge_table(db, table, installed, packaged, next_time, result,
+                                 settled=settled if table == 'kb_fact' else ())
             if created is not None:
-                _merge_supports(db, installed, next_time, now or utc_now(), result, created)
+                _merge_supports(db, installed, packaged, next_time, now or utc_now(), result, created)
             if result['totals'].get('added') or result['totals'].get('updated'):
                 result['indexes_rebuilt'] = _rebuild_indexes(db)
         result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
@@ -335,6 +365,9 @@ def update(user_db, package_db, installed_at, output=None, now=None):
         db.execute('DETACH DATABASE package')
         if _upgrade_marks(db):
             result['marks_upgrade'] = True
+        if db.execute("SELECT 1 FROM main.sqlite_schema WHERE name='kb_reasoning_run'").fetchone():
+            import reasoning
+            result.update(reasoning.run_note(db))
     except BaseException:
         db.close()
         if output is not None:
@@ -351,14 +384,22 @@ def main(argv=None):
     parser.add_argument('--package-db', type=Path, action='append', required=True,
                         help='database file of the package; one value for each --db, in the same order')
     parser.add_argument('--installed-at', required=True, help='install time in UTC (key installed_at of the binding file)')
+    parser.add_argument('--package-time', action='append',
+                        help='newest row time of the installed package (next_package_time of the last update-kbs); one value for each --db')
+    parser.add_argument('--deleted', default='1000', type=lambda value: None if value == 'all' else int(value),
+                        help='number of printed keys of deleted_by_user, or all')
     parser.add_argument('--output', type=Path, action='append',
                         help='new file of the merged database; one value for each --db, in the same order')
     args = parser.parse_args(argv)
-    if len(args.package_db) != len(args.db) or (args.output and len(args.output) != len(args.db)):
-        raise ValueError('give one --package-db and one --output (when given) for each --db')
+    if len(args.package_db) != len(args.db) or any(
+            given and len(given) != len(args.db) for given in (args.output, args.package_time)):
+        raise ValueError('give one --package-db, one --output (when given) and one --package-time (when given) for each --db')
     outputs = args.output or [None] * len(args.db)
-    results = [update(db, package, args.installed_at, output)
-               for db, package, output in zip(args.db, args.package_db, outputs)]
+    results = [update(db, package, args.installed_at, output, package_time=package_time)
+               for db, package, output, package_time in zip(args.db, args.package_db, outputs, args.package_time or [None] * len(args.db))]
+    for result in results:
+        result['deleted_by_user_total'] = len(result['deleted_by_user'])
+        result['deleted_by_user'] = result['deleted_by_user'][:args.deleted]
     print(json.dumps(results[0] if len(results) == 1 else results, indent=2, sort_keys=True, ensure_ascii=False))
 
 

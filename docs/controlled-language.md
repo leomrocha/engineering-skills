@@ -17,10 +17,10 @@
    uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language
    ```
 
-4. Invoke `engineering-format` directly for a template. For a Codex CLI project, render an execution status record from the directory containing `record.json`:
+4. Invoke `engineering-format` directly for a template. Set `SKILL_DIR` to the installed directory of the skill, for example `$PROJECT_ROOT/.agents/skills/engineering-format` in a Codex CLI project. Render an execution status record from the directory containing `record.json`:
 
    ```sh
-   uv run python -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" execution-status record.json
+   uv run python -B "$SKILL_DIR/render.py" execution-status record.json
    ```
 
    ```json
@@ -40,7 +40,7 @@
    }
    ```
 
-   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Vague`, `Nom`, `Tâches exécutées ici`, `Modèle` and `Statut`. The table row contains `B6`, `Fixture gauge`, `Read gauge`, `Synthetic fixture` and `DONE`. The JSON record is preserved.
+   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Wave`, `Name`, `Tasks executed here`, `Model` and `Status`. The record field `language` with the value `fr` gives the column names `Vague`, `Nom`, `Tâches exécutées ici`, `Modèle` and `Statut`. An absent field stays absent: the text shows `(not supplied)`, and one section names each absent field and the item that it affects. The table row contains `B6`, `Fixture gauge`, `Read gauge`, `Synthetic fixture` and `DONE`. The JSON record is preserved.
 
 5. The outer skill performs one bounded review of the final wording and requested structure. Direct Format owns the review of its rendered revision. Format used inside Writing or Discussion supplies checks to the existing owner. The review record, when retained by the caller, identifies the request, review owner, exact output revision and disposition. It is an operator record. The drafting workflow has no automatic review log.
 
@@ -66,7 +66,7 @@
    }
    ```
 
-3. Inspect the JSON `inventory`, `checks` and `handoff`. The checker locates spans and preserves the original request in the handoff. The drafting agent decides the meaning from the drawing and selected noun sense. The answer is “The sample clip is at the test port.” Exit 2 reports invalid input. Check execution and findings are recorded separately in the JSON.
+3. Inspect the JSON `inventory`, `checks` and `handoff`. The checker locates spans and preserves the original request in the handoff. Each wording check names its searched forms in `reason` and its expression in `pattern`. The check `project.quantity_anchor` lists each quantity in digits that no evidence text and no request text holds. A match is a text comparison and proves no meaning. Without evidence, this check reports `did_not_run` and names the quantities. It compares no digits in code, in a quotation, in protected text or in a word such as `M8`, and its reason says so. The drafting agent decides the meaning from the drawing and selected noun sense. The answer is “The sample clip is at the test port.” Exit 2 reports invalid input. Check execution and findings are recorded separately in the JSON.
 4. If the project binding is unavailable, the installed helper exits 3 with `project runtime binding unavailable`. Writing and Discussion can use their embedded drafting procedure and the supplied project evidence. With a fixture drawing explicitly identifying the sample clip, the answer can still name the sample clip. Describe the unavailable dependency when local assurance is part of the request.
 
 ## Verify an authorized revision through the installed checker
@@ -103,7 +103,7 @@ uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-c
 uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < stale-proposal.json
 ```
 
-The first invocation returns `verified_revision` with `recheck_can_correct: false`. The second returns `unresolved` with `revision_receipt_required`. Both read stdin and leave `original-review.json` unchanged. The basis covers the full original request object except the transport fields `operation` and `proposal`, plus the digest of the proposed UTF-8 bytes.
+The first invocation returns `verified_revision` with `recheck_can_correct: false`. The second returns `unresolved` with `revision_receipt_required`. Both replies hold `guards`: the negation words, the forms of a quantity and the number words that the checker compares between the two texts, and the limit of this comparison. `cannot` and a short form with `n't` count as `not`. Both read stdin and leave `original-review.json` unchanged. The basis covers the full original request object except the transport fields `operation` and `proposal`, plus the digest of the proposed UTF-8 bytes.
 
 ## Build, select, retrieve and roll back a private snapshot
 
@@ -253,7 +253,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 
 ## Audit bounded sections
 
-1. On the audit JSON add `"grouping":{"action":"index","max_sections":128,"max_bytes":8192,"max_rows":12000,"time_ms":5000}`. Send it through the same installed audit.py command. The index returns section IDs and half-open byte ranges in the original document. Limits are per-invocation operator inputs. Exceeding a limit returns incomplete coverage with the affected section or progress count.
+1. On the audit JSON add `"grouping":{"action":"index"}`. Send it through the same installed audit.py command. The index returns section IDs and half-open byte ranges in the original document. Four optional inputs of `grouping` limit one call: `max_sections` (default 2000), `max_bytes` of one section (default 100000), `time_ms` (default 60000) and `max_rows`. The default of `max_rows` follows from `max_bytes` and the count of rules, so a section within the byte limit stays within the row limit. The value `null` removes a limit. A call that reaches a limit returns incomplete coverage with the finished part, `total_sections`, the `setting`, its `limit` and the `needed` value.
 2. For each section use `"grouping":{"action":"section","section":"section-1"}` with the full original document and evidence. Only that section's rows, character mapping and checks are returned. Add `source_byte_base` to a local span offset to locate its original byte. Attach the receipts for a section under `grouping.section_receipts["section-1"]`. The section review basis includes the document basis; editing another section invalidates the receipt.
 3. For final reconciliation set `grouping.action` to `reconcile` and include the keyed raw section receipts. The tool verifies one section at a time and returns its digest, status and byte range. Submit a cross-section review with `basis` from `cross_section_basis`, ordered `sections`, authorized `reviewer`, `state` (pass or violation), `reason` and evidence IDs. Relay terminology conflicts across sections in that review. The output remains incomplete for missing receipts, a missing cross-section judgment or budget exhaustion. Count and layout constraints that require a whole-document check explicitly fall back to the flat audit.
 4. For a batched role-based corpus request, include an item with its own ID, role, domain, context and `"rules_for_role":true` alongside ordinary term requests. Only matching curated rule roles are selected. An unindexed role returns absent. An ambiguous term still returns all senses for judgment. A curator encodes the role labels in each applicable rule's data.roles array. The role query refuses a result larger than 64 rule IDs.

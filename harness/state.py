@@ -44,12 +44,24 @@ def digest(value):
     ).hexdigest()
 
 
-def text(value):
-    require(
-        isinstance(value, str) and value.strip() and value.isprintable(),
-        "expected text",
-    )
+def printable(value):
+    """True for a text without control characters and line breaks. Each space of Unicode counts as printable."""
+    return type(value) is str and all(char.isprintable() or unicodedata.category(char) == "Zs" for char in value)
+
+
+def text(value, strict=False):
+    """Return a text without control characters. An ID, a path or another key is strict: it holds no special space."""
+    require(isinstance(value, str) and value.strip() and (value.isprintable() if strict else printable(value)),
+            "expected text")
     return value
+
+
+# The name of an access value with its value, for example `api_key=...`, `"client_secret": "..."` or `Authorization: Basic ...`.
+ACCESS_VALUE = re.compile(
+    r"(?:token|pass(?:word|wd|phrase)|\bpwd|(?:db|user)_?pass|mot de passe|secret|credentials?|bearer"
+    r"|(?:api|access|private|secret|auth|encryption|signing)[ _-]?key)[\\\"']*\s*[=:]\s*[\\\"']*[^\s\\\"',;]"
+    r"|\b(?:proxy-)?authorization[\\\"']*\s*[=:]\s*[\\\"']*(?:basic|bearer|digest|token)\s+\S|\bbearer\s+\S"
+    r"|\b(?:sk|pk|rk)-[a-z0-9_-]*[a-z0-9]{6}|\b(?:gh[opsu]|github_pat|glpat|xox[abprs])[_-][a-z0-9]{6}", re.I)
 
 
 def private(path):
@@ -79,10 +91,19 @@ def save(path, data):
             tmp.unlink(missing_ok=True)
 
 
-def stage_publication(path, data):
+def candidate_name(claim):
+    """The name of the output candidate of one claim. A recovery finds the file from the claim in the journal."""
+    return f".eng-sk-{claim[:24]}.pending"
+
+
+def stage_publication(path, data, claim=None):
     """Write and sync a private candidate on the target filesystem."""
-    fd, name = tempfile.mkstemp(prefix=".eng-sk-", suffix=".pending", dir=path.parent)
-    candidate = Path(name)
+    if claim is None:
+        fd, name = tempfile.mkstemp(prefix=".eng-sk-", suffix=".pending", dir=path.parent)
+        candidate = Path(name)
+    else:
+        candidate = path.with_name(candidate_name(claim))
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
@@ -94,6 +115,19 @@ def stage_publication(path, data):
     except BaseException:
         candidate.unlink(missing_ok=True)
         raise
+
+
+def remove_candidate(path, claim):
+    """Remove the candidate that an ended run of this claim left beside its target. Return its name, or None."""
+    candidate = path.with_name(candidate_name(claim))
+    try:
+        info = candidate.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        return None
+    candidate.unlink()
+    return candidate.name
 
 
 def publication_matches(path, receipt):
@@ -108,7 +142,7 @@ def publication_matches(path, receipt):
 
 
 def publish_candidate(path, receipt):
-    name = Path(text(receipt["candidate"]))
+    name = Path(text(receipt["candidate"], strict=True))
     require(name.name == str(name) and name.name.startswith(".eng-sk-") and name.suffix == ".pending",
             "invalid prepared publication locator")
     candidate = path.with_name(name.name)
@@ -131,6 +165,7 @@ STAGE_JOURNAL = (
     "decision_preferences",
     "decision_rules",
     "decision_goals",
+    "decision_records",
 )
 
 
@@ -176,7 +211,7 @@ class Store:
         self.project = Path(project).resolve(strict=True) if project is not None else project_root()
         require(self.project.is_dir(), "choose a project directory")
         if session is not None:
-            text(session)
+            text(session, strict=True)
         self.actor = str(os.getuid())
         self.session = session
         self.key = digest([self.actor, str(self.project)])
@@ -206,6 +241,7 @@ class Store:
             decision_preferences={},
             decision_rules={},
             decision_goals={},
+            decision_records={},
         )
 
     def read_state(self):
@@ -235,6 +271,45 @@ class Store:
         for key in STAGE_JOURNAL:
             state.setdefault(key, {})
         return state
+
+    @contextmanager
+    def hold_claims(self):
+        """Lock one file for each claim of this process. The system frees the lock when the process ends, also after a kill."""
+        held = []
+
+        def take(claim):
+            private(self.base)
+            private(self.base / "claims")
+            path = self.base / "claims" / f"{claim}.lock"
+            stream = open(os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+")
+            held.append((path, stream))
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        try:
+            yield take
+        finally:
+            for path, stream in held:
+                path.unlink(missing_ok=True)
+                stream.close()
+
+    def claim_state(self, job):
+        """Return RUNNING while the process of a claim works and ENDED after its end.
+
+        UNKNOWN names a claim of an earlier version: it stores no process.
+        """
+        if not job.get("runner_process"):
+            return "UNKNOWN"
+        try:
+            fd = os.open(self.base / "claims" / f"{job['claim']}.lock", os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return "ENDED"
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return "ENDED"
+        except BlockingIOError:
+            return "RUNNING"
+        finally:
+            os.close(fd)
 
     @contextmanager
     def transaction(self):
@@ -274,8 +349,24 @@ def recall_scope(data, *, purpose=None, stage=None, revision=None):
     return result
 
 
-def functional_context(request, sources=(), required=()):
-    """Compose explicit functional conditions and source conflicts without inference."""
+def condition_text(value):
+    """The value of a condition as text. A quantity shows its unit, and an absent unit has a name."""
+    if type(value) is dict and value.keys() == {"value", "unit"}:
+        return f"{value['value']} {value['unit'] or '(unit not stated)'}"
+    return str(value)
+
+
+def functional_context(request, sources=(), required=(), differing=()):
+    """Compose explicit functional conditions and source conflicts without inference.
+
+    `differing` holds rows with `field`, `value` and `source` of records that serve another condition. The request keeps
+    its value, and `competing` names both values with their sources. Two values agree when they are the same number or
+    the same quantity: 20 and 20.0, or 5 kN and 5000 N. `unread` names each value that is no text, number, truth value
+    or object with `value` and `unit`.
+    """
+    from . import operations  # noqa: F401  the import puts the folder kb/ on the module path
+    from units import equal_values
+
     identity_keys = {"function", "occurrence", "interface"}
     request_conditions = request.get("conditions", {})
     keys = set(required) | identity_keys
@@ -285,7 +376,7 @@ def functional_context(request, sources=(), required=()):
         if isinstance(values, dict) and isinstance(values.get("conditions"), dict):
             keys.update(values["conditions"])
     keys = tuple(sorted(keys))
-    candidates = {key: [] for key in keys}
+    candidates, unread = {key: [] for key in keys}, []
     for label, values in [("request.conditions", request.get("conditions", {})),
                           ("request.input", request.get("input", {})), *sources]:
         if not isinstance(values, dict):
@@ -293,18 +384,23 @@ def functional_context(request, sources=(), required=()):
         nested = values.get("conditions") if isinstance(values.get("conditions"), dict) else {}
         for key in keys:
             value = values.get(key, nested.get(key))
-            if value is not None and type(value) in (str, int, float, bool):
+            if type(value) in (str, int, float, bool) or type(value) is dict and value.keys() == {"value", "unit"}:
                 candidates[key].append(dict(value=value, source=label))
+            elif value is not None:
+                unread.append(dict(field=key, source=label, reason="unsupported value type"))
     conditions, competing, references = {}, {}, []
     for key, rows in candidates.items():
-        distinct = {encode(row["value"]) for row in rows}
-        if len(distinct) == 1:
+        if rows and all(equal_values(rows[0]["value"], row["value"]) for row in rows[1:]):
             conditions[key] = rows[0]["value"]
             references.extend(dict(field=key, source=row["source"]) for row in rows)
-        elif len(distinct) > 1:
+        elif rows:
             competing[key] = rows
+    for row in differing:
+        key = row["field"]
+        competing.setdefault(key, list(candidates.get(key, ()))).append(dict(value=row["value"], source=row["source"]))
     missing = sorted(key for key in required if key not in conditions)
-    return dict(conditions=conditions, sources=references, competing=competing, missing=missing)
+    return dict(conditions=conditions, sources=references, competing=competing, missing=missing,
+                **(dict(unread=unread) if unread else {}))
 
 
 def recall_metadata(value, keys):

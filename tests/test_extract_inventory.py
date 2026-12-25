@@ -25,7 +25,7 @@ class InventoryTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()
         src = self.base / "src"
         src.mkdir()
         (src / "a.html").write_text("<html><body><p>Text</p></body></html>", encoding="utf-8")

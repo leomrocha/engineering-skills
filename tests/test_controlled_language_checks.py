@@ -744,6 +744,129 @@ class LocatedChecks(unittest.TestCase):
             run("index", max_sections=1)["reason"], "group_budget_exhausted"
         )
 
+    def test_grouped_limits_follow_the_section_and_name_the_setting(self):
+        def run(text, action="section", rules=53, **options):
+            req = request(text)
+            req["rule_inventory"] = [dict(id=f"rule-{i}", locator=f"fixture/{i}", namespace="synthetic")
+                                     for i in range(rules)]
+            if action == "section":
+                options["section"] = "section-1"
+            return audit.audit({**req, "grouping": dict(action=action, **options)})
+
+        text = "# First\n\n" + "The pump moves water. " * 90
+        for size in (text, "# A\n\n" + "é" * 20_000):
+            result = run(size)
+            self.assertNotIn("reason", result)
+            self.assertTrue(result["coverage"])
+        needed = (len(text) + 1) * 57 + 8
+        stopped = run(text, max_rows=100)
+        self.assertEqual((stopped["reason"], stopped["needed"], stopped["setting"], stopped["limit"]),
+                         ("group_row_budget_exhausted", needed, "grouping.max_rows", 100))
+        self.assertEqual(stopped["explanation"],
+                         f"the limit grouping.max_rows = 100 stopped the audit; the document needs {needed}; "
+                         "a request sets another value, or null for no limit")
+        self.assertNotIn("reason", run(text, max_rows=needed))
+        self.assertNotIn("reason", run(text, max_rows=None))
+        size = len(text.encode())
+        self.assertNotIn("reason", run(text, max_bytes=size))
+        self.assertEqual(run(text, max_bytes=size - 1)["needed"], size)
+        self.assertNotIn("reason", run("# A\n\n" + "x" * 100_001, max_bytes=None))
+        many = "".join(f"# Part {i}\nValve.\n" for i in range(300))
+        self.assertEqual(len(run(many, "index")["sections"]), 300)
+        stopped = run(many, "index", max_sections=2)
+        self.assertEqual((stopped["processed"], len(stopped["sections"]), stopped["total_sections"],
+                          stopped["needed"]), (2, 2, 300, 300))
+        self.assertIn("grouping.max_sections = 2", stopped["explanation"])
+        self.assertEqual(run(many, "index", max_sections=1)["reason"], "group_budget_exhausted")
+        with self.assertRaisesRegex(ValueError, "invalid_group_budget"):
+            run(text, max_rows=0)
+
+    def test_revision_rejects_each_removed_negation_and_changed_number_word(self):
+        def revise(old, new):
+            req = request(old)
+            return check.Revision(req).revise("B5", "writer", new, confirmation(req, new))
+
+        for old, new, reason in (
+                ("The valve cannot open.", "The valve can open.", "negation_changed"),
+                ("No operator may enter.", "The operator may enter.", "negation_changed"),
+                ("Don't open the valve.", "Open the valve.", "negation_changed"),
+                ("Don’t open the valve.", "Open the valve.", "negation_changed"),
+                ("The valve isn't open.", "The valve is open.", "negation_changed"),
+                ("N'ouvrez pas la vanne.", "Ouvrez la vanne.", "negation_changed"),
+                ("Aucun opérateur ici.", "Un opérateur ici.", "negation_changed"),
+                ("Le montage est non conforme.", "Le montage est conforme.", "negation_changed"),
+                ("The cable is non-conductive.", "The cable is conductive.", "negation_changed"),
+                ("Personne ouvre la vanne.", "On ouvre la vanne.", "negation_changed"),
+                ("Rien bouge.", "Tout bouge.", "negation_changed"),
+                ("Use M8 bolts.", "Use M10 bolts.", "fact_or_quantity_changed"),
+                ("Use an M8x1.25 thread.", "Use an M8x1.5 thread.", "fact_or_quantity_changed"),
+                ("Cut a 2x4 beam.", "Cut a 2x6 beam.", "fact_or_quantity_changed"),
+                ("Close five valves.", "Close nine valves.", "fact_or_quantity_changed"),
+                ("Fermez cinq vannes.", "Fermez deux vannes.", "fact_or_quantity_changed"),
+                ("Open 12 vents and five taps.", "Open five taps and 12 vents.", "fact_or_quantity_changed")):
+            with self.subTest(old=old):
+                answer = revise(old, new)
+                self.assertEqual((answer["status"], answer["reason"]), ("rejected", reason))
+                self.assertIn("cannot", answer["guards"]["negation"])
+                self.assertIn("each word that holds a digit, for example M8", answer["guards"]["quantity"])
+        for old, new in (("Do not open the valve.", "Don't open the valve."),
+                         ("The valve cannot open.", "The valve can not open."),
+                         ("Close five valves now.", "Close five valves."),
+                         ("The note names the inlet.", "The knot of the note names the inlet.")):
+            with self.subTest(old=old):
+                answer = revise(old, new)
+                self.assertEqual(answer["status"], "verified_revision", answer)
+                self.assertEqual(answer["guards"]["limit"], "meaning beyond these forms: not checked")
+
+    def test_wording_checks_name_the_searched_forms(self):
+        text = "The files were extracted and the result is clearly good. The point above covers it."
+        rows = {c["rule"]: c for c in check.review(request(text))["checks"]}
+        for rule, form in (("project.wording", "was <word>ed"), ("project.enumeration", "three single words")):
+            self.assertEqual(rows[rule]["finding"], "none_within_checked_scope")
+            self.assertIn(form, rows[rule]["reason"])
+            self.assertIn("no other form is checked", rows[rule]["reason"])
+            self.assertTrue(rows[rule]["pattern"])
+        found = [c for c in check.review(request("The valve was opened."))["checks"]
+                 if c["finding"] == "review_required" and c["rule"] == "project.wording"]
+        self.assertEqual(len(found), 1)
+        self.assertIn("no other form is checked", found[0]["reason"])
+
+    def test_quantity_without_a_source_gives_one_signal(self):
+        def anchors(text, evidence, **fields):
+            req = {**request(text), "evidence": evidence, **fields}
+            return [c for c in check.review(req)["checks"] if c["rule"] == "project.quantity_anchor"]
+
+        evidence = {"gauge": {"record": "The reading is 50.064 mm."}}
+        draft = "é The bore measures 50.031 mm."
+        rows = anchors(draft, evidence)
+        self.assertEqual([(r["execution"], r["finding"]) for r in rows], [("ran", "review_required")])
+        self.assertIn("50.031 mm", rows[0]["reason"])
+        self.assertEqual(draft.encode()[rows[0]["start"]:rows[0]["end"]], b"50.031 mm")
+        for text, source, fields in (
+                ("The bore measures 50.064 mm.", evidence, {}),
+                ("The bore measures 50,064 mm.", evidence, {}),
+                ("The bore measures 50.064mm.", evidence, {}),
+                ("The bore measures 50.064 mm.", {"gauge": {"value": 50.064, "unit": "mm"}}, {}),
+                ("The limit is 7 kPa.", evidence, {"original_request": "Compare with 7 kPa."}),
+                ("Copy `51 mm` as marked.", evidence, {}),
+                ("The bore is round.", evidence, {})):
+            with self.subTest(text=text):
+                rows = anchors(text, source, **fields)
+                self.assertEqual([(r["execution"], r["finding"]) for r in rows],
+                                 [("ran", "none_within_checked_scope")])
+        # The text names what the comparison leaves out: code, quotations, protected text and words such as M8.
+        for text in ("Use M8 bolts and `7 mm`.", "The bore is round.", "Use M8 bolts and a bore of 50.064 mm."):
+            reason = anchors(text, evidence)[0]["reason"]
+            self.assertIn("no comparison of digits in code, in a quotation, in protected text or in a word such as M8",
+                          reason)
+            self.assertNotIn("the draft holds no quantity", reason)
+        rows = anchors("The bore measures 50.064 kPa.", evidence)
+        self.assertEqual(rows[0]["finding"], "review_required")
+        rows = anchors(draft, {})
+        self.assertEqual([(r["execution"], r["finding"]) for r in rows], [("did_not_run", "review_required")])
+        self.assertIn("holds no evidence, so no comparison ran for these quantities of the draft: 50.031 mm",
+                      rows[0]["reason"])
+
     def test_actual_cli_readonly_and_format_renderer(self):
         with tempfile.TemporaryDirectory() as t:
             tmp = Path(t)

@@ -133,8 +133,34 @@ def _source_evidence(value):
     return True
 
 
+def _coordinate(value):
+    return _annotation_records([value], ('axis', 'value'), ('unit', 'reference_frame', 'datum', 'status'),
+                               {'value': lambda v: _annotation_text(v) or _annotation_number(v)})
+
+
+# Lists whose entries stand alone: one entry with an invalid form takes no other entry out of the reply.
+ENTRY_VALIDATORS = {'quantities': _annotation_quantity, 'dimensions': _annotation_quantity, 'coordinates': _coordinate}
+
+
+def _invalid_entries(key, entries):
+    """The positions of the entries of a field of ENTRY_VALIDATORS that have no valid form."""
+    return [position for position, entry in enumerate(entries) if not ENTRY_VALIDATORS[key](entry)]
+
+
+def _public_names(annotations):
+    """annotations with the public name of each key kb:NAME that an earlier table import stored, for example unit for
+    kb:unit. A key that the record holds under its public name keeps that value."""
+    names = {key: key.removeprefix('kb:') for key in annotations}
+    return {**{name: annotations[key] for key, name in names.items()
+               if name != key and name in PUBLIC_COMMON_ANNOTATION_KEYS | PUBLIC_LEGACY_ANNOTATION_KEYS},
+            **annotations}
+
+
 def public_annotations(value, extensions=None):
-    """Return versioned common fields and explicitly visible alias extensions."""
+    """Return versioned common fields and explicitly visible alias extensions. A stored key kb:NAME of a common field
+    gives the field NAME (_public_names). annotations_withheld gives, for each field of quantities, dimensions and
+    coordinates with an entry of an invalid form, a sentence with the count and the positions of the entries that the reply
+    leaves out."""
     if not value:
         return None
     try:
@@ -143,9 +169,10 @@ def public_annotations(value, extensions=None):
         return None
     if not isinstance(annotations, dict):
         return None
+    annotations = _public_names(annotations)
     validators = {
         'schema_version': lambda x: type(x) is int and x == ANNOTATION_SCHEMA_VERSION,
-        'quantities': lambda x: isinstance(x, list) and all(_annotation_quantity(v) for v in x),
+        'quantities': lambda x: isinstance(x, list),
         'ratio': _annotation_ratio,
         'numbers': lambda x: isinstance(x, list) and bool(x) and all(_annotation_number(v) for v in x),
         'unit': _annotation_text,
@@ -158,9 +185,8 @@ def public_annotations(value, extensions=None):
              'figure': lambda v: _annotation_text(v) or type(v) is int and v >= 0,
              'table': lambda v: _annotation_text(v) or type(v) is int and v >= 0,
              'passage': _annotation_text, 'evidence_role': _annotation_text, 'locator': _annotation_text}),
-        'dimensions': lambda x: isinstance(x, list) and all(_annotation_quantity(v) for v in x),
-        'coordinates': lambda x: _annotation_records(x, ('axis', 'value'),
-            ('unit', 'reference_frame', 'datum', 'status'), {'value': lambda v: _annotation_text(v) or _annotation_number(v)}),
+        'dimensions': lambda x: isinstance(x, list),
+        'coordinates': lambda x: isinstance(x, list),
         'reference_frame': lambda x: _annotation_text(x) or _annotation_object(x, ('name',), ('description',)) and
             _annotation_text(x['name']) and ('description' not in x or _annotation_text(x['description'])),
         'orientation': lambda x: _annotation_text(x) or _annotation_object(x, ('value',), ('unit', 'reference_frame')) and
@@ -208,7 +234,7 @@ def public_annotations(value, extensions=None):
         'validity_period': lambda x: _annotation_object(x, (), ('valid_from','valid_until')) and bool(x)
             and all(_annotation_text(v) for v in x.values()),
     }
-    result = {}
+    result, withheld = {}, {}
     for key in PUBLIC_LEGACY_ANNOTATION_KEYS:
         if key not in annotations:
             continue
@@ -232,7 +258,16 @@ def public_annotations(value, extensions=None):
         if key in VERSIONED_ANNOTATION_FIELDS and not schema_valid:
             continue
         if key in annotations and key not in result and validator(annotations[key]):
-            result[key] = annotations[key]
+            found = annotations[key]
+            if key in ENTRY_VALIDATORS:
+                invalid = _invalid_entries(key, found)
+                if invalid:
+                    withheld[key] = (f'{len(invalid)} of {len(found)} entries of {key} have no valid form, so this reply does '
+                                     f"not hold them: {', '.join(f'{key}[{position}]' for position in invalid)}.")
+                    found = [entry for position, entry in enumerate(found) if position not in invalid]
+                    if not found:
+                        continue
+            result[key] = found
     for key, spec in (extensions or {}).items():
         if not (isinstance(spec, dict) and spec.get('visible') is True and key in annotations):
             continue
@@ -242,6 +277,8 @@ def public_annotations(value, extensions=None):
                  'string_list': lambda x: isinstance(x,list) and all(_annotation_text(v) for v in x)}.get(kind)
         if valid and valid(annotations[key]):
             result[key] = annotations[key]
+    if withheld:
+        result['annotations_withheld'] = withheld
     versioned = VERSIONED_ANNOTATION_FIELDS & result.keys()
     if versioned:
         result['schema_version'] = ANNOTATION_SCHEMA_VERSION
@@ -249,14 +286,20 @@ def public_annotations(value, extensions=None):
 
 
 def validate_annotation_fields(value):
-    """Return invalid declared common fields for curation review using the API validators."""
+    """Return invalid declared common fields for curation review using the API validators. An invalid entry of quantities,
+    dimensions or coordinates has its position: ``quantities[1]``."""
     try:
         annotations = json.loads(value) if isinstance(value, str) else value
     except (TypeError, ValueError):
         return ['annotations']
     if not isinstance(annotations, dict):
         return ['annotations']
+    annotations = _public_names(annotations)
     projected = public_annotations(annotations)
     projected = projected or {}
     declared = set(PUBLIC_COMMON_ANNOTATION_KEYS) | PUBLIC_LEGACY_ANNOTATION_KEYS
-    return sorted(key for key in declared if key in annotations and key not in projected)
+    invalid = [key for key in declared if key in annotations and key not in projected
+               and key not in projected.get('annotations_withheld', {})]
+    invalid += [f'{key}[{position}]' for key in projected.get('annotations_withheld', {})
+                for position in _invalid_entries(key, annotations[key])]
+    return sorted(invalid)

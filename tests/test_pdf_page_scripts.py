@@ -13,6 +13,7 @@ from unittest import TestCase, main, mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
+import curation_lines  # noqa: E402
 import detect_languages  # noqa: E402
 import docling_convert  # noqa: E402
 import find_duplicates  # noqa: E402
@@ -240,15 +241,87 @@ class PdfPagesTests(Folder):
         self.assertEqual(pdf_pages.classify_text('This page intentionally left blank', 3, 100), 'blank')
         self.assertEqual(pdf_pages.classify_text('\n'.join(LEFT), 3, 100), 'body')
 
+    TABLE = '\n'.join(f'M{size} {metal}   {load}' for size, metal, load in zip(
+        list(range(3, 17)) * 2, ['steel', 'brass', 'copper', 'nylon'] * 7, range(120, 148)))
+
+    def test_a_table_with_numbers_at_the_end_of_a_file_is_no_index(self):
+        materials = '\n'.join(f'{name} {number}' for number, name in enumerate(('steel', 'brass', 'copper', 'nylon', 'zinc', 'iron') * 5, 100))
+        articles = '\n'.join(f'Article {n}   Article {n + 3}' for n in range(1, 25))
+        for text in (self.TABLE, 'M10 steel 120\n' * 28, materials, articles):
+            self.assertEqual([pdf_pages.classify_text(text, number, 100) for number in (10, 90)], ['body', 'body'], text[:40])
+        self.assertEqual(pdf_pages.classify_text('Index\n' + materials, 90, 100), 'index')
+
+    def test_an_index_without_a_title_keeps_its_kind(self):
+        words = ('Adapter', 'angle of a tooth', 'Bearing', 'grease', 'load', 'Clutch', 'coolant', 'Damper', 'Édition', 'Engine',
+                 'filter', 'Gear', 'backlash', 'housing', 'Impeller', 'joint', 'Key', 'Lever', 'limit 3', 'Motor', 'noise', 'Oil', 'Pump', 'shaft')
+        text = '\n'.join(f'{word}, {number}, {number + 4}' for number, word in enumerate(words, 11))
+        self.assertEqual(pdf_pages.classify_text(text, 95, 100), 'index')
+
+    def test_a_page_number_beside_the_title_keeps_the_index(self):
+        lines = '\n'.join(f'CFG_{number}_VALUE, {number}\nunit_{number}.h, {number + 3}' for number in range(400, 415))
+        for title, kind in (('INDEX 1159', 'index'), ('1156 INDEX', 'index'), ('索引', 'index'), ('Index of price 12', 'body'), ('CONFIG 1159', 'body')):
+            with self.subTest(title=title):
+                self.assertEqual(pdf_pages.classify_text(f'{title}\n{lines}', 95, 100), kind)
+
+    def test_a_kept_index_page_with_a_table_gets_the_kind_body(self):
+        content = pdf_bytes(['A page of the widget manual with words'] * 5)
+        _, rows = self.build(content)
+        target = self.root / 'pages/CHANGE.jsonl'
+        table = dict(text=self.TABLE, sha256=pdf_pages.text_sha256(self.TABLE), page_kind='index')
+        rows[3].update(table, read_by='ocr', ocr_state='read')
+        rows[4].update(table)
+        target.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        with mock.patch.object(pdf_pages.subprocess, 'run', side_effect=AssertionError('a reading of the PDF')):
+            result, after = self.build(content)
+            self.assertEqual((result['kinds_changed'], result['skipped'], result['failed']), (1, False, False))
+            self.assertEqual(after, rows[:4] + [dict(rows[4], page_kind='body')])
+            result, after = self.build(content)
+        self.assertEqual((result['kinds_changed'], result['skipped']), (0, True))
+
     def test_reading_text_puts_the_left_column_first(self):
         lines = [f'{left:<40}{right}' for left, right in zip(LEFT * 2, RIGHT * 2)]
-        text, columns = pdf_pages.reading_text('\n'.join(lines))
+        text, columns, state = pdf_pages.reading_text('\n'.join(lines))
         self.assertEqual(columns, 2)
         self.assertIn(' '.join(LEFT), ' '.join(text.split()))
         self.assertIn(' '.join(RIGHT), ' '.join(text.split()))
         self.assertEqual(sorted(text.split()), sorted(' '.join(lines).split()))
         plain = '\n'.join(LEFT * 3)
-        self.assertEqual(pdf_pages.reading_text(plain), (plain, 1))
+        self.assertEqual(pdf_pages.reading_text(plain), (plain, 1, ''))
+
+    def faults(self, change=str, more=''):
+        """16 rows of a fault and its action, as pdftotext -layout writes them."""
+        return '\n'.join(change(f'The fault number {row:02d} shows a blocked outlet line'.ljust(60)
+                                + f'Clean the outlet line number {row:02d} and test it') + more for row in range(1, 17))
+
+    def test_a_table_with_two_text_columns_keeps_its_rows(self):
+        second = '\n' + 'and a warm housing'.ljust(60) + 'before the next start'
+        for text in (self.faults(), self.faults(more=second)):
+            self.assertEqual(pdf_pages.reading_text(text), (text, 1, 'table'))
+        rows = [page(1, self.faults())]
+        self.assertEqual([(columns, layout) for _, _, columns, layout in select_passages.clean_pages(rows)], [(1, '')])
+
+    def test_two_columns_of_prose_give_no_layout_text(self):
+        left = ['The pump moves coolant. A valve', 'opens at the limit. The con-', 'troller stops it after a while', 'and keeps the time in a list.'] * 4
+        right = ['grease keeps the parts apart. It', 'carries heat away from the shaft', 'every hour. A person writes the', 'date of the work into the re-'] * 4
+        text = '\n'.join(a.ljust(40) + b for a, b in zip(left, right))
+        self.assertEqual(pdf_pages.reading_text(text)[1:], (2, 'prose'))
+        self.assertEqual([layout for *_, layout in select_passages.clean_pages([page(1, text)])], [''])
+
+    def test_an_unclear_page_in_reading_order_gives_its_layout_text(self):
+        for state, expected in (('unclear', 'fault 1   action 1'), ('prose', '')):
+            row = dict(page(1, 'fault 1\naction 1'), layout_text='fault 1        action 1', page_layout=state)
+            self.assertEqual(select_passages.clean_pages([row])[0][3], expected)
+
+    def test_an_unclear_page_gives_the_reader_both_texts(self):
+        japanese = '\n'.join(('故障番号の表示と配管の詰まりが発生している状態' + ' ' * 12 + '配管を清掃してから試験を行い記録を残す作業と次の点検日の記入を行う') for _ in range(16))
+        for text, row in ((self.faults(str.lower), 'the fault number 03 shows a blocked outlet line   clean the outlet line number 03 and test it'),
+                          (japanese, '状態   配管')):
+            self.assertEqual(pdf_pages.reading_text(text)[1:], (2, 'unclear'))
+            passages, _ = select_passages.select([page(1, text + '\nthe unit must stop')], language='en')
+            self.assertIn(row, passages[0]['layout_text'])
+            read = curation_lines.packet('S', 'T', 'en', passages, curation_lines.Entities())
+            self.assertIn('Layout of the page (its columns can be the columns of one table):', read)
+            self.assertIn(row, read)
 
 
 class ConvertedPages(PdfPagesTests):
@@ -375,6 +448,9 @@ class SelectPassagesTests(Folder):
         self.assertEqual(passages[0]['sha256'], rows[0]['sha256'])
         self.assertEqual(dropped, {'contents': [6], 'blank': [7], 'no_mark': [8]})
 
+    def test_the_default_limit_keeps_a_long_source(self):
+        self.assertGreaterEqual(select_passages.LIMIT, 600_000)
+
     def test_limit_keeps_the_best_pages_and_names_the_others(self):
         filler = ' plain words' * 20
         rows = [page(1, 'It should run.' + filler), page(2, 'A job is defined as a task. It means the work.' + filler),
@@ -382,6 +458,7 @@ class SelectPassagesTests(Folder):
         passages, dropped = select_passages.select(rows, limit=300)
         self.assertEqual([passage['page_number'] for passage in passages], [2])
         self.assertEqual(dropped['limit'], [1, 3])
+        self.assertEqual(select_passages.select(rows, limit=None)[1].get('limit', []), [])
 
     def test_heading_at_the_end_selects_the_next_page(self):
         rows = [page(1, 'one line\ntwo lines\nthree lines\n4.2 Widget Storage'), page(2, 'Dry rooms keep the parts.')]
@@ -445,6 +522,19 @@ class DuplicatesTests(TestCase):
         result = find_duplicates.find(rows, set(), texts.get)
         self.assertEqual(result['same_file'], [{'sha256': '1', 'keep': 'A', 'skip': ['B']}])
         self.assertEqual(result['same_title'], [{'title': 'widget guide', 'keep': 'A', 'others': ['C'], 'similarity': 1.0}])
+
+    def test_the_source_with_passages_in_the_database_stays(self):
+        with contextlib.closing(sqlite3.connect(':memory:')) as db:
+            db.executescript('CREATE TABLE document_edition(edition_id, document_id);'
+                             'CREATE TABLE document_section(section_id, edition_id);'
+                             'CREATE TABLE src_source_passage(passage_id, section_id);'
+                             "INSERT INTO document_edition VALUES('ed:B', 'doc:B'), ('ed:A', 'doc:A'), ('ed:X', 'X');"
+                             "INSERT INTO document_section VALUES('sec:B', 'ed:B'), ('sec:X', 'ed:X');"
+                             "INSERT INTO src_source_passage VALUES('p1', 'sec:B'), ('p2', 'sec:X');")
+            used = find_duplicates.used_sources(db, None)
+        self.assertEqual(used, {'B', 'X'})
+        rows = [{'id': source_id, 'digest': '1'} for source_id in 'AB']
+        self.assertEqual(find_duplicates.find(rows, used, dict)['same_file'], [{'sha256': '1', 'keep': 'B', 'skip': ['A']}])
 
 
 class LanguageTests(Folder):

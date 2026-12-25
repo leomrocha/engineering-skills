@@ -187,6 +187,10 @@ class Limits(Attempts):
         self.assertIn(('kb/catalog_search.py', 'limit', 80), defaults)
         self.assertIn(('kb/discovery.py', 'limit', 10), defaults)
         self.assertFalse(any(row['file'] == 'kb/search_index.py' and row['name'] == 'MAX_PAGE' for row in rows))
+
+    def test_inventory_names_the_reply_limit_of_the_search(self):
+        rows = limits.declared_limits()
+        self.assertTrue(any(row['file'] == 'kb/catalog_search.py' and row['name'] == 'SEARCH_WIRE_LIMIT' for row in rows))
         self.assertFalse(any(row['file'].startswith('harness/benchmark/') for row in rows))
 
 

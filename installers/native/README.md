@@ -10,6 +10,8 @@ uv run --locked python -B installers/native/build.py HOST DESTINATION
 
 Set `HOST` to `codex` or `claude`. The builder stages the host manifest, router and shared skill instructions, and MCP registration. It writes no client configuration.
 
+A Claude build holds each file of `engineering-package.json`, without the command skills of Codex. Its skills find each script that they name, with the modules of `harness/` and `kb/` that the script imports. The plugin folder is a package root: `scripts/bind_runtime.py` of a skill accepts it as `--runtime`. The package lists no database. The reply of the build gives the relative links without a target in `broken_links`.
+
 Claude builds include `hooks/hooks.json` and `hooks/session_start.py`. The script reads `skills/engineering-router/SKILL.md` and returns it as `SessionStart` additional context. The build does not provide a host delivery receipt.
 
 Codex builds omit `SessionStart` by default. Add `--session-hook` to include the in-plugin Codex handler and its required runtime files:

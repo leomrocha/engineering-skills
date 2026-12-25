@@ -83,6 +83,15 @@ def declared_limits():
                     key, default = (getattr(arg, 'value', None) for arg in node.args)
                     if isinstance(key, str) and argument.search(key) and type(default) in (int, float):
                         add('default', node, key, default)
+                elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                      and node.func.id == 'count_limit' and len(node.args) == 2):
+                    lookup, fallback = node.args
+                    if (isinstance(lookup, ast.Call) and isinstance(lookup.func, ast.Attribute)
+                            and lookup.func.attr == 'get' and len(lookup.args) == 1
+                            and isinstance(fallback, ast.Constant) and type(fallback.value) is int):
+                        key = getattr(lookup.args[0], 'value', None)
+                        if isinstance(key, str) and argument.search(key):
+                            add('default', node, key, fallback.value)
                 elif isinstance(node, ast.Compare) and len(node.ops) == 2:
                     ends = [getattr(side, 'value', None) for side in (node.left, node.comparators[-1])]
                     if all(type(end) is int for end in ends) and ends[1] >= 5:
@@ -95,6 +104,7 @@ def declared_limits():
 
 class Limits(Suite):
     id = 'limits'
+    version = 2
     title = 'Limits and completeness'
     question = 'Does a client that reads a tool to its end get the decisive record at every position?'
     variants = (

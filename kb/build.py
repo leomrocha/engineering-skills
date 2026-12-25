@@ -8,7 +8,8 @@ See `kb/SOURCE-BATCHES.md`.
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
          [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
-         [--rerun STEP] [--recovery]
+         [--rerun STEP] [--recovery] [--locations N]
+         kb/build.py locations --out DIR --form TEXT [--document ID] [--locations N] [--characters N]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -116,8 +117,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 schema of ClaML, .tabs and SSSOM, or with the map file of step maps. A SQLite file of an
                 engineering-skills knowledge base (schema knowledge_base) gets no import and no merge. The key
                 imported of the build state holds {source id: digest}, outside the key records, so that rerun_from
-                keeps it. The digest is the source_sha256 of the manifest entry, and for a source with a map
-                "SOURCE_SHA256 map MAP_SHA256". The step imports a source when imported holds no equal digest for its
+                keeps it. The digest is the source_sha256 of the manifest entry, with " rows ROWS_SHA256" for a source
+                with a row file and " map MAP_SHA256" for a source with a map. The step imports a source when imported holds no equal digest for its
                 id, or when the named step of the newest rerun is import. After each import the step sets the
                 digest. A map with a status that stops the import (kb/table_import.py map_blocks) or a failed RDF
                 import (kb/rdfimport.py write) gives no import and one line in the error document OUT/errors.jsonl
@@ -151,7 +152,9 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
 
 Reasoning steps. The steps load-owl2rl and reason run after the agent steps, so the reasoner reads the asserted facts
 of build step 1 (skills/knowledge-curation/SKILL.md, section "Step order"). The as-of date of both steps is the key
-as_of of the checks.json of the KB folder (passages.checks_as_of). Without this key, the step fails. Step load-owl2rl
+as_of of the checks.json of the KB folder (kb/table_import.py stated_as_of). Without this key, both steps run without a
+date: as_of of the record is null, a new rule version gets no start date, each fact takes part with its own dates, and
+the record of step reason names the used records with dates (note, dated, periods_apart). Step load-owl2rl
 first writes the statement records of the OWL 2 RL rule tables (kb/owl2rl.py source_seed: one document, one edition,
 one section and one statement for each table) when the database lacks them (write_owl2rl_statements). Then it runs
 kb/ontology.py load_owl2rl with the as-of date as valid_from: a rule of the code that the database holds in an
@@ -215,14 +218,18 @@ Step verify-extraction. The text file of an edition is the DoclingDocument file,
 text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_store (RDF/XML, N-Triples or Turtle).
 An RDF/XML file and an N-Triples file stream into a TripleStore; a Turtle file loads whole into one rdflib Graph. For
 an RDF/XML source file, the text file is the source file. For a Turtle source file and an N-Triples source file,
-rdf_text writes the RDF/XML copy OUT/terms-input/ID.rdf, because kb/passages.py format rdf reads RDF/XML only: rdflib
+rdf_text writes the RDF/XML copy OUT/terms-input/ID.DIGEST.rdf (DIGEST: the first 16 characters of the SHA-256 of the
+source file), because kb/passages.py format rdf reads RDF/XML only: rdflib
 writes the copy of a Turtle file, and kb/rdfimport.py write_rdfxml writes the copy of an N-Triples file one subject at
 a time. rdf_text writes the
-copy only when the copy does not exist: the order of the triples in an rdflib serialization changes from one process
-to the next, and a new copy gets a new SHA-256. The extraction record of an edition
+copy only when no copy of the present source file exists: the order of the triples in an rdflib serialization changes
+from one process to the next, and a new copy gets a new SHA-256. A changed source file gets a new copy, and rdf_text
+removes the earlier copies of the ID. The extraction record of an edition
 holds the tool kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA-256 of kb/passages.py), the arguments
 `cut --format docling` or `cut --format rdf`, the heading null, text_sha256 (the SHA-256 of the text file) and
-extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. Then
+extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. The
+record of an RDF source with another text_sha256 belongs to an earlier text of the source: the step gives it the values
+of the present text, and the result of the edition names the replaced digest in the key earlier_text_sha256. Then
 verify_extraction counts the spans of the text file and sets span_count and verified_on. The step checks each edition,
 also after the failure of another edition. An RDF file that read_store cannot read is an error of its edition.
 The record of the step holds, for each edition, verified (the result of verify_extraction) or error. The key
@@ -254,14 +261,18 @@ and stops: next.inputs.batches holds, for each batch, the batch file (input), th
 OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch file holds the key decisions: for
 each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null), the
 DoclingDocument file of the document (or null) and sources (function form_locations): the text files that hold the
-written form, each with document_id, file, format (docling) and the keys of at most SPAN_KEY_LIMIT spans that
-hold it. The text file of a document is its DoclingDocument file (review_texts); a structured source has no text
+written form, each with document_id, file, format (docling), occurrences (count), spans_total (count) and span_keys,
+the keys of the spans that hold it. The search compares words of any script without case and diacritics (form_words).
+The text file of a document is its DoclingDocument file (review_texts); a structured source has no text
 file. A decision of a document searches the text file of its document. A decision without
-document (document_id '', a decision of the merged list of all sources) searches the text files of all documents
-and gets at most LOCATION_LIMIT of them. sources is null when the document has no text file, and an empty list when
+document (document_id '', a decision of the merged list of all sources) searches the text files of all documents,
+and documents_total counts the files that hold the form. A list holds at most LOCATION_LIMIT files and SPAN_KEY_LIMIT
+span keys; --locations N gives another count for both, and 0 gives all (key locations of the state). When a list is
+shorter than its total, the key more of the decision holds the command that gives the rest: kb/build.py locations --out DIR
+--form TEXT [--document ID] [--locations N] [--characters N], which also prints the text around each occurrence. sources is null when the document has no text file, and an empty list when
 no text file holds the written form. The command writes the output file of each batch whose decisions all have
-docling null and no sources: one open_work entry per decision with the 4 key values and the reason NO_SOURCE_REASON
-(sources null) or NO_LOCATION_REASON (sources empty). The command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
+docling null and no sources: one open_work entry per decision with the 4 key values and the reason
+reason_without_text, which names the text files that the search read and the sources without a text file. The command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
 decision_reviews (one review row per decision whose reason the reader confirmed) and open_work (entries as in the
 marker file of an agent step), and loads it with kb/ontology.py load. While a batch of the last attempt has no output
 file, the command stops with the batches without output file. When each batch has its output file, the command runs
@@ -286,7 +297,8 @@ continues with the next step. Each remaining item becomes an open_work entry of 
 below). The marker file stays. The records of the database stay unchanged. A build state of an earlier version can
 hold a check that does not accept the step and no marker file: the command records the remaining items of that check
 as open work and finishes the step. The as-of date of the checks is the key as_of of the checks.json of the KB
-folder (kb/ontology.py rule). Without this key, the command stops with exit code 2. The triage rules of closure come from
+folder (kb/ontology.py rule). Without this key, as_of is null, each record counts, and the result file names the records
+with a start or an end date (note, dated). The triage rules of closure come from
 the file triage_rules.json in the folder of --db, when this file exists, and then from kb/triage_rules.json
 (kb/triage.py RULES_FILE; check_rules). The record of an accepted step holds the result file and the counts.
 
@@ -300,9 +312,10 @@ Step gate. The last step runs kb/ontology.py --db DB gate --out OUT --maps-index
 --map-root out=OUT, with --cq-file and --cq-expect when the command gets them (run_gate). The gate writes
 OUT/gate.json, OUT/gate.ttl and the defect lists OUT/defects/. It changes nothing in the database. The record of the
 step holds the file gate.json, the arguments and the status of each check (SECTION.NAME). A failed check of the gate
-leaves the step finished; the step fails only when the gate command fails (for example without checks.json in the
-KB folder). When a later run gives another --cq-file or --cq-expect than the stored value, the command stores the new
-value and runs step gate again with it.
+leaves the step finished; the step fails only when the gate command fails. Without checks.json in the KB folder, the gate
+runs with kb/checks.json, and the key note of the record names the absent file and the values that no file states. When
+a later run gives another --cq-file or --cq-expect than the stored value, the command stores the new value and runs step
+gate again with it.
 
 Option --rerun STEP. The command runs STEP and each later step again (function rerun_from). It removes these steps
 from the key finished and moves their earlier records aside under the suffix before-rerun-N (N: the number of the
@@ -341,11 +354,13 @@ the lines of its earlier run. The lines come from:
                       unsupported, each metadata error (an RDF file that no syntax parses: an error of the whole
                       file) and each truncated table or table without a row key of a database source (kb/extract.py
                       entry_errors).
+  load                each refused source (an error of the whole file) and each note on a stored edition
+                      (kb/load_sources.py load). The record of the step holds the result of the program.
   pdf-assemble        each failed page, point not found and unresolved overlap of a PDF (log_pdf_gaps).
   verify-extraction   each edition with an error (an error of the whole file: record null).
   import              each map status that stops the import, each failed RDF import and each row that fails.
-A later step gives no work to a source with an error of the whole file of step extract or verify-extraction
-(FILE_ERROR_STEPS): steps verify-extraction (for an error of step extract), language-check, terms, maps, import and
+A later step gives no work to a source with an error of the whole file of step extract, load or verify-extraction
+(FILE_ERROR_STEPS): steps verify-extraction (for an error of step extract or load), language-check, terms, maps, import and
 link leave it out. The build continues to step gate. After step
 gate, the command writes the report OUT/errors.md (kb/error_document.py write_report) and the key errors of the build
 state (file, lines, sources). The user reviews the report. With --recovery, the command then stops at the agent step
@@ -360,7 +375,8 @@ open_work, and rerun. The key recovery of the state becomes false. The coordinat
 (rerun_from) and runs the step again.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
-agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
+agent step to run next: step, inputs, marker; the inputs of each step hold command and runtime, the start of
+each kb command and the package folder, also in a project with a runtime binding: step_commands), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun),
 imported (step import), wait_for_reviewed_maps (section Map review), language_check (section Language check),
 recovery and errors (section Error document) and the options of the run
@@ -381,8 +397,10 @@ import bisect
 from contextlib import closing
 from datetime import date
 import json
+import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -390,6 +408,8 @@ import sys
 KB = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
+from catalog_ranking import UNSPACED  # noqa: E402
+import discovery  # noqa: E402
 import error_document  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
@@ -466,7 +486,7 @@ AUTOMATED_LANGUAGE_REASON = 'automated build without a user: no language check'
 # Error document (module text, Error document): the steps whose errors of the whole file stop the work of each later
 # step on that file (kb/error_document.py failed_files), the agent step recovery that runs only on a request of the
 # user (--recovery), its prompt file and the steps with a marker file outside AGENT_STEPS.
-FILE_ERROR_STEPS = ('extract', 'verify-extraction')
+FILE_ERROR_STEPS = ('extract', 'load', 'verify-extraction')
 RECOVERY_STEP = 'recovery'
 RECOVERY_PROMPT = settings.value('ERROR_RECOVERY_PROMPT', 'skills/knowledge-curation/agents/recovery.md')
 RECOVERY_DESCRIPTION = ('Read the error document and try to recover each failed file and to link each record, one by '
@@ -488,12 +508,15 @@ REVIEW_BATCH_SIZE = 100
 REVIEW_DIR = 'work/decision-review'
 # Reason of the open_work entry of a decision with docling null (skills/knowledge-curation/agents/decision-review.md).
 NO_SOURCE_REASON = 'the decision names no document file: no source text to read'
-NO_LOCATION_REASON = 'no source text of the knowledge base holds the written form'
-# Most text files (documents) of one decision without document, and most span keys of one text file, in sources.
-LOCATION_LIMIT = 3
-SPAN_KEY_LIMIT = 5
-# Word of a written form and of a source text: the lower case letters and digits between other characters.
-WORD = re.compile('[a-z0-9]+')
+NO_LOCATION_REASON = 'no text file that the search read holds the written form'
+# Default counts of the text files of one decision without document and of the span keys of one text file, in sources.
+# The option --locations gives another count, and 0 gives all.
+LOCATION_LIMIT = 50
+SPAN_KEY_LIMIT = 100
+# Characters of the span on each side of an occurrence in the reply of the command locations.
+TEXT_CHARACTERS = 160
+# Word of a written form and of a source text (form_words).
+WORD = re.compile(f'[{UNSPACED}]|[^\\W_{UNSPACED}]+')
 # Reason of the open_work entry of OUT/build-state.json for a remaining item (record_open_work).
 OPEN_WORK_REASON = 'the agent step wrote no open_work entry with a reason or the passages read for this item'
 CHECKS_DIR = 'agent-checks'
@@ -760,9 +783,12 @@ def import_entries(out, source_list):
 
 def import_digest(item, schema, kb_folder, language=None):
     """The digest of the key imported of a structured source (module text, step import): the source_sha256 of the
-    manifest entry, and for a source with a map file "SOURCE_SHA256 map MAP_SHA256". A source with a language
+    manifest entry, for a source with a row file " rows ROWS_SHA256", and for a source with a map file " map
+    MAP_SHA256". Another row file of an equal source then gives a new import. A source with a language
     (source_language) adds " language TAG": a new language gives a new import."""
     digest = item.get('source_sha256')
+    if item.get('rows_sha256'):
+        digest = f"{digest} rows {item['rows_sha256']}"
     if schema == 'map' and table_import.map_path(kb_folder, item['id']).is_file():
         digest = f"{digest} map {table_import.map_digest(kb_folder, item['id'])}"
     return f'{digest} language {language}' if language else digest
@@ -810,8 +836,13 @@ def import_structured(db, source_list, out, domain, state=None):
         try:
             if schema == 'rdf':
                 error_document.clear(out, 'import', item['id'])
-                run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
-                            *(['--language', language] if language else []))
+                result = json.loads(run_program(
+                    'rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
+                    *(['--language', language] if language else [])))
+                left = result.get('left_open') or {}
+                if left.get('meanings') or left.get('facts'):
+                    error_document.append(out, 'import', item['id'], [('sec:' + item['id'], left['reason'] + ' '
+                                                                       + ', '.join(left['facts'] + left['meanings']))])
             elif schema == 'sssom' and extract.rdf_entry(item):
                 result = table_import.import_sssom_rdf(db, out, item, dict(entry, language=language) if language
                                                        else entry, source, domain)
@@ -905,8 +936,10 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         folder = ['--extractions', extractions] if extractions is not None else []
         run_program('extract.py', 'extract', '--source-list', source_list, '--out', out, *folder)
         manifest = extract.read_manifest(out)
-        return {'database_gaps': database_gaps(out), 'extracted': manifest.get('extracted', []),
-                'kept': manifest.get('kept', [])}
+        record = {'database_gaps': database_gaps(out), 'extracted': manifest.get('extracted', []),
+                  'kept': manifest.get('kept', [])}
+        report = extract.report_lines(manifest)
+        return dict(record, report=report) if report else record
     elif step == 'plan':
         return json.loads(run_program('extract.py', 'plan', '--out', out, '--short-pdf-pages', short_pdf_pages))
     elif step == 'pdf-stitch':
@@ -915,8 +948,11 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
                 for source_id in pdf_work(out, state)[0]}
     elif step == 'pdf-assemble':
         ids, entries = pdf_work(out, state)
-        gaps = {source_id: extract.assemble(out, source_id, source_list, extractions) if source_id in ids
-                else entries[source_id].get('pdf_gaps') for source_id in entries}
+        gaps = {}
+        for source_id, entry in entries.items():
+            difference = extract.state_difference(out, entry) if source_id in ids else None
+            gaps[source_id] = (dict(other_file=difference) if difference else entry.get('pdf_gaps')
+                               if source_id not in ids else extract.assemble(out, source_id, source_list, extractions))
         log_pdf_gaps(out, gaps)
         return gaps
     elif step == 'seed':
@@ -924,7 +960,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, '--domain', domain,
                     *label, step)
     elif step in ('spans', 'load'):
-        run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step)
+        return json.loads(run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step))
     elif step == 'verify-extraction':
         return verify_extractions(db, out, source_list)
     elif step == 'import':
@@ -936,15 +972,6 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     elif step == 'reason':
         return run_reasoner(db)
     return {}
-
-
-def reasoning_as_of(db):
-    """The as-of date of the reasoning steps: the key as_of of the checks.json of the KB folder of db. ValueError
-    (ontology.NO_AS_OF) without this key."""
-    as_of = passages.checks_as_of(passages.kb_checks(db))
-    if as_of is None:
-        raise ValueError(ontology.NO_AS_OF)
-    return as_of
 
 
 def write_owl2rl_statements(connection):
@@ -969,7 +996,7 @@ def write_owl2rl_statements(connection):
 
 def load_reasoning_rules(db):
     """Step load-owl2rl (module text, Reasoning steps). Result: dict(as_of, rules, added, statements)."""
-    as_of = reasoning_as_of(db)
+    as_of = table_import.stated_as_of(db)
     with closing(ontology.open_db(db, 'load')) as connection:
         with connection:
             statements = write_owl2rl_statements(connection)
@@ -991,28 +1018,35 @@ def clear_derived_facts(db):
 
 def run_reasoner(db):
     """Step reason (module text, Reasoning steps). Result: the run summary of kb/reasoning.py reason."""
-    as_of = reasoning_as_of(db)
+    as_of = table_import.stated_as_of(db)
     with closing(ontology.open_db(db, 'load')) as connection:
         return reasoning.reason(connection, as_of, leave_out_unstratified=True)
 
 
 def rdf_text(out, source_id, source):
     """The RDF/XML text file of one structured source (module text, Step verify-extraction): the source file when
-    read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.rdf. The function writes the copy only when it
-    does not exist. Result: (format of the source file, text file). ValueError when read_store cannot read the source
-    file."""
+    read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.DIGEST.rdf. DIGEST is the start of the SHA-256 of
+    the source file, so a changed source file gets a new copy. The function writes the copy only when it does not exist,
+    and then removes the earlier copies of the ID. Result: (format of the source file, text file). ValueError when
+    read_store cannot read the source file."""
     graph, fmt = rdfimport.read_store(source, lines=False)
     try:
         if fmt == 'xml':
             return fmt, Path(source)
         folder = Path(out) / TERMS_INPUT_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        text = folder / f'{source_id}.rdf'
+        text = folder / f'{source_id}.{acquire.sha256_file(source)[:16]}.rdf'
         if not text.exists():
             if isinstance(graph, rdfimport.TripleStore):
                 rdfimport.write_rdfxml(graph, text)
             else:
-                text.write_text(graph.serialize(format='xml'), encoding='utf-8')
+                partial = text.with_name(text.name + '.partial')
+                partial.write_text(graph.serialize(format='xml'), encoding='utf-8')
+                partial.replace(text)
+            earlier = re.compile(re.escape(source_id) + r'(\.[0-9a-f]{16})?\.rdf')
+            for path in folder.iterdir():
+                if path != text and earlier.fullmatch(path.name):
+                    path.unlink()
         return fmt, text
     finally:
         if isinstance(graph, rdfimport.TripleStore):
@@ -1022,7 +1056,7 @@ def rdf_text(out, source_id, source):
 def verify_extractions(db, out, source_list, on=None):
     """Step verify-extraction (module text). on: the date of extracted_on and verified_on, else the date of today.
     Result: dict(editions, without_text), with the key failed_files ({edition: reason}) when it holds a value. An
-    edition of a source with an error of the whole file of step extract (kb/error_document.py failed_files) gets no
+    edition of a source with an error of the whole file of step extract or load (kb/error_document.py failed_files) gets no
     check. The step first removes its lines of the error document and appends one line of an error of the whole file
     (record null) for each edition with an error. The step then finishes: a later step leaves the source out
     (FILE_ERROR_STEPS)."""
@@ -1063,12 +1097,22 @@ def verify_extractions(db, out, source_list, on=None):
                     digest = acquire.sha256_file(path)
                 if not connection.execute('SELECT 1 FROM document_edition WHERE edition_id=?', (edition,)).fetchone():
                     raise ValueError(f'no document_edition {edition}: run step load first')
+                key = (edition, 'kb/passages.py', arguments)
+                stored = connection.execute('SELECT text_sha256 FROM src_extraction_record WHERE edition_id=? AND tool=? '
+                                            'AND arguments=?', key).fetchone()
+                earlier = stored[0] if stored and fmt == 'rdf' and stored[0] != digest else None
                 with connection:
-                    ontology.load(connection, {'extractions': [dict(
-                        edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=arguments,
-                        heading=None, text_sha256=digest, extracted_on=on)]})
+                    if earlier:
+                        row_write.write(connection, 'src_extraction_record', params=key,
+                                        where='edition_id=? AND tool=? AND arguments=?',
+                                        changes=dict(tool_version=version, text_sha256=digest, extracted_on=on,
+                                                     span_count=None, verified_on=None))
+                    else:
+                        ontology.load(connection, {'extractions': [dict(
+                            edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=arguments,
+                            heading=None, text_sha256=digest, extracted_on=on)]})
                     result = ontology.verify_extraction(connection, path, fmt, edition, on)
-                editions[edition] = dict(verified=result['verified'])
+                editions[edition] = dict(verified=result['verified'], **(dict(earlier_text_sha256=earlier) if earlier else {}))
             except (OSError, ValueError, sqlite3.Error) as error:
                 editions[edition] = dict(error=str(error))
                 error_document.append(out, 'verify-extraction', entry['id'], [(None, f'{edition}: {error}')])
@@ -1093,6 +1137,13 @@ def log_pdf_gaps(out, gaps):
         failures += [(f"pages {min(overlap['pages'])}-{max(overlap['pages'])}" if overlap.get('pages') else 'pages',
                       f"unresolved overlap of the outputs {overlap.get('before')} and {overlap.get('after')}")
                      for overlap in value.get('unresolved_overlaps') or []]
+        failures += [(f"page {item['page']}", 'the recovery gave an item for a page that is no gap; the document keeps the '
+                      'accepted text of the page, without this item: ' + json.dumps(item, ensure_ascii=False))
+                     for item in value.get('outside_gap') or []]
+        failures += [(f"pages {', '.join(map(str, item['pages']))}", 'an item covers a page that the recovery gives and a '
+                      'page with an accepted text; the document keeps both, so a text of these pages can occur two times: '
+                      + json.dumps(item, ensure_ascii=False)) for item in value.get('shared_pages') or []]
+        failures += [('page texts', value[key]) for key in ('unknown_file', 'other_file') if value.get(key)]
         count += error_document.append(out, 'pdf-assemble', source_id, failures)
     return count
 
@@ -1236,13 +1287,11 @@ def check_lists(db, step, out=None):
     row whose first cell is an ID of structured_items (module text, Structured sources).
 
     Result: dict(as_of, lists): lists maps 'COMMAND.LIST' to the rows of the list. The as-of date: the key as_of of
-    the checks.json of the KB folder (passages.checks_as_of). ValueError (ontology.NO_AS_OF) without this key, as
-    closure and structure of kb/ontology.py. structure reads the keys declaration and upper of the same checks.
+    the checks.json of the KB folder. Without this key as_of is None, each record counts, and the result also holds note
+    and dated (kb/ontology.py undated_fields: the records with a start or an end date). structure reads the keys declaration and upper of the same checks.
     closure reads the triage rules of check_rules."""
     kb_file = passages.kb_checks(db)
-    as_of = passages.checks_as_of(kb_file)
-    if as_of is None:
-        raise ValueError(ontology.NO_AS_OF)
+    as_of = table_import.stated_as_of(db)
     path, checks = passages.read_checks(kb_file)
     values = {name: passages.checks_option(path, checks, name) if checks is not None else passages.OPTION_DEFAULTS[name]
               for name in ('declaration', 'upper')}
@@ -1258,12 +1307,13 @@ def check_lists(db, step, out=None):
         for command, names in STEP_CHECKS[step].items():
             result = commands[command](connection)
             for name, value in result.items():
-                if name == 'review' or not (isinstance(value, dict) and 'items' in value):
+                if name in ('review', 'dated') or not (isinstance(value, dict) and 'items' in value):
                     continue
                 if names is None or name in names:
                     lists[f'{command}.{name}'] = [row for row in value['items'] if not (
                         skip and isinstance(row, (list, tuple)) and row and str(row[0]) in skip)]
-    return dict(as_of=as_of, lists=lists)
+        undated = ontology.undated_fields(connection)
+    return dict(as_of=as_of, **undated, lists=lists)
 
 
 def item_key(name, row):
@@ -1335,6 +1385,7 @@ def write_check_result(out, step, attempt, checked, remaining, marker):
     folder.mkdir(parents=True, exist_ok=True)
     result_file = folder / f'{step}.{attempt}.json'
     result_file.write_text(paths.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
+                                           **{key: checked[key] for key in ('note', 'dated') if key in checked},
                                            marker=marker, accepted=accepted, lists=checked['lists'],
                                            remaining=remaining,
                                            remaining_items={qualified: [item_key(qualified.split('.', 1)[1], row)
@@ -1359,59 +1410,156 @@ def review_texts(out, source_list=None):
     return texts
 
 
-def form_locations(texts, wanted):
+def step_commands():
+    """The keys of the inputs of each agent step that say how to run a kb command. command: the text before the relative
+    path of a command, for example `uv run python -B` before `kb/ontology.py`, which runs in the folder runtime. In a
+    project with a runtime binding, command names the project helper run.py, and the command runs in any folder. runtime:
+    the package folder, in which the paths skill and prompt start. With a binding it is relative to the project folder:
+    a state file holds no absolute path below the package folder (kb/paths.py)."""
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    if not binding:
+        return dict(command='uv run python -B', runtime=str(paths.ROOT))
+    helper = Path(binding).absolute().with_name('run.py')
+    project = helper.parent.parent
+    return dict(command=f'uv run python -B {shlex.quote(str(helper))}',
+                runtime=os.path.relpath(paths.ROOT.resolve(), project.resolve()))
+
+
+def form_words(text):
+    """The words of a text for the search of a written form: a list of (word, start, end). The comparison ignores the case
+    and diacritics (kb/discovery.py _folded). A word is a run of letters and digits of any script. Each character of a
+    script without word spaces is a word (kb/catalog_ranking.py UNSPACED). start and end are positions in text."""
+    folded, positions = discovery._folded(text)
+    return [(match.group(), positions[match.start()], positions[match.end() - 1] + 1) for match in WORD.finditer(folded)]
+
+
+def form_locations(texts, wanted, limit=LOCATION_LIMIT, span_limit=SPAN_KEY_LIMIT, characters=None):
     """The text files that hold each written form of wanted (a list of (document_id, written_form)): for each item,
-    in the same order, a list of dict(document_id, file, format, span_keys), or None when the document has no text
-    file. A word sequence of the text equal to the word sequence of the form (WORD) is a match, the rule of command
-    READ of the prompt of step decision-review. A document ID '' searches every text file and keeps at most
-    LOCATION_LIMIT of them; span_keys holds at most SPAN_KEY_LIMIT keys."""
-    need = {}
+    in the same order, dict(documents_total, sources), or None when the document has no text file. sources: a list of
+    dict(document_id, file, format, occurrences, spans_total, span_keys). A word sequence of the text equal to the word
+    sequence of the form (form_words) is a match. A form without a letter and a digit, for example `±`, matches as a part
+    of the text. A document ID '' searches every text file. sources holds at most limit files and span_keys at most
+    span_limit keys; 0 gives all. documents_total, occurrences and spans_total count each hit.
+    characters: a count, or None. With a count, each source gets the key texts: for each occurrence of the listed spans,
+    dict(span_key, text) with this count of characters of the span on each side."""
+    need, literal = {}, {}
     for document_id, written_form in wanted:
-        words = tuple(WORD.findall(written_form.lower()))
+        words = tuple(word for word, *_ in form_words(written_form))
         if words:
             need.setdefault(words, set()).add(document_id)
+        elif written_form.strip():
+            literal.setdefault(written_form.strip(), set()).add(document_id)
     lengths = sorted({len(words) for words in need})
     hits = {}
     for document_id, (path, fmt) in sorted(texts.items()):
         text, items = passages.spans(path, fmt)
         items = sorted(items, key=lambda item: item['start'])
         starts = [item['start'] for item in items]
-        found = [(match.group(), match.start()) for match in WORD.finditer(text.lower())]
-        words = [word for word, _ in found]
+
+        def hit(key, first, last):
+            position = bisect.bisect_right(starts, first) - 1
+            item = items[position] if position >= 0 and first < items[position]['end'] else None
+            entry = hits.setdefault((key, document_id), dict(occurrences=0, spans={}))
+            entry['occurrences'] += 1
+            if item is None:
+                return
+            found = entry['spans'].setdefault(item['key'], [])
+            if characters is not None:
+                low, high = max(item['start'], first - characters), min(item['end'], last + characters)
+                found.append(' '.join(text[low:high].split()))
+
+        def asked(owners):
+            return owners and ('' in owners or document_id in owners)
+
+        found = form_words(text)
+        words = [word for word, *_ in found]
         for length in lengths:
             for index in range(len(words) - length + 1):
                 key = tuple(words[index:index + length])
-                owners = need.get(key)
-                if not owners or ('' not in owners and document_id not in owners):
-                    continue
-                offset = found[index][1]
-                position = bisect.bisect_right(starts, offset) - 1
-                keys = hits.setdefault((key, document_id), [])
-                if position >= 0 and offset < items[position]['end'] and len(keys) < SPAN_KEY_LIMIT \
-                        and items[position]['key'] not in keys:
-                    keys.append(items[position]['key'])
+                if asked(need.get(key)):
+                    hit(key, found[index][1], found[index + length - 1][2])
+        for form, owners in literal.items():
+            if asked(owners):
+                for match in re.finditer(re.escape(form), text):
+                    hit(form, match.start(), match.end())
     result = []
     for document_id, written_form in wanted:
-        words = tuple(WORD.findall(written_form.lower()))
+        key = tuple(word for word, *_ in form_words(written_form)) or written_form.strip()
         if document_id and document_id not in texts:
             result.append(None)
             continue
-        names = [document_id] if document_id else sorted(texts)
-        found = [dict(document_id=name, file=str(texts[name][0]), format=texts[name][1], span_keys=hits[(words, name)])
-                 for name in names if (words, name) in hits]
-        result.append(found[:LOCATION_LIMIT])
+        names = [name for name in ([document_id] if document_id else sorted(texts)) if (key, name) in hits]
+        sources = []
+        for name in names[:limit or None]:
+            entry = hits[(key, name)]
+            keys = list(entry['spans'])[:span_limit or None]
+            sources.append(dict(document_id=name, file=str(texts[name][0]), format=texts[name][1],
+                                occurrences=entry['occurrences'], spans_total=len(entry['spans']), span_keys=keys))
+            if characters is not None:
+                sources[-1]['texts'] = [dict(span_key=span, text=line) for span in keys for line in entry['spans'][span]]
+        result.append(dict(documents_total=len(names), sources=sources))
     return result
 
 
-def review_batches(out, db, attempt, rows, source_list=None):
+def sources_without_text(out, texts):
+    """The ids of the sources of OUT/manifest.json that have no text file in texts (review_texts)."""
+    return [item['id'] for item in json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))['files']
+            if 'doc:' + item['id'] not in texts]
+
+
+def no_location_text(document_id, written_form, located, texts, without_text):
+    """Why a written form has no location, in words: what the search read and what it did not read. None when located (one
+    result of form_locations) holds a source."""
+    if not written_form.strip():
+        return 'The written form is empty, so the search looked for no text.'
+    if located is None:
+        return f'The document {document_id} has no text file in this build.'
+    if located['documents_total']:
+        return None
+    if document_id:
+        return f'{NO_LOCATION_REASON}. The search read the text file of {document_id}.'
+    names = ', '.join(without_text[:100]) + (f' and {len(without_text) - 100} more in manifest.json'
+                                             if len(without_text) > 100 else '')
+    unread = (f' Sources without a text file, which the search did not read: {len(without_text)} ({names}).'
+              if without_text else '')
+    return f'{NO_LOCATION_REASON}. Text files that the search read: {len(texts)}.{unread}'
+
+
+def no_text_reason(document_id, written_form, located, texts, without_text):
+    """The reason of the open_work entry of a decision whose written form has no location: no_location_text and what stays
+    open. None when the written form has a location."""
+    text = no_location_text(document_id, written_form, located, texts, without_text)
+    if text and located is None and written_form.strip():
+        text = f'{NO_SOURCE_REASON}. {text}'
+    return text and f'{text} The reason of the decision stays unchecked.'
+
+
+def locations(out, form, document_id='', limit=LOCATION_LIMIT, span_limit=SPAN_KEY_LIMIT, characters=TEXT_CHARACTERS):
+    """The command locations: the text files of the build folder out that hold the written form form (form_locations with
+    the text of each occurrence). Result: dict(form, document_id, documents_total, sources, text)."""
+    texts = review_texts(out)
+    [found] = form_locations(texts, [(document_id, form)], limit, span_limit, characters)
+    reason = no_location_text(document_id, form, found, texts, sources_without_text(out, texts))
+    sources = found['sources'] if found else []
+    total = found['documents_total'] if found else 0
+    short = [entry for entry in sources if len(entry['span_keys']) < entry['spans_total']]
+    text = reason or f'Text files with the written form: {total}. This reply lists {len(sources)}.' + (
+        f' Listed files with more spans than their list: {len(short)}.' if short else '') + (
+        ' The option --locations 0 gives each file and each span.' if short or len(sources) < total else '')
+    return dict(form=form, document_id=document_id, documents_total=total, sources=sources, text=text)
+
+
+def review_batches(out, db, attempt, rows, source_list=None, limits=(LOCATION_LIMIT, SPAN_KEY_LIMIT)):
     """Write the batch files of the attempt attempt of step decision-review for rows, the rows of the list
     closure.decision_without_review (key columns, decision, reason). Result: for each batch dict(input, output, count).
     source_list: the source list of the build (review_texts); the key sources of each decision comes from
-    form_locations.
+    form_locations with limits (the counts of text files and of span keys).
 
     Each decision of a batch file holds candidate (method, occurrences, passage_id and noise of the
     tmp_build_term_candidate row with the same document_id, normalized and language, or null) and docling (the path of
-    OUT/docling/ID.json for the document doc:ID when the file exists, or null)."""
+    OUT/docling/ID.json for the document doc:ID when the file exists, or null). It also holds documents_total (the count
+    of the text files with the written form), more (the command that gives the rest, when a list is shorter than its total)
+    and reason_without_text (no_text_reason, when no text file holds the written form)."""
     folder = Path(out) / REVIEW_DIR / str(attempt)
     folder.mkdir(parents=True, exist_ok=True)
     fields = ('method', 'occurrences', 'passage_id', 'noise')
@@ -1426,9 +1574,18 @@ def review_batches(out, db, attempt, rows, source_list=None):
                               candidate=candidates.get((document_id, normalized, language)),
                               docling=str(docling) if docling is not None and docling.is_file() else None))
     texts = review_texts(out, source_list)
-    for decision, sources in zip(decisions, form_locations(
-            texts, [(d['document_id'], d['written_form']) for d in decisions])):
-        decision['sources'] = sources
+    without_text = sources_without_text(out, texts)
+    for decision, found in zip(decisions, form_locations(
+            texts, [(d['document_id'], d['written_form']) for d in decisions], *limits)):
+        decision.update(found or dict(documents_total=0, sources=None))
+        reason = no_text_reason(decision['document_id'], decision['written_form'], found, texts, without_text)
+        if reason:
+            decision['reason_without_text'] = reason
+        elif len(found['sources']) < found['documents_total'] or any(
+                len(source['span_keys']) < source['spans_total'] for source in found['sources']):
+            document = f" --document {shlex.quote(decision['document_id'])}" if decision['document_id'] else ''
+            decision['more'] = (f"{step_commands()['command']} kb/build.py locations --out {shlex.quote(str(out))}{document} "
+                                f"--form={shlex.quote(decision['written_form'])} --locations 0")
     batches = []
     for start in range(0, len(decisions), REVIEW_BATCH_SIZE):
         number = start // REVIEW_BATCH_SIZE + 1
@@ -1444,7 +1601,9 @@ def review_batches(out, db, attempt, rows, source_list=None):
 def write_unsourced_outputs(batches):
     """Write the output file of each batch of batches without output file whose decisions all have docling null and
     no sources. The file holds no review row and one open_work entry per decision: check decision_without_review, item
-    (the 4 key values), reason NO_LOCATION_REASON (sources empty) or NO_SOURCE_REASON (sources null) and passages []. Result: the batches with a new output file."""
+    (the 4 key values), the reason reason_without_text of the decision and passages []. A batch file of an earlier
+    version has no such reason: the entry then gets NO_LOCATION_REASON (sources empty) or NO_SOURCE_REASON (sources
+    null). Result: the batches with a new output file."""
     written = []
     for batch in batches:
         output = Path(batch['output'])
@@ -1455,7 +1614,8 @@ def write_unsourced_outputs(batches):
             continue
         entries = [dict(check='decision_without_review',
                         item=[d['document_id'], d['normalized'], d['language'], d['written_form']],
-                        reason=NO_LOCATION_REASON if d.get('sources') == [] else NO_SOURCE_REASON, passages=[])
+                        reason=d.get('reason_without_text') or (
+                            NO_LOCATION_REASON if d.get('sources') == [] else NO_SOURCE_REASON), passages=[])
                    for d in decisions]
         output.write_text(paths.dumps(dict(decision_reviews=[], open_work=entries), indent=1, ensure_ascii=False)
                           + '\n', encoding='utf-8')
@@ -1474,7 +1634,7 @@ def output_open_work(path):
     return entries if isinstance(entries, list) else []
 
 
-def review_step(out, db, attempts, source_list=None):
+def review_step(out, db, attempts, source_list=None, limits=(LOCATION_LIMIT, SPAN_KEY_LIMIT)):
     """Step decision-review. attempts: the list of the earlier results of the step (build-state.json step_checks).
 
     The readers run once: only the first check writes batches. Code writes the output file of each batch whose
@@ -1497,9 +1657,9 @@ def review_step(out, db, attempts, source_list=None):
     result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
     if remaining and not attempts:
         result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'],
-                                           source_list)
+                                           source_list, limits)
         attempts.append(result)
-        return review_step(out, db, attempts, source_list)
+        return review_step(out, db, attempts, source_list, limits)
     attempts.append(result)
     return result.get('batches')
 
@@ -1582,9 +1742,19 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
     """Step gate (module text, Step gate): run kb/ontology.py gate on db with the inputs of gate_inputs. The command
     writes OUT/gate.json, OUT/gate.ttl and OUT/defects/. Result: dict(file, inputs, status, consistent, violates):
     status maps each check of gate.json with a status (SECTION.NAME, open_work and oops) to its status; consistent is the key consistent of
-    derived.check_owl (None when the check gives an error); violates is the count of kb:violates facts."""
+    derived.check_owl (None when the check gives an error); violates is the count of kb:violates facts. Without the
+    checks.json of the KB folder the gate reads kb/checks.json (passages.CHECKS_FILE), and the result also holds note."""
     arguments = [str(value) for value in gate_inputs(out, cq_file, cq_expect)]
-    run_program('ontology.py', '--db', db, *arguments)
+    kb_file, options, note = passages.kb_checks(db), [], {}
+    if not kb_file.exists():
+        checks = passages.read_checks(kb_file)[1] or {}
+        absent = [name for name in ('as_of', 'cq', 'declaration', 'upper') if name not in checks]
+        options = ['--checks', passages.CHECKS_FILE]
+        note = dict(note=f'The file {kb_file} is absent. The gate used {passages.CHECKS_FILE}. Keys that no checks file '
+                         f'states: {", ".join(absent)}. Without as_of the gate has no date and counts each record. Without '
+                         'cq it reads no competency question. Without declaration and upper, the check structure knows no '
+                         'declaration predicate and no upper class.')
+    run_program('ontology.py', '--db', db, *options, *arguments)
     result_file = Path(out) / 'gate.json'
     result = json.loads(result_file.read_text(encoding='utf-8'))
     status = {}
@@ -1597,7 +1767,7 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
             status[key] = result[key]['status']
     derived = result.get('derived') or {}
     return dict(file=str(result_file), inputs=arguments[1:], status=status,
-                consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'))
+                consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'), **note)
 
 
 def error_recovery_stop(out, db, source_list, domain, report):
@@ -1629,13 +1799,15 @@ def error_recovery_stop(out, db, source_list, domain, report):
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None,
-          wait_for_reviewed_maps=None, language_check=None, recovery=False):
+          wait_for_reviewed_maps=None, language_check=None, recovery=False, locations=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     rerun: a step that runs again with each later step (rerun_from), or None. wait_for_reviewed_maps: true to make
     step maps wait for the status reviewed of each map, false for the default, None for the value of the state
     (module text, Map review). language_check: the mode of step language-check (wait or log, LANGUAGE_MODES), or None
     for the value of the state (module text, Language check). recovery: true for a request of the user to run step
-    recovery after step gate (module text, Error document); a recovery that finished earlier runs again.
+    recovery after step gate (module text, Error document); a recovery that finished earlier runs again. locations: the
+    count of text files and of span keys in the lists of step decision-review (0: all), or None for the value of the state,
+    else LOCATION_LIMIT and SPAN_KEY_LIMIT.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
     competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
     (GATE_OPTIONS)."""
@@ -1645,6 +1817,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         raise ValueError(f"--language-check must be {' or '.join(LANGUAGE_MODES)}")
     if short_pdf_pages < 1:
         raise ValueError('--short-pdf-pages must be 1 or more')
+    if locations is not None and locations < 0:
+        raise ValueError('--locations must be 0 or more; 0 gives each text file and each span')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     settings.require_engineering_path(db, allow_unified=False)
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
@@ -1693,6 +1867,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     if language_check is not None:
         state['language_check'] = language_check
     language_check = state.get('language_check')
+    if locations is not None:
+        state['locations'] = locations
     if recovery:
         # A request of the user: step recovery runs after step gate. A finished recovery runs again, and its marker
         # file moves aside (rerun_from).
@@ -1716,6 +1892,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         write_state(out, state)
 
     def stop(waiting):
+        waiting['inputs'].update(step_commands())
         state.update(status='waiting', next=waiting)
         write_state(out, state)
         return state
@@ -1752,7 +1929,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             continue
         attempts = state.setdefault('step_checks', {}).setdefault(step, [])
         if step == REVIEW_STEP:
-            batches = review_step(out, db, attempts, source_list)
+            batches = review_step(out, db, attempts, source_list, (state['locations'],) * 2
+                                  if state.get('locations') is not None else (LOCATION_LIMIT, SPAN_KEY_LIMIT))
             write_state(out, state)
             if batches is None:
                 finish(step, dict(checks=attempts[-1]['file'], counts=attempts[-1]['counts'],
@@ -1805,6 +1983,8 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] in batch_actions:
         return source_batch_main(arguments)
+    if arguments and arguments[0] == 'locations':
+        return locations_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file; created when it does not exist')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
@@ -1845,15 +2025,44 @@ def main(argv=None):
     parser.add_argument('--language-check', choices=LANGUAGE_MODES, metavar='MODE',
                         help='answer of the user to the language check warning: wait (wait for the user) or log (log '
                              'only); the command stores it (module text, Language check)')
+    parser.add_argument('--locations', type=int, metavar='N',
+                        help='count of text files of one decision and of span keys of one text file in the lists of step '
+                             f'decision-review; 0 gives all; default: {LOCATION_LIMIT} files and {SPAN_KEY_LIMIT} span '
+                             'keys; the command stores the value')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
                       args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
-                      args.wait_for_reviewed_maps, args.language_check, args.recovery)
+                      args.wait_for_reviewed_maps, args.language_check, args.recovery, args.locations)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
     print(paths.dumps(state, indent=1, ensure_ascii=False))
+
+
+def locations_main(argv):
+    """The command locations."""
+    parser = argparse.ArgumentParser(prog='build.py locations', description='Show the text files, the spans and the text of '
+                                     'each occurrence of a written form in the output folder of a build.')
+    parser.add_argument('--out', type=Path, required=True, metavar='DIR')
+    parser.add_argument('--form', required=True, metavar='TEXT')
+    parser.add_argument('--document', default='', metavar='ID', help='document ID, for example doc:a; default: each document')
+    parser.add_argument('--locations', type=int, metavar='N',
+                        help=f'count of listed text files and of listed spans of one file; 0 gives all; default: '
+                             f'{LOCATION_LIMIT} files and {SPAN_KEY_LIMIT} spans')
+    parser.add_argument('--characters', type=int, default=TEXT_CHARACTERS, metavar='N',
+                        help='characters on each side of an occurrence; default: %(default)s')
+    args = parser.parse_args(argv)
+    if min(args.locations or 0, args.characters) < 0:
+        parser.error('--locations and --characters take 0 or more')
+    limits = (LOCATION_LIMIT, SPAN_KEY_LIMIT) if args.locations is None else (args.locations,) * 2
+    try:
+        result = locations(args.out.absolute(), args.form, args.document, *limits, args.characters)
+    except (OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(paths.dumps(result, indent=1, ensure_ascii=False))
+    return 0
 
 
 def source_batch_main(argv):

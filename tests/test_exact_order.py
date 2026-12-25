@@ -56,10 +56,21 @@ class Quantities(unittest.TestCase):
             with self.subTest(request=request):
                 self.assertEqual(judge(asked(request), text)[1], [])
 
+    def test_a_spelled_unit_in_another_case_has_a_warning(self):
+        for request, text in (('100 kOhm', 'rc 100 KOhm'), ('100 kΩ', 'rc 100 KOhm'), ('10 uF', '10 UF'), ('10 \u00b5F', '10 UF'),
+                              ('20 degC', '20 DEGC'), ('5 N·m', '5 n·m'), ('50 Mohm', '50 mΩ')):
+            with self.subTest(request=request):
+                count, warnings = judge(asked(request), text)
+                self.assertEqual((count, len(warnings)), (0, 1))
+        for request, text in (('100 kOhm', '100 kΩ'), ('10 uF', '10 \u00b5F'), ('20 degC', '20 ℃'), ('5 Nm', '5 N·m')):
+            with self.subTest(request=request):
+                self.assertEqual(judge(asked(request), text), (1, []))
+
     def test_names(self):
         self.assertEqual(named_quantities(['7 mΩ, 7 mΩ and 5 a']), [dict(symbol='mΩ', name='milliohm', text='7 mΩ')])
         from units import UNITS
-        plain = [unit for unit in UNITS if unit[0] not in '[1' and not unit.startswith('delta') and not unit.endswith(('By', 'ibit'))]
+        # The symbol "in" of the inch is a word of most texts, so the search takes only inch and inches.
+        plain = [unit for unit in UNITS if unit != 'in' and unit[0] not in '[1' and not unit.startswith('delta') and not unit.endswith(('By', 'ibit'))]
         self.assertEqual([unit for unit in plain if not catalog_ranking.unit_name(catalog_ranking.unit_key(unit))], [])
 
     def test_a_long_text_takes_bounded_time(self):
@@ -118,6 +129,33 @@ class ExactOrder(Case):
                     self.assertEqual({*rows[:2]}, {'b-exact', 'page-exact'})
                     self.assertEqual({*rows[2:]}, {'a-other', 'page-other'})
                     self.assertEqual(self.warned(term, sources=[alias]), {'a-other', 'page-other'})
+
+    def test_the_exact_unit_comes_first_in_each_spelling_of_the_record(self):
+        cases = (('50 Mohm', '50 mohm', '50 Mohm'), ('250 mOhm', '250 MOhm', '250 mOhm'), ('5 uM', '5 um', '5 uM'), ('10 uF', '10 UF', '10 uF'),
+                 ('12 N·m', '12 N and 3 m', '12 N·m'), ('5 mm^2', '5 MM^2', '5 mm^2'), ('20 degC', '20 DEGC', '20 degC'),
+                 ('1e-3 V', '1e-3 v', '1e-3 V'), ('٧ MΩ', '٧ mΩ', '٧ MΩ'), ('1,250,000 V', '1,250,000 v', '1,250,000 V'),
+                 ('.5 V', '.5 v', '.5 V'), ('80mW', '80MW', '80mW'))
+        tail = ' after the last revision of the long sheet'
+        for ready in (True, False):
+            alias = f'kb{ready}'
+            self.fill(alias, [row for number, (_, other, exact) in enumerate(cases)
+                              for row in ((f'a{number}', f'Case{number} {other}'), (f'b{number}', f'Case{number} {exact}{tail}'))],
+                      [row for number, (_, other, exact) in enumerate(cases)
+                       for row in ((f'page-a{number}', f'Case{number} {other}'), (f'page-b{number}', f'Case{number} {exact}{tail}'))], ready)
+            for number, (term, other, _) in enumerate(cases):
+                for kind, prefix in (('fact', ''), ('discovery', 'page-')):
+                    with self.subTest(term=term, index=ready, kind=kind):
+                        term_of_case = f'case{number} {term}'
+                        self.assertEqual(self.ids(term_of_case, sources=[alias], kinds=[kind])[0], f'{prefix}b{number}')
+                        self.assertEqual(self.warned(term_of_case, sources=[alias], kinds=[kind]),
+                                         set() if ' and ' in other else {f'{prefix}a{number}'})
+
+    def test_the_index_match_finds_each_written_number(self):
+        texts = ('1250 kg', '1 250 kg', '1,250 kg', '1.25e3 kg', '1250kg', '1,250kg', '1.25e+3 kg', '1250.0 kg')
+        self.fill('one', [(str(number), text) for number, text in enumerate(texts)] + [('other', '7 kg')])
+        with sqlite3.connect(self.paths['one']) as source:
+            found = search_index.records_with(source, catalog_search.quantity_match(asked('1250 kg'), '1250 kg'))
+        self.assertEqual({ident for _, ident, _ in found}, {str(number) for number in range(len(texts))})
 
     def test_sign_decimal_and_range(self):
         self.fill('one', [('a-range', 'opens at 2-4 bar'), ('b-exact', 'opens at 2.4 bar in the revised edition of the sheet'),
@@ -190,6 +228,15 @@ class ExactOrder(Case):
                            "VALUES('late','part','hasNote','空圧シリンダ点検','literal','ja','asserted','p')",))
         self.assertEqual(set(self.ids('シリンダ')), {'cylinder', 'late'})
         self.assertEqual(self.ids('シリンダ 点検'), ['late'])
+
+    def test_a_word_inside_a_khmer_a_lao_and_a_burmese_run(self):
+        words = dict(km=('ការផ្លាស់ប្តូរស្នប់', 'ស្នប់'), lo=('ການປ່ຽນປັ໊ມນ້ຳ', 'ປັ໊ມ'), my=('ရေပန့်ပြုပြင်ခြင်း', 'ပန့်'))
+        for ready in (True, False):
+            alias = f'kb{ready}'
+            self.fill(alias, [(ident, text) for ident, (text, _) in words.items()], index=ready)
+            for ident, (_, term) in words.items():
+                with self.subTest(term=term, index=ready):
+                    self.assertEqual(self.ids(term, sources=[alias]), [ident])
 
     def test_the_typed_sound_mark_comes_first(self):
         self.fill('one', [('a-kasu', 'カス漏れ'), ('b-gas', 'ガス漏れ'), ('c-kasu', '管のカス漏れ検査')])

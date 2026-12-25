@@ -47,7 +47,7 @@ The product uses no vector. `vector` has the threshold 0.55 from the `dev` cases
 The patterns give the same stop decision for every method. On the held-out cases:
 
 - False cancellation, 2 of 93: "Stop using bullet points when you explain things." and "Arrête de me tutoyer dans tes réponses." give `stop affected work`.
-- Missed cancellation, 4 of 13: the Spanish, Japanese, Ukrainian and Chinese stop orders. The patterns have English and French words only.
+- Missed cancellation, 4 of 13: the Spanish, Japanese, Ukrainian and Chinese stop orders. The patterns have English and French words only. For a request that the word lists do not cover, the hook states this limit. On the 143 cases, 0 of 82 English and French requests and 48 of 61 requests in other languages get this sentence. The word list was adjusted on `kb/request-examples.jsonl` and not on these cases. Spanish shares words with French: 7 of 19 Spanish requests get the sentence.
 - Wrong scope of a stop order, 0 of 13.
 
 ## Resources

@@ -8,11 +8,12 @@ import re
 from pathlib import Path
 import shlex
 import time
+import unicodedata
 from urllib.parse import unquote, urlsplit
 
 from . import operations, registry
 from .policy import resolve
-from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, require, text
+from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, printable, require, text
 
 # The isolated worker imports only the frozen evaluator. All resource content is data.
 RUNNER = b"""import json
@@ -96,7 +97,7 @@ MARKDOWN_LINK = re.compile(r'(?<!!)\[([^\]]+)\]\(<?([^\s)>]+)>?(?:\s+"[^"]*")?\)
 MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$")
 MARKDOWN_STEP = re.compile(r"^\s*\d+[.)]\s+(\S.*)")
 PROCEDURE_SECTION = re.compile(
-    r"\b(?:procedures?|workflows?|protocols?|work order|stages?\s+\d+)\b", re.I
+    r"\b(?:procedures?|workflows?|protocols?|work order|stages?\s+\d+|steps|instructions?|modes? operatoires?)\b", re.I
 )
 
 
@@ -104,12 +105,26 @@ REFERENCE_SECTION = re.compile(r"\b(?:references?|inputs?|sources?|basis)\b", re
 
 
 def procedure_section(ancestors, procedures=(), references=()):
-    for _, title in reversed(ancestors):
-        if REFERENCE_SECTION.search(title) or any(operations.has_phrase(title, name) for name in references):
-            return False
-        if PROCEDURE_SECTION.search(title) or any(operations.has_phrase(title, name) for name in procedures):
-            return True
-    return False
+    """(kind, title, line) of the nearest heading that names a procedure, a reference or both. The kind is None without one.
+
+    The labels of the project decide first. The words count with and without accents."""
+    for _, title, line in reversed(ancestors):
+        if any(operations.has_phrase(title, name) for name in references):
+            return "project reference", title, line
+        if any(operations.has_phrase(title, name) for name in procedures):
+            return "procedure", title, line
+        plain = "".join(char for char in unicodedata.normalize("NFD", title) if not unicodedata.combining(char))
+        reference, steps = REFERENCE_SECTION.search(plain), PROCEDURE_SECTION.search(plain)
+        if reference or steps:
+            return "both" if reference and steps else "procedure" if steps else "reference", title, line
+    return None, *(ancestors[-1][1:] if ancestors else ("", 1))
+
+
+SECTION_NOTICES = {
+    "both": "The heading names a procedure and a reference. The search reads its numbered lines as steps.",
+    "reference": "The heading names a reference. The search gives none of its numbered lines as a step.",
+    None: "No heading names a procedure. The search gives none of the numbered lines as a step.",
+}
 
 
 def reference_item(item):
@@ -173,7 +188,10 @@ def passage_bounds(fragment, lines, headings, slugs):
 
 
 def project_documents(project, retrieval):
-    """Read declared Markdown indexes and their local links within the project."""
+    """Read declared Markdown indexes and their local links within the project.
+
+    A document gets the list `notices` when a heading leaves open what its numbered lines are, or when the search did
+    not read a linked page."""
     indexes = retrieval.get("project_indexes", [])
     if not indexes:
         return [], []
@@ -187,8 +205,8 @@ def project_documents(project, retrieval):
     for labels in (procedures, references):
         require(isinstance(labels, list) and all(text(label) for label in labels),
                 "project headings must be a list of labels")
-    pending = deque((root / text(name), None, "") for name in indexes)
-    documents, gaps, seen = [], [], set()
+    pending = deque((root / text(name, strict=True), None, "") for name in indexes)
+    documents, gaps, seen, unread = [], [], set(), []
     while pending:
         path, origin, fragment = pending.popleft()
         try:
@@ -221,18 +239,18 @@ def project_documents(project, retrieval):
             )
             continue
         name = path.relative_to(root).as_posix()
-        passages = []
+        passages, notices, skipped = [], {}, {}
         ancestors = []
         for number, line in enumerate(lines[:last], 1):
             if number in headings:
                 level, title = headings[number]
                 while ancestors and ancestors[-1][0] >= level:
                     ancestors.pop()
-                ancestors.append((level, title))
+                ancestors.append((level, title, number))
             if number < first or number in fenced:
                 continue
             locator = f"L{number}"
-            context = " ".join(title for _, title in ancestors)
+            context = " ".join(title for _, title, _ in ancestors)
             subject = any(
                 operations.has_phrase(f"{name} {context} {line}", token)
                 for token in subjects
@@ -248,11 +266,15 @@ def project_documents(project, retrieval):
                 subject
                 and scope
                 and (decision or not terms[1:])
-                and procedure_section(ancestors, procedures, references)
                 and step
                 and not reference_item(step[1])
             ):
-                passages.append(dict(locator=locator, finding=line.strip()))
+                kind, title, start = procedure_section(ancestors, procedures, references)
+                if kind in ("procedure", "both"):
+                    passages.append(dict(locator=locator, finding=line.strip()))
+                if kind in SECTION_NOTICES:
+                    notices.setdefault(start, dict(locator=f"L{start}", heading=title, reason=SECTION_NOTICES[kind],
+                                                   lines=[]))["lines"].append(locator)
             for _, href in MARKDOWN_LINK.findall(line):
                 link = urlsplit(href)
                 if (
@@ -262,9 +284,11 @@ def project_documents(project, retrieval):
                     or (not link.path and not link.fragment)
                 ):
                     continue
+                target = path.parent / unquote(link.path) if link.path else path
                 if origin is None or subject or decision:
-                    pending.append((path.parent / unquote(link.path) if link.path else path,
-                                    name, unquote(link.fragment)))
+                    pending.append((target, name, unquote(link.fragment)))
+                else:
+                    skipped.setdefault(href, (target, locator))
         documents.append(
             dict(
                 path=name,
@@ -274,6 +298,23 @@ def project_documents(project, retrieval):
                 passages=passages,
             )
         )
+        unread.append((notices, skipped))
+    read = {path for path, _ in seen}
+
+    def was_read(target):
+        try:
+            return target.resolve() in read
+        except (ValueError, OSError, RuntimeError):
+            return False
+
+    for document, (notices, skipped) in zip(documents, unread):
+        rows = list(notices.values())
+        for href, (target, locator) in skipped.items():
+            if not was_read(target):
+                rows.append(dict(locator=locator, link=href, reason=(
+                    "The line names no word of the subject or of the decision. The search did not read the linked page.")))
+        if rows:
+            document["notices"] = rows
     return documents, gaps
 
 
@@ -411,7 +452,7 @@ def cad_package(manifest_path):
 
 def stage_cad(store, operation, manifest_path):
     readers, read, manifest_digest, descriptor_digest = cad_package(manifest_path)
-    name = text(operation).removeprefix("cad-")
+    name = text(operation, strict=True).removeprefix("cad-")
     if operation != "cad-" + name or name not in readers:
         raise CADReaderGap(
             "MISSING_ALGORITHM", "unknown CAD registry operation: " + operation
@@ -624,6 +665,9 @@ def inspect(store, request_id):
         relevance=job.get("evidence", {}).get("relevance"),
         coverage=job.get("evidence", {}).get("coverage", []),
         project_gaps=job.get("evidence", {}).get("project_gaps", []),
+        project_notices=[dict(notice, path=document["path"])
+                         for document in job.get("evidence", {}).get("project_documents", [])
+                         for notice in document.get("notices", [])],
         catalog_gaps=job.get("evidence", {}).get("catalog_gaps", []),
         gap=job.get("gap"),
         gaps=job.get("knowledge_gaps", []),
@@ -900,7 +944,7 @@ def equality(name, value):
         try:
             json.loads(value)
         except ValueError:
-            if value == value.strip() and value.isprintable() and value:
+            if value == value.strip() and printable(value) and value:
                 return f"{name} = {value}"
     return f"{name} = {json.dumps(value, ensure_ascii=False, sort_keys=True)}"
 

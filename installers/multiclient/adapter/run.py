@@ -1,9 +1,22 @@
 #!/usr/bin/env python3
 """Run one file from the project-pinned common runtime."""
-import json,os,subprocess,sys
+import hashlib,json,os,subprocess,sys
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 BINDING=HERE/'binding.json'
+def changed_files(runtime, recorded, packaged):
+    """List each recorded code file whose bytes differ now or that is absent, and each file outside the package."""
+    rows=[]
+    for name,digest in recorded.items():
+        path=runtime/name
+        if not path.is_file(): rows.append(name+' (absent)')
+        elif hashlib.sha256(path.read_bytes()).hexdigest()!=digest: rows.append(name)
+    for folder,folders,names in os.walk(runtime):
+        folders[:]=sorted(n for n in folders if n!='__pycache__')
+        for name in sorted(names):
+            path=Path(folder,name).relative_to(runtime).as_posix()
+            if path not in packaged and path not in recorded: rows.append(path+' (added)')
+    return rows
 def main(argv):
     if not argv: return 2
     if (HERE / 'update-journal.json').exists():
@@ -33,6 +46,12 @@ def main(argv):
     target=(runtime/relcmd).resolve()
     if not target.is_relative_to(runtime) or not target.is_file():
         print(f'runtime command missing or outside pinned runtime: {argv[0]}',file=sys.stderr);return 2
-    env=dict(os.environ,ENGINEERING_SKILLS_RUNTIME=str(runtime),ENGINEERING_SKILLS_BINDING=str(BINDING))
+    recorded=b.get('code_sha256')
+    changed=changed_files(runtime,recorded,set(manifest.get('files') or ())) if isinstance(recorded,dict) else []
+    state='MODIFIED' if changed else 'UNCHANGED' if isinstance(recorded,dict) else 'NOT_RECORDED'
+    if changed:
+        print(f'{len(changed)} files of the bound runtime {rel} differ from the installed package. The command runs with the present files. Changed files: '+', '.join(changed),file=sys.stderr)
+    env=dict(os.environ,ENGINEERING_SKILLS_RUNTIME=str(runtime),ENGINEERING_SKILLS_BINDING=str(BINDING),
+             ENGINEERING_SKILLS_RUNTIME_STATE=state,ENGINEERING_SKILLS_RUNTIME_CHANGED=json.dumps(changed))
     return subprocess.run([sys.executable,'-B',str(target),*argv[1:]],env=env).returncode
 if __name__=='__main__': raise SystemExit(main(sys.argv[1:]))

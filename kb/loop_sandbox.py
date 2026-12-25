@@ -9,8 +9,10 @@ from contextlib import contextmanager, suppress
 import ctypes
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import stat
@@ -29,9 +31,78 @@ DARWIN_PROGRAMS = ('/Library/Developer/CommandLineTools', '/usr/bin', '/bin', '/
 CLEAN_ENV = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 600
+# The unittest runner of each test process of the loop. The text needs the variable token. After the normal output, the
+# runner writes one line: the token, a space and the JSON object from test identifier to outcome. A test with several
+# results (subtests, a second load) keeps the last one of ORDER. An error of setUpClass (M.C) has the key M.C.setUpClass.
+OUTCOME_RUNNER = """
+import json, re, sys, unittest
+ORDER = ('passed', 'skipped', 'expected_failure', 'unexpected_success', 'failure', 'error')
+class Outcomes(unittest.TextTestResult):
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self.outcomes = {}
+    def note(self, test, outcome):
+        name = re.sub(r'^(\\w+) \\((.+)\\)$', r'\\2.\\1', getattr(test, 'test_case', test).id())
+        self.outcomes[name] = max(outcome, self.outcomes.get(name, outcome), key=ORDER.index)
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.note(test, 'passed')
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self.note(test, 'skipped')
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, err)
+        self.note(test, 'expected_failure')
+    def addUnexpectedSuccess(self, test):
+        super().addUnexpectedSuccess(test)
+        self.note(test, 'unexpected_success')
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.note(test, 'failure')
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.note(test, 'error')
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self.note(test, 'failure' if issubclass(err[0], test.failureException) else 'error')
+class Runner(unittest.TextTestRunner):
+    resultclass = Outcomes
+    def run(self, suite):
+        result = super().run(suite)
+        self.stream.write('\\n' + token + ' ' + json.dumps(result.outcomes) + '\\n')
+        self.stream.flush()
+        return result
+"""
+NAMED_TESTS = "unittest.main(module=None, argv=['unittest', *sys.argv[1:]], testRunner=Runner)"
+
+
+def outcome_token():
+    """A new token of the outcome line: no text that a test prints equals it by accident."""
+    return 'outcomes-' + secrets.token_hex(16)
+
+
+def read_outcomes(text, token):
+    """The text without the outcome line of the token, and its JSON object. The object is None without the line."""
+    head, mark, tail = text.rpartition(f'\n{token} ')
+    if not mark:
+        return text, None
+    line, _, rest = tail.partition('\n')
+    try:
+        return head + rest, json.loads(line)
+    except ValueError:
+        return text, None
+
 
 class SandboxUnavailable(RuntimeError):
     """No supported test sandbox can run with the requested custody."""
+
+
+class SandboxTimeout(SandboxUnavailable):
+    """The test process reached its time limit. args: the message and the output before the stop."""
+
+    def __str__(self):
+        return self.args[0]
 
 
 def namespace_args():
@@ -106,13 +177,20 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
     return [str(SEATBELT), *parameters, '-p', '\n'.join(profile)]
 
 
-def invoke(argv):
+def invoke(argv, timeout=...):
+    """Run argv. timeout: seconds, None for no limit, TIMEOUT when the caller gives none. SandboxTimeout at the limit, with
+    the text of the process."""
+    timeout = TIMEOUT if timeout is ... else timeout
     try:
         if argv[0] == str(SEATBELT):
-            return invoke_group(argv)
+            return invoke_group(argv, timeout)
         return subprocess.run(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, errors='replace', timeout=TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as error:
+                              capture_output=True, text=True, errors='replace', timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        texts = [text.decode(errors='replace') if isinstance(text, bytes) else text or ''
+                 for text in (error.stdout, error.stderr)]
+        raise SandboxTimeout(f'the test process timed out at its time limit of {timeout} seconds', ''.join(texts)) from error
+    except OSError as error:
         raise SandboxUnavailable(f'sandbox invocation failed: {error}') from error
 
 
@@ -154,15 +232,18 @@ def stop_sandboxed(scratch):
             os.kill(pid, signal.SIGKILL)
 
 
-def invoke_group(argv):
+def invoke_group(argv, timeout):
     """Run argv in its own session. At the end, stop the process group and each process that left it and keeps the
     profile: macOS has no --die-with-parent. The output goes to files, so a child process cannot hold the caller."""
     scratch = next((Path(a[len('TMPDIR='):]) for a in argv if a.startswith('TMPDIR=')), None)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         process = subprocess.Popen(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=err, start_new_session=True)
+        limit = None
         try:
-            process.wait(timeout=TIMEOUT)
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            limit = error
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -175,6 +256,9 @@ def invoke_group(argv):
         for stream in (out, err):
             stream.seek(0)
             texts.append(stream.read().decode(errors='replace'))
+    if limit is not None:
+        limit.stdout, limit.stderr = texts
+        raise limit
     return subprocess.CompletedProcess(argv, process.returncode, *texts)
 
 
@@ -192,9 +276,10 @@ def available():
     return args
 
 
-def command(args, tree, ids, verbose, *, scratch=None, masks=()):
+def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes'):
     """Return the test command under the sandbox of args, the result of available(). On macOS, scratch is the temporary
-    folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts."""
+    folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts. token
+    starts the outcome line (OUTCOME_RUNNER)."""
     seatbelt = args[0] == str(SEATBELT)
     tree = Path(tree)
     if tree != tree.resolve() or not tree.is_dir() or tree == ROOT or ROOT.is_relative_to(tree):
@@ -233,9 +318,8 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=()):
     paths = f"{site!r}, {trial!r}, {trial + '/tests'!r}, {trial + '/installers/multiclient/tests'!r}"
     # macOS has no --chdir option: the bootstrap enters the tree.
     enter = f'import os; os.chdir({trial!r}); ' if seatbelt else ''
-    bootstrap = ("import sys, unittest; "
-                 f"{enter}sys.path.extend([{paths}]); "
-                 "unittest.main(module=None, argv=['unittest', *sys.argv[1:]])")
+    bootstrap = (f"import sys; {enter}sys.path.extend([{paths}]); token = {token!r}\n"
+                 f"{OUTCOME_RUNNER}{NAMED_TESTS}")
     python = [interpreter, '-I', '-S', '-B', '-c', bootstrap, *(['-v'] if verbose else []), *ids]
     if seatbelt:
         scratch = Path(scratch).resolve()
@@ -286,14 +370,14 @@ def current_tree(root):
         yield tree
 
 
-def isolated_test(argv):
+def isolated_test(argv, timeout=...):
     # A host can permit namespaces but deny a particular mount. Check the full
     # mount layout and interpreter before loading any test code.
     split = argv.index('--')
     probe = invoke([*argv[:argv.index('-c', split)+1], 'pass'])
     if probe.returncode:
         raise SandboxUnavailable(f'test runtime unavailable: {probe.stderr.strip()[:500]}')
-    result = invoke(argv)
+    result = invoke(argv, timeout)
     if result.returncode and result.stderr.startswith(Path(argv[0]).name + ':'):
         raise SandboxUnavailable(f'test runtime unavailable: {result.stderr.strip()[:500]}')
     return result
@@ -311,20 +395,30 @@ def private_paths(tree):
     return found
 
 
-def run(tree, ids, *, verbose=False, snapshot=False):
+def run(tree, ids, *, verbose=False, snapshot=False, timeout=...):
+    """Run the tests ids. timeout: see invoke. Result: the completed process with two more keys: outcomes (read_outcomes, the text then holds
+    no outcome line) and isolation (the name of the sandbox program)."""
     args = available()
+    token = outcome_token()
+
+    def finish(argv):
+        result = isolated_test(argv, timeout)
+        result.stderr, result.outcomes = read_outcomes(result.stderr, token)
+        result.isolation = Path(args[0]).name
+        return result
+
     # Linux mounts an empty temporary folder. macOS gives the test process a new folder of the host.
     with tempfile.TemporaryDirectory(prefix='loop-test-scratch-') as scratch:
         if snapshot:
             with current_tree(tree) as copy:
-                return isolated_test(command(args, copy, ids, verbose, scratch=scratch))
+                return finish(command(args, copy, ids, verbose, scratch=scratch, token=token))
         # improve.trial builds an independent Git repository using checkout-index.
         tree = Path(tree)
         if (tree.name != 'tree' or tree != tree.resolve() or not (tree / '.git').is_dir()
                 or tree == ROOT or ROOT.is_relative_to(tree)):
             raise SandboxUnavailable('proposal test requires its disposable trial checkout')
         private = private_paths(tree)
-        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private)
+        argv = command(args, tree, ids, verbose, scratch=scratch, masks=private, token=token)
         if args[0] != str(SEATBELT):
             masks = []
             for child in private:
@@ -332,4 +426,4 @@ def run(tree, ids, *, verbose=False, snapshot=False):
                 masks.extend(['--tmpfs', dest] if child.is_dir() else ['--ro-bind', '/dev/null', dest])
             index = argv.index('--chdir')
             argv = argv[:index] + masks + argv[index:]
-        return isolated_test(argv)
+        return finish(argv)

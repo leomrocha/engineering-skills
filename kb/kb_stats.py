@@ -76,12 +76,12 @@ def inventory(scope):
 
 
 def index_leftovers(paths):
-    """Index files of the user cache whose name belongs to no store of the scope. The name is a digest of a path."""
-    known = {local_models.vector_index_path(path).name for path in paths}
+    """Index files of the user cache whose name belongs to no store of the scope. The name starts with a digest of a path."""
+    known = {local_models.vector_index_path(path).stem for path in paths}
     result = {}
     for name in ('kb-search', 'kb-vectors'):
         folder = local_models.cache_folder() / name
-        files = [item for item in folder.glob('*.sqlite3') if item.name not in known] if folder.is_dir() else []
+        files = [item for item in folder.glob('*.sqlite3') if item.name[:24] not in known] if folder.is_dir() else []
         sizes = []
         for item in files:
             try:
@@ -103,7 +103,9 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
     """Observe the stores of the scope and return one inventory. The function writes no file.
 
     db: aliases to observe; None selects each alias. paths: files outside the catalog, which replace the catalog when db
-    is None. seconds: a time budget for each store. digest: SHA-256 of each store before and after the observation.
+    is None. as_of: the date of the validity counts; without it these counts have the reason no_date_in_question, and the counts of the
+    recorded start and end dates stay. seconds: a time budget for each store. digest: SHA-256 of each store before and
+    after the observation.
     The caller holds no open connection to these stores (see kb_stats_readers).
     """
     if mode not in ('fast', 'exact'):
@@ -321,7 +323,8 @@ entities concepts meanings definitions definition_statements lexical_forms terms
 relations relation_types rules rule_identities rule_versions rule_premises rule_exceptions proofs proof_links
 resource_revisions resources procedures procedure_steps checklists checklist_items calculations resource_snapshots
 reviewed_decisions form_decisions competency_questions
-editions_with_passage stale_facts superseded_editions resources_reviewed facts_with_evidence unsupported_facts
+editions_with_passage stale_facts facts_with_start_date facts_with_end_date facts_without_dates
+superseded_editions resources_reviewed facts_with_evidence unsupported_facts
 meanings_with_passage unsupported_meanings passages_without_locator passages_with_digest cited_passages_without_summary
 entities_without_meaning marked_meanings duplicate_passages duplicate_statements duplicate_documents
 originals_of_several_editions facts_with_unknown_subject contradicting_statements contradicting_resources
@@ -412,13 +415,28 @@ def size(value):
     return f'{value:,} B ({value / 2**20:,.1f} MiB)'
 
 
+def dated_facts(result):
+    """The sentence about the recorded validity dates of the facts of each store."""
+    names = ('facts_with_start_date', 'facts_with_end_date', 'facts_without_dates')
+    rows = []
+    for store in result['stores'].values():
+        counts = [store['metrics'].get(name, {}).get('value') for name in names]
+        if None not in counts:
+            rows.append(f"{cell(', '.join(store['aliases']))}: {counts[0]:,} facts have a start date, {counts[1]:,} have an end "
+                        f'date, {counts[2]:,} have no date.')
+    return ' '.join(rows) or ('No store gives the counts of the facts with a start date, with an end date and without dates' +
+                              ('.' if result['mode'] == 'exact' else ': these counts belong to --mode exact.'))
+
+
 def markdown(result):
     """The readable summary. statistics.json holds the long groups in full."""
     if result['format'] == 'kb-stats-comparison':
         return comparison_markdown(result)
     total = result['totals']
     lines = ['# Knowledge base statistics', '',
-             f"- Mode: {result['mode']}. As-of date: {result['as_of'] or 'not supplied (NO_DATE_IN_QUESTION)'}. Observation: {result['generated_at']}.",
+             f"- Mode: {result['mode']}. As-of date: {result['as_of'] or 'none'}. Observation: {result['generated_at']}.",
+             *([] if result['as_of'] else ['- The request gives no date, so the result counts no valid, future or ended facts. '
+                                           + dated_facts(result) + ' (NO_DATE_IN_QUESTION)']),
              f"- State: {result['state']}. {total['names']} names, {total['physical_stores']} physical stores, "
              f"{total['complete_stores']} complete.",
              f"- Database files: {size(total['main_bytes']['value'])}. Word indexes: {size(total['word_index_bytes']['value'])}. "
@@ -489,7 +507,8 @@ def comparison_markdown(result):
     if not result['comparable_scope']:
         lines.append('- The two inventories have different scopes.')
     if not result['comparable_as_of']:
-        lines.append('- The as-of dates differ, so the validity counts can differ without a change of the store.')
+        lines.append(f"- The as-of dates differ ({result['left']['as_of'] or 'none'} and {result['right']['as_of'] or 'none'}), "
+                     'so the validity counts can differ without a change of the store.')
     if result['changed_definitions']:
         lines.append('- Changed definitions: ' + ', '.join(result['changed_definitions']) + '.')
     for title, names in (('Added collections', result['added']), ('Removed collections', result['removed'])):
@@ -584,7 +603,7 @@ def main(argv=None):
     parser.add_argument('--project', type=Path, metavar='DIR', help='project whose data.json gives the scope')
     parser.add_argument('--config', type=Path, metavar='FILE', help='catalog file of more knowledge bases')
     parser.add_argument('--data-root', type=Path, metavar='DIR', help='checkout that holds the canonical knowledge bases')
-    parser.add_argument('--as-of', metavar='DATE', help='date for validity counts; omit to leave those counts unavailable')
+    parser.add_argument('--as-of', metavar='DATE', help='date for the validity counts; without it the result gives the recorded dates only')
     parser.add_argument('--seconds', type=float, metavar='N', help='time budget for each store; the result names what is left')
     parser.add_argument('--digest', action='store_true', help='SHA-256 of each store before and after; reads each file twice')
     args = parser.parse_args(argv)

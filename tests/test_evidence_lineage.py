@@ -283,7 +283,7 @@ class ReportTests(unittest.TestCase):
             self.assertIn(f'**{label}.** {claim}.', text)
 
     def test_labels_without_an_origin_stay(self):
-        for fields, label in (({}, 'Source claim'), (dict(use='comparison'), 'Source claim'), (dict(use='method_only'), 'Method only'),
+        for fields, label in (({}, 'Origin not stated'), (dict(use='comparison'), 'Origin not stated'), (dict(use='method_only'), 'Method only'),
                               (dict(use='method_only', origin='owner-decision'), 'Owner decision for method only')):
             self.assertIn(f'**{label}.** It leaks.', self.markdown(fields))
 
@@ -297,8 +297,8 @@ class ReportTests(unittest.TestCase):
 
     def test_a_repeated_finding_text_keeps_its_scope(self):
         plain, scoped = (self.markdown(item, observation='It leaks') for item in ({}, dict(applicability=dict(scope='bench rig'))))
-        self.assertNotIn('**Source claim.**', plain)
-        self.assertIn('**Source claim.** It leaks. Scope of this statement: bench rig.', scoped)
+        self.assertNotIn('**Origin not stated.**', plain)
+        self.assertIn('**Origin not stated.** It leaks. Scope of this statement: bench rig.', scoped)
 
     def test_bibliography_names_an_earlier_entry_with_the_same_original(self):
         def sources(*items):

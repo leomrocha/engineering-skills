@@ -45,18 +45,18 @@ def make_database(path):
 def csv_map(digest, label='label', status='proposed'):
     return {'@context': table_import.CONTEXT, 'url': 'q.csv', 'dc:created': '2026-12-14',
             'dc:modified': '2026-12-14', 'dc:creator': 'agent', 'kb:status': status, 'kb:source_sha256': digest,
-            'tables': [{'url': 'q.csv', 'tableSchema': {'columns': [
+            'tables': [{'url': 'q.csv', 'tableSchema': {'kb:kind': 'class', 'columns': [
                 {'titles': 'code', 'kb:field': 'code'},
                 {'titles': label, 'kb:field': 'label', 'lang': 'en'},
                 {'titles': 'definition', 'kb:field': 'definition', 'lang': 'en'},
-                {'titles': 'parent', 'kb:field': 'parent'},
+                {'titles': 'parent', 'kb:field': 'parent', 'propertyUrl': 'rdfs:subClassOf'},
                 {'titles': 'unit', 'kb:field': 'fact', 'propertyUrl': 'kb:unit'}]}}]}
 
 
 def database_map(digest):
     return {'@context': table_import.CONTEXT, 'url': 's.sqlite3', 'dc:created': '2026-12-14',
             'dc:modified': '2026-12-14', 'dc:creator': 'agent', 'kb:status': 'proposed', 'kb:source_sha256': digest,
-            'tables': [{'url': 'term', 'tableSchema': {'aboutUrl': 'http://s.example/{code}', 'columns': [
+            'tables': [{'url': 'term', 'tableSchema': {'aboutUrl': 'http://s.example/{code}', 'kb:kind': 'concept', 'columns': [
                 {'titles': 'code', 'kb:field': 'code'},
                 {'titles': 'name', 'kb:field': 'label'},
                 {'titles': 'broader', 'kb:field': 'parent', 'propertyUrl': 'skos:broader'}]}}]}
@@ -226,7 +226,7 @@ class TableImportBuildTest(unittest.TestCase):
         self.assertEqual(record['rows']['q'], {'rows': 3, 'failed': 1})
         [error] = table_import.read_errors(self.out)
         self.assertEqual((error['source'], error['record'], error['reason']),
-                         ('q', 'q.csv {"row":3}', 'no value of the code column code'))
+                         ('q', 'q.csv {"row":3}', f'no value of the code column code. {table_import.ROW_EFFECT}'))
         self.assertEqual(len(self.rows("SELECT entity_id FROM kb_entity WHERE entity_id LIKE 'q:%'")), 2)
 
     def test_wait_for_reviewed_maps_stops_on_a_proposed_map_until_the_user_reviews_it(self):
@@ -270,7 +270,8 @@ class TableImportBuildTest(unittest.TestCase):
         self.write_map('q', data)
         state = build.build(self.db, self.listing, self.out, 3, rerun='maps')
         self.assertEqual(state['records']['import']['files'], ['q'])
-        self.assertTrue(state['imported']['q'].startswith(acquire.sha256_file(self.src / 'q.csv') + ' map '))
+        self.assertTrue(state['imported']['q'].startswith(acquire.sha256_file(self.src / 'q.csv')))
+        self.assertTrue(state['imported']['q'].endswith(' map ' + table_import.map_digest(self.tmp, 'q')))
         # The new map ignores the column unit: the import closes the fact of the earlier import.
         self.assertEqual(self.rows("SELECT valid_until FROM kb_fact WHERE subject='q:A' AND predicate='kb:unit'"),
                          [(date.today().isoformat(),)])
@@ -291,6 +292,39 @@ class TableImportBuildTest(unittest.TestCase):
         # The parent fact stays current: the new import gives it again.
         self.assertEqual(self.rows("SELECT valid_until FROM kb_fact WHERE subject='q:B' AND "
                                    "predicate='rdfs:subClassOf'"), [(None,)])
+
+    def test_a_new_import_without_a_date_stores_no_end_date_and_names_the_open_records(self):
+        self.build()
+        self.write_maps()
+        self.build()
+        dates = ("SELECT count(*) FROM (SELECT valid_until FROM kb_fact UNION ALL SELECT valid_until FROM kb_meaning "
+                 "UNION ALL SELECT valid_until FROM kb_fact_passage_x) WHERE valid_until IS NOT NULL").replace(
+                     'kb_fact_passage_x', ontology.SUPPORT_TABLE)
+        for content in ('{"declaration": []}', None):
+            with self.subTest(content=content):
+                (self.tmp / 'checks.json').unlink(missing_ok=True)
+                if content:
+                    (self.tmp / 'checks.json').write_text(content)
+                data = csv_map(acquire.sha256_file(self.src / 'q.csv'))
+                columns = data['tables'][0]['tableSchema']['columns']
+                columns[2] = {'titles': 'definition', 'kb:field': 'ignore'}
+                columns[4] = {'titles': 'unit', 'kb:field': 'ignore'}
+                data['dc:modified'] = '2026-01-02' if content else '2026-01-03'
+                self.write_map('q', data)
+                before = self.rows("SELECT m.entity_id,f.written_form FROM kb_meaning m JOIN kb_meaning_form USING(meaning_id) "
+                                   "JOIN kb_lexical_form f USING(form_id) WHERE m.entity_id LIKE 'q:%'")
+                result = build.build(self.db, self.listing, self.out, 3, rerun='maps')
+                [fact] = [f for f, in self.rows("SELECT fact_id FROM kb_fact WHERE subject='q:A' AND predicate='kb:unit'")]
+                [line] = [line for line in table_import.read_errors(self.out) if 'No date was given' in line['reason']]
+                self.assertEqual(line['source'], 'q')
+                self.assertIn('No end date was stored, and these records stay open', line['reason'])
+                self.assertIn(fact, line['reason'])
+                self.assertEqual(self.rows(dates), [(0,)])
+                self.assertEqual(result['records']['import']['files'], ['q'])
+                # An open meaning keeps its forms.
+                after = self.rows("SELECT m.entity_id,f.written_form FROM kb_meaning m JOIN kb_meaning_form USING(meaning_id) "
+                                  "JOIN kb_lexical_form f USING(form_id) WHERE m.entity_id LIKE 'q:%'")
+                self.assertLessEqual(set(before), set(after))
 
     def test_new_import_of_a_held_meaning_withdraws_the_forms_that_it_gives_no_more(self):
         self.build()
@@ -429,6 +463,16 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual((schema, result['rows'], result['failed']), ('tabs', 4, 0))
         self.assertIn(('t:K1', 'Kappa one', 'und', 'canonical'), forms)
         self.assertIn(('t:K1', 'kb:tabs_oid', '1.2.3.1', None), facts)
+        # The source states no kind: the import names the entities, and a kind that another source gave stays.
+        self.assertEqual(result['gaps'], 1)
+        with closing(ontology.open_db(self.db, 'update')) as db:
+            [(finding,)] = db.execute('SELECT finding_json FROM src_review_gap').fetchall()
+            ontology.load(db, dict(entities=[dict(entity_id='t:K1', kind='individual')]))
+        self.assertIn('this source gives no kind for', finding)
+        self.assertIn('a .tabs source states no kind.', finding)
+        self.run_import('q.tabs', TABS)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='t:K1'").fetchone(), ('individual',))
 
     def test_sssom_rows_give_one_fact_per_mapping_with_the_other_slots_as_annotations(self):
         schema, result, facts, forms = self.run_import('m.tsv', SSSOM)
@@ -438,9 +482,10 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual(json.loads(annotations), {'confidence': 0.9,
                                                    'mapping_justification': 'semapv:ManualMappingCuration'})
         self.assertIn(('x:9', 'Pumpe', 'und', 'canonical'), forms)
-        [error] = table_import.read_errors(self.tmp / 'out')
-        self.assertEqual(error['reason'], 'no value of the column object_id')
-
+        error, kind = table_import.read_errors(self.tmp / 'out')
+        self.assertEqual(error['reason'], f'no value of the column object_id. {table_import.ROW_EFFECT}')
+        self.assertIn('this source gives no kind for 2 entities, for example q:A: the source states no subject_type',
+                      kind['reason'])
 
     def test_sssom_label_of_an_entity_with_a_stored_definition_goes_to_the_stored_meaning(self):
         with closing(ontology.open_db(self.db, 'load')) as db:
@@ -458,7 +503,8 @@ class FixedSchemaTest(unittest.TestCase):
     def test_second_import_of_one_source_keeps_one_error_line_per_failed_row(self):
         self.run_import('m.tsv', SSSOM)
         table_import.import_source(self.db, self.out, self.item, self.entry, self.tmp, 'general', 'sssom')
-        self.assertEqual(len(table_import.read_errors(self.out)), 1)
+        self.assertEqual(sum('object_id' in line['reason'] for line in table_import.read_errors(self.out)), 1)
+        self.assertEqual(len(table_import.read_errors(self.out)), 2)
 
     def test_map_fields_example_annotation_datatype_value_url_and_parent_from_about_url(self):
         text = ('code;name;sample;state;size;other;up\n'
@@ -470,7 +516,7 @@ class FixedSchemaTest(unittest.TestCase):
                    {'titles': 'size', 'kb:field': 'fact', 'propertyUrl': 'kb:size', 'datatype': 'integer'},
                    {'titles': 'other', 'name': 'other', 'kb:field': 'fact', 'propertyUrl': 'skos:related',
                     'valueUrl': 'z:{other}'},
-                   {'titles': 'up', 'name': 'up', 'kb:field': 'parent'}]
+                   {'titles': 'up', 'name': 'up', 'kb:field': 'parent', 'propertyUrl': 'rdfs:subClassOf'}]
         schema, result, facts, forms = self.run_import(
             'p.csv', text, map_tables=[{'url': 'p.csv', 'tableSchema': {'aboutUrl': 'z:{code}', 'columns': columns}}])
         self.assertEqual((schema, result['failed']), ('map', 0))
@@ -484,6 +530,196 @@ class FixedSchemaTest(unittest.TestCase):
             examples = db.execute("SELECT examples FROM kb_meaning WHERE entity_id='z:A'").fetchone()[0]
         self.assertEqual(json.loads(examples), [{'@value': 'A pump of a car.', '@language': 'en'}])
         self.assertIn(('z:A', 'pump', 'en', 'canonical'), forms)
+
+    def import_map(self, text, columns, **schema):
+        """The result of the import of the table t.csv with the map columns {title: field or column entry}."""
+        entries = [dict({'titles': title}, **({'kb:field': c} if isinstance(c, str) else c))
+                   for title, c in columns.items()]
+        for entry in entries:
+            entry.setdefault('name', entry['titles'])
+        return self.run_import('t.csv', text, map_tables=[
+            {'url': 't.csv', 'tableSchema': dict({'columns': entries, 'kb:kind': 'class'}, **schema)}])[1]
+
+    def rows(self, sql):
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            return db.execute(sql).fetchall()
+
+    def reasons(self):
+        return [line['reason'] for line in table_import.read_errors(self.out)]
+
+    BASE = {'code': 'code', 'label': 'label', 'definition': {'kb:field': 'definition', 'lang': 'en'}}
+
+    def test_two_definitions_of_one_code_stay_with_their_rows_and_the_error_document_names_both(self):
+        text = 'code,label,definition\nA,v,Rated at 10 bar.\nA,v,Rated at 16 bar.\nA,v,Rated at 10 bar.\n'
+        sql = ('SELECT m.definition,p.locator FROM kb_meaning m JOIN src_source_passage p USING(passage_id) '
+               'WHERE m.valid_until IS NULL ORDER BY 1')
+        for _ in range(2):
+            result = self.import_map(text, self.BASE)
+            self.assertEqual((result['failed'], result['meanings'], result['disagreements']), (0, 2, 1))
+            self.assertEqual(self.rows(sql), [('Rated at 10 bar.', 't.csv {"row":1}'),
+                                              ('Rated at 16 bar.', 't.csv {"row":2}')])
+            [reason] = self.reasons()
+            for part in ('"Rated at 10 bar." from t.csv {"row":1}', '"Rated at 16 bar." from t.csv {"row":2}'):
+                self.assertIn(part, reason)
+        self.assertEqual(self.rows('SELECT count(*) FROM kb_meaning'), [(2,)])
+        self.assertEqual(self.rows("SELECT count(*) FROM kb_meaning_form"), [(2,)])
+
+    def test_definitions_of_two_languages_or_equal_definitions_give_one_meaning(self):
+        columns = dict(self.BASE, texte={'kb:field': 'definition', 'lang': 'fr'})
+        for number, text in enumerate(('code,label,definition,texte\nA,v,Ten bar.,Dix bar.\n',
+                                       'code,label,definition,texte\nA,v,Ten bar.,\nA,v,,Dix bar.\n',
+                                       'code,label,definition,texte\nA,v,Ten bar.,Dix bar.\nA,v,Ten bar.,\n')):
+            with self.subTest(number=number):
+                result = self.import_map(text, columns)
+                self.assertEqual((result['meanings'], result['disagreements'], self.reasons()), (1, 0, []))
+                [(definitions,)] = self.rows('SELECT definitions FROM kb_meaning WHERE valid_until IS NULL')
+                self.assertEqual({d['@language']: d['@value'] for d in json.loads(definitions)},
+                                 {'en': 'Ten bar.', 'fr': 'Dix bar.'})
+
+    def test_a_disagreement_keeps_the_two_languages_of_each_row_together(self):
+        columns = dict(self.BASE, texte={'kb:field': 'definition', 'lang': 'fr'})
+        self.import_map('code,label,definition,texte\nA,v,Ten.,\nA,v,Sixteen.,Seize.\n', columns)
+        stored = [{d['@language']: d['@value'] for d in json.loads(value)}
+                  for value, in self.rows('SELECT definitions FROM kb_meaning ORDER BY definition')]
+        self.assertEqual(stored, [{'en': 'Sixteen.', 'fr': 'Seize.'}, {'en': 'Ten.'}])
+
+    def test_an_empty_template_cell_leaves_out_one_value_and_the_text_names_the_absent_column(self):
+        columns = dict(self.BASE, country='ignore', supplier={'kb:field': 'fact', 'propertyUrl': 'kb:supplier',
+                       'valueUrl': 's:{country}-{supplier}'}, max={'kb:field': 'fact', 'propertyUrl': 'kb:max'})
+        head = 'code,label,definition,country,supplier,max\n'
+        result = self.import_map(head + 'B,relief valve,opens,,acme,12\n', columns)
+        self.assertEqual((result['failed'], result['failed_values'], result['entities']), (0, 1, 1))
+        self.assertEqual(self.rows('SELECT subject,predicate,object FROM kb_fact'), [('t:B', 'kb:max', '12')])
+        self.assertEqual(self.rows('SELECT definition FROM kb_meaning'), [('opens',)])
+        [reason] = self.reasons()
+        for part in ('column supplier', 'no value of the column country', 'The value "acme" of the column gives no fact'):
+            self.assertIn(part, reason)
+        gap = 'SELECT gap_id,locator,resolution IS NULL FROM src_review_gap'
+        self.assertEqual(self.rows(gap), [('value_without_record', 't.csv {"row":1}', 1)])
+        # The source gives the country: the fact enters, and the gap gets a resolution.
+        result = self.import_map(head + 'B,relief valve,opens,fr,acme,12\n', columns)
+        self.assertEqual((result['failed_values'], self.reasons()), (0, []))
+        self.assertIn(('t:B', 'kb:supplier', 's:fr-acme'), self.rows('SELECT subject,predicate,object FROM kb_fact'))
+        self.assertEqual(self.rows(gap), [('value_without_record', 't.csv {"row":1}', 0)])
+
+    def test_a_row_without_a_code_gives_a_passage_with_its_text_and_a_gap_until_the_source_gives_the_code(self):
+        head = 'code,label,definition\nA,v,d\n'
+        passages = 'SELECT locator,summary FROM src_source_passage ORDER BY locator'
+        gaps = 'SELECT gap_id,locator,resolution IS NULL,finding_json FROM src_review_gap ORDER BY ordinal'
+        for _ in range(2):
+            result = self.import_map(head + ',relief valve,opens at 12 bar\n', self.BASE)
+            self.assertEqual((result['rows'], result['failed'], result['gaps']), (2, 1, 1))
+            self.assertEqual(self.rows(passages), [('t.csv {"row":1}', None), (
+                't.csv {"row":2}', 'label: relief valve; definition: opens at 12 bar')])
+            [(gap, locator, open_gap, finding)] = self.rows(gaps)
+            self.assertEqual((gap, locator, open_gap), ('row_without_record', 't.csv {"row":2}', 1))
+            self.assertEqual([json.loads(finding)['reason']], self.reasons())
+            self.assertIn('no value of the code column code', self.reasons()[0])
+            self.assertIn('no entity, label, definition or fact', self.reasons()[0])
+        self.import_map(head + 'R,relief valve,opens at 14 bar\n', self.BASE)
+        self.assertEqual(self.rows(passages)[1:], [('t.csv {"row":2}', 'code: R; label: relief valve; definition: '
+                                                    'opens at 14 bar')])
+        self.assertEqual([row[:3] for row in self.rows(gaps)], [('row_without_record', 't.csv {"row":2}', 0)])
+        self.assertIn(('t:R',), self.rows('SELECT entity_id FROM kb_entity'))
+        # The code goes away again: the row of the new edition gives an open gap.
+        self.import_map(head + ',relief valve,opens at 12 bar\n', self.BASE)
+        self.assertEqual([row[2] for row in self.rows(gaps)], [1])
+
+    def test_a_value_of_a_column_without_a_rule_gives_one_line_with_its_count(self):
+        text = 'code,label\nA,pump\nB,valve,max 12 bar\nC,tank,max 14 bar\n'
+        result = self.import_map(text, {'code': 'code', 'label': 'label'})
+        self.assertEqual((result['failed'], result['entities']), (0, 3))
+        [reason] = self.reasons()
+        self.assertRegex(reason, r'columns without a rule in the map: column 3 \(2 values, first row t.csv \{"row":2\}\)')
+        self.assertIn('in no record', reason)
+        self.assertEqual(self.rows('SELECT gap_id,locator FROM src_review_gap'), [('columns_without_rule', 'table t.csv')])
+        self.import_map(text, {'code': 'code', 'label': 'label', 'column 3': 'ignore'})
+        self.assertEqual(self.reasons(), [])
+        self.assertEqual(self.rows('SELECT resolution IS NULL FROM src_review_gap'), [(0,)])
+
+    def test_an_annotation_column_with_a_public_name_gives_the_public_key(self):
+        import annotation_schema
+        columns = {'code': 'code', 'max': {'kb:field': 'fact', 'propertyUrl': 'kb:max'},
+                   'unit': {'kb:field': 'annotation', 'propertyUrl': 'kb:unit'},
+                   'colour': {'kb:field': 'annotation', 'propertyUrl': 'kb:colour'}}
+        self.import_map('code,max,unit,colour\nA,2,mm,\n', columns)
+        [(stored,)] = self.rows('SELECT annotations FROM kb_fact')
+        self.assertEqual(annotation_schema.public_annotations(stored)['unit'], 'mm')
+        self.assertEqual(self.reasons(), [])
+        # A row without a unit gives a value without a unit. A private key stays in the record and has one line.
+        self.import_map('code,max,unit,colour\nA,2,,red\n', columns)
+        [(stored,)] = self.rows('SELECT annotations FROM kb_fact')
+        self.assertEqual(json.loads(stored), {'kb:colour': 'red'})
+        self.assertTrue(any('does not show: kb:colour (1 values' in reason for reason in self.reasons()), self.reasons())
+
+    def test_a_record_of_an_earlier_import_shows_its_unit(self):
+        import annotation_schema
+        shown = annotation_schema.public_annotations
+        self.assertEqual(shown('{"kb:unit": "mm"}'), {'unit': 'mm', 'schema_version': 1})
+        self.assertEqual(shown({'unit': 'mm', 'kb:unit': 'in'})['unit'], 'mm')
+        self.assertIsNone(shown({'kb:colour': 'red'}))
+        self.assertEqual(annotation_schema.validate_annotation_fields({'kb:unit': 5}), ['unit'])
+
+    def test_a_repeated_unit_title_gives_no_fact_the_unit_of_another_column(self):
+        columns = {'code': 'code', 'min': {'kb:field': 'fact', 'propertyUrl': 'kb:min'},
+                   'unit': {'kb:field': 'annotation', 'propertyUrl': 'kb:unit'},
+                   'max': {'kb:field': 'fact', 'propertyUrl': 'kb:max'}}
+        self.import_map('code,min,unit,max,unit\nA,1,mm,2,in\n', columns)
+        self.assertEqual(self.rows('SELECT predicate,object,annotations FROM kb_fact ORDER BY 1'),
+                         [('kb:max', '2', None), ('kb:min', '1', None)])
+        text = '\n'.join(self.reasons())
+        self.assertIn('annotation columns whose title the table repeats: unit (1 values', text)
+        self.assertIn('unit (column 5)', text)
+        # One unit column: each fact of the row keeps the unit.
+        self.import_map('code,min,unit,max\nA,1,mm,2\n', columns)
+        self.assertEqual({row[0] for row in self.rows('SELECT annotations FROM kb_fact')}, {'{"unit":"mm"}'})
+
+    def test_a_title_with_a_comma_keeps_its_rows(self):
+        columns = {'code': 'code', 'Length, mm': {'kb:field': 'fact', 'propertyUrl': 'kb:length'}}
+        result = self.import_map('code,"Length, mm"\nA,2\nB,\n', columns)
+        self.assertEqual(result['failed'], 0)
+        self.assertEqual(self.rows('SELECT subject,object FROM kb_fact'), [('t:A', '2')])
+        self.assertEqual(self.reasons(), [])
+
+    def test_two_annotation_columns_with_one_public_key_keep_both_values(self):
+        columns = {'code': 'code', 'max': {'kb:field': 'fact', 'propertyUrl': 'kb:max'}, 'unit': 'annotation',
+                   'other': {'kb:field': 'annotation', 'propertyUrl': 'kb:unit'}}
+        self.import_map('code,max,unit,other\nA,2,mm,in\n', columns)
+        [(stored,)] = self.rows('SELECT annotations FROM kb_fact')
+        self.assertEqual(json.loads(stored), {'unit': 'mm', 'kb:unit': 'in'})
+
+    def test_a_parent_column_without_a_relation_states_no_subclass(self):
+        result = self.import_map('code,up\nA,\nB,A\n', {'code': 'code', 'up': 'parent'})
+        self.assertEqual(result['failed'], 0)
+        self.assertEqual(self.rows('SELECT subject,predicate,object FROM kb_fact'), [('t:B', 'kb:parent', 't:A')])
+        [reason] = self.reasons()
+        self.assertIn('parent columns without propertyUrl in the map: up (1 values', reason)
+        self.assertIn('The relation is unknown', reason)
+
+    def test_a_map_without_a_kind_names_the_entities_and_a_stored_kind_stays(self):
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='t:A', kind='individual')]))
+        columns = {'code': 'code', 'label': 'label'}
+        self.import_map('code,label\nA,pump\nB,valve\n', columns, **{'kb:kind': None})
+        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': 'individual', 't:B': None})
+        [reason] = self.reasons()
+        self.assertIn('this source gives no kind for 1 entities, for example t:B: the map states no kb:kind for t.csv',
+                      reason)
+        self.assertIn('The column kb_entity.kind is empty for 1 of them', reason)
+        self.assertEqual(self.rows('SELECT gap_id FROM src_review_gap'), [('entity_without_kind',)])
+        self.import_map('code,label\nA,pump\nB,valve\n', columns)
+        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': 'individual', 't:B': 'class'})
+        self.assertEqual(self.reasons(), [])
+        self.assertEqual(self.rows('SELECT resolution IS NULL FROM src_review_gap'), [(0,)])
+
+    def test_a_class_of_an_earlier_import_without_a_kind_is_named_as_unknown(self):
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='t:B', kind='class')]))
+        self.import_map('code,label\nA,pump\nB,valve\n', {'code': 'code', 'label': 'label'}, **{'kb:kind': None})
+        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': None, 't:B': 'class'})
+        [reason] = self.reasons()
+        self.assertIn('this source gives no kind for 2 entities', reason)
+        self.assertIn('kb_entity.kind is empty for 1 of them. It holds class for 1 of them from an earlier load', reason)
 
     def test_xlsx_xls_and_parquet_sources_through_their_map(self):
         import openpyxl

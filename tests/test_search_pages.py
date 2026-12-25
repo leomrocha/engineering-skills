@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import catalog_search
+import file_cache
 import row_write
 import search_index
 import update_kbs
@@ -158,7 +159,7 @@ class Pages(Case):
             with self.subTest(offset=offset):
                 page = self.call('bearing', offset=offset)
                 self.assertEqual((len(page['matches']), page['page']['total'], page['page']['has_more']), (count, 3, False))
-        for name, value in (('offset', -1), ('offset', True), ('page_size', 0), ('page_size', '101'), ('link_offset', -1)):
+        for name, value in (('offset', -1), ('offset', True), ('page_size', -1), ('page_size', '101'), ('link_offset', -1)):
             with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
                 self.call('bearing', **{name: value})
 
@@ -172,13 +173,46 @@ class Pages(Case):
         self.assertEqual({int(row[1:]) % 4 for row in rows[-15:]}, {0})
         self.assertEqual(rows, [row[2] for row in self.union('steel bearing', page_size=50)])
 
+    def test_the_caller_sets_the_length_up_to_which_a_text_gives_its_role(self):
+        self.add('one', facts=0, pages=3)
+        listing = 'Contents\n' + '\n'.join(f'steel bearing {n} ..... {n}' for n in range(1, 9))
+        self.write('one', ("UPDATE discovery_record SET content=? WHERE discovery_id='d00001'", (listing,)),
+                   "INSERT INTO discovery_fts(discovery_fts) VALUES('rebuild')")
+        build_index(self.paths['one'])
+        for args, role in (({}, 'contents'), ({'role_text': 100}, None), ({'role_text': 0}, 'contents')):
+            for detail in ('full', 'references'):
+                with self.subTest(args=args, detail=detail):
+                    reply = self.call('steel bearing', detail=detail, **args)
+                    rows = {row['id']: row.get('metadata', row.get('record')) for row in reply['matches']}
+                    self.assertEqual((len(rows), rows['d00001'].get('page_role')), (3, role))
+                    self.assertEqual('up to 100 characters' in rows['d00001'].get('page_role_missing', ''), role is None)
+        with self.assertRaisesRegex(ValueError, 'role_text must be 0'):
+            self.call('steel bearing', role_text=-1)
+
+    def test_an_object_form_reads_no_table_of_the_names_with_a_current_index(self):
+        self.add('one', facts=0, pages=1)
+        self.write('one', "INSERT INTO kb_domain(domain_id,label) VALUES('dom','Machines')",
+                   "INSERT INTO kb_entity(entity_id,kind) VALUES('x:pump','class')",
+                   "INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES"
+                   "('m1','x:pump','dom','Moves fluid.','domain_passage','p')",
+                   "INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES('f1','Pump','en','pump')",
+                   "INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES('m1','f1','canonical')",
+                   "INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) VALUES('k','x:a','x:has','x:pump','asserted','p')")
+        read = lambda: self.dispatch(self.databases, 'facts', {'kb': 'one', 'term': 'x:has'})['result'][0]['object_entity']
+        scan = read()
+        self.assertEqual(scan['canonical_forms'][0]['written_form'], 'Pump')
+        build_index(self.paths['one'])
+        file_cache._VALUES.clear()
+        with patch('discovery._table_values', side_effect=AssertionError('complete read')):
+            self.assertEqual(read(), scan)
+
     def test_an_interrupted_read_of_the_page_roles_keeps_the_order(self):
         import discovery
         points = {('discovery', f'd{n:02}', None): 1 / (60 + n) for n in range(60)}
         pages = {f'd{n:02}': (n, .5) for n in range(60)}
         roles = {n: 'contents' if n % 4 == 0 else '' for n in range(60)}
 
-        def read(db, rowids):
+        def read(db, rowids, limit):
             return {rowid: roles[rowid] for rowid in rowids}
         whole, ranking = (catalog_search.Ranking(points, pages) for _ in range(2))
         with patch.object(discovery, 'page_roles', read):
@@ -469,8 +503,10 @@ class Suggestions(Case):
         self.assertEqual((len(seen), page['page']['total']), (40, 40))
         counts = {row['term']: row['documents'] for row in seen}
         self.assertEqual((counts['number3'], counts['number35']), (2, 1))
-        for args in (dict(limit=0), dict(limit=-3), dict(offset=-1)):
-            with self.subTest(**args), self.assertRaisesRegex(ValueError, 'limit'):
+        whole = self.dispatch(self.databases, 'search_autocomplete', dict(term='number', limit=0))
+        self.assertEqual((len(whole['suggestions']), whole['page']['has_more']), (40, False))
+        for args, name in ((dict(limit=-3), 'limit'), (dict(offset=-1), 'offset')):
+            with self.subTest(**args), self.assertRaisesRegex(ValueError, name):
                 self.dispatch(self.databases, 'search_autocomplete', dict(term='number', **args))
 
 
@@ -517,7 +553,7 @@ class Coverage(Case):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 read(evidence_offset=value)
         for name in ('limit', 'evidence_limit', 'record_limit'):
-            for value in (0, -1, True, 2.5):
+            for value in (-1, True, 2.5):
                 with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                     read(**{name: value})
         self.assertNotIn('metadata_truncated', read(limit=2000))
@@ -526,25 +562,12 @@ class Coverage(Case):
         self.assertEqual([(len(page['records']), page['total'], page['next_offset']) for page in pages],
                          [(3, 3, None), (2, 3, 2), (1, 3, None)])
 
-    def test_more_than_eight_sources_give_the_next_calls(self):
+    def test_each_source_of_a_long_list_gets_a_state(self):
         names = [f'base{n}' for n in range(19)]
         self.add('base0', facts=1, pages=1)
-        reply, seen = self.call('bearing', sources=names, detail='references', page_size=5), []
-        self.assertEqual((reply['diagnostic'], reply['outcome'], reply['requested_count']),
-                         ('more-than-eight-sources', 'incomplete', 19))
-        while 'remaining_sources' in reply:
-            following = reply['next_lookup']
-            self.assertEqual((following['tool'], following['arguments']['term'], following['arguments']['page_size']),
-                             ('search_kbs', 'bearing', 5))
-            seen += following['arguments']['sources']
-            found = self.dispatch(self.databases, 'search_kbs', following['arguments'])
-            self.assertEqual([row['kb'] for row in found['sources']], following['arguments']['sources'])
-            rest = reply['remaining_sources']
-            reply = self.call('bearing', sources=rest, detail='references', page_size=5)
-        self.assertEqual(seen + rest, names)
-        many = [f'base{n}' for n in range(90)]
-        reply = self.call('bearing', sources=many, detail='references', page_size=5)
-        self.assertEqual(reply['next_lookup']['arguments']['sources'] + reply['remaining_sources'], many)
+        reply = self.call('bearing', sources=names, detail='references', page_size=5)
+        self.assertEqual([row['kb'] for row in reply['sources']], names)
+        self.assertTrue(reply['matches'])
         for sources in (['base0', 'base0'], [], ['bad name'], [*names, 'base0']):
             with self.subTest(sources=sources):
                 reply = self.call('bearing', sources=sources, detail='references', page_size=5)
@@ -583,14 +606,17 @@ class Coverage(Case):
                 for n, (status, start, end) in enumerate([('active', None, None)] * count + [
                     ('withdrawn', None, None), ('active', None, '2001-01-01'), ('active', '2999-01-01', None)])])
         rows = self.union('The motor gets hot.', kinds=['rule'], page_size=7)
-        self.assertEqual(len(rows), 29)
+        self.assertEqual(len(rows), 33)      # the withdrawn rules stay out, and each rule with a date keeps its place
         self.assertEqual({row[2] for row in rows[:2]}, {'one-03', 'two-03'})
-        self.assertEqual(len(self.call('The motor gets hot.', kind='rule', page_size=500)['matches']), 29)
+        self.assertEqual(len(self.call('The motor gets hot.', kind='rule', page_size=500)['matches']), 33)
+        shown = self.call('plant', kind='rule', page_size=500)
+        self.assertEqual((shown['validity'], len(shown['dated'])), ('NO_DATE_IN_QUESTION', 4))
+        self.assertIn('until 2001-01-01', shown['dated_text'])
         page = self.call('The motor gets hot.', kind='rule', page_size=2)
         self.assertEqual(page['matches'][0]['record'], dict(condition='A motor gets hot.', action='Act.', passage_id='p',
                                                             locator='row 1', source='Guide'))
         states = self.call('bearing')['sources']
-        self.assertEqual([state['rules'] for state in states], [25, 4])
+        self.assertEqual([state['rules'] for state in states], [27, 6])
         self.assertNotIn('rule', {row['kind'] for row in self.call('motor hot plant')['matches']})
         compact = self.call('motor', kinds=['rule'], detail='references', page_size=3)
         self.assertEqual(compact['matches'][0]['metadata']['condition'], 'A motor gets hot.')
@@ -599,12 +625,13 @@ class Coverage(Case):
         self.write('two', "UPDATE kb_inference_rule SET status='withdrawn' WHERE rule_id='two-01'")
         with self.assertRaisesRegex(ValueError, 'snapshot'):
             self.call('The motor gets hot.', kind='rule', page_size=2, offset=2, snapshot=snapshot)
-        for args in (dict(kinds=['rule', 'fact']), dict(kinds=['rule'], language='en'), dict(kinds=['rule'], page_size=0),
+        for args in (dict(kinds=['rule', 'fact']), dict(kinds=['rule'], language='en'), dict(kinds=['rule'], page_size=-1),
                      dict(kinds=['rule'], offset=-1)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.call('motor', **args)
-        with self.assertRaisesRegex(ValueError, 'page_size'):
-            self.dispatch(self.databases, 'search_kbs', dict(term='motor', kinds=['rule'], sources=['one']))
+        for form in ({}, dict(page_size=0)):
+            whole = self.dispatch(self.databases, 'search_kbs', dict(term='motor', kinds=['rule'], sources=['one'], **form))
+            self.assertEqual((len(whole['matches']), whole['page']['total']), (27, 27))
 
     def test_a_changed_source_refuses_the_next_suggestions(self):
         self.add('one', facts=40, pages=2)

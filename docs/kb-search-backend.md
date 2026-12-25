@@ -18,7 +18,7 @@ Run the builder from the repository root:
 uv run --offline --no-sync python -B kb/search_index.py build --db PATH_TO_KNOWLEDGE_BASE.sqlite3
 ```
 
-Supply `--index PATH_TO_SIDECAR.sqlite3` to select a sidecar path. The builder compares the source file identity, size, modification time, WAL metadata and SQLite schema version. An unchanged source returns `status=current` without scanning record content. A changed source triggers an offline comparison of search documents; the builder updates changed documents, removes deleted documents, refreshes the autocomplete term table and marks the sidecar current only when the source fingerprint stays stable through the build. The builder never writes the source database.
+Supply `--index PATH_TO_SIDECAR.sqlite3` to select a sidecar path. The builder compares the source file identity, size, modification time, WAL metadata and SQLite schema version. An unchanged source returns `status=current` without scanning record content. An index of an earlier build of the same source state gets the tables of the written forms only: the builder reads no search document, and the reply has `status=ready` with `changed_documents=0`. A changed source triggers an offline comparison of search documents; the builder updates changed documents, removes deleted documents, refreshes the autocomplete term table and marks the sidecar current only when the source fingerprint stays stable through the build. The builder never writes the source database.
 
 The server checks the sidecar version and source fingerprint before an indexed search. A stale sidecar of the same file answers together with the changed records, see "Search with a stale index". A missing or unavailable sidecar starts a read-only scan for ordinary lexical search. Structured `annotation_filters` require sidecar version 6 and return an incomplete source state with no fallback matches when the sidecar is missing or unavailable. The source response keeps `index=bounded-readonly-fallback` for ordinary lexical queries and adds `index_cause=missing`, `index_cause=stale` or `index_cause=unavailable`, with a reason naming that cause. The scan returns every match that it finds before the request deadline. At the deadline it returns the rows found so far with an incomplete state. Kind filters skip unrelated record scans, and subject mappings load only when a requested kind needs them. A sidecar version change makes existing indexes stale until the explicit offline builder refreshes them. The server does not silently return an empty result after an index error.
 
@@ -32,22 +32,34 @@ A knowledge base of 1.1 GB with 117,000 records and 9,131 changed records gave t
 
 ## Values kept between calls
 
-The server process keeps values that need a full read of a table. `kb/file_cache.py` stores such a value for one database file until the device, inode, size or times of the file or of its write-ahead log change. `kb/discovery.py` keeps the words of the stored written forms and the meaning IDs of each entity this way. A connection with an open write transaction and a database in memory get no stored value.
+The server process keeps values that need a full read of a table. `kb/file_cache.py` stores such a value for one database file until the device, inode, size or times of the file or of its write-ahead log change. A connection with an open write transaction and a database in memory get no stored value.
 
-The first call for a file runs the full SQLite file check. When a file with a passed check changes and keeps its inode, `FileChecks` in `kb/mcp_catalog.py` runs the next full check on one thread beside the answers, and the call checks the schema only. A failed check refuses the next call with its reason. The call after that refusal runs the full check again.
+The page search adds the other written forms of a term. The sidecar tables `search_form_meanings` and `search_entity_meanings` hold the meaning IDs of each written form and of each entity, with the words of the form in the comparison form of the page search. A search reads only the rows of its term there. The state row `names` holds the source state of these tables. Without this row, with another source state and with an open write transaction, `kb/discovery.py` reads the source tables one time for each process and state of the file, and gives the same forms.
+
+This reading of the source tables gets half of the time that is left for the source. When it needs more, the reply keeps the pages with the typed words, `outcome` is `incomplete`, and `reason` states that pages with only another written form are absent. The next search of the same process continues the reading after the last row that it gave, while the source file stays the same. Another process, a changed file and an open write transaction start the reading again.
+
+A record with more than 1,000,000 characters is a file and no page. The search does not read its text for the role of a contents page or an index page. The record stays in the result, its place uses no role, and `page_role_missing` in the record gives the number of its characters. The argument `role_text` of `search_kbs` sets another limit, and 0 reads each record. `search_discoveries` and `page_roles` in `kb/discovery.py` take the same limit. A compact reference keeps `page_role` and `page_role_missing`.
+
+An invented source with 300,000 written forms, 100,000 meanings and one record of 20 million characters gave these processor times on an Apple M4 for the first search of a process: 9.8 to 11.6 seconds without the tables and with the role of the long record, and 2.4 to 2.5 seconds now. The tables added 28 MiB to a sidecar of 28 MiB. The builder needed 7 seconds of processor time for them.
+
+The first call for a file runs the full SQLite file check, except when a stored check of the same file exists. `kb/search_index.py build`, `kb/ontology.py load` and `reason`, and `kb/ingest_loop.py` run this check one time at their end and store the passed result in `$XDG_CACHE_HOME/engineering-skills/kb-checks` (default `~/.cache`). The reply key `file_checked` is true when the store holds a passed check of the file. A check that fails, or a cache folder without write access, gives `false` and one line on stderr, and the loaded records stay. When a file with a passed check changes and keeps its inode, `FileChecks` in `kb/mcp_catalog.py` runs the next full check on one thread beside the answers, and the call checks the schema only. A failed check refuses the next call with its reason. The call after that refusal runs the full check again.
 
 ## Search request fields
 
-Calls to `search_kbs` without `page_size` return all matches in one reply. Interactive callers add `page_size` to read the matches in pages. `page_size` has no upper limit. `offset` has no upper limit. The response includes `page.offset`, `page.page_size`, `page.total`, `page.has_more`, `page.next_offset` and `page.snapshot`. Callers pass `page.next_offset` as `offset` and `page.snapshot` as `snapshot` on the next request.
+One search serves each call of `search_kbs`, with `page_size` and without it, so each filter and each mode has the same effect in both. A call without `page_size` returns 1,000 matches with all their links, or 100 with `detail: "references"`. `page_size` sets another count with no upper limit, and 0 returns every match. `offset` has no upper limit. The response includes `page.offset`, `page.page_size`, `page.total`, `page.has_more`, `page.next_offset` and `page.snapshot`. Callers pass `page.next_offset` as `offset` and `page.snapshot` as `snapshot` on the next request. `page.order` is `checked` for a request with a snapshot. It is `not checked`, with `page.order_reason`, for an offset without a snapshot: a change of a source can then repeat or leave out a match.
 
-The server orders all matches before it reads one page. The union of the pages is the complete set of the matches, each match stands on one page, and `page.total` stays equal while the snapshot holds. The server keeps the order of the last queries in memory, so the next page needs no new search. A change of a source file, of the index file, of the vectors or of the date needs a new snapshot. A page has no snapshot when a source reached a time limit, was cancelled, changed or is unavailable. A part that a mode does not support, for example `typo` for pages of documents, gives the outcome `incomplete` with its reason, and the pages continue.
+`time_limit` gives the seconds for the search of the sources, and 0 means no limit. The default is 30 seconds. A call with a `sources` list and without `page_size` has no default limit. When a call selects several sources, each one gets 6 seconds, or an equal part of a larger `time_limit`. The records and links of the page then have 10 seconds of their own. A source that reaches the limit keeps its matches and its state names their count and the query without a limit.
+
+The records of a provider edition follow the matches of the local sources, and `page.total` counts them. A call with `page_size` and without `sources` searches the catalog aliases only, and `skipped` names each provider with the reason. The read of an edition stops at the time limit or at a cancellation. Its state is then `incomplete` with `read_units`, the count of pages or triples that it read. A `subject` filter leaves out the page records, which hold no subject, and the state says this.
+
+The server orders all matches before it reads one page. The union of the pages is the complete set of the matches, each match stands on one page, and `page.total` stays equal while the snapshot holds. The server keeps the order of the last queries in memory, so the next page needs no new search. A change of a source file, of the index file or of the vectors needs a new snapshot. A page has no snapshot when a source reached a time limit, was cancelled, changed or is unavailable. A part that a mode does not support, for example `typo` for pages of documents, gives the outcome `incomplete` with its reason, and the pages continue.
 
 Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `kinds` (an array), `language` (a BCP 47 language tag), `subject` (a subject ID or indexed subject label), and `annotation_filters`. Annotation filter keys are `quantity_name`, `unit`, `minimum`, `maximum`, `status`, `verification_status`, `figure_role`, `figure_type`, `axis`, `source_scope`, `evidence_role` and `unresolved`. Numeric bounds require an explicit case-sensitive unit. Bounds and quantity status apply to one stored quantity row. Top-level fact verification status is independent. A legacy `numbers` value enters the numeric index only with an explicit top-level unit and keeps an empty quantity name. Empty `term` enables a filter-only search. Structured filters apply to fact records; mixed discovery, media or private requests report unsupported paths as incomplete. The sidecar indexes `statement`, `passage`, `fact`, `resource` and `media` records. Fact aliases include lexical forms for subject and object entities. Media documents include metadata and segment text. Authorized `private` records use a literal substring scan up to the request deadline, reported as `index=bounded-private-scan`; the server hydrates stored references only for returned page entries. Private records do not use FTS5 modes, language or subject filters. The server intersects requested kinds with record kinds supported by each source.
 
 The `mode` field accepts:
 
-- `auto`: all query tokens must match; a query surrounded by quotes uses phrase matching. When no record holds all tokens, records with any subject word of the query match, and the source state has `words="any subject word"`. Words that name no subject, for example `how` or `comment`, do not count.
-- `hybrid` and `semantic`: see `docs/kb-vector-search.md`. A query of three words or more without a mode uses `hybrid` when the operator turned vector search on.
+- `auto`: ordered word rules, see "Word rules". A query surrounded by quotes uses phrase matching.
+- `hybrid` and `semantic`: see `docs/kb-vector-search.md`. A query of three words or more without a mode uses `hybrid` when the operator turned vector search on. A source with its own model in `kb.json` uses it for each query without a mode, except for one or two words in quotation marks. `vector_limit` sets the count of the nearest records that the vectors of one source give; the default is 500,000.
 - `exact`: match an exact record identifier or authored term alias.
 - `phrase`: match the ordered phrase.
 - `prefix`: match query-token prefixes.
@@ -59,9 +71,52 @@ SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weigh
 
 The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (no upper limit) and `offset`. It returns vocabulary-prefix suggestions, the state of each source index, and `page` with `total` and `next_offset`. `documents` adds the counts of the sources. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
 
+## Word rules
+
+The mode `auto` applies these rules in this order. A record keeps the first rule that it satisfies, and the records of an earlier rule come first:
+
+1. `all typed words`: the record holds each word of the query.
+2. `all subject words`: the record holds each word that names a subject. Words such as `how` or `comment` name none. This rule runs when the query holds such a word.
+3. `word beginnings`: the record holds, for each subject word of three letters or more, a word that begins with it. `requirement` finds `requirements`. A word that ends in `s` also matches its form without the last letter or the last two letters, when four letters remain: `requirements` finds `requirement`. A unit symbol and a word that ends in a digit stay whole words.
+4. `any subject word`: the record holds one of the subject words. This rule runs only when no earlier rule gives a record.
+5. `beginning of any subject word`: the record holds a word that rule 3 accepts for one of the subject words. `bearing zirconium` finds `bearings`. This rule runs only when no earlier rule gives a record.
+
+When rule 4 or rule 5 does not run, `subject_words_omitted` of the source state names the subject words when a record outside the result holds one of them or a word that begins with one of them.
+
+Pages of documents have their own rules: `record or source ID`, `typed text`, `other written form`, `subject words together`, `part of a word`, `any subject word` and `beginning of any subject word`. `any subject word` runs when the earlier rules give fewer than 10 pages, and `beginning of any subject word` when they give none.
+
+`words` in the state of a source gives each rule that ran with its count of records, also in the compact reply. `match_explanation.words` gives the rule of one match. A query with a quotation mark inside and a query without a subject word use the first rule only.
+
+A request without a term gives every record that its filters select, with an index and without one.
+
+The search of a local provider edition compares the text only. `filters_not_applied` of its state names the arguments without an effect, for example `kinds` or `language`.
+
+A source without a usable index gives the same records with the same rules. The server then reads the search documents of the source itself. In its state, `reason` gives the cause of an incomplete part first, and then the state of the index.
+
+The filter `language` compares without case and takes the regions of a language: `en` also finds `en-US`. A record without a recorded language does not match, `language_unknown` of the source state counts these records, and the language `und` selects them. The filter `subject` ignores case and accents, and reads `%` and `_` as text. The filter `annotation_filters.unresolved` selects among the facts that record `unresolved` or `verification_status`.
+
+## General rules beside the found records
+
+A word search gives the records that hold the words of the question. The rule that applies to such a record can lack these words. The replies of `search_kbs`, `statements`, `passages` and `facts` therefore hold `related_rules` beside the matches. The matches keep their set and their order. The list tools add the key for a call with `term` and a result.
+
+The candidates are the active rows of `kb_inference_rule` of the kinds `case` and `kb` with their exceptions, the statements of the kinds `requirement`, `recommendation` and `definition`, and the statements of a document whose title names rules, for example `Rules for ...`, `... policy` or `... Richtlinie`. A rule among the matches of the page stands there only.
+
+`relation` gives the relation of a rule with a found record, and `reason` states it with the record. The rules come in this order:
+
+1. `stored link`: a row of `statement_relationship` connects both, in one of the two directions.
+2. `term of the pattern`: the pattern of the rule reads the subject, the predicate or the object of a found fact. Predicates of `rdf`, `rdfs`, `owl`, `kb`, `dcterms`, `skos` and `prov` give no relation.
+3. `one passage`: both come from one passage.
+4. `shared words`: both texts hold two neighbouring words that name a subject. A pair with a word of the question comes first, and then the pairs that few rules hold.
+5. `word of the title`: the title of the rule document holds a subject word of the record.
+6. `one word`: the text of the rule holds a subject word of the record. This relation counts only when no rule has another relation.
+
+A shared word shows that both texts name one subject. It does not show that the rule applies, and `text` of the reply says this. Each row has the text of the rule, its source, edition, locator, passage or statement ID, its known dates, `record` (the found record) and `related_records` (the count of found records with the relation). `further_rules_of_document` counts the rules of the same document that have no relation, and `text` names these documents.
+
+`related_limit` sets the count of the rows, and 0 gives each one. The default is 50. `related_rules.page` gives `total`, the counts by relation and `next_offset` for the argument `related_offset`. A compact reply shows as many rows as its size limit leaves place for, after all its references. When the time limit or an error ends the comparison, `information` is `INCOMPLETE` and `gaps` gives the reason.
+
 ## Quantities, sound marks and long terms
 
-A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The word index ignores case, signs and decimal marks. The server then reads the source text of the matches that hold the number and the unit:
+A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The word index ignores case, signs and decimal marks. The server then reads the source text of the matches that can hold the number and the unit. It accepts each spelling of a unit, for example `MΩ`, `Mohm` and `MOhm`, `µF` and `uF`, `N·m` and `Nm`, `mm²` and `mm^2`, `°C` and `degC`:
 
 - A match with the exact number and the exact unit comes first, over all sources. The other matches follow in their usual order. No match leaves the result, and `page.total` stays.
 - A match with the asked number and the unit in another case gets a sentence in `match_explanation.warnings`. The sentence names both units: `mΩ (milliohm)` and `MΩ (megaohm)`. A unit symbol without a number, for example `MΩ range`, gets the same check when another case is also a unit.
@@ -70,17 +125,27 @@ A request can hold a quantity, for example `7 MΩ`, `2.4 bar` or `-20 °C`. The 
 - `Ω` has the code points U+03A9 and U+2126, and `µ` has U+00B5 and U+03BC. The search and the filter `annotation_filters.unit` read both. The case stays exact.
 - The search converts no unit: `5 kV` does not match `5000 V`.
 
-`kb/catalog_ranking.py` holds the names of the units. A lowercase word can be a unit symbol: the text `5 a day` gets a warning for the request `5 A`. The word index keeps `7MΩ` as one word, so the request `7 MΩ` does not find it when other records hold the two words.
+`kb/catalog_ranking.py` holds the names of the units. A lowercase word can be a unit symbol: the text `5 a day` gets a warning for the request `5 A`. The word index keeps `7MΩ` as one word. With a ready index, the requests `7 MΩ` and `7MΩ` do not find the records of each other, and the outcome is `complete`. Search both spellings. The index joins no digits of two scripts: `7 MΩ` does not find `٧ MΩ`.
 
-Kana, Thai, Chinese and Korean text has no space between two words. For a term in one of these scripts, `auto` adds the records that hold the term inside a longer run. The word index removes the sound marks of kana, so `ガス` also finds `カス`. The record with the typed marks comes first.
+Kana, Thai, Lao, Burmese, Khmer and Chinese text has no space between two words, and a Korean compound has none. For a term in one of these scripts, `auto` adds the records that hold the term inside a longer run. The word index removes the sound marks of kana, and some marks of Thai, Lao, Burmese and Khmer, so `ガス` also finds `カス`. The record with the typed marks comes first.
 
 The step that reads the source text uses at most half of the time that remains for the source. When it stops, the state holds `exact-order-incomplete`, the outcome is `incomplete`, and the matches keep their usual order.
 
 A term has no length limit. In a knowledge base of 1.1 GB, a text of 4,000 characters took 9 seconds. A text of 40,000 characters took the 30 seconds of the deadline and 1.4 GB of memory, and gave no match. The state then says `search deadline reached`. Search a long text in parts.
 
+## List tools and exact reads
+
+The tools `statements`, `passages`, `facts`, `meanings` and `private_records` give `page` beside `result`: `offset`, `limit`, `total`, `has_more` and `next_offset`. Without `limit`, or with 0, a reply holds every row; `meanings` holds 1,000 by default. The tools and the media search compare texts in the form of the search index, so case and accents make no difference.
+
+`record_sha256` stands in each search match, in each compact reference and in each exact read that names `source_revision`. It is the digest of the stored content of the record with its section and edition. A copy of the file, another file time and a change of another record leave it equal. `source_revision` is a token of the file state and changes with each of them.
+
+`passage_source` reads the table `source_passage` for an ID that `src_source_passage` does not hold, and names it in `stored_in`. The rules of an earlier builder cite this table. In the forms of an entity object, `evidence` is null for a form without a source of its own. `meaning_evidence` then gives the passage of the meaning, which can hold another written form.
+
+A statement, a passage or a fact of an edition with a row in `edition_successor` has `replaced_by_editions`: the ID, the name and the known publication date of each later edition. A successor is no end date. `valid_until` stays empty when the source gives none.
+
 ## Deadlines and record expansion
 
-Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires or a browser cancels a bounded `search_kbs` request. The server records the canceled request and reports its source as incomplete; a separate request has its own cancellation event. The server orders the matches by key and reads the full records of the requested page only. It follows links for the results of the page, level by level, and returns 200 links in each reply. `link_page.next_offset` is the value of `link_offset` for the next links of the same page. The link expansion stops when the request deadline expires or cancellation arrives, reports an incomplete link outcome and keeps `link_page.next_offset`. The next page starts at the link that the stop interrupted.
+Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires or a browser cancels a bounded `search_kbs` request. The server records the canceled request and reports its source as incomplete; a separate request has its own cancellation event. The server orders the matches by key and reads the full records of the requested page only. It follows links for the results of the page, level by level. A request with `page_size` gets 200 links in each reply, and a request without it, or with 0, gets all links. `link_page.next_offset` is the value of `link_offset` for the next links of the same page. The link expansion stops when the request deadline expires or cancellation arrives, reports an incomplete link outcome and keeps `link_page.next_offset`. The next page starts at the link that the stop interrupted.
 
 ## Writer concurrency and SQLite journal modes
 
@@ -110,5 +175,7 @@ uv run --offline --no-sync python -B benchmarks/kb_search.py \
   --synthetic-db tmp/kb-search-benchmark/synthetic-1m.sqlite3 \
   --out tmp/kb-search-benchmark/result-1m.json
 ```
+
+A fixture that holds another row count than the command names is still measured: the result has `row_count_match` false with both counts, and the exit code is 4. `precision_at_r` is 1 for a perfect result. A run at the time limit enters the percentiles with the limit as its value, and `_lower_bound` marks each value that such a run determines. A typo query reads 200,000 words of the vocabulary by default; `--vocabulary-limit 0` reads all words.
 
 Run it again with `--synthetic-rows 10000000` and a distinct database/output path for 10 million rows. The benchmark measures its own scan and FTS5 fixture. It does not exercise sidecar build, the `search_kbs` page API, source filters or result hydration.

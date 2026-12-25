@@ -31,7 +31,7 @@ For each other source, read the columns and the sample rows of each table. Write
 
 3. **Tables**
 
-Write one entry in `tables` for each table: `url` (the table name) and `tableSchema` with `columns`. Give `aboutUrl` when a column holds a code of a published code system with a known IRI pattern, for example `"http://example.org/cs/{code}"`. Give `kb:kind` when the rows are no classes, for example `concept` for the codes of a thesaurus. A table without terms, for example a table of file metadata, gets each column with `kb:field` `ignore`.
+Write one entry in `tables` for each table: `url` (the table name) and `tableSchema` with `columns`. Give `aboutUrl` when a column holds a code of a published code system with a known IRI pattern, for example `"http://example.org/cs/{code}"`. Give `kb:kind` when the source states what the rows are, for example `concept` for the codes of a thesaurus or `class` for the classes of a classification. Without `kb:kind`, the import names the entities without a kind in the error document. A table without terms, for example a table of file metadata, gets each column with `kb:field` `ignore`.
 
 
 4. **Columns**
@@ -42,36 +42,36 @@ Write one entry in `columns` for each column of the table: `titles` (the column 
 - `label`: a name of the term. Add `lang` with the language tag of the column when the column name or the values state it.
 - `definition`: a definition text of the term. Add `lang` as for a label.
 - `example`: an example text of the term.
-- `parent`: the code of the parent term. Add `propertyUrl` when the relation is no subclass relation, for example `skos:broader`.
+- `parent`: the code of the parent term. Add `propertyUrl` with the relation that the source states, for example `rdfs:subClassOf` or `skos:broader`. Without `propertyUrl`, the fact holds the predicate `kb:parent`, no subclass follows from it, and the error document names the column.
 - `fact`: a value of the term that is no name. Add `propertyUrl` (the predicate, required). Add `valueUrl` when the value is a code of another term, for example `"icd:{other}"`. Add `datatype` for a number or a date, for example `integer` or `date`.
-- `annotation`: data of the facts of the row that the triple does not hold, for example a status or a date of the mapping.
-- `ignore`: a column without content for the knowledge base.
+- `annotation`: data of the facts of the row that the triple does not hold, for example a unit, a status or a date of the mapping. Give a unit the `propertyUrl` `kb:unit`: the public reply then shows it. The error document names each key that the public reply does not show. When a table repeats the title of an annotation column (`unit` and `unit (column 5)`), no fact takes these values, and the error document names the columns.
+- `ignore`: a column without content for the knowledge base. The error document names each column with a value and without an entry in the map.
 
 Use a template name `{NAME}` only for the `name` of a column of the same table. Give each column a `name` without spaces when a template uses it.
 
 
 5. **Source without a map**
 
-A source that you cannot map, for example a source whose columns hold no term, or a source of an unknown schema: write no map file. Write one entry `{"id": ID, "reason": TEXT}` into the list `open_work` of the marker file. The build then waits no more for that source. Step `import` writes one line of the error document for it, with your reason.
+A source that you cannot map, for example a source whose columns hold no term, or a source of an unknown schema: write no map file. Write one entry `{"id": ID, "reason": TEXT}` into the list `open_work` of the marker file. The build then waits no more for that source. Step `import` writes one line of the error document for it, with the reason of this entry.
 
 ## Output
 
-The map file of each source of item 2. `kb/build.py` reads the map files at its next run. Write the marker file only for a source of item 5: a JSON object with the keys `step` (`maps`), `producer` (your model ID) and `open_work` (the entries of item 5). Each run of the step adds its entries to the entries of an existing marker file.
+The map file of each source of item 2. `kb/build.py` reads the map files at its next run. Write the marker file only for a source of item 5: a JSON object with the keys `step` (`maps`), `producer` (the ID of the model that did the work) and `open_work` (the entries of item 5). Each run of the step adds its entries to the entries of an existing marker file.
 
 ```json
 {"@context": ["http://www.w3.org/ns/csvw", {"dc": "http://purl.org/dc/terms/", "kb": "urn:engineering-skills:kb:"}],
  "url": "quarx.csv", "dc:created": "2026-12-14", "dc:modified": "2026-12-14", "dc:creator": "agent",
  "kb:status": "proposed", "kb:source_sha256": "SHA256",
- "tables": [{"url": "quarx.csv", "tableSchema": {"columns": [
+ "tables": [{"url": "quarx.csv", "tableSchema": {"kb:kind": "class", "columns": [
    {"titles": "code", "name": "code", "kb:field": "code"},
    {"titles": "label", "kb:field": "label", "lang": "fr"},
-   {"titles": "parent", "kb:field": "parent"},
+   {"titles": "parent", "kb:field": "parent", "propertyUrl": "rdfs:subClassOf"},
    {"titles": "unit", "kb:field": "fact", "propertyUrl": "kb:unit"}]}}]}
 ```
 
 ## Producer
 
-Write your model ID into the key `dc:contributor` of each map file that you write.
+Write the ID of the model that did the work into the key `dc:contributor` of each map file that you write.
 
 ## Exclusions
 

@@ -59,11 +59,49 @@ class OcrPages(unittest.TestCase):
         long = 'a text of more than thirty characters'
         states = ocr_pages.update_rows(rows, {1: (long, 90, None), 2: (long, 40, None), 3: ('ab', 90, None),
                                               4: ('', 0, 'ValueError: x')}, 70)
-        self.assertEqual(states, {'read': [1], 'low_confidence': [2], 'no_text': [3], 'failed': [4]})
+        self.assertEqual(states, {'read': [1], 'low_confidence': [2], 'short': [3], 'no_text': [], 'failed': [4], 'texts': [
+            dict(page=2, ocr_state='low_confidence', ocr_confidence=40, text=long),
+            dict(page=3, ocr_state='short', ocr_confidence=90, text='ab')]})
         self.assertEqual([(r['page_kind'], r['ocr_state'], r['text']) for r in rows],
                          [('body', 'read', long), ('no_text', 'low_confidence', long), ('no_text', 'short', 'ab'), ('no_text', 'failed', '')])
         self.assertEqual((rows[0]['read_by'], rows[0]['text_changed'], rows[1]['ocr_confidence']), ('ocr', True, 40))
         self.assertEqual((rows[3]['ocr_error'], rows[3]['sha256']), ('ValueError: x', 'x'))
+
+    def test_a_reading_without_a_text_is_no_text(self):
+        rows = [dict(page_number=1, text='', page_kind='no_text')]
+        states = ocr_pages.update_rows(rows, {1: ('', 0.0, None)})
+        self.assertEqual((states['no_text'], states['short'], states['texts'], rows[0]['ocr_state']), ([1], [], [], 'short'))
+
+    def test_the_command_names_each_text_below_the_limits_and_the_absent_language(self):
+        import contextlib
+        import hashlib
+        import io
+        import json
+        import tempfile
+        from unittest.mock import patch
+        fields = dict(ocr_language='eng', ocr_language_absent='pol')
+        with tempfile.TemporaryDirectory() as name:
+            root, sha = Path(name), hashlib.sha256(b'fixture').hexdigest()
+            (root / 'file.pdf').write_bytes(b'fixture')
+            (root / 'sources').write_text(json.dumps(dict(id='S', path='file.pdf', language='pl', sha256=sha)))
+            (root / 'scan').write_text('{"S": [1, 2]}')
+            row = dict(text='', page_kind='no_text', source_sha256=sha)
+            (root / 'S.jsonl').write_text(''.join(json.dumps(dict(row, page_number=n)) + '\n' for n in (1, 2)))
+            output = io.StringIO()
+            with patch.object(docling_convert, 'run_jobs'), contextlib.redirect_stdout(output), patch.object(
+                    ocr_pages, 'page_results', return_value=({1: ('MAX LOAD 12 kN', 96.0, None, fields),
+                                                              2: ('read ' * 12, 95, None, fields)}, 'd' * 64)):
+                ocr_pages.main(['--pages', name, '--scan-pages', str(root / 'scan'), '--source-list', str(root / 'sources'),
+                                '--report', str(root / 'report')])
+            printed, report = json.loads(output.getvalue()), json.loads((root / 'report').read_text())['S']
+            rows = [json.loads(line) for line in (root / 'S.jsonl').read_text().splitlines()]
+        self.assertEqual((printed['short'], printed['no_text'], printed['read']), (1, 0, 1))
+        self.assertEqual(printed['missing'], [
+            'S: the computer has no OCR data for the language pol; the reading used eng',
+            'S: the text of the pages 1 is short or has a low confidence; the report gives each text under texts'])
+        self.assertEqual(report['texts'], [dict(page=1, ocr_state='short', ocr_confidence=96.0, text='MAX LOAD 12 kN')])
+        self.assertEqual({k: report[k] for k in fields}, fields)
+        self.assertEqual([({k: r[k] for k in fields}, r['page_kind']) for r in rows], [(fields, 'no_text'), (fields, 'body')])
 
     def test_a_row_takes_the_fields_with_the_text(self):
         long = 'a text of more than thirty characters'

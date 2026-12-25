@@ -58,6 +58,79 @@ class Resources(unittest.TestCase):
     def q(self,op,**args):
         return self.cli('resources',self.common,op,data=args)
 
+    def test_the_reply_names_the_step_that_found_each_method(self):
+        row=lambda i,**fields:dict(dict(id=i,rev=1,kind='protocol',title='Fixture '+i,scope='fixture',goal='plain goal',source='FHWA-TRACE'),**fields)
+        rows=[row('R-SW-MAINTENANCE-IMPACT',title='Analyze the maintenance problem',goal='assess a software modification',scope='software change')]
+        rows+=[row(f'Many{n:03}',title='Gauge '+str(n),goal='same goal') for n in range(101)]
+        db=self.folder/'methods.sqlite3';self.build(self.common,db,rows,'v2','v1')
+        sys.path.insert(0,str(KB))
+        from resources import query
+        from resource_store import dbopen
+        from mcp_catalog import catalog_dispatch
+        con=dbopen(db);self.addCleanup(con.close)
+        dispatch=catalog_dispatch({'fixture':dict(kb='fixture',tools=['discover','select'])},query)
+        ask=lambda name,**args:dispatch({'fixture':con},name,dict(args,kb='fixture'))
+
+        # No record holds all three words: the second step gives the records with some of them.
+        reply=ask('discover',term='software maintenance impact')
+        self.assertEqual([(hit['id'],hit['match']) for hit in reply['result']],[('R-SW-MAINTENANCE-IMPACT','any subject word')])
+        self.assertEqual([(step['match'],step['total']) for step in reply['search']['steps']],[('all words',0),('any subject word',1)])
+        # The same words without the one that no record holds need one step.
+        reply=ask('discover',term='software maintenance')
+        self.assertEqual([(hit['id'],hit['match']) for hit in reply['result']],[('R-SW-MAINTENANCE-IMPACT','all words')])
+        # A NUL character separates two words.
+        self.assertEqual(ask('discover',term='software\0maintenance')['result'][0]['id'],'R-SW-MAINTENANCE-IMPACT')
+
+        goal='assess a software change'
+        reply=ask('select',kind='protocol',goal=goal,scope='software',facts={'method':'inspection'})
+        candidate=next(hit for hit in reply['result'] if hit['id']=='R-SW-MAINTENANCE-IMPACT')
+        self.assertEqual(candidate,dict(id='R-SW-MAINTENANCE-IMPACT',rev=1,title='Analyze the maintenance problem',rank=1,
+            goal='assess a software modification',scope='software change',match='words of goal and scope',outcome='UNDETERMINED'))
+        self.assertEqual([step['match'] for step in reply['search']['steps']],['exact','words of goal and scope'])
+        exact=ask('select',kind='protocol',goal='assess a software modification',scope='software change')
+        self.assertEqual([(hit['id'],hit['match']) for hit in exact['result']],[('R-SW-MAINTENANCE-IMPACT','exact')])
+        self.assertIn('comparisons',exact['result'][0])
+
+        # No record has this goal text. The rows hold words of it, and the steps name the filter that gave nothing.
+        reply=ask('discover',term='maintenance',goal=goal,kind='protocol')
+        self.assertEqual([(hit['id'],hit['match']) for hit in reply['result']][:1],[('R-SW-MAINTENANCE-IMPACT','words of goal and scope')])
+        self.assertEqual([(step['match'],step['total']>0) for step in reply['search']['steps']],
+                         [('all words',False),('words of goal and scope',True)])
+        self.assertEqual(ask('discover',goal=goal,kind='tool')['result'],[])
+        self.assertEqual(ask('discover',goal='???')['result'],[])
+        # The command line gives the list on stdout, and the total and the way to the rest as text.
+        done=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,'discover'],input='{"term":"gauge zirconium"}',
+                            capture_output=True,text=True,cwd=self.folder)
+        self.assertEqual(len(json.loads(done.stdout)),100)
+        for part in ('Rows 1 to 100 of 101.','any subject word 101','offset 100 gives the next rows'):
+            self.assertIn(part,done.stderr)
+        # The server of one file gives the same facts beside its bare list.
+        from resource_mcp import tool_result
+        answer=tool_result(query(con,'discover',dict(term='gauge zirconium')))
+        self.assertEqual((len(answer['structuredContent']['result']),answer['structuredContent']['search']['next_offset']),(100,100))
+        self.assertEqual(json.loads(answer['content'][1]['text'])['search']['total'],101)
+
+        for name,args in (('discover',dict(term='zirconium ladle')),('select',dict(kind='protocol',goal='zirconium',scope='ladle'))):
+            reply=ask(name,**args)
+            self.assertEqual((reply['result'],reply['search']['total'],len(reply['search']['steps'])),([],0,2))
+
+        first=ask('discover',term='gauge zirconium')
+        self.assertEqual((len(first['result']),first['search']['total'],first['search']['next_offset']),(100,101,100))
+        call=first['search']['next_call']
+        second=ask(call['tool'],**{k:v for k,v in call['arguments'].items() if k!='kb'})
+        self.assertEqual((len(second['result']),second['search']['next_offset']),(1,None))
+        self.assertEqual(len({hit['id'] for hit in first['result']+second['result']}),101)
+        self.assertEqual(len(ask('discover',term='gauge zirconium',limit=0)['result']),101)
+        self.assertEqual(len(ask('discover',term='gauge')['result']),101)
+        whole=ask('select',kind='protocol',goal='same goal',scope='fixture')
+        self.assertEqual((len(whole['result']),whole['search']['next_offset']),(101,None))
+        self.assertTrue(all('comparisons' in hit for hit in whole['result']))
+        part=ask('select',kind='protocol',goal='same goal',scope='fixture',limit=2,offset=100)
+        self.assertEqual((len(part['result']),part['search']['total']),(1,101))
+        for args in (dict(limit=-1),dict(offset=-1)):
+            with self.subTest(args=args),self.assertRaisesRegex(ValueError,'limit|offset'):
+                query(con,'discover',dict(term='gauge',**args))
+
     def test_append_reviewed_source_to_successor_only(self):
         old_digest=sha(self.common.read_bytes())
         new=self.folder/'successor.sqlite3'
@@ -193,7 +266,14 @@ class Resources(unittest.TestCase):
         for val,expected in [(7,'PASS'),(20,'FAIL')]:
             self.assertEqual(select('component',{'load':{'value':val,'unit':'N'}})['outcome'],expected)
         self.assertEqual(select('component',{'load':7})['outcome'],'UNKNOWN')
-        self.assertEqual(select('component',{'load':{'value':7,'unit':'N'},'surge_rating':4})['outcome'],'UNKNOWN')
+        for value,expected in ((7,'PASS'),(20,'FAIL')):
+            facts={'load':{'value':value,'unit':'N'},'surge_rating':4}
+            chosen=select('component',facts)
+            single=self.cli('resources',db,'evaluate',data=dict(id='FixtureLoad',scope='fixture',facts=facts))
+            for found in (chosen,single):       # both operations keep the result and name the fact that no check reads
+                self.assertEqual((found['outcome'],found['information'],found['unmodeled_constraints']),(expected,'INCOMPLETE',['surge_rating']))
+                self.assertIn('No check reads the supplied fact surge_rating.',found['text'])
+            self.assertEqual(chosen['next_action'],single['next_action'])
         self.assertEqual(select('material',{'grade':['fixture B','fixture C']})['outcome'],'CONFLICT')
         self.assertEqual(select('tolerance',{'size':{'value':2.5,'unit':'mm'}})['outcome'],'FAIL')
         self.assertEqual(select('tolerance',{'size':{'value':2.5,'unit':'mm'}},'different fixture goal')['outcome'],'PASS')
@@ -231,15 +311,93 @@ class Resources(unittest.TestCase):
         def check(key,facts,**extra):
             return self.cli('resources',db,'evaluate',data=dict(id=key,scope='fixture',facts=facts,**extra))
         self.assertEqual(check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2025-01-01')['outcome'],'PASS')
-        self.assertEqual(check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2031-01-01')['outcome'],'NOT_APPLICABLE')
+        ended=check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2031-01-01')
+        self.assertEqual((ended['outcome'],ended['validity'][0]['validity']),('PASS','EXPIRED'))
         self.assertEqual(check('DateCheck',{'start':'20230229','end':'20230229'})['outcome'],'FAIL')
         self.assertEqual(check('Interval',{'steps':{'value':6,'unit':'steps/h'}})['calculation']['value'],10)
         self.assertEqual(check('Interval',{'steps':{'value':0,'unit':'steps/h'}})['outcome'],'UNKNOWN')
         values={k:{'value':v,'unit':'mm'} for k,v in [('first',10),('second',12),('owner_limit',2)]}
         self.assertEqual(check('DiffCheck',values)['outcome'],'PASS')
-        self.assertEqual(check('DiffCheck',values,as_of='2026-01-01')['outcome'],'UNKNOWN')
+        undated=check('DiffCheck',values,as_of='2026-01-01')
+        self.assertEqual((undated['outcome'],undated['validity'][0]['validity']),('PASS','NO_DATE_IN_SOURCE'))
         values['owner_limit']['value']=1
         self.assertEqual(check('DiffCheck',values)['outcome'],'FAIL')
         for raw in ['{"id":"DateCheck","id":"Interval"}','{"id":"DateCheck","facts":{"x":NaN}}']:
             result=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,'evaluate'],input=raw,text=True,capture_output=True)
             self.assertNotEqual(result.returncode,0)
+
+    def test_no_date_and_no_withdrawn_source_hides_the_result(self):
+        """A load of 5 N or 20 N against 10 N, with each state of the dates of the resource and of its source."""
+        sources=[dict(id=key,issuer='Synthetic publisher',title='Synthetic limit',revision='Test A',type='software fixture',
+                      url='urn:fixture:limit',locator='Test section',claim='A fixture limit.',scope='fixture',limits='Test only.',
+                      status=status,acquisition='Synthetic',**more)
+                 for key,status,more in (('SYN-OLD','withdrawn',{}),('SYN-ALONE','withdrawn',{}),('SYN-NEW','active',dict(supersedes='SYN-OLD')))]
+        seed=self.folder/'limits.json';seed.write_text(json.dumps(dict(evidence=sources,rules=[])))
+        limit=dict(rev=1,scope='fixture',source='SYN-NEW',goal='check the load',kind='component',title='Load limit',
+                   checks=[dict(field='load',type='number',op='le',value=10,unit='N')])
+        rows=[dict(limit,id='Undated'),
+              dict(limit,id='Period',dates=dict(applicable_from='2015-01-01',applicable_until='2020-12-31')),
+              dict(limit,id='StartOnly',dates=dict(applicable_from='2015-01-01')),
+              dict(limit,id='OldSource',source='SYN-OLD'),dict(limit,id='AloneSource',source='SYN-ALONE'),
+              dict(limit,id='Doubled',kind='equation',checks=[],dates=dict(applicable_until='2020-12-31'),calculation=dict(
+                  op='product',factor=2,unit='N',output='double',inputs=[dict(field='load',unit='N')]))]
+        db=self.folder/'limits.db'
+        self.build(self.common,db,rows,'v2','v1',override=dict(source_seed_sha256=sha(seed.read_bytes())),source_seed=seed)
+        def load(key,value,**extra):
+            return self.cli('resources',db,'evaluate',data=dict(id=key,scope='fixture',facts={'load':dict(value=value,unit='N')},**extra))
+
+        for day,word in (('2018-06-01','VALID'),('2020-12-31','VALID'),('2023-01-01','EXPIRED'),('2012-01-01','NOT_YET_VALID'),(None,'NO_DATE_IN_QUESTION')):
+            for value,expected in ((5,'PASS'),(20,'FAIL')):
+                with self.subTest(day=day,value=value):
+                    found=load('Period',value,**({'as_of':day} if day else {}))
+                    self.assertEqual((found['outcome'],found['as_of'],[row['validity'] for row in found['validity']]),(expected,day,[word]))
+                    self.assertEqual((found['validity'][0]['start'],found['validity'][0]['last_valid_day']),('2015-01-01','2020-12-31'))
+                    for part in (f'Result: {expected}.',word,'2015-01-01','2020-12-31'):
+                        self.assertIn(part,found['text'])
+                    self.assertEqual(found['information'],'COMPLETE' if day else 'INCOMPLETE')
+                    self.assertEqual('The question names no date.' in found['text'],day is None)
+                    if expected=='PASS':        # the next action of a PASS names an open date
+                        self.assertEqual(word in found['next_action'],word!='VALID')
+        for day in ({},{'as_of':'2026-01-01'}):
+            found=load('Undated',20,**day)
+            self.assertEqual((found['outcome'],found['validity'][0]['validity'],found['missing_facts']),('FAIL','NO_DATE_IN_SOURCE',[]))
+            self.assertIn('the source gives no validity dates',found['text'])
+        found=load('StartOnly',5,as_of='2026-01-01')
+        self.assertEqual((found['outcome'],found['validity'][0]['validity'],found['date_applicability']),('PASS','VALID','inside'))
+        self.assertIn('the source gives no end date',found['text'])
+        found=load('Doubled',5,as_of='2026-01-01')
+        self.assertEqual((found['calculation']['value'],found['validity'][0]['validity']),(10,'EXPIRED'))
+        found=load('Period',5,as_of='last summer')
+        self.assertEqual((found['outcome'],found['information']),('PASS','INCOMPLETE'))
+        self.assertIn("'last summer' is no ISO date",found['text'])
+
+        for key,names in (('OldSource',['SYN-OLD','SYN-NEW']),('AloneSource',['SYN-ALONE'])):
+            passed,failed=load(key,5),load(key,20)
+            self.assertEqual((passed['outcome'],passed['result_with_withdrawn_records'],passed['information']),('UNKNOWN','PASS','INCOMPLETE'))
+            self.assertEqual((failed['outcome'],failed['result_with_withdrawn_records']),('FAIL','FAIL'))
+            self.assertEqual(passed['withdrawn_records'][0]['superseded_by'],names[1:])
+            for found in (passed,failed):
+                for part in ('is withdrawn',*names):
+                    self.assertIn(part,found['text'])
+            self.assertIn('is withdrawn',passed['next_action'])
+
+        found=self.cli('resources',db,'discover',data=dict(goal='check the load'))
+        self.assertEqual({hit['id']:hit['validity']['end'] for hit in found if 'validity' in hit},
+                         dict(Period='2020-12-31',StartOnly=None,Doubled='2020-12-31'))
+        found=self.cli('resources',db,'discover',data=dict(goal='check the load',as_of='2026-01-01'))
+        self.assertEqual({hit['id']:(hit['validity']['validity'],hit['date_applicability']) for hit in found},
+                         dict(Undated=('NO_DATE_IN_SOURCE','unknown'),Period=('EXPIRED','outside'),StartOnly=('VALID','inside'),
+                              OldSource=('NO_DATE_IN_SOURCE','unknown'),AloneSource=('NO_DATE_IN_SOURCE','unknown'),Doubled=('EXPIRED','outside')))
+        # A date text that is no ISO date removes no row. The rows show their dates, and the search names the text.
+        plain={hit['id'] for hit in found}
+        for op,extra in (('discover',{}),('select',dict(kind='component',scope='fixture',facts=dict(load=dict(value=5,unit='N'))))):
+            with self.subTest(op=op):
+                run=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,op],capture_output=True,text=True,cwd=self.folder,
+                                   input=json.dumps(dict(extra,goal='check the load',as_of='last week')))
+                self.assertEqual(run.returncode,0,run.stderr)
+                rows={hit['id']:hit for hit in json.loads(run.stdout)}
+                self.assertEqual(set(rows),plain if op=='discover' else plain-{'Doubled'})
+                self.assertIn("date of the question (affects the validity of the sources; the stored text 'last week' is no ISO date)",run.stderr)
+                period=rows['Period']['validity']
+                self.assertEqual((period if op=='discover' else period[0])['last_valid_day'],'2020-12-31')
+                self.assertNotIn('date_applicability',rows['Period'])

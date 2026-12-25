@@ -26,6 +26,10 @@ import test_extract  # noqa: E402
 
 class SourceBatchTest(unittest.TestCase):
     def setUp(self):
+        # These tests give the window files to an agent.
+        route = mock.patch.dict(os.environ, {'ENG_SK_PDF_ROUTE': 'windows'})
+        route.start()
+        self.addCleanup(route.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -343,6 +347,23 @@ class SourceBatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conflicts with stored metadata'):
             self.import_batch(batch)
 
+    def test_a_batch_that_states_no_title_keeps_the_stored_title(self):
+        first = self.prepare('alpha')
+        self.ready(first)
+        self.import_batch(first)
+        register = self.root / 'no-title.jsonl'
+        entry = next(e for e in acquire.read_source_list(self.register) if e['id'] == 'alpha')
+        acquire.write_source_list(register, [{k: v for k, v in entry.items() if k != 'title'}])
+        second = self.root / 'batches' / 'alpha-no-title'
+        load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
+        self.ready(second)
+        done = load_sources.import_batch(second, self.db, 'revision-42')
+        with sqlite3.connect(self.db) as db:
+            [(title,)] = db.execute("SELECT title FROM source_document WHERE document_id='doc:alpha'")
+        self.assertNotIn(title, ('unknown', 'alpha'))
+        self.assertEqual((done['status'], done['not_stated'], done['kept']),
+                         ('complete', dict(title=['alpha']), dict(title={'alpha': title})))
+
     def test_second_batch_with_same_id_and_changed_edition_metadata_stops(self):
         first = self.prepare('alpha')
         self.ready(first)
@@ -358,6 +379,83 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.mark_batch_ready(second)
         with self.assertRaisesRegex(ValueError, 'conflicts with stored metadata'):
             load_sources.import_batch(second, self.db, 'revision-42')
+
+    def load_list(self, register):
+        """Step load of the source list register into the database. Returns the result."""
+        out = register.with_suffix('.out')
+        import extract
+        extract.main(register, out)
+        return load_sources.run(out, register, self.db, ['spans', 'load'])
+
+    def test_a_batch_of_another_file_with_new_passages_stops_and_names_both_digests(self):
+        first = self.prepare('alpha')
+        self.ready(first)
+        self.import_batch(first)
+        before, old = self.snapshot(), acquire.sha256_file(self.sources / 'alpha.txt')
+        path = self.sources / 'alpha.html'
+        path.write_text('<html><body><h1>One</h1><p>x</p><h1>Two</h1><p>rated 16 bar</p></body></html>')
+        entry = dict(acquire.read_source_list(self.register)[0], path='sources/alpha.html')
+        register = self.root / 'other.jsonl'
+        acquire.write_source_list(register, [entry])
+        second = self.root / 'batches' / 'second'
+        load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
+        load_sources.mark_batch_ready(second)
+        spans = load_sources._batch_span_rows(second / 'out', 'alpha')
+        with sqlite3.connect(self.db) as db:
+            # The first passage of the new file has the text of the stored passage. The second one is new.
+            db.execute('UPDATE src_source_passage SET span_sha256=?,locator=?,ordinal=?',
+                       [spans['psg:alpha:0001'][k] for k in ('span_sha256', 'locator', 'ordinal')])
+        with self.assertRaisesRegex(ValueError, f'file SHA-256 {old}. .*file SHA-256 {acquire.sha256_file(path)}'):
+            self.import_batch(second)
+        self.assertEqual(self.snapshot()['editions'], before['editions'])
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM src_source_passage').fetchone(), (1,))
+
+    def test_a_batch_after_a_load_of_its_source_list_keeps_the_stored_evidence(self):
+        entries = acquire.read_source_list(self.register)
+        for entry in entries:
+            del entry['language']
+        acquire.write_source_list(self.register, entries)
+        self.load_list(self.register)
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        (batch / 'review.json').write_text(json.dumps(dict(language_tags=dict(alpha='fr'), evidence_gaps=[],
+                                                           conflicts=[])))
+        self.ready(batch)
+        done = self.import_batch(batch)
+        self.assertEqual(done['status'], 'complete')
+        self.assertEqual(done['evidence_differs'], dict(language=dict(stored='und', batch='fr')))
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
+    def test_inspection_names_the_open_points_of_a_text_and_of_a_table(self):
+        (self.sources / 'alpha.txt').write_bytes(b'Bore 20 \xb5m\n')
+        (self.sources / 'beta.csv').write_text('code,desc,n\nB,"3/4 in,2\nC,y,3\n')
+        entries = acquire.read_source_list(self.register)
+        entries[1]['path'] = 'sources/beta.csv'
+        acquire.write_source_list(self.register, entries)
+        for source_id, text in (('alpha', 'bytes that are no UTF-8'), ('beta', 'a quotation mark opens a cell')):
+            with self.subTest(source_id=source_id):
+                result = load_sources.inspect_batch(self.prepare(source_id))
+                self.assertEqual(result['extraction_status'], 'partial')
+                [error] = [e for e in result['extraction_errors'] if e['step'] == 'extract']
+                self.assertIn(text, error['reason'])
+
+    def test_a_source_without_a_title_imports_and_the_reply_names_it(self):
+        entries = acquire.read_source_list(self.register)
+        for entry in entries:
+            del entry['title']
+        acquire.write_source_list(self.register, entries)
+        batch = self.prepare('alpha')
+        self.ready(batch)
+        self.assertEqual(self.import_batch(batch)['not_stated'], dict(title=['alpha']))
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT title FROM source_document').fetchall(), [('unknown',)])
+            # A database of an earlier version holds the source ID as the title.
+            db.execute("UPDATE source_document SET title='alpha'")
+        again = self.root / 'batches' / 'again'
+        load_sources.prepare_batch(self.register, 'alpha', again, 'revision-42')
+        self.ready(again)
+        self.assertEqual(self.import_batch(again)['status'], 'complete')
 
     def test_ready_artifacts_cannot_change_after_review(self):
         batch = self.prepare('alpha')
@@ -412,7 +510,8 @@ class SourceBatchTest(unittest.TestCase):
         (invalid / 'records.json').write_text(json.dumps({'facts': [fact]}), encoding='utf-8')
         rejected = self.run_batch_cli('mark-batch-ready', '--batch', invalid)
         self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
-        self.assertIn("facts[0].object_kind must be 'entity' or 'literal'", rejected.stderr)
+        self.assertIn("records.facts[0] ex:UnsupportedRelation ex:value source value: object_kind must be 'entity' or "
+                      "'literal'", rejected.stderr)
         manifest = json.loads((invalid / 'batch.json').read_text(encoding='utf-8'))
         self.assertEqual((manifest['status'], manifest['phase']), ('prepared', 'prepared'))
         self.assertNotIn('artifact_sha256', manifest)
@@ -427,12 +526,14 @@ class SourceBatchTest(unittest.TestCase):
         (legacy_ready / 'batch.json').write_text(json.dumps(legacy_manifest), encoding='utf-8')
         rejected_import = self.run_batch_cli('import-batch', '--batch', legacy_ready, '--db', self.db,
                                              '--kb-revision', 'revision-42')
-        self.assertEqual(rejected_import.returncode, 2, rejected_import.stdout + rejected_import.stderr)
-        self.assertIn("facts[0].object_kind must be 'entity' or 'literal'", rejected_import.stderr)
-        after = json.loads((legacy_ready / 'batch.json').read_text(encoding='utf-8'))
-        self.assertEqual((after['status'], after['phase']), ('ready', 'prepared'))
-        self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
-                                         'document_section': 0, 'src_source_passage': 0})
+        # The import loads the source and names the one record that it left out.
+        self.assertEqual(rejected_import.returncode, 0, rejected_import.stdout + rejected_import.stderr)
+        done = json.loads(rejected_import.stdout)
+        self.assertEqual((done['status'], done['next_action']), ('complete_with_refusals', 'mark-batch-ready'))
+        self.assertIn("object_kind must be 'entity' or 'literal'", done['records_error'])
+        self.assertEqual(self.counts()['source_document'], 1)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE origin='asserted'").fetchone(), (0,))
 
     def test_media_canonical_passage_dependencies_allow_extension_and_block_missing_ids(self):
         original = self.prepare('alpha')
@@ -983,22 +1084,165 @@ class SourceBatchTest(unittest.TestCase):
                          {'literal_facts': 1, 'relation_facts': 0, 'facts_without_passage': 0, 'rules': 0})
         self.assertEqual(corrected['next_action'], 'mark-batch-ready')
 
-    def test_readiness_refuses_a_record_that_the_import_cannot_load(self):
+    ROW = dict(passage_id='psg:alpha:0001', written_form='state', language='en')
+
+    def test_readiness_refuses_a_batch_without_a_record_that_the_import_can_load(self):
         batch = self.prepare('alpha')
-        row = dict(passage_id='psg:alpha:0001', written_form='state', language='en')
-        for occurrence, message in ((row, "lacks the key 'method'"),
-                                    (dict(row, method='review'), 'CHECK constraint')):
+        for occurrence, message in ((self.ROW, "lacks the key 'method'"),
+                                    (dict(self.ROW, method='review'), 'CHECK constraint')):
             (batch / 'records.json').write_text(json.dumps({'occurrences': [occurrence]}))
             with self.assertRaisesRegex(ValueError, message):
                 load_sources.mark_batch_ready(batch)
             self.assertEqual(load_sources.inspect_batch(batch)['next_action'], 'mark-batch-ready')
-        (batch / 'records.json').write_text(json.dumps({'occurrences': [dict(row, method='manual')]}))
+        (batch / 'records.json').write_text(json.dumps({'occurrences': [dict(self.ROW, method='manual')]}))
         self.assertEqual(load_sources.mark_batch_ready(batch)['next_action'], 'import-batch')
         done = self.import_batch(batch)
         self.assertEqual((done['status'], done['next_action']), ('complete', None))
 
+    def manifest(self, batch):
+        return json.loads((batch / 'batch.json').read_text(encoding='utf-8'))
+
+    def write_records(self, batch, records):
+        (batch / 'records.json').write_text(json.dumps(records))
+
+    def entities(self):
+        with sqlite3.connect(self.db) as db:
+            return dict(db.execute("SELECT entity_id,kind FROM kb_entity WHERE entity_id LIKE 'ex:%'"))
+
+    def gap_batch(self):
+        """A batch with good records, one entity without kind and one meaning of this entity."""
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        records = json.loads((batch / 'records.json').read_text())
+        records['entities'] = [dict(entity_id='ex:Good', kind='class'), dict(entity_id='ex:Bare')]
+        records['domains'] = [dict(domain_id='fixture', label='Fixture')]
+        records['meanings'] = [dict(meaning_id='mng:bare', entity_id='ex:Bare', domain_id='fixture', definition='d', authority='domain_passage',
+                                    passage_id='psg:alpha:0001')]
+        self.write_records(batch, records)
+        return batch, records
+
+    def test_one_record_without_a_key_leaves_out_this_record_only_and_the_text_names_it(self):
+        batch, records = self.gap_batch()
+        ready = load_sources.mark_batch_ready(batch)
+        self.assertEqual((ready['status'], ready['next_action']), ('ready', 'import-batch'))
+        self.assertEqual([(r['list'], r['index'], r['record_id'], r['field']) for r in ready['refused_records']],
+                         [('entities', 1, 'ex:Bare', 'kind')])
+        self.assertIn('1 records stay out of the database', ready['records_error'])
+        self.assertIn("records.entities[1] ex:Bare: the record lacks the key 'kind'", ready['records_error'])
+        for _ in range(2):
+            # A second import without a correction gives the same list and no new row.
+            done = self.import_batch(batch)
+            self.assertEqual((done['status'], done['phase'], done['next_action']),
+                             ('complete_with_refusals', 'complete', 'mark-batch-ready'))
+            self.assertEqual([(r['list'], r['index'], r['waiting']) for r in done['refused_records']],
+                             [('entities', 1, False), ('meanings', 0, True)])
+            for part in ('ex:Bare: kind is missing', 'mng:bare: entity_id ex:Bare is not stored'):
+                self.assertIn(part, done['records_error'])
+            self.assertEqual(self.entities().keys() & {'ex:Good', 'ex:Bare'}, {'ex:Good'})
+            self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
+            state = load_sources.inspect_batch(batch)
+            self.assertEqual((state['status'], state['next_action']), ('complete_with_refusals', 'mark-batch-ready'))
+            self.assertEqual(load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')['status'],
+                             'complete_with_refusals')
+        changed = json.loads(json.dumps(records))
+        changed['facts'][0]['triple'][2] = 'no'
+        self.write_records(batch, changed)
+        before = self.manifest(batch)
+        with self.assertRaisesRegex(ValueError, 'changes or lacks 1 records that a destination holds, of the lists facts'):
+            load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.manifest(batch), before)
+        # The corrected file can hold the records in another order.
+        records['entities'] = [dict(entity_id='ex:Bare', kind='class'), records['entities'][0]]
+        self.write_records(batch, records)
+        with self.assertRaisesRegex(ValueError, 'records changed after coordinator review'):
+            self.import_batch(batch)
+        state = load_sources.mark_batch_ready(batch)
+        self.assertEqual((state['status'], state['next_action']), ('importing', 'import-batch'))
+        self.assertNotIn('records_error', state)
+        done = self.import_batch(batch)
+        self.assertEqual((done['status'], done['next_action']), ('complete', None))
+        self.assertNotIn('refused_records', done)
+        self.assertEqual(self.entities()['ex:Bare'], 'class')
+        with self.assertRaisesRegex(ValueError, 'extraction must finish'):
+            load_sources.mark_batch_ready(batch)
+
+    def test_a_defective_record_leaves_out_this_record_only(self):
+        db = ontology.open_db(self.db, 'load')
+        db.close()
+        beta = self.prepare('beta')
+        self.ready(beta)
+        self.import_batch(beta)
+        good = dict(triple=['ex:Good', 'ex:reportedValue', 'yes'], object_kind='literal', language='en',
+                    passage_id='psg:alpha:0001')
+        cases = {
+            'text': ('a text', None, 'the record is no JSON object'), 'null': (None, None, 'the record is no JSON object'),
+            'kind': (dict(good, object_kind='iri'), 'object_kind', "object_kind must be 'entity' or 'literal'"),
+            # The destination holds the passage of the other source.
+            'source': (dict(good, triple=['ex:Other', 'ex:reportedValue', 'no'], passage_id='psg:beta:0001'), 'passage_id',
+                       'the record cites a passage outside the source of the batch: psg:beta:0001'),
+        }
+        for name, (record, field, text) in cases.items():
+            with self.subTest(name):
+                batch = self.root / 'batches' / f'defect-{name}'
+                load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')
+                records = dict(facts=[record, good], entities=[dict(entity_id='ex:Good', kind='class'), 3])
+                self.write_records(batch, records)
+                wanted = [('entities', 1, None, 'the record is no JSON object'), ('facts', 0, field, text)]
+
+                def refused(state):
+                    self.assertIn('2 records stay out of the database. The other records load.', state['records_error'])
+                    self.assertIn(text, state['records_error'])
+                    return sorted((r['list'], r['index'], r['field'], r['error']) for r in state['refused_records'])
+                self.assertEqual(refused(load_sources.inspect_batch(batch)), wanted)
+                ready = load_sources.mark_batch_ready(batch)
+                self.assertEqual((ready['status'], refused(ready)), ('ready', wanted))
+                for _ in range(2):
+                    done = self.import_batch(batch)
+                    self.assertEqual((done['status'], refused(done)), ('complete_with_refusals', wanted))
+                    self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
+                    self.assertEqual(self.entities()['ex:Good'], 'class')
+                # The corrected file completes the batch.
+                self.write_records(batch, dict(facts=[good], entities=records['entities'][:1]))
+                load_sources.mark_batch_ready(batch)
+                done = self.import_batch(batch)
+                self.assertEqual(done['status'], 'complete')
+                self.assertNotIn('records_error', done)
+
+    def test_a_fact_of_a_passage_that_no_database_holds_waits_and_the_other_fact_loads(self):
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        records = json.loads((batch / 'records.json').read_text())
+        records['facts'].append(dict(records['facts'][0], triple=['ex:X', 'ex:reportedValue', 'no'], passage_id='psg:alpha:0999'))
+        self.write_records(batch, records)
+        self.ready(batch)
+        done = self.import_batch(batch)
+        [refused] = done['refused_records']
+        self.assertEqual((refused['list'], refused['index'], refused['waiting'], refused['error']),
+                         ('facts', 1, True, 'passage_id psg:alpha:0999 is not stored'))
+        self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
+
+    def test_a_media_reference_to_a_refused_passage_waits_and_the_other_reference_loads(self):
+        batch = self.prepare('alpha')
+        records = dict(entities=[dict(entity_id='ex:Good', kind='class')])
+        self.write_records(batch, records)
+        rows = [dict(provider='other', record_id=name, revision='1', canonical_uri=f'https://example.org/{name}',
+                     media_type='image', mime_type='image/png', title=name, observed_at='2026-01-01T00:00:00Z',
+                     passage_id=f'psg:alpha:{number}') for name, number in (('one', '0001'), ('two', '0002'))]
+        (batch / 'media.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        catalog = {'passage_ids': [], 'source_statement_ids': []}
+        with mock.patch.object(load_sources, '_validate_batch_media', return_value=catalog):
+            self.ready(batch)
+            for _ in range(2):
+                done = self.import_batch(batch)
+                self.assertEqual((done['status'], done['phase']), ('complete_with_refusals', 'complete'))
+                [refused] = done['refused_records']
+                self.assertEqual((refused['list'], refused['index'], refused['waiting']), ('media', 1, True))
+                self.assertIn('media.jsonl[1] two: passage_id psg:alpha:0002 is not stored', done['records_error'])
+                with sqlite3.connect(self.db) as db:
+                    self.assertEqual(db.execute('SELECT title FROM media_reference').fetchall(), [('one',)])
+
     def refused_batch(self):
-        """A batch whose source is loaded and whose records conflict with a stored entity."""
+        """A batch whose fact is loaded and whose entity conflicts with a stored entity."""
         db = ontology.open_db(self.db, 'load')
         ontology.load(db, {'entities': [dict(entity_id='ex:Thing', kind='class')]})
         db.close()
@@ -1006,35 +1250,20 @@ class SourceBatchTest(unittest.TestCase):
         self.add_fixture_claim(batch, 'alpha', 'yes')
         records = json.loads((batch / 'records.json').read_text())
         records['entities'] = [dict(entity_id='ex:Thing', kind='individual')]
-        (batch / 'records.json').write_text(json.dumps(records))
+        self.write_records(batch, records)
         self.ready(batch)
-        with self.assertRaisesRegex(ValueError, 'ex:Thing'):
-            self.import_batch(batch)
+        done = self.import_batch(batch)
+        self.assertEqual(done['status'], 'complete_with_refusals')
+        self.assertIn('ex:Thing', done['records_error'])
         records['entities'][0]['kind'] = 'class'
         return batch, records
 
-    def manifest(self, batch):
-        return json.loads((batch / 'batch.json').read_text(encoding='utf-8'))
-
-    def test_corrected_records_resume_a_batch_whose_source_is_loaded(self):
+    def test_corrected_records_complete_a_batch_with_a_conflict(self):
         batch, corrected = self.refused_batch()
         before, loaded = self.manifest(batch), self.snapshot()
-        self.assertEqual((before['status'], before['phase'], loaded['facts']), ('importing', 'source-loaded', []))
-        state = load_sources.inspect_batch(batch)
-        self.assertEqual(state['next_action'], 'mark-batch-ready')
-        self.assertIn('ex:Thing', state['records_error'])
-        broken = dict(corrected, occurrences=[dict(passage_id='psg:alpha:0001', written_form='state', language='en')])
-        (batch / 'records.json').write_text(json.dumps(broken))
-        with self.assertRaisesRegex(ValueError, "lacks the key 'method'"):
-            load_sources.mark_batch_ready(batch)
-        self.assertEqual(self.manifest(batch), before)
-        (batch / 'records.json').write_text(json.dumps(corrected))
-        with self.assertRaisesRegex(ValueError, 'records changed after coordinator review'):
-            self.import_batch(batch)
-        state = load_sources.mark_batch_ready(batch)
-        self.assertEqual((state['status'], state['phase'], state['next_action']),
-                         ('importing', 'source-loaded', 'import-batch'))
-        self.assertNotIn('records_error', state)
+        self.assertEqual([row[2] for row in loaded['facts']], ['yes'])
+        self.write_records(batch, corrected)
+        load_sources.mark_batch_ready(batch)
         after = self.manifest(batch)
         self.assertEqual({k: after['artifact_sha256'][k] for k in ('review', 'media')},
                          {k: before['artifact_sha256'][k] for k in ('review', 'media')})
@@ -1042,21 +1271,37 @@ class SourceBatchTest(unittest.TestCase):
                          (before['source_sha256'], before['output_sha256']))
         self.assertEqual([(c['refused_sha256'], c['records_sha256']) for c in after['record_corrections']],
                          [(before['artifact_sha256']['records'], after['artifact_sha256']['records'])])
-        self.assertEqual(self.snapshot(), loaded)
-        self.assertEqual(self.import_batch(batch)['status'], 'complete')
-        done = self.snapshot()
-        self.assertEqual({k: v for k, v in done.items() if k != 'facts'}, {k: v for k, v in loaded.items() if k != 'facts'})
-        self.assertEqual([row[2] for row in done['facts']], ['yes'])
-        self.assertEqual(self.import_batch(batch)['status'], 'complete')
-        self.assertEqual(self.snapshot(), done)
+        for _ in range(2):
+            self.assertEqual(self.import_batch(batch)['status'], 'complete')
+            self.assertEqual(self.snapshot(), loaded)
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM src_edition_evidence').fetchone(), (1,))
-        with self.assertRaisesRegex(ValueError, 'extraction must finish'):
-            load_sources.mark_batch_ready(batch)
+
+    def test_a_receipt_of_an_earlier_version_with_a_refusal_stays_readable(self):
+        batch, records = self.gap_batch()
+        load_sources.mark_batch_ready(batch)
+        with mock.patch.object(ontology.RecordLoader, 'load', side_effect=ValueError('fixture stop')):
+            with self.assertRaisesRegex(ValueError, 'fixture stop'):
+                self.import_batch(batch)
+        manifest = self.manifest(batch)
+        [state] = manifest['import_targets'].values()
+        self.assertEqual((state['phase'], state['status']), ('source-loaded', 'importing'))
+        manifest.pop('refused_records')
+        state['records_refused'] = dict(records_sha256=manifest['artifact_sha256']['records'], error='IntegrityError: x')
+        (batch / 'batch.json').write_text(json.dumps(manifest))
+        seen = load_sources.inspect_batch(batch)
+        self.assertEqual((seen['records_error'], seen['refused_records'], seen['next_action']),
+                         ('IntegrityError: x', [], 'mark-batch-ready'))
+        records['entities'][1]['kind'] = 'class'
+        records['facts'][0]['triple'][2] = 'no'
+        self.write_records(batch, records)
+        load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        self.assertEqual([row[2] for row in self.snapshot()['facts']], ['no'])
 
     def test_a_correction_changes_the_records_only(self):
         batch, corrected = self.refused_batch()
-        (batch / 'records.json').write_text(json.dumps(corrected))
+        self.write_records(batch, corrected)
         before = self.manifest(batch)
         span = next(p for p in sorted((batch / 'out' / 'spans').iterdir()) if p.name.endswith('.spans.json'))
         for path in (span, batch / 'review.json', batch / 'media.jsonl', batch / 'source.jsonl',
@@ -1072,9 +1317,9 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.mark_batch_ready(batch)
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
 
-    def test_a_correction_needs_a_recorded_refusal_of_the_pinned_records(self):
+    def test_a_correction_needs_a_receipt_of_the_loaded_records(self):
         batch, corrected = self.refused_batch()
-        (batch / 'records.json').write_text(json.dumps(corrected))
+        self.write_records(batch, corrected)
         load_sources.mark_batch_ready(batch)
         original = load_sources._batch_write
 
@@ -1087,32 +1332,31 @@ class SourceBatchTest(unittest.TestCase):
                 self.import_batch(batch)
         # The database holds the records of this review. A new correction would leave them as unreviewed rows.
         accepted = (batch / 'records.json').read_bytes()
-        (batch / 'records.json').write_text(json.dumps({'facts': []}))
+        self.write_records(batch, {'facts': []})
         with self.assertRaisesRegex(ValueError, 'run import-batch'):
             load_sources.mark_batch_ready(batch)
         (batch / 'records.json').write_bytes(accepted)
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
         self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
 
-    def test_a_correction_stops_when_another_destination_holds_the_records(self):
+    def test_a_correction_keeps_the_records_of_another_destination(self):
         first = self.db
         batch = self.prepare('alpha')
         self.add_fixture_claim(batch, 'alpha', 'yes')
         records = json.loads((batch / 'records.json').read_text())
         records['entities'] = [dict(entity_id='ex:Thing', kind='individual')]
-        (batch / 'records.json').write_text(json.dumps(records))
+        self.write_records(batch, records)
         self.ready(batch)
-        self.import_batch(batch)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
         self.db = self.root / 'other.sqlite3'
         db = ontology.open_db(self.db, 'init')
         ontology.load(db, {'entities': [dict(entity_id='ex:Thing', kind='class')]})
         db.close()
-        with self.assertRaisesRegex(ValueError, 'ex:Thing'):
-            self.import_batch(batch)
-        (batch / 'records.json').write_text(json.dumps({'facts': []}))
-        with self.assertRaisesRegex(ValueError, 'another destination'):
+        self.assertEqual(self.import_batch(batch)['status'], 'complete_with_refusals')
+        self.write_records(batch, dict(records, entities=[dict(entity_id='ex:Thing', kind='class')]))
+        with self.assertRaisesRegex(ValueError, 'a destination holds, of the lists entities'):
             load_sources.mark_batch_ready(batch)
-        (batch / 'records.json').write_text(json.dumps(records))
+        self.write_records(batch, records)
         self.db = first
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
 

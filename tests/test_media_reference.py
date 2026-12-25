@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
 
-from catalog_search import add_media_matches,graph_neighbors,media_record,search_media
+from catalog_search import graph_neighbors,media_record,search_media
 from catalog_ranking import browse
 from media_access import byte_range,open_scoped_media
 from mcp_catalog import capabilities,catalog_dispatch
@@ -26,7 +26,7 @@ class MediaReferenceTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root=Path(self.temp.name)
+        self.root=Path(self.temp.name).resolve()
         self.media_root=self.root/'media'
         self.media_root.mkdir()
         (self.media_root/'scan.png').write_bytes(b'local-fixture-image')
@@ -223,6 +223,10 @@ class MediaReferenceTests(unittest.TestCase):
         self.assertEqual(byte_range(10), (200,0,9,None))
         self.assertEqual(byte_range(10,'bytes=2-5'),(206,2,5,'bytes 2-5/10'))
         self.assertEqual(byte_range(10,'bytes=-3'),(206,7,9,'bytes 7-9/10'))
+        # The end of a range after the file is the last byte. A start after the file has no byte.
+        self.assertEqual(byte_range(1024,'bytes=0-5000'),(206,0,1023,'bytes 0-1023/1024'))
+        self.assertEqual(byte_range(1024,'bytes=0-'),(206,0,1023,'bytes 0-1023/1024'))
+        with self.assertRaises(ValueError):byte_range(1024,'bytes=2000-3000')
         for value in ('bytes=10-11','bytes=8-2','bytes=0-1,4-5'):
             with self.subTest(value=value),self.assertRaises(ValueError):byte_range(10,value)
 
@@ -237,9 +241,8 @@ class MediaReferenceTests(unittest.TestCase):
         layers,tools=capabilities(self.db)
         self.assertIn('media',layers);self.assertIn('media_record',tools)
         match=search_media(self.db,'bridge',['image'])
-        envelope={'matches':[],'links':[],'sources':[],'outcome':'complete'}
-        appended=add_media_matches(envelope,{'fixture':self.db},catalog,{'term':'bridge'})
-        self.assertEqual(appended['matches'][0]['kind'],'media')
+        found=catalog_dispatch(catalog,None)({'fixture':self.db},'search_kbs',{'term':'bridge','sources':['fixture']})
+        self.assertIn('media',[row['kind'] for row in found['matches']])
         self.assertFalse(self.db.in_transaction)
         dispatch=catalog_dispatch(catalog,None)
         graph=graph_neighbors({'fixture':self.db},catalog,dispatch,None,

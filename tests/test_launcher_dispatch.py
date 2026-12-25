@@ -15,7 +15,7 @@ class DispatchTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
         self.dir = self.root / 'tmp/improvement-loop/dispatch/round-1-L1'
         self.argv = ['uv', 'run', 'python', '-B', 'tools/improvement-loop/targets.py',

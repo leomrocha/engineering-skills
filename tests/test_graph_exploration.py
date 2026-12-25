@@ -126,11 +126,14 @@ class GraphExplorationTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
     def test_graph_neighbor_limits_and_direction_are_validated(self):
-        for args, message in [({'direction':'sideways'},'direction must'),({'limit':0},'limit must'),
+        for args, message in [({'direction':'sideways'},'direction must'),({'limit':-1},'limit must'),
                               ({'offset':-1},'offset must')]:
             with self.subTest(args=args), self.assertRaisesRegex(ValueError,message):
                 graph_neighbors(self.databases,self.catalog,self.dispatch,records,
                                 {'kb':'fixture','kind':'statement','id':'A',**args})
+        whole = graph_neighbors(self.databases,self.catalog,self.dispatch,records,
+                                {'kb':'fixture','kind':'statement','id':'A','limit':0})
+        self.assertEqual((whole['page']['limit'], whole['page']['next_offset']), (0, None))
 
 
 class ImpactTests(unittest.TestCase):
@@ -323,9 +326,36 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(self.ids(result), [('P', 1), ('F', 2), ('G', 2)])
         self.assertEqual(rows['F']['path'][-1]['relation'], 'asserted-passage')
         self.assertEqual(rows['F']['path'][-1]['origin'], 'asserted')
-        self.assertEqual(rows['F']['valid_until_passed'], '2000-01-01')
+        # The request gives no date: the reply gives the end date and compares it with no other date.
+        self.assertIsNone(result['as_of'])
+        self.assertEqual(rows['F']['valid_until'], '2000-01-01')
+        self.assertEqual((result['validity'], [row['id'] for row in result['dated']]), ('NO_DATE_IN_QUESTION', ['F']))
+        self.assertIn('F until 2000-01-01', result['dated_text'])
         self.assertEqual(rows['G']['path'][-1]['relation'], 'inferred_support')
-        self.assertNotIn('valid_until_passed', rows['G'])
+        self.assertFalse({'valid_until', 'valid_until_passed'} & rows['G'].keys())
+        dated = self.impact(id='ST', as_of='2026-01-01')
+        self.assertNotIn('dated', dated)
+        self.assertEqual({row['id']: row.get('valid_until_passed') for row in dated['dependents']},
+                         {'P': None, 'F': '2000-01-01', 'G': None})
+
+    def test_a_compact_page_gives_the_dates_of_its_dependents(self):
+        row = ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id,valid_until) "
+               "VALUES(?,'x:s','x:p',?,'entity','asserted','P',?)")
+        self.write(*[(row, (f'N{number:04}', f'x:o{number}', '2001-01-01' if number else None)) for number in range(90)])
+        whole = self.impact(kind='passage', id='P', relations=['asserted-passage'], limit=0)
+        for limit in (80, 0):
+            seen, more = [], {}
+            while True:
+                reply = self.impact(kind='passage', id='P', relations=['asserted-passage'], detail='references', limit=limit,
+                                    reply_bytes=30000, **more)
+                shown = [item['id'] for item in reply['dependents']]
+                self.assertTrue(shown, reply.get('diagnostic'))
+                self.assertEqual([item['id'] for item in reply['dated']], [name for name in shown if name != 'N0000'])
+                seen += shown
+                if not reply['page']['has_more']:
+                    break
+                more = dict(offset=reply['page']['next_offset'], snapshot=reply['page']['snapshot'])
+            self.assertEqual(seen, [item['id'] for item in whole['dependents']])
 
     def test_missing_media_and_completeness_keep_independent_facts(self):
         result = self.impact(kind='passage', id='P', relations=['media-source-passage','asserted-passage'])
@@ -338,6 +368,26 @@ class ImpactTests(unittest.TestCase):
         self.assertIn('completeness check failed',result['reasons'])
         self.assertEqual(self.ids(result), [('G',1)])
         self.assertEqual(result['dependents'][0]['incomplete'][0]['missing'],'completeness check')
+
+    def test_a_further_passage_of_a_fact_reaches_the_fact(self):
+        self.write(("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES('P2','S',2,'page 2'),"
+                    "('P3','S',3,'page 3')", ()),
+                   ("INSERT INTO src_fact_passage(fact_id,passage_id,status,support_key) VALUES('F','P2','active',''),"
+                    "('F','P2','active','later'),('F','P3','withdrawn','')", ()))
+        for detail in ('full', 'references'):
+            result = self.impact(kind='passage', id='P2', detail=detail)
+            self.assertEqual(self.ids(result), [('F', 1), ('G', 2)])
+            self.assertEqual(result['dependents'][0]['path'][0]['relation'], 'asserted-passage')
+        self.assertEqual(self.ids(self.impact(kind='passage', id='P')), [('F', 1), ('G', 1)])
+        self.assertEqual(self.impact(kind='passage', id='P3')['total'], 0)       # the correction ended this support
+        near = graph_neighbors(self.databases, self.catalog, self.dispatch, records,
+                               {'kb': 'fixture', 'kind': 'passage', 'id': 'P2', 'direction': 'incoming'})
+        self.assertEqual([row['id'] for row in near['neighbors']], ['F'])
+        near = graph_neighbors(self.databases, self.catalog, self.dispatch, records,
+                               {'kb': 'fixture', 'kind': 'fact', 'id': 'F', 'direction': 'outgoing'})
+        self.assertEqual({row['id'] for row in near['neighbors']}, {'P', 'P2'})
+        self.write(('DROP TABLE src_fact_passage', ()))        # a file of an earlier version
+        self.assertEqual(self.ids(self.impact(kind='passage', id='P', relations=['asserted-passage'])), [('F', 1)])
 
     def test_premise_link_reaches_the_derived_fact(self):
         result = impact(self.databases, self.catalog, self.dispatch, records,

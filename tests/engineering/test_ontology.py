@@ -44,7 +44,7 @@ class ShippedDatabaseTests(unittest.TestCase):
         db.execute('PRAGMA foreign_keys=ON')
         self.assertEqual(ontology.migrate(db)['inserted'], {})
 
-    def test_replay_cites_passages_and_refuses_a_withdrawn_rule(self):
+    def test_replay_cites_passages_and_states_a_withdrawn_rule(self):
         db = dbopen(self.fixture.writable(self.source), 'rw')
         self.addCleanup(db.close)
         resource = get(db, 'R-PIN-trace-v1', 1, 'legacy-rule-bridge')
@@ -53,8 +53,8 @@ class ShippedDatabaseTests(unittest.TestCase):
         self.assertTrue(all(s['citation']['passage_id'] == 'psg:' + s['rule']['citation'] for s in result['derivation']))
         with db:
             db.execute("UPDATE kb_inference_rule SET status='withdrawn' WHERE rule_id=? AND kind='case'", (resource['rule']['id'],))
-        with self.assertRaisesRegex(ValueError, 'withdrawn rule version'):
-            resource_rules.replay(db, resource, dict(scope='its', facts={}))
+        result = resource_rules.replay(db, resource, dict(scope='its', facts={}))
+        self.assertEqual(result['rule_record']['status'], 'withdrawn')
 
     def test_cli_reads_the_layer(self):
         out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/ontology.py'), '--db', str(self.source), 'query',

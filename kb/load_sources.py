@@ -33,15 +33,29 @@ Steps (all run by default, in this order):
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
               the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
               section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
-              The passage ID comes from the ordinal of the span. The step stops when a stored passage of the same ID
-              holds another span SHA-256: the span map then gives that ID to another text (for example after a
-              new assembly of the DoclingDocument file of a PDF from the agent outputs, kb/extract.py assemble).
+              The passage ID comes from the ordinal of the span. A title, a publisher or an edition that no input
+              states gets the value `unknown`, and the key not_stated of the result names the sources. When the database
+              holds a value that this input does not state, the value stays, also in MODE update: the key kept of the
+              result gives the stored title, publisher, edition or url of each such source. The key missing says both in
+              words.
+              The first load of a source with passages writes its row of src_edition_evidence with the SHA-256 of the
+              file. The step refuses a source and writes none of its rows in two cases:
+                - a stored passage of the same ID holds another span SHA-256: the span map then gives that ID to
+                  another text (for example after a new assembly of the DoclingDocument file of a PDF from the
+                  agent outputs, kb/extract.py assemble).
+                - its file has another SHA-256 than the stored edition (without a stored SHA-256: another stated
+                  edition), and the source has new passages or lacks stored ones. With a stored SHA-256, another
+                  stated edition with equal passages is refused too.
+              Each refused source gives an entry of the key refused and one line of OUT/errors.jsonl with step load
+              and record null. The other sources load. New passages of a stored edition without a stored SHA-256
+              load, and another file with equal passages changes no passage; the key notes, OUT/errors.jsonl and src_edition_evidence.acquisition_json name the unknown (the last one for new passages only).
 
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
 The rows follow MODE (ontology.insert): `load` inserts new rows, keeps each existing row and reports the count of
-kept rows per table under the key skipped; `update` writes the values of the source list over the existing rows.
-The steps seed and load run in one transaction: an error in one of them leaves the rows of the database unchanged.
+kept rows per table under the key skipped; `update` writes the values of the source list over the existing rows. A value
+that the source list does not state replaces no stored value.
+The steps seed and load run in one transaction: an error outside a source leaves the rows of the database unchanged.
 
 Command: uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE [--mode MODE] [--domain ID]
          [--domain-label TEXT] [--add-domain] [--archive DIR] [STEP ...]
@@ -63,6 +77,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
+import error_document  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import paths  # noqa: E402
@@ -73,6 +88,7 @@ KB_FILE = 'kb.json'
 MAP_ROOT = 'out'
 MAP_INDEX = 'spans/maps/_index.json'
 UNKNOWN = 'unknown'
+REFUSALS = 'complete_with_refusals'  # status of a batch whose import left out records
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
 
 
@@ -104,7 +120,8 @@ def _batch_manifest(root):
     manifest = json.loads(path.read_text(encoding='utf-8'))
     if manifest.get('schema') != 'engineering-skills-source-batch/1':
         raise ValueError('unsupported source batch schema')
-    if manifest.get('status') not in ('preparing', 'awaiting-pdf', 'prepared', 'ready', 'importing', 'complete'):
+    if manifest.get('status') not in ('preparing', 'awaiting-pdf', 'prepared', 'ready', 'importing', 'complete',
+                                      REFUSALS):
         raise ValueError('batch manifest has an unsupported status')
     if manifest.get('phase') not in ('preparing', 'pdf', 'prepared', 'source-loaded', 'records-loaded', 'complete'):
         raise ValueError('batch manifest has an unsupported import phase')
@@ -315,9 +332,48 @@ def _page_stages(out, manifest, records, media_rows, recovery_rejected):
              for stage, found in stages.items()}, errors)
 
 
-def _check_record_keys(records):
-    """Refuse a record that lacks a key which ontology.load reads. Each record runs through the loader on a new empty
-    database. Other errors depend on rows of the destination, and the import reports them."""
+def _record_defects(records, source_id, passage_ids=None):
+    """The records that no import of this batch can load: a list as _check_record_keys gives it. A record is no JSON object,
+    a fact has another object_kind than entity and literal, or a record cites a passage of another source.
+    passage_ids: the passages of the source that the batch and the destination hold, or None. With them, a record that
+    cites another passage of the source is in the list too. An occurrence and a fact need a passage."""
+    refused = []
+    for field in ontology.RECORD_LISTS:
+        for index, record in enumerate(records.get(field, []) if field != 'namespaces' else ()):
+            name = text = None
+            if not isinstance(record, dict):
+                text = 'the record is no JSON object'
+            elif field == 'facts' and record.get('object_kind', 'entity') not in ('entity', 'literal'):
+                name, text = 'object_kind', "object_kind must be 'entity' or 'literal'"
+            elif field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
+                passage = record.get('passage_id')
+                if passage is not None and not str(passage).startswith(f'psg:{source_id}:'):
+                    text = f'the record cites a passage outside the source of the batch: {passage}'
+                elif passage_ids is not None and passage not in passage_ids and (
+                        passage is not None or field in ('occurrences', 'facts')):
+                    text = ('the record names no passage of the source' if passage is None else
+                            f'passage_id {passage} is not stored')
+                name = 'passage_id' if text else None
+            if text:
+                refused.append(dict(list=field, index=index, record_id=ontology.RecordLoader._ident(field, record),
+                                    field=name, error=text, waiting=text.endswith('is not stored')))
+    return refused
+
+
+def _without(records, refused):
+    """records without the records of refused. The other records stay the same objects."""
+    left = {(row['list'], row['index']) for row in refused}
+    return {field: [row for index, row in enumerate(rows) if (field, index) not in left]
+            if field in ontology.RECORD_LISTS and field != 'namespaces' else rows for field, rows in records.items()}
+
+
+def _check_record_keys(records, refused=()):
+    """The records that lack a key which ontology.load reads or break a constraint of one row: a list of
+    {list, index, record_id, field, error, waiting}. Each record runs through the loader on a new empty database.
+    Other errors depend on rows of the destination, and the import reports them. refused: records that are in such a list
+    already."""
+    skip = {(row['list'], row['index']) for row in refused}
+    refused = []
     with tempfile.TemporaryDirectory() as folder:
         db = ontology.open_db(Path(folder) / 'check.sqlite3', 'init')
         try:
@@ -326,21 +382,56 @@ def _check_record_keys(records):
                 if field == 'namespaces':
                     continue
                 for index, record in enumerate(records.get(field, [])):
+                    if (field, index) in skip:
+                        continue
+                    name = None
                     try:
                         with db:
                             db.execute('BEGIN IMMEDIATE')
                             db.execute('PRAGMA defer_foreign_keys=ON')
                             ontology._load_record(db, field, dict(record), {})
                             db.rollback()
+                        continue
                     except KeyError as error:
-                        raise ValueError(f'records.{field}[{index}] lacks the key {error}') from error
+                        name, text = error.args[0], f'the record lacks the key {error}'
                     except sqlite3.IntegrityError as error:
-                        if str(error).startswith(('CHECK constraint', 'NOT NULL constraint')):
-                            raise ValueError(f'records.{field}[{index}]: {error}') from error
+                        if not str(error).startswith(('CHECK constraint', 'NOT NULL constraint')):
+                            continue
+                        text = str(error)
                     except (ValueError, TypeError, sqlite3.Error):
-                        pass
+                        continue
+                    refused.append(dict(list=field, index=index, record_id=ontology.RecordLoader._ident(field, record),
+                                        field=name, error=text, waiting=False))
         finally:
             db.close()
+    return refused
+
+
+def _refusal_text(refused):
+    """The refused records in words: the first ones with their error, and the count."""
+    shown = '; '.join(f"{'media.jsonl' if row['list'] == 'media' else 'records.' + row['list']}[{row['index']}]"
+                      f"{' ' + str(row['record_id']) if row['record_id'] else ''}: {row['error']}" for row in refused[:20])
+    more = f'; the key refused_records holds each of the {len(refused)} records' if len(refused) > 20 else ''
+    return f'{len(refused)} records stay out of the database. The other records load. {shown}{more}'
+
+
+def _digest(field, record):
+    return field + ':' + hashlib.sha256(_canonical_json(record).encode()).hexdigest()
+
+
+def _digests(records):
+    return {_digest(field, record) for field in ontology.RECORD_LISTS for record in ontology._records(records, field)}
+
+
+def _loaded_inputs(inputs, loaded):
+    """inputs with the records and media references whose digest is in loaded. loaded None: all of them."""
+    if loaded is None:
+        return inputs
+    loaded = set(loaded)
+    source, spans, section, data, media, media_root = inputs
+    chosen = {field: type(rows)(row for row in ontology._records(data, field) if _digest(field, row) in loaded)
+              for field, rows in data.items() if field in ontology.RECORD_LISTS}
+    return source, spans, section, chosen, [row for row in media if _digest('media', row) in loaded], media_root
 
 
 def _unsupported_errors(entry):
@@ -536,7 +627,8 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
             if current.get('page_ranges') != [[first, last]]:
                 raise ValueError('finish the current PDF selection and use extend-batch-pdf to widen its page range')
         return inspect_batch(root)
-    if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete'):
+    if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete',
+                                                                           REFUSALS):
         if pdf_pages:
             first, last = parse_pdf_pages(pdf_pages)
             import extract
@@ -617,10 +709,8 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
 
 
 def _refused_records(manifest):
-    """The recorded refusal of the pinned records by the loader, or None. ontology.load writes its records in one
-    transaction, so a refusal states that the destination holds the source rows and none of these records."""
-    if manifest.get('phase') != 'source-loaded':
-        return None
+    """The recorded refusal of records of the pinned records.json by an import, or None. The key records of the refusal
+    holds each refused record. A receipt of an earlier version has no such key: that import loaded no record."""
     pinned = manifest.get('artifact_sha256', {}).get('records')
     for target in manifest.get('import_paths', {}).values():
         refusal = manifest['import_targets'][target].get('records_refused')
@@ -629,14 +719,27 @@ def _refused_records(manifest):
     return None
 
 
-def _check_correction(manifest):
-    """Refuse corrected records while a destination of this batch can hold records of the pinned review."""
+def _check_correction(manifest, records):
+    """Refuse corrected records that change or lack a record which a destination holds."""
     states = [manifest['import_targets'][target] for target in manifest.get('import_paths', {}).values()]
-    if any(state['phase'] != 'source-loaded' for state in states):
-        raise ValueError('another destination holds the reviewed records: prepare a separate batch for the correction')
-    if not states or not all(state.get('records_refused') for state in states):
+    if not any(state.get('records_refused') for state in states):
         raise ValueError('no import recorded a refusal of the reviewed records: run import-batch with the reviewed '
                          'records.json before a correction')
+    given = _digests(records)
+    for state in states:
+        if 'loaded_records' in state:
+            held = {digest for digest in state['loaded_records'] if digest.split(':')[0] not in
+                    ('edition_evidence', 'review_gaps', 'media')}
+            if held - given:
+                lists = ', '.join(sorted({digest.split(':')[0] for digest in held - given}))
+                raise ValueError(f'the corrected records.json changes or lacks {len(held - given)} records that a '
+                                 f'destination holds, of the lists {lists}. A correction changes the refused records '
+                                 'only. A separate batch can hold another version of a loaded record.')
+        elif state['phase'] != 'source-loaded':
+            raise ValueError('another destination holds the reviewed records: prepare a separate batch for the correction')
+        elif not state.get('records_refused'):
+            raise ValueError('no import recorded a refusal of the reviewed records in one destination: run '
+                             'import-batch with the reviewed records.json before a correction')
 
 
 def inspect_batch(batch, *, corrected=False):
@@ -756,16 +859,16 @@ def inspect_batch(batch, *, corrected=False):
                 or acquire.sha256_file(locations) != manifest['source_locations']['sha256']):
             raise ValueError('original source locations changed after preparation')
         result['source_locations'] = manifest['source_locations']
-        if extracted.get('source_gaps'):
-            result['extraction_status'] = 'partial' if span_count else 'unavailable'
-            result['extraction_errors'] = result['extraction_errors'] + [
-                {'step': 'extract', 'source': extracted['id'], 'record': None, 'reason': gap}
-                for gap in extracted['source_gaps']]
+    if extracted.get('source_gaps'):
+        result['extraction_status'] = 'partial' if span_count or extracted.get('rows') else 'unavailable'
+        result['extraction_errors'] = result['extraction_errors'] + [
+            {'step': 'extract', 'source': extracted['id'], 'record': None, 'reason': gap}
+            for gap in extracted['source_gaps']]
     rejected_recovery = (pdf_progress or {}).get('recovery') or {}
     retry_state = manifest.get('pdf_recovery_retry') or {}
     if (manifest.get('phase') == 'prepared' and manifest.get('status') == 'prepared' and
             (rejected_recovery.get('defects') or retry_state.get('status') == 'pending')):
-        result['pdf_recovery_errors'] = rejected_recovery['defects']
+        result['pdf_recovery_errors'] = rejected_recovery.get('defects', [])
         result['pdf_recovery_retry'] = 'retry-batch-pdf-recovery'
     result['next_action'] = {'awaiting-pdf': 'advance-batch-pdf', 'ready': 'import-batch',
                              'importing': 'import-batch'}.get(manifest['status'])
@@ -774,7 +877,15 @@ def inspect_batch(batch, *, corrected=False):
     refused = _refused_records(manifest)
     if refused:
         result['records_error'] = refused['error']
+        result['refused_records'] = refused.get('records', [])
         result['next_action'] = 'mark-batch-ready'
+    elif manifest.get('refused_records') and manifest['status'] in ('ready', 'importing'):
+        result['records_error'] = _refusal_text(manifest['refused_records'])
+        result['refused_records'] = manifest['refused_records']
+    defects = _record_defects(records, manifest['source_id'])
+    if defects and manifest['status'] in ('awaiting-pdf', 'prepared'):
+        result['records_error'], result['refused_records'] = _refusal_text(defects), defects
+    records = _without(records, defects)
     result['record_counts'] = _record_counts(records)
     result['unresolved_subjects'] = _unresolved_subjects(records)
     if coverage:
@@ -1016,7 +1127,7 @@ def _validate_record_shape(data):
         if field == 'source_projection':
             continue
         rows = data.get(field, [])
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        if not isinstance(rows, list):
             raise ValueError(f'records.{field} must be a list of objects')
 
 
@@ -1114,7 +1225,7 @@ def _validate_source_projection(records, root, manifest):
             raise ValueError('location_keys must be a list')
         selected = {prefix + key for key in keys if isinstance(key, str)}
         for row in records.get('passages', []):
-            passage_id = row.get('passage_id')
+            passage_id = row.get('passage_id') if isinstance(row, dict) else None
             if isinstance(passage_id, str) and passage_id.startswith(prefix) and passage_id not in selected:
                 raise ValueError(f'original passage lacks a current reviewed selection: {passage_id}')
     if 'source_projection' not in records:
@@ -1216,13 +1327,6 @@ def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=Non
     return {key: sorted(values) for key, values in catalog_checks.items()}
 
 
-def _validate_batch_relation_kinds(records):
-    """Reject explicit relation kinds outside the ontology's stored entity/literal values."""
-    for index, fact in enumerate(records.get('facts', [])):
-        if 'object_kind' in fact and fact['object_kind'] not in ('entity', 'literal'):
-            raise ValueError(f"facts[{index}].object_kind must be 'entity' or 'literal'")
-
-
 def mark_batch_ready(batch, media_root=None):
     """Pin the reviewed artifacts of a prepared batch. In phase source-loaded, accept a corrected records.json after
     the loader refused the pinned records: the source, the spans, media.jsonl and review.json keep their pins."""
@@ -1234,11 +1338,9 @@ def mark_batch_ready(batch, media_root=None):
 def _mark_batch_ready(root, media_root):
     manifest = _batch_manifest(root)
     _batch_source(root, manifest)
-    if manifest.get('phase') not in ('prepared', 'source-loaded'):
+    corrected = manifest.get('phase') == 'source-loaded' or bool(_refused_records(manifest))
+    if manifest.get('phase') != 'prepared' and not corrected:
         raise ValueError('batch extraction must finish before curator review')
-    corrected = manifest['phase'] == 'source-loaded'
-    if corrected:
-        _check_correction(manifest)
     records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
     review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
     if not isinstance(records, dict) or not isinstance(review, dict):
@@ -1251,12 +1353,17 @@ def _mark_batch_ready(root, media_root):
     for language in review.get('language_tags', {}).values():
         acquire.language_tag(language)
     _validate_record_shape(records)
-    _validate_batch_relation_kinds(records)
     projected = _validate_source_projection(records, root, manifest)
     before_projection_passages = len(records.get('passages', []))
     _ensure_projection_passages(records, projected)
     _validate_record_shape(records)
-    _check_record_keys(records)
+    if corrected:
+        _check_correction(manifest, records)
+    refused_records = _record_defects(records, manifest['source_id'])
+    usable = _without(records, refused_records)
+    refused_records += _check_record_keys(records, refused_records)
+    if refused_records and len(refused_records) == sum(len(records.get(field, ())) for field in ontology.RECORD_LISTS):
+        raise ValueError(f'records.json holds no record that the import can load. {_refusal_text(refused_records)}')
     inspect_batch(root, corrected=corrected)
     out = root / manifest['out']
     extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
@@ -1293,17 +1400,8 @@ def _mark_batch_ready(root, media_root):
         if (extract.pdf_folder(out, manifest['source_id']) / extract.WINDOW_DIR).exists():
             raise ValueError('PDF batch still contains unprocessed temporary window files')
     span_rows = _batch_span_rows(out, manifest['source_id'])
-    manual_passages = _validate_manual_passages(records, manifest['source_id'], span_rows, coverage)
+    manual_passages = _validate_manual_passages(usable, manifest['source_id'], span_rows, coverage)
     available_passages = set(span_rows) | set(manual_passages)
-    for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
-        for row in records.get(field, []):
-            passage_id = row.get('passage_id')
-            if passage_id is not None and not passage_id.startswith(f"psg:{manifest['source_id']}:"):
-                raise ValueError(f'{field} record references passage outside source batch: {passage_id}')
-            if passage_id is not None and passage_id not in available_passages:
-                # Previously imported selected-source pages remain valid citations for a widened retry. The
-                # coordinator checks their existence before the first source commit.
-                continue
     media_rows = _read_media_rows(root / manifest['media'])
     catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
                                            allowed_passages=available_passages, media_root=media_root)
@@ -1317,7 +1415,10 @@ def _mark_batch_ready(root, media_root):
     if corrected and accepted != refused:
         manifest.setdefault('record_corrections', []).append({'refused_sha256': refused, 'records_sha256': accepted})
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
-    if not corrected:
+    manifest['refused_records'] = refused_records
+    if corrected:
+        manifest.update(status='importing', phase='source-loaded')
+    else:
         manifest['status'] = 'ready'
     _batch_write(root / 'batch.json', manifest)
     return inspect_batch(root)
@@ -1332,9 +1433,10 @@ def preflight_batch_source(db, out, entries):
         metadata = dict((files.get(source_id) or {}).get('metadata') or {})
         metadata.update({k: v for k, v in entry.items() if v})
         document, edition = 'doc:' + source_id, 'ed:' + source_id
-        wanted_document = (metadata.get('publisher') or UNKNOWN, metadata.get('title') or source_id)
-        wanted_edition = (document, metadata.get('edition') or UNKNOWN, 'unclassified',
-                          metadata.get('download_url') or metadata.get('url') or '')
+        # None: the batch does not state the value, so no stored value disagrees with it. No input states a publication type.
+        wanted_document = (metadata.get('publisher') or None, metadata.get('title') or None)
+        wanted_edition = (document, metadata.get('edition') or None, None,
+                          metadata.get('download_url') or metadata.get('url') or None)
         for table, key, wanted in (('source_document', 'document_id', wanted_document),
                                    ('document_edition', 'edition_id', wanted_edition)):
             row = db.execute(f'SELECT * FROM {table} WHERE {key}=?', (document if table == 'source_document' else edition,)).fetchone()
@@ -1343,7 +1445,7 @@ def preflight_batch_source(db, out, entries):
                 comparable = tuple(row[names.index(column)] for column in
                                    (('issuer', 'title') if table == 'source_document' else
                                     ('document_id', 'revision', 'publication_type', 'url')))
-                if comparable != wanted:
+                if any(new is not None and new != old for old, new in zip(comparable, wanted)):
                     raise ValueError(f'{table} identity {document if table == "source_document" else edition} conflicts with stored metadata')
         text = text_by_source.get(source_id)
         if text:
@@ -1388,6 +1490,22 @@ def _review_records(manifest, review, entry):
                     rights_json=_canonical_json(rights or {'status': 'unknown'}),
                     acquisition_json=_canonical_json(acquisition or {'status': 'unknown'}))
     return dict(review_gaps=gaps, edition_evidence=[evidence])
+
+
+def _keep_stored_evidence(db, records):
+    """Put the stored src_edition_evidence row of the source list in the place of the row of the batch, when both rows
+    hold one file digest. Returns {column: {stored, batch}} of the columns with two values."""
+    evidence, = records['edition_evidence']
+    columns = ontology._columns(db, 'src_edition_evidence')
+    row = db.execute(f"SELECT {','.join(columns)} FROM src_edition_evidence WHERE edition_id=? AND "
+                     'registration_sha256=? AND source_sha256=?',
+                     [evidence[k] for k in ('edition_id', 'registration_sha256', 'source_sha256')]).fetchone(
+                     ) if columns else None
+    if not row:
+        return {}
+    stored = dict(zip(columns, row))
+    records['edition_evidence'] = [stored]
+    return {k: dict(stored=stored[k], batch=evidence[k]) for k in columns if stored[k] != evidence[k]}
 
 
 def _target_key(manifest, db_path):
@@ -1518,11 +1636,18 @@ def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
     return None if missing else hashes
 
 
-def _save_import_phase(root, manifest, target, destination, db, inputs):
-    hashes = _verify_contributions(db, manifest['phase'], inputs)
+def _save_import_phase(root, manifest, target, destination, db, inputs, loaded=None, refused=()):
+    """loaded: the digests of the records and media references that this import wrote or found. refused: the records
+    that it left out."""
+    hashes = _verify_contributions(db, manifest['phase'], _loaded_inputs(inputs, loaded))
     manifest.setdefault('import_paths', {})[destination] = target
     manifest.setdefault('import_targets', {})[target] = {
         'phase': manifest['phase'], 'status': manifest['status'], 'contributions': hashes}
+    if loaded is not None:
+        manifest['import_targets'][target]['loaded_records'] = sorted(loaded)
+    if refused:
+        manifest['import_targets'][target]['records_refused'] = {
+            'records_sha256': manifest['artifact_sha256']['records'], 'error': _refusal_text(refused), 'records': refused}
     _batch_write(root / 'batch.json', manifest)
 
 
@@ -1544,16 +1669,11 @@ def import_batch(batch, db_path, kb_revision, media_root=None, *, restore_missin
         return _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
 
 
-# Errors of a record that ontology.load refuses. Another error, for example a locked database, needs a retry only.
-RECORD_ERRORS = (ValueError, KeyError, TypeError, sqlite3.IntegrityError, sqlite3.InterfaceError,
-                 sqlite3.ProgrammingError)
-
-
 def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
     """Import one reviewed batch sequentially. Each committed phase resumes idempotently after interruption."""
     root = _batch_root(batch)
     manifest = _batch_manifest(root)
-    if manifest.get('status') not in ('ready', 'importing', 'complete'):
+    if manifest.get('status') not in ('ready', 'importing', 'complete', REFUSALS):
         raise ValueError('batch must pass read-only review and be marked ready before import')
     if kb_revision != manifest.get('kb_revision'):
         raise ValueError('coordinator KB revision does not match the batch provenance')
@@ -1563,7 +1683,8 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         manifest = _batch_manifest(root)
-        if manifest.get('status') not in ('ready', 'importing', 'complete') or manifest.get('kb_revision') != kb_revision:
+        if (manifest.get('status') not in ('ready', 'importing', 'complete', REFUSALS)
+                or manifest.get('kb_revision') != kb_revision):
             raise ValueError('batch state or coordinator revision changed before import')
         source_list, entries, digest = _batch_source(root, manifest)
         out = root / manifest['out']
@@ -1585,6 +1706,7 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         provenance = _review_records(manifest, review, entries[0])
         ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
         ontology_records.update(provenance)
+        source_load, evidence_differs = None, {}
         try:
             db = ontology.open_db(db_path, 'load')
         except ValueError as error:
@@ -1608,16 +1730,23 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                     if not saved and not restore_missing:
                         raise ValueError('target_invalid: legacy receipt lacks contribution hashes. '
                                          'Use --restore-missing to reapply the reviewed batch.')
-                    receipt = _verify_contributions(db, manifest['phase'], inputs, saved, restore_missing)
+                    receipt = _verify_contributions(db, manifest['phase'],
+                                                    _loaded_inputs(inputs, state.get('loaded_records')), saved,
+                                                    restore_missing)
                     if receipt is None or not saved:
                         manifest.update(phase='prepared', status='ready')
-                manual_passages = _validate_manual_passages(records, entries[0]['id'], span_rows, coverage, db)
+                    elif (state.get('records_refused')
+                          or 'loaded_records' in state and _digests(records) - set(state['loaded_records'])):
+                        # Each record that the destination does not hold gets an attempt. The loaded records stay equal.
+                        manifest.update(phase='source-loaded', status='importing')
+                usable = _without(records, _record_defects(records, entries[0]['id']))
+                manual_passages = _validate_manual_passages(usable, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
-                _validate_batch_records(records, db, entries[0]['id'], planned_passages)
+                defects = _batch_record_defects(records, db, entries[0]['id'], planned_passages)
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 if manifest['phase'] == 'prepared':
-                    load(db, out, entries)
+                    source_load = load(db, out, entries, stop_on_error=True)
                     if records.get('source_projection'):
                         insert(db, 'document_section', ('sec:' + entries[0]['id'], 'ed:' + entries[0]['id'],
                                                          'whole document'))
@@ -1634,35 +1763,57 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                 if state.get('records_refused'):
                     # This attempt can commit the records, so the receipt drops the earlier refusal first.
                     _save_import_phase(root, manifest, target, destination, db, inputs)
-                try:
-                    ontology.load(db, ontology_records, sources=sources)
-                except RECORD_ERRORS as error:
-                    manifest['import_targets'][target]['records_refused'] = {
-                        'records_sha256': manifest['artifact_sha256']['records'],
-                        'error': f'{type(error).__name__}: {error}'}
-                    _batch_write(root / 'batch.json', manifest)
-                    raise
+                evidence_differs = _keep_stored_evidence(db, ontology_records)
+                report = ontology.RecordLoader(db, sources).load(_without(ontology_records, defects), source_id=entries[0]['id'])
+                defective = {(row['list'], row['index']): row for row in defects}
+                # The loader keeps the record objects. A pair of namespaces is a new object: its prefix is the key.
+                left = {line['record_id'] if line['table'] == 'kb_namespace' else id(line['record']): line
+                        for line in report['refused'] + report['waiting']}
+                loaded, refused = [], []
+                for field in ontology.RECORD_LISTS:
+                    for index, record in enumerate(ontology._records(ontology_records, field) or ()):
+                        line = left.get(record[0] if field == 'namespaces' else id(record))
+                        if (field, index) in defective:
+                            refused.append(defective[field, index])
+                        elif line is None:
+                            loaded.append(_digest(field, record))
+                        else:
+                            refused.append(dict(list=field, index=index, record_id=line['record_id'],
+                                                field=line['field'], error=line['error'], waiting=line['waiting']))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('ontology records violate foreign keys')
                 manifest['phase'] = 'records-loaded'
-                _save_import_phase(root, manifest, target, destination, db, inputs)
+                _save_import_phase(root, manifest, target, destination, db, inputs, loaded, refused)
             if manifest['phase'] == 'records-loaded':
                 import media_reference
+                receipt = manifest['import_targets'][manifest['import_paths'][destination]]
+                loaded = receipt.get('loaded_records')
+                refused = [row for row in (receipt.get('records_refused') or {}).get('records', [])
+                           if row['list'] != 'media']
                 with db:
                     db.execute('BEGIN IMMEDIATE')
-                    for media in media_rows:
+                    for index, media in enumerate(media_rows):
                         if media.get('passage_id') and not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
                                                                        (media['passage_id'],)).fetchone():
-                            raise ValueError(f"media reference passage {media['passage_id']} is not present in the KB")
+                            refused.append(dict(
+                                list='media', index=index, record_id=media.get('record_id'), field='passage_id',
+                                waiting=True, error=f"passage_id {media['passage_id']} is not stored"))
+                            continue
                         media_reference.add_reference(db, media, media_root)
+                        if loaded is not None:
+                            loaded.append(_digest('media', media))
                     if db.execute('PRAGMA foreign_key_check').fetchall():
                         raise ValueError('media references violate foreign keys')
                 manifest['phase'] = 'complete'
-                manifest['status'] = 'complete'
-                _save_import_phase(root, manifest, target, destination, db, inputs)
+                manifest['status'] = REFUSALS if refused else 'complete'
+                _save_import_phase(root, manifest, target, destination, db, inputs, loaded, refused)
             result = inspect_batch(root)
             result.update(status=manifest['status'], phase=manifest['phase'], import_target=target,
                           review_gap_count=len(provenance['review_gaps']))
+            if evidence_differs:
+                result['evidence_differs'] = evidence_differs
+            if source_load:
+                result.update({k: source_load[k] for k in ('notes', 'not_stated', 'kept', 'missing') if source_load[k]})
             return result
         finally:
             db.close()
@@ -1670,23 +1821,14 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         os.close(lock_fd)
 
 
-def _validate_batch_records(data, db, source_id, planned_passage_ids=()):
+def _batch_record_defects(data, db, source_id, planned_passage_ids=()):
+    """_record_defects with the passages of the source that the destination db or the batch holds."""
     _validate_record_shape(data)
-    _validate_batch_relation_kinds(data)
     lower = 'psg:' + source_id + ':'
     upper = lower[:-1] + ';'
     passage_ids = {row[0] for row in db.execute(
         'SELECT passage_id FROM src_source_passage WHERE passage_id>=? AND passage_id<?', (lower, upper))}
-    passage_ids.update(planned_passage_ids)
-    for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
-        for row in data.get(field, []):
-            pid = row.get('passage_id')
-            if pid is not None and pid not in passage_ids:
-                raise ValueError(f'{field} record references passage outside source batch: {pid}')
-    for field in ('occurrences', 'facts'):
-        for row in data.get(field, []):
-            if row.get('passage_id') not in passage_ids:
-                raise ValueError(f'{field} record requires a passage from the source batch')
+    return _record_defects(data, source_id, passage_ids.union(planned_passage_ids))
 
 
 def read_manifest(out):
@@ -1931,10 +2073,10 @@ def declared_prefixes(paths):
     return out
 
 
-def kb_domain(db_path, domain=None, label=None):
+def _stated_domain(db_path, domain=None, label=None):
     """The domain and its label for step seed: (domain, label). The file KB_FILE in the folder of db_path holds the
     keys domain and domain_label of the knowledge base. domain replaces the key domain. label replaces the key
-    domain_label. Without label, the label is the key domain_label when domain equals the key domain, else domain.
+    domain_label. Without label, the label is the key domain_label when domain equals the key domain, else None.
     ValueError when domain is None and the file holds no key domain."""
     path = Path(db_path).parent / KB_FILE
     values = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -1944,6 +2086,12 @@ def kb_domain(db_path, domain=None, label=None):
             raise ValueError(f'step seed needs --domain or the key domain of {path}')
     if label is None and domain == values.get('domain'):
         label = values.get('domain_label')
+    return domain, label or None
+
+
+def kb_domain(db_path, domain=None, label=None):
+    """The domain and its label of _stated_domain. A domain without a stated label has its ID as the label."""
+    domain, label = _stated_domain(db_path, domain, label)
     return domain, label or domain
 
 
@@ -1967,9 +2115,7 @@ def seed(db, paths, domain, label=None, add_domain=False):
     """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason. The caller holds
     the transaction. A kb_domain row whose chain of parent_domain_id ends at the row of domain is a sub-domain
     (sub_domains) and does not stop the step. ValueError when kb_domain holds another row with another domain_id,
-    unless add_domain."""
-    if label is None:
-        label = domain
+    unless add_domain. label None: no input states a label. A new row then takes the domain ID, and a stored label stays."""
     subs = sub_domains(db, domain)
     others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id<>? ORDER BY 1', (domain,))
               if d not in subs]
@@ -1988,44 +2134,194 @@ def seed(db, paths, domain, label=None, add_domain=False):
         else:
             stored[prefix], by_iri[iri] = iri, prefix
             added.append(prefix)
-    insert(db, 'kb_domain', (domain, label, None, None))
+    insert(db, 'kb_domain', (domain, label or domain, None, None), () if label else ('label',))
     for prefix in added:
         insert(db, 'kb_namespace', (prefix, stored[prefix]))
     return dict(domain=domain, namespaces_added=sorted(added), namespaces_skipped=skipped)
 
 
-def load(db, out, entries):
-    """Step load. Returns the count of passages inserted. The caller holds the transaction."""
-    out = Path(out)
-    files = {e['id']: e for e in read_manifest(out)['files']}
-    texts = {t['source']: t for t in source_texts(out)}
-    before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
-    for item in entries:
-        name = item['id']
-        meta = dict((files.get(name) or {}).get('metadata') or {})
-        meta.update({k: v for k, v in item.items() if v})
-        document, edition = 'doc:' + name, 'ed:' + name
-        insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN,
-                                       meta.get('title') or name))
-        insert(db, 'document_edition', (edition, document, meta.get('edition') or UNKNOWN, 'unclassified',
-                                        meta.get('download_url') or meta.get('url') or ''))
-        text = texts.get(name)
-        if not text:
-            continue
-        section = 'sec:' + name
-        insert(db, 'document_section', (section, edition, 'whole document'))
+def _edition_digests(db, edition):
+    """The file SHA-256 values that the database holds for the edition."""
+    return [row[0] for row in db.execute('SELECT DISTINCT source_sha256 FROM src_edition_evidence WHERE edition_id=? '
+                                         'AND source_sha256 IS NOT NULL ORDER BY 1', (edition,))
+            ] if ontology._columns(db, 'src_edition_evidence') else []
+
+
+def _edition_check(db, edition, revision, digest, spans):
+    """(error, note) of the passages spans of a source whose edition is stored.
+
+    error: the stored edition is another file than the new one, and the passages or the stated revisions differ. digest
+    is absent from the stored digests of src_edition_evidence, or the database holds no digest, the two stated revisions
+    differ and the passages differ.
+    note: another file gives the same passages, or the database holds passages of the edition and no digest, so their
+    file is unknown."""
+    stored = db.execute('SELECT revision FROM document_edition WHERE edition_id=?', (edition,)).fetchone()
+    if not stored:
+        return None, None
+    held = {row[0] for row in db.execute('SELECT p.passage_id FROM src_source_passage p JOIN document_section s '
+                                         'USING(section_id) WHERE s.edition_id=?', (edition,))}
+    new = [span['passage_id'] for span in spans if span['passage_id'] not in held]
+    missing = held - {span['passage_id'] for span in spans}
+    revised = UNKNOWN not in (stored[0], revision) and stored[0] != revision
+    digests = _edition_digests(db, edition)
+    if digests and digest:
+        other = bool(held) and digest not in digests
+        differs = new or missing or revised
+    else:
+        other, differs = revised, new or missing
+    if other and differs:
+        passages_text = '; '.join(
+            f'{len(ids)} passages {text}, for example {min(ids)}' for ids, text in (
+                (new, 'of the source are absent from the database'),
+                (missing, 'of the database are absent from the source')) if ids) or 'the passages are equal'
+        return (f"the database holds edition {edition} with revision {stored[0]} and file SHA-256 "
+                f"{', '.join(digests) or 'not recorded'}. The source has revision {revision}, file SHA-256 "
+                f"{digest or 'not recorded'}: {passages_text}. {REFUSED_SOURCE}"), None
+    if other and digests and digest:
+        return None, (f"the passages of the source are equal to the passages of edition {edition}. The database holds the "
+                      f"file SHA-256 {', '.join(digests)} for them, and the file of the source has {digest}.")
+    if new and held and not (digests and digest):
+        return None, (f'{len(new)} new passages entered under edition {edition} with revision {stored[0]}. The database '
+                      f'held {len(held)} passages of this edition and no file SHA-256 for them. It is unknown if the '
+                      'earlier and the new passages come from one file.')
+    return None, None
+
+
+REFUSED_SOURCE = ('The load wrote no row of this source, so no citation names the edition of another file. An entry '
+                  'with a new source ID gives the file an edition of its own.')
+
+
+def _other_text(db, edition, digest):
+    """The text on the file of a source whose passages have another text than the passages of the stored edition."""
+    digests = _edition_digests(db, edition)
+    if digest and digest in digests:
+        return (f'The file is the same file: the database holds its SHA-256 {digest} for edition {edition}. The present '
+                'reader or the stated encoding reads another text from it. The load wrote no row of this source, and the '
+                'database keeps the earlier text. An entry with a new source ID gives the present text an edition of its '
+                'own.')
+    if not (digest and digests):
+        return (f'It is unknown if the stored text comes from this file: the database holds the file SHA-256 '
+                f"{', '.join(digests) or 'not recorded'} for edition {edition}, and the source has "
+                f"{digest or 'not recorded'}. {REFUSED_SOURCE}")
+    return REFUSED_SOURCE
+
+
+def _load_source(db, out, item, file, text, registration):
+    """Write the rows of one source. Returns (names of the metadata that the source does not state, {name: stored value}
+    of the values that the source does not state and the database holds, note or None)."""
+    name = item['id']
+    meta = dict(file.get('metadata') or {})
+    meta.update({k: v for k, v in item.items() if v})
+    document, edition = 'doc:' + name, 'ed:' + name
+    revision, digest = meta.get('edition') or UNKNOWN, file.get('source_sha256')
+    record, note = None, None
+    if text:
         record = json.loads((out / 'spans' / f"{text['text']}.spans.json").read_text())
         if record['text_sha256'] != text['text_sha256']:
-            raise ValueError(f"{text['text']}: span map is stale; run step spans")
+            raise ValueError(f"{text['text']}: the span map is stale. It belongs to another text of the source. Step "
+                             'spans writes the span map of the present text.')
         for span in record['spans']:
             stored = db.execute('SELECT span_sha256 FROM src_source_passage WHERE passage_id=?',
                                 (span['passage_id'],)).fetchone()
             if stored and stored[0] and stored[0] != span['span_sha256']:
                 raise ValueError(f"passage {span['passage_id']}: the database holds span SHA-256 {stored[0]}, the span "
-                                 f"map gives {span['span_sha256']}; the span map gives this passage ID to another text")
+                                 f"map gives {span['span_sha256']}; the span map gives this passage ID to another text. "
+                                 + _other_text(db, edition, digest))
+        error, note = _edition_check(db, edition, revision, digest, record['spans'])
+        if error:
+            raise ValueError(error)
+    absent = [key for key in ('title', 'publisher', 'edition') if not meta.get(key)]
+    url = meta.get('download_url') or meta.get('url')
+    defaults = [column for key, column in (('publisher', 'issuer'), ('title', 'title')) if key in absent]
+    insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN, meta.get('title') or UNKNOWN), defaults)
+    # No input states a publication type.
+    insert(db, 'document_edition', (edition, document, revision, 'unclassified', url or ''),
+           ['publication_type', *(['revision'] if 'edition' in absent else []), *([] if url else ['url'])])
+    stored = dict(zip(('title', 'publisher', 'edition', 'url'), db.execute(
+        'SELECT d.title,d.issuer,e.revision,e.url FROM source_document d JOIN document_edition e USING(document_id) '
+        'WHERE e.edition_id=?', (edition,)).fetchone()))
+    kept = {key: stored[key] for key in absent + ([] if url else ['url']) if stored[key] not in (UNKNOWN, '')}
+    if record:
+        section = 'sec:' + name
+        insert(db, 'document_section', (section, edition, 'whole document'))
+        for span in record['spans']:
             insert_or_fill(db, 'src_source_passage', (span['passage_id'], section, None, span['ordinal'],
                                                       span['locator'], None, span['span_sha256']))
-    return db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before
+        columns = ontology._columns(db, 'src_edition_evidence')
+        if registration and digest and columns and not db.execute('SELECT 1 FROM src_edition_evidence WHERE edition_id=?',
+                                                      (edition,)).fetchone():
+            evidence, = _review_records(dict(source_id=name, source_sha256=digest, artifact_sha256={'review': None},
+                                             source_register_sha256=registration), {}, item)['edition_evidence']
+            if note:
+                evidence['acquisition_json'] = _canonical_json(
+                    dict(json.loads(evidence['acquisition_json']), earlier_passages=note))
+            insert(db, 'src_edition_evidence', tuple(evidence[column] for column in columns))
+    return absent, kept, note
+
+
+def _missing_text(not_stated, kept):
+    """One sentence group for each value that the input of a source does not state: the sources and the column value."""
+    def names(values):
+        rest = len(values) - 100
+        return ', '.join(values[:100]) + (f' and {rest} more (keys not_stated and kept)' if rest > 0 else '')
+
+    lines = []
+    for key in ('title', 'publisher', 'edition', 'url'):
+        stored = kept.get(key, {})
+        new = [name for name in not_stated.get(key, ()) if name not in stored]
+        if stored:
+            lines.append(f'The input states no {key} for {len(stored)} sources, and the database keeps the stored value: '
+                         + names([f'{name} ({value})' for name, value in stored.items()]) + '.')
+        same = [name for name, value in stored.items() if key == 'title' and value == name]
+        if same:
+            lines.append(f'The stored title of {len(same)} sources equals the source ID: {names(same)}. An earlier version '
+                         'wrote the source ID as the title of a source without a title. The database does not record if a '
+                         'source stated this title.')
+        if new:
+            lines.append(f'No input states the {key} of {len(new)} sources, and the column holds {UNKNOWN}: {names(new)}.')
+    return ' '.join(lines)
+
+
+def load(db, out, entries, registration=None, stop_on_error=False):
+    """Step load. Each source has its own savepoint. The caller holds the transaction.
+
+    registration: the SHA-256 of the source list, or None. With a value, the first load of a source with passages
+    writes its row of src_edition_evidence.
+    stop_on_error: an error of a source raises. Without it, the other sources load.
+    Result: passages_inserted; refused: [{source, reason}], a source without a written row; notes: [{source, edition,
+    note}]; not_stated: {title, publisher or edition: [source ID]}, the sources whose input states no value; kept: {title,
+    publisher, edition or url: {source ID: stored value}}, the stored values that the input does not state. Without a
+    stored value the column holds UNKNOWN. missing: the same in words (_missing_text)."""
+    out = Path(out)
+    files = {e['id']: e for e in read_manifest(out)['files']}
+    texts = {t['source']: t for t in source_texts(out)}
+    before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
+    refused, notes, not_stated, kept = [], [], {}, {}
+    for item in entries:
+        name = item['id']
+        skipped = dict(getattr(db, 'skipped', None) or {})
+        db.execute('SAVEPOINT one_source')
+        try:
+            absent, held, note = _load_source(db, out, item, files.get(name) or {}, texts.get(name), registration)
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.IntegrityError) as error:
+            if stop_on_error:
+                raise
+            db.execute('ROLLBACK TO one_source')
+            if hasattr(db, 'skipped'):
+                db.skipped = skipped
+            refused.append(dict(source=name, reason=str(error) if isinstance(error, ValueError) else
+                                f'{type(error).__name__}: {error}'))
+        else:
+            for key in absent:
+                not_stated.setdefault(key, []).append(name)
+            for key, value in held.items():
+                kept.setdefault(key, {})[name] = value
+            if note:
+                notes.append(dict(source=name, edition='ed:' + name, note=note))
+        db.execute('RELEASE one_source')
+    return dict(passages_inserted=db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before,
+                refused=refused, notes=notes, not_stated=not_stated, kept=kept,
+                missing=_missing_text(not_stated, kept))
 
 
 def counts(db):
@@ -2035,10 +2331,11 @@ def counts(db):
 def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label=None, archive=None,
         add_domain=False):
     """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode).
-    Step seed takes the domain and its label from kb_domain(db_path, domain, domain_label)."""
+    Step seed takes the domain and its label from _stated_domain(db_path, domain, domain_label). Step load writes one line
+    of OUT/errors.jsonl for each refused source and each note (load)."""
     result = {}
     if 'seed' in steps:
-        domain, domain_label = kb_domain(db_path, domain, domain_label)
+        domain, domain_label = _stated_domain(db_path, domain, domain_label)
     entries = acquire.read_source_list(source_list)
     if 'spans' in steps:
         index = write_spans(out)
@@ -2052,9 +2349,16 @@ def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label
                     result['seed'] = seed(db, [acquire.entry_path(source_list, e) for e in entries], domain,
                                           domain_label, add_domain)
                 if 'load' in steps:
-                    result['passages_inserted'] = load(db, out, entries)
+                    loaded = load(db, out, entries, acquire.sha256_file(source_list))
+                    result.update({k: v for k, v in loaded.items() if v or k == 'passages_inserted'})
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('foreign key check fails')
+            if 'load' in steps:
+                error_document.clear(out, 'load')
+                for row in loaded['refused']:
+                    error_document.append(out, 'load', row['source'], [(None, row['reason'])])
+                for row in loaded['notes']:
+                    error_document.append(out, 'load', row['source'], [(row['edition'], row['note'])])
             result['skipped'] = dict(db.skipped or {})
             result['rows'] = counts(db)
         finally:

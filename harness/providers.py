@@ -1,13 +1,17 @@
 """Deployment validation and explicit protocol adapters. No implicit authentication."""
 
+from contextlib import contextmanager
 import http.client
 import os
 import selectors
+import signal
+import socket
 import ipaddress
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import urlsplit
 from .state import digest, encode, require, text
@@ -46,18 +50,54 @@ FIELDS = {
     },
 }
 REQUIRED = {
-    "providers": ("protocol",),
-    "services": ("provider", "location", "endpoint", "trust"),
-    "models": ("service", "name", "revision", "billing", "qualification"),
+    "providers": dict(protocol="text"),
+    "services": dict(provider="text", location="text", endpoint="text", trust="text"),
+    "models": dict(
+        service="text",
+        name="text",
+        revision="text",
+        billing="text",
+        qualification="text",
+        tasks="list of texts",
+        data_classes="list of texts",
+        modalities="list of texts",
+        max_input_bytes="positive integer",
+        max_output_tokens="positive integer",
+    ),
 }
+CONDITIONAL = {
+    "providers": {},
+    "services": dict(
+        executable_sha256="SHA-256 of the file, for a provider with the protocol json-command or codex",
+        forwarding="false, for the location local",
+    ),
+    "models": {},
+}
+CREDENTIAL_NOTICE = (
+    "credential_ref has no effect. The launcher reads no credentials. "
+    "Service authentication needs an operator-supplied gateway."
+)
 
 
 def validate(state, group, record):
     require(
         not record.keys() - FIELDS[group] - {"id", "enabled"}, "unknown catalogue field"
     )
-    for field in ("id", *REQUIRED[group]):
-        text(record[field])
+    types = dict(id="text", **REQUIRED[group])
+    absent = [field for field in types if field not in record]
+    if group == "services" and "executable_sha256" not in record:
+        provider = state["providers"].get(record.get("provider"), {})
+        if provider.get("protocol") in ("json-command", "codex"):
+            absent.append("executable_sha256")
+    require(not absent, "absent required fields: " + " and ".join(absent))
+    for field, kind in types.items():
+        value = record[field]
+        if kind == "text":
+            text(value, strict=True)
+        elif kind == "positive integer":
+            require(type(value) is int and value > 0, f"invalid {field}")
+        else:
+            require(type(value) is list and value and all(text(x, strict=True) for x in value), f"supply {field}")
     if group == "providers":
         require(
             record["protocol"]
@@ -65,6 +105,7 @@ def validate(state, group, record):
             "unsupported provider protocol",
         )
     elif group == "services":
+        require(record["provider"] in state["providers"], "unknown provider")
         protocol = state["providers"][record["provider"]]["protocol"]
         location = record["location"]
         require(
@@ -116,15 +157,6 @@ def validate(state, group, record):
         )
     else:
         require(record["service"] in state["services"], "unknown service")
-        for key in ("tasks", "data_classes", "modalities"):
-            require(
-                type(record[key]) is list
-                and record[key]
-                and all(text(x) for x in record[key]),
-                f"supply {key}",
-            )
-        for key in ("max_input_bytes", "max_output_tokens"):
-            require(type(record[key]) is int and record[key] > 0, f"invalid {key}")
         for key in ("priority", "verified_cost", "max_charge"):
             if record.get(key) is not None:
                 require(type(record[key]) is int and record[key] >= 0, f"invalid {key}")
@@ -136,34 +168,71 @@ def validate(state, group, record):
             )
 
 
+def dependents(state, group, key):
+    """The IDs of the services of a provider, or of the models of a service."""
+    child, field = {"providers": ("services", "provider"), "services": ("models", "service")}.get(group, (None, None))
+    return [ident for ident, row in state[child].items() if row.get(field) == key] if child else []
+
+
+def shown(entries):
+    """The entries for a reply. A field without an effect gets a notice."""
+    return {
+        key: dict(row, notice=CREDENTIAL_NOTICE) if "credential_ref" in row else row
+        for key, row in entries.items()
+    }
+
+
 def catalogue(state, group, action, key, record=None):
     entries = state[group]
+    if action in ("add", "update") and record is None:
+        return dict(
+            form=sorted(FIELDS[group] - {"credential_ref"} | {"id"}),
+            required=["id", *REQUIRED[group]],
+            types=dict(id="text", **REQUIRED[group]),
+            conditional=CONDITIONAL[group],
+        )
     if action == "add":
-        if record is None:
-            return dict(
-                form=sorted(FIELDS[group] | {"id"}), required=["id", *REQUIRED[group]]
-            )
         require("enabled" not in record, "registrations start disabled")
         validate(state, group, record)
         require(record["id"] not in entries, "existing registration")
         entries[record["id"]] = dict(record, enabled=False)
+    if action in ("update", "remove"):
+        require(key in entries, "unknown registration ID")
+    if action == "update":
+        require("enabled" not in record, "a changed registration starts disabled")
+        require(record.get("id", key) == key, "the ID of a registration does not change")
+        changed = {
+            field: value for field, value in (entries[key] | record).items()
+            if value is not None or field not in record
+        }
+        changed["enabled"] = False
+        validate(state, group, changed)
+        entries[key] = changed
+    if action == "remove":
+        del entries[key]
+        state["generation"] += 1
+        return dict(removed=key, dependents=dependents(state, group, key))
     if action in ("enable", "disable"):
         if key not in entries and group == "models":
             matches = [item["id"] for item in entries.values() if key == item["name"]]
             require(len(matches) == 1, "select an exact deployment ID")
             key = matches[0]
+        require(key in entries, "unknown registration ID")
         if action == "enable":
             validate(state, group, entries[key])
         entries[key]["enabled"] = action == "enable"
     if action != "list":
         state["generation"] += 1
-    return entries
+    return shown(entries)
 
 
 def eligibility(state, policy, key, request=None):
     model = state["models"][key]
-    service = state["services"][model["service"]]
-    provider = state["providers"][service["provider"]]
+    service = state["services"].get(model["service"])
+    provider = service and state["providers"].get(service["provider"])
+    if not provider:
+        return dict(model=model, service=service, provider=provider,
+                    exclusions=["service missing" if service is None else "provider missing"])
     reasons = []
     for group, item in zip(
         ("providers", "services", "models"), (provider, service, model)
@@ -194,7 +263,10 @@ def eligibility(state, policy, key, request=None):
             reasons.append("unsupported modality")
         if len(encode(request["input"])) > model["max_input_bytes"]:
             reasons.append("input too large")
-    return dict(model=model, service=service, provider=provider, exclusions=reasons)
+    route = dict(model=model, service=service, provider=provider, exclusions=reasons)
+    if "credential_ref" in service:
+        route["notice"] = CREDENTIAL_NOTICE
+    return route
 
 
 def response_limit(payload):
@@ -218,6 +290,61 @@ def bounded_read(proc, limit, timeout, cancelled):
             require(len(out) <= limit, "response size limit exceeded")
     proc.wait(timeout=max(0, deadline - time.monotonic()))
     return out
+
+
+@contextmanager
+def watch_connection(conn, timeout, cancelled):
+    """Open a connection, and end it at the deadline or at a stop order.
+
+    The time limit of a socket covers one read. This deadline covers the connection, the header and the body.
+    A cut body fails inside the block. An answer that arrived completely before the end stays usable."""
+    deadline = time.monotonic() + timeout
+    done, causes, opened = threading.Event(), [], []
+
+    def check():
+        if time.monotonic() >= deadline or cancelled():
+            raise TimeoutError("provider cancellation or timeout")
+
+    def watch():
+        while not done.wait(0.25 if causes else min(0.25, max(0, deadline - time.monotonic()))):
+            if not causes:
+                try:
+                    check()
+                except Exception as exc:
+                    causes.append(exc)
+            current = opened[0] if opened else conn.sock
+            if causes and current is not None:
+                try:
+                    socket.socket.shutdown(current, socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    check()
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        conn.connect()
+        # The library drops its reference after the header of a reply that ends with the connection.
+        opened.append(conn.sock)
+        yield
+    except Exception:
+        if causes:
+            raise causes[0] from None
+        raise
+    finally:
+        done.set()
+        watcher.join()
+
+
+def end_group(proc):
+    """End the process of a command and each child in its process group.
+
+    The stop signal comes first: a shell that sees the end of its child can otherwise run its next line."""
+    try:
+        os.killpg(proc.pid, signal.SIGSTOP)
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass    # no process is left, or the group holds ended processes only
 
 
 def command(route, payload, cancelled):
@@ -252,6 +379,10 @@ def command(route, payload, cancelled):
                 out = bounded_read(
                     proc, response_limit(payload), service.get("timeout", 60), cancelled
                 )
+            except BaseException:
+                if not codex:
+                    end_group(proc)
+                raise
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -313,25 +444,29 @@ def invoke(route, payload, cancelled):
             )
         body.update(model=payload["model"], max_tokens=payload["max_output_tokens"])
     try:
-        conn.request(
-            "POST",
-            uri.path or "/",
-            encode(body),
-            {
-                "Content-Type": "application/json",
-                "Idempotency-Key": payload["attempt_id"],
-            },
-        )
-        response = conn.getresponse()
-        require(response.status == 200, f"provider status {response.status}")
-        limit = response_limit(payload)
-        data = response.read(limit + 1)
-        require(len(data) <= limit, "response size limit exceeded")
-        value = json.loads(data)
+        with watch_connection(conn, service.get("timeout", 60), cancelled):
+            conn.request(
+                "POST",
+                uri.path or "/",
+                encode(body),
+                {
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": payload["attempt_id"],
+                },
+            )
+            response = conn.getresponse()
+            require(response.status == 200, f"provider status {response.status}")
+            limit = response_limit(payload)
+            data = response.read(limit + 1)
+            require(len(data) <= limit, "response size limit exceeded")
+            value = json.loads(data)
     finally:
         conn.close()
     if protocol == "chat-completions":
+        choices = value.get("choices")
+        first = choices[0] if type(choices) is list and choices else {}
         return dict(
+            finish_reason=first.get("finish_reason") if type(first) is dict else None,
             actual_model=value.get("model"),
             provider_request_id=value.get("id"),
             result=value if structured else value["choices"][0]["message"]["content"],

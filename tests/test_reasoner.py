@@ -218,9 +218,10 @@ class CurrentDerivationTests(unittest.TestCase):
                 proof = next(x for x in result['conclusions'] if x['triple'] == [entity, SUBCLASS, 'rc:C'])
                 self.assertEqual(proof['assumptions'], ['step'] if origin == 'assumption' else [])
                 self.assertFalse(result['stored_conclusions_used'])
-            for bad in ([], [dict(row, id=' ')], [row, row], [dict(row, triple=['?x', 'p', 'o'])],
-                        [dict(row, origin='log', evidence_id=' ')], [row]*201):
-                with self.assertRaises(ValueError):
+            for bad, cause in (([], 'at least one observation'), ([dict(row, id=' ')], 'unique text id'), ([row, row], 'unique text id'),
+                               ([dict(row, triple=['?x', 'p', 'o'])], 'marks a variable'),
+                               ([dict(row, origin='log', evidence_id=' ')], 'an evidence_id except')):
+                with self.subTest(cause=cause, observations=len(bad)), self.assertRaisesRegex(ValueError, cause):
                     consult.consult(db, bad)
         self.assertEqual(self.path.read_bytes(), before)
 
@@ -231,10 +232,17 @@ class CurrentDerivationTests(unittest.TestCase):
         with closing(ontology.open_db(self.path, 'load')) as db, db:
             db.execute("UPDATE kb_fact SET valid_until='2019-01-01' WHERE passage_id='p:bc'")
         with closing(ontology.open_db(self.path, 'read')) as db:
-            result = consult.consult(db, [dict(id='case', triple=['rc:X', SUBCLASS, 'rc:A'], origin='assumption')])
+            case = [dict(id='case', triple=['rc:X', SUBCLASS, 'rc:A'], origin='assumption')]
+            result = consult.consult(db, case, AS_OF)
             triples = [x['triple'] for x in result['conclusions']]
             self.assertIn(['rc:X', SUBCLASS, 'rc:B'], triples)
             self.assertNotIn(['rc:X', SUBCLASS, 'rc:C'], triples)
+            # A question without a date uses the ended fact and names its dates.
+            result = consult.consult(db, case)
+            self.assertIn(['rc:X', SUBCLASS, 'rc:C'], [x['triple'] for x in result['conclusions']])
+            self.assertEqual((result['as_of'], result['ended'], [(r['triple'], r['valid_until'], r['validity'], r['used_by']) for r in result['dated']]),
+                             (None, [], [(['rc:B', SUBCLASS, 'rc:C'], '2019-01-01', 'NO_DATE_IN_QUESTION', [['rc:X', SUBCLASS, 'rc:C']])]))
+            self.assertIn('names no date', result['note'])
         target = reasoning.fact_id('rc:A', SUBCLASS, 'rc:C')
         self.assertEqual(self.view('SELECT 1 FROM current_fact WHERE fact_id=?', target), [])
 
@@ -370,7 +378,7 @@ class CurrentDerivationTests(unittest.TestCase):
         row = self.dependents('passage', 'p:ab', relations=['inferred_support'], detail='references')[target]
         self.assertEqual(row['metadata']['valid_until'], '2020-01-01')
         self.assertEqual(row['metadata']['derivation'], dict(rule_id='owl2rl:scm-sco', version=1, as_of=AS_OF,
-                                                             freshness='unknown', assertion_active=False))
+                                                             freshness='current', assertion_active=False))
         self.assertEqual(row['expand']['tool'], 'fact_record')
 
     def test_an_expired_premise_marks_the_proof_stale_until_the_next_run_removes_it(self):
@@ -432,7 +440,7 @@ class CurrentDerivationTests(unittest.TestCase):
         unrelated = self.record('cf:y', 'rdf:type', 'cf:C')
         self.assertNotIn('conflicts', unrelated)
         self.assertEqual(unrelated['derivation']['rule_id'], 'owl2rl:cax-sco')
-        self.assertEqual((conflict['freshness'], conflict['as_of']), ('unknown', unrelated['derivation']['as_of']))
+        self.assertEqual((conflict['freshness'], conflict['as_of']), ('current', unrelated['derivation']['as_of']))
         load(self.path, {'facts': [self.fact('cf:x', 'rdf:type', 'cf:B', 'p:against', valid_until='2020-01-01')]})
         stale, = self.record('cf:x', 'rdf:type', 'cf:A')['conflicts']
         self.assertEqual((stale['freshness'], stale['mismatch_count'], stale['mismatches'][0]['premise_fact_id']),
@@ -477,7 +485,7 @@ class CurrentDerivationTests(unittest.TestCase):
         self.assertEqual(self.record('ct:other', SUBCLASS, 'ct:Top'), unrelated)
         self.reason()
         current = self.record('ct:order', *conclusion)
-        self.assertEqual((current['derivation']['version'], current['derivation']['freshness']), (2, 'unknown'))
+        self.assertEqual((current['derivation']['version'], current['derivation']['freshness']), (2, 'current'))
         self.assertEqual([c['passage_id'] for c in current['inferred_support']], ['p:ab', 'p:bc', 'p:rule-2'])
         with closing(ontology.open_db(self.path, 'read')) as db:
             self.assertEqual(db.execute("SELECT version,passage_id,valid_until FROM kb_inference_rule WHERE "

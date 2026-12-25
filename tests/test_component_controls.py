@@ -35,6 +35,18 @@ class ComponentControls(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.store = Store(self.project)
 
+    def test_status_names_the_file_of_a_rule_and_no_unregistered_hook_as_active(self):
+        (self.project / "AGENTS.md").write_text("VPN is required for research.\n")
+        (self.root / "AGENTS.md").write_text("VPN is required for research.\n")
+        status = control(self.store, "/eng_sk_status")
+        rows = [(row["source"], row["path"]) for row in status["restrictions"] if row["rule"] == "require_vpn"]
+        self.assertEqual(sorted(rows), sorted([("project or ancestor instructions", "AGENTS.md"),
+                                               ("project or ancestor instructions", str(self.root / "AGENTS.md"))]))
+        self.assertEqual(status["handlers"]["prompt_hook"], "UNKNOWN (configured: routing)")
+        for registration, shown in (("attached", "routing"), ("detached", "not registered")):
+            with patch("installers.native.component_controls.observed_hook", return_value=registration):
+                self.assertEqual(control(self.store, "/eng_sk_status")["handlers"]["prompt_hook"], shown)
+
     def test_hook_modes_project_session_overrides_noops_and_stale_preview(self):
         session = Store(self.project, session="fixture")
         other = self.root / "other"
@@ -181,6 +193,26 @@ class ComponentControls(unittest.TestCase):
         control(self.store, "/eng_sk_llm stop")
         self.assertEqual(self.store.snapshot()["generation"], generation)
 
+    def test_llm_stop_keeps_the_model_permission_and_names_the_command_that_sets_it(self):
+        for state, word in (("on", "on. The command /eng_sk_llm off"), ("off", "off.")):
+            control(self.store, f"/eng_sk_llm {state}")
+            reply = control(self.store, "/eng_sk_llm stop")
+            self.assertEqual(reply["policy"]["llm"], state == "on")
+            self.assertIn(f"The model permission stays {word}", reply["detail"])
+        control(self.store, "/eng_sk_llm on")
+        self.assertNotIn("detail", control(self.store, "/eng_sk_llm status"))
+
+    def test_llm_any_removes_the_location_preference_and_a_project_policy_stays(self):
+        control(self.store, "/eng_sk_llm host")
+        self.assertEqual(control(self.store, "/eng_sk_llm status")["policy"]["location"], "host")
+        reply = control(self.store, "/eng_sk_llm any")["policy"]
+        self.assertEqual((reply["location"], sorted(reply["locations"])), ("any", ["external", "host", "lan", "local"]))
+        path = self.project / ".engineering-skills" / "policy.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('{"locations": ["local", "host"]}', encoding="utf-8")
+        reply = control(self.store, "ENGINEERING LLM ANY")["policy"]
+        self.assertEqual((reply["location"], sorted(reply["locations"])), ("any", ["host", "local"]))
+
     def test_knowledge_connection_opens_on_permitted_call_closes_and_reopens(self):
         opens = []
         closes = []
@@ -253,6 +285,17 @@ class ComponentControls(unittest.TestCase):
         self.assertIn("disabled", replies[5]["error"]["message"])
         self.assertEqual(len(replies[6]["result"]["tools"]), 6)
         self.assertEqual(replies[7]["result"]["structuredContent"], {"status": "VERIFIED"})
+
+    def test_action_connection_answers_after_a_line_with_too_many_levels(self):
+        output = StringIO()
+        lines = ["[" * 100000 + "]" * 100000 + "\n", "{broken\n", self.message("ping", 3)]
+        with patch("sys.stdin", iter(lines)), redirect_stdout(output):
+            action_mcp.serve(self.store)
+        nested, broken, ping = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual((nested["id"], nested["error"]["code"], nested["error"]["message"]),
+                         (None, -32602, "The request nests too many levels."))
+        self.assertEqual((broken["id"], broken["error"]["code"]), (None, -32602))
+        self.assertEqual((ping["id"], ping["result"]), (3, {}))
 
     def test_project_identity_is_shared_across_bound_subdirectory_launchers(self):
         binder = ROOT / "installers/multiclient/adapter/bind_runtime.py"

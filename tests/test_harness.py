@@ -3,6 +3,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 import json
 import os
@@ -11,6 +12,9 @@ import subprocess
 import sys
 import sqlite3
 import tempfile
+import threading
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -99,6 +103,56 @@ class ProcedureSandbox(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertNotIn("entry ran", run.stdout)
 
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_the_messages_of_a_procedure_stay_with_their_size(self):
+        snapshot = dict(self.snapshot('import sys; sys.stderr.write("warning: extrapolated"); print("{}")'), record={})
+        self.assertEqual(registry.invoke(snapshot, {}), {})
+        self.assertEqual(snapshot["record"]["procedure_messages"], dict(text="warning: extrapolated", bytes_total=21))
+        snapshot.update(record={}, contract=dict(entry="entry.py", message_limit=12))
+        registry.invoke(snapshot, {})
+        kept = snapshot["record"]["procedure_messages"]
+        self.assertEqual((kept["text"], kept["bytes_shown"], kept["bytes_total"]), ("extrapolated", 12, 21))
+        self.assertIn("the start of the text", kept["left_out"])
+        silent = dict(self.snapshot('print("{}")'), record={})
+        registry.invoke(silent, {})
+        self.assertEqual(silent["record"], {})
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_a_failure_of_the_host_and_a_failure_of_the_procedure_have_different_errors(self):
+        with self.assertRaisesRegex(registry.Refusal, "procedure failed: .*bad input"):
+            registry.invoke(self.snapshot('raise SystemExit("bad input")'), {})
+        with self.assertRaisesRegex(registry.ProcedureNotRun, "signal 11 ended the procedure"):
+            registry.invoke(self.snapshot("import signal; signal.raise_signal(signal.SIGSEGV)"), {})
+        with patch.object(registry, "command", return_value=["/bin/sh", "-c", "echo denied by host >&2; exit 71"]), \
+                self.assertRaisesRegex(registry.ProcedureNotRun, "the sandbox did not start the procedure: denied by host"):
+            registry.invoke(self.snapshot('print("{}")'), {})
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_the_contract_sets_the_time_limit_and_the_error_names_it(self):
+        snapshot = self.snapshot("import time; time.sleep(30)")
+        snapshot["contract"]["timeout_s"] = 1.5
+        with self.assertRaises(TimeoutError) as caught:
+            registry.invoke(snapshot, {})
+        self.assertEqual(operations.safe_failure(caught.exception)["reason"],
+                         "The procedure passed the limit of 1.5 s. The contract field timeout_s holds another limit or null "
+                         "for no limit.")
+        for contract, limit in (({}, 600), ({"timeout_s": None}, None), ({"timeout_s": 7200}, 7200)):
+            snapshot = self.snapshot("")
+            snapshot["contract"].update(contract)
+            done = SimpleNamespace(returncode=0, stdout=b"{}", stderr=worker.STARTED.encode())
+            with patch.object(registry.subprocess, "run", return_value=done) as run:
+                registry.invoke(snapshot, {})
+            self.assertEqual(run.call_args.kwargs["timeout"], limit)
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_two_values_for_one_field_give_no_result_and_both_stay_visible(self):
+        source = """print('{"area": {"mm2": 4, "mm2": 9}, "unit": "mm2"}')"""
+        snapshot = dict(self.snapshot(source), record={})
+        with self.assertRaisesRegex(ValueError, "duplicate object field mm2: 4 and 9"):
+            registry.invoke(snapshot, {})
+        self.assertEqual(snapshot["record"]["duplicate_fields"], [dict(field="mm2", values=[4, 9])])
+        self.assertIn('"unit": "mm2"', snapshot["record"]["rejected_output"]["text"])
+
     def test_unsupported_host_runs_no_procedure(self):
         snapshot = self.snapshot("print('{}')")
         with patch.object(sys, "platform", "freebsd14"), patch.object(registry.subprocess, "run") as run:
@@ -154,6 +208,64 @@ class Work(unittest.TestCase):
         context = response["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(context.count("Routing decision: "), 1)
         return json.loads(context.rsplit("Routing decision: ", 1)[1])
+
+    def test_each_status_has_an_exit_code(self):
+        from harness import cli
+
+        for status, code in dict(FAILED=1, BLOCKED=1, UNKNOWN=1, HELD=1, QUARANTINED=1, CONFLICT=1, INTERRUPTED=1, PENDING=0,
+                                 CLAIMED=0, VERIFIED=0, HANDED_OFF=0, PROVISIONAL=0).items():
+            with self.subTest(status=status):
+                self.assertEqual(cli.exit_code("status", dict(status=status)), code)
+        self.assertEqual([cli.exit_code(action, dict(status="CANCELLED")) for action in ("cancel", "status", "resume", "execute")],
+                         [0, 0, 1, 1])
+        self.assertEqual([cli.exit_code(action, dict(status="INTERRUPTED")) for action in ("recover", "status", "resume")], [0, 1, 1])
+        waiting = dict(status="INTERRUPTED", technical_status="VERIFIED")
+        self.assertEqual([cli.exit_code("execute", waiting), cli.exit_code("status", dict(waiting, status="CONFLICT"))], [0, 1])
+        with self.store.transaction() as state:
+            state["jobs"]["two-receipts"] = dict(request_id="two-receipts", operation="fixture", status="CONFLICT", request={},
+                                                 project=self.store.key, actor=self.store.actor, session=None)
+        self.assertEqual(self.cli("status", "two-receipts", expected=1)["status"], "CONFLICT")
+
+    def test_the_terminal_command_of_a_command_skill_runs_without_the_installed_program(self):
+        from test_planning import pump
+
+        direct = self.cli("control", "/eng_sk_status")
+        self.assertEqual(self.cli("/eng_sk_status"), direct)
+        self.assertEqual(self.cli("/eng_sk_hook", "status"), self.cli("control", "/eng_sk_hook status"))
+        self.assertEqual(self.cli("--session", "s1", "/eng_sk_status")["scope"], "session")
+        path = self.project / "case.json"
+        path.write_text(json.dumps(pump()))
+        self.assertEqual(self.cli("/eng_sk_plan", path.name), self.cli("plan", path.name))
+
+    def test_a_refused_path_names_its_purpose_its_value_and_the_rule(self):
+        for name, rule in {"config.yaml": "the launcher accepts .json files only", "../a.json": "the path leaves the project with ..",
+                           "/a.json": "the path is absolute, and the launcher reads paths relative to the project",
+                           ".hidden/a.json": "a part of the path is hidden", "./a.json": "the direct form of the path is a.json",
+                           "absent/a.json": "its folder does not exist"}.items():
+            with self.subTest(name=name), self.assertRaises(ValueError) as caught:
+                operations.target(self.store, name)
+            self.assertEqual(str(caught.exception), f"output_path {name}: {rule}")
+        with self.assertRaisesRegex(ValueError, r"^dependency run.sh: the launcher accepts .json and .py files only$"):
+            registry.relative("run.sh")
+
+    def test_a_refusal_keeps_its_cause_and_hides_a_private_text(self):
+        for text in ("ineligible deployment: additional calls off, location restricted", "read docs/a/b.md, line 3",
+                     "valeur refus\u00e9e: 5 % / 3", "see /eng_sk_status"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], text)
+        ident = "Tension2026ReviewRevisionBX"
+        self.assertEqual(operations.safe_failure(ValueError(f"task {ident} waits"), request_id=ident)["reason"], f"task {ident} waits")
+        for text in ("stage calculate-bearing-L10-life-v2: stale revision", "evidence changed: load-case_2026-table-04a",
+                     "gearbox-shaft-stage-2-bearing-A waits", "weld pass = 3", "absent required fields: name, credential_ref"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], text)
+        for text in ("invalid api_key=sk-abc123def", "passwd=hunter2 refused", "access_token=abc123 refused", "pwd=hunter2, retry",
+                     "apikey=abcd1234", "client_secret=abc", '{"accessToken": "abc"}', "Authorization: Basic dXNlcjpwYXNz",
+                     "3f2a9c1d-12ab-4cde-9f00-aabbccddeeff", "ABCD-EFGH-IJKL-MNOP-QRST-UVWX2"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], "Eligibility or validation check failed.", text)
+        for text in ("cannot read /private/a", "key=/abc", "C:/Users/x", "mail a@b.c", "run https://x.y/z", "a token here",
+                     "AbCdefghijklmnopqrstuvwx1234", "aGVsbG8gd29ybGQgaGVsbG8+/w==", f"task {ident} waits", "two\nlines"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], "Eligibility or validation check failed.")
+        self.assertEqual(operations.safe_failure(KeyError("deployment"))["reason"],
+                         "A required record field is unavailable: deployment.")
 
     def test_retire_verified_scratch_after_last_use(self):
         from harness import state as journal
@@ -715,7 +827,9 @@ class Work(unittest.TestCase):
             )
         self.assertEqual(job["status"], "BLOCKED")
         self.assertEqual(job["knowledge_gaps"], [])
-        self.assertEqual(job["next"], "curate the missing source for layout")
+        self.assertEqual(job["next"], (
+            "No registered procedure has the operation layout. eng_sk stage registers one. Registered operations: none. Next step "
+            "of the search: curate the missing source for layout. eng_sk_procedure find GOAL searches the stored procedures by their goal"))
 
     def test_archive_hook_supplies_instructions(self):
         with patch.object(operations, "evidence") as evidence:
@@ -1478,6 +1592,318 @@ class Work(unittest.TestCase):
         self.assertEqual(
             self.cli("route", "architect", prefix=launcher)["route"]["mode"], "wait"
         )
+
+
+class ModelCalls(unittest.TestCase):
+    """Calls to a local test server and to local programs. No call leaves the computer."""
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.base = Path(work.name).resolve()
+        (self.base / "project").mkdir()
+        change = patch.dict(os.environ, XDG_STATE_HOME=str(self.base / "state"))
+        change.start()
+        self.addCleanup(change.stop)
+        self.store = Store(self.base / "project")
+        self.answer = dict(status=200, before=0, piece=None, pause=0, length=True, value=self.reply("stop"))
+        self.calls = []
+        test = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                test.calls.append(dict(self.headers))
+                answer = test.answer
+                body = json.dumps(answer["value"]).encode()
+                time.sleep(answer["before"])
+                try:
+                    self.send_response(answer["status"])
+                    if answer["length"]:
+                        self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    size = answer["piece"] or len(body)
+                    for start in range(0, len(body), size):
+                        self.wfile.write(body[start:start + size])
+                        self.wfile.flush()
+                        time.sleep(answer["pause"])
+                except OSError:
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.endpoint = f"http://127.0.0.1:{server.server_port}/chat"
+
+    def reply(self, *reason):
+        choice = dict(message=dict(content="Case 1: PASS. Case 2: FA"), **(dict(finish_reason=reason[0]) if reason else {}))
+        return dict(id="r1", model="m", choices=[choice], usage=dict(prompt_tokens=5, completion_tokens=16))
+
+    def model(self, **fields):
+        return dict(dict(id="d", service="s", name="m", revision="1", tasks=["review"], data_classes=["public"],
+                         modalities=["text"], max_input_bytes=1000, max_output_tokens=16, qualification="q", billing="u"), **fields)
+
+    def service(self, **fields):
+        return dict(dict(id="s", provider="p", endpoint=self.endpoint, location="local", forwarding=False,
+                         trust="owner", available=True, timeout=30), **fields)
+
+    def register(self, protocol="chat-completions", program=None, **fields):
+        if program is not None:
+            path = self.base / "program"
+            path.write_text(program)
+            path.chmod(0o700)
+            fields.update(endpoint=str(path), executable_sha256=digest(path.read_bytes()))
+        for group, record in (("providers", dict(id="p", protocol=protocol)), ("services", self.service(**fields)),
+                              ("models", self.model())):
+            control(self.store, f"/eng_sk_{group} add", record)
+            control(self.store, f"/eng_sk_{group} enable {record['id']}")
+        control(self.store, "/eng_sk_llm on")
+
+    def call(self, key="a", notify=lambda _: None):
+        return dispatch.dispatch(self.store, dict(
+            request_id=key, deployment="d", input="text", task="review", data_class="public", purpose="p", output="o",
+        ), notify=notify)
+
+    def stop_after(self, seconds):
+        timer = threading.Timer(seconds, control, (self.store, "/eng_sk_llm stop"))
+        timer.start()
+        self.addCleanup(timer.join)
+
+    def enabled(self):
+        return self.store.snapshot()["models"]["d"]["enabled"]
+
+    def test_a_level_of_the_owner_holds_a_model_request(self):
+        self.register()
+        for level, reason in (("stop", "the owner stopped this item"), ("ask", "the owner reserved this item for a decision"),
+                              ("draft", "the level draft starts no effect outside the launcher")):
+            with self.subTest(level=level):
+                for preference in (level, "to_goal"):
+                    operations.record_conflict_decision(self.store, dict(
+                        event_id=f"{level}-{preference}", action="preference", preference=preference, scope=dict(request_id=level)))
+                    self.calls.clear()
+                    reply = self.call(level)
+                    state = self.store.snapshot()
+                    if preference == level:
+                        self.assertEqual((reply["status"], reply["level"], reply["gap"]), ("BLOCKED", level, "the request waits: " + reason))
+                        self.assertEqual((self.calls, [row for row in state["attempts"].values() if row["request_id"] == level]), ([], []))
+                        record, = [row for row in state["decision_records"].values() if row["request_id"] == level]
+                        self.assertEqual((record["level"], record["reason"]), (level, reason))
+                self.assertEqual((reply["status"], len(self.calls)), ("RESULT", 1))
+
+    def test_a_level_that_changes_after_the_disclosure_sends_nothing(self):
+        self.register()
+        reply = self.call("late", notify=lambda row: operations.record_conflict_decision(self.store, dict(
+            event_id="late", action="preference", preference="stop", scope=dict(request_id="late"))))
+        self.assertEqual((reply["status"], reply["level"], self.calls), ("BLOCKED", "stop", []))
+        self.assertEqual([row["status"] for row in self.store.snapshot()["attempts"].values()], ["HELD"])
+
+    def test_attempt_states_the_end_of_the_answer(self):
+        self.register()
+        for number, (value, reason, complete, notice) in enumerate((
+            (self.reply("stop"), "stop", True, None),
+            (self.reply("length"), "length", False, "max_output_tokens of the deployment d is 16"),
+            (self.reply("content_filter"), "content_filter", False, "A content filter of the provider ended the answer"),
+            (self.reply("tool_calls"), "tool_calls", None, "does not say that the answer is complete"),
+            (self.reply("end_turn"), "end_turn", None, "does not say that the answer is complete"),
+            (self.reply(None), None, None, "gives no reason for the end of the answer"),
+            (self.reply(), None, None, "gives no reason for the end of the answer"),
+        )):
+            with self.subTest(reason=reason):
+                self.answer["value"] = value
+                row = self.call(str(number))
+                self.assertEqual((row["status"], row["result"]), ("RESULT", "Case 1: PASS. Case 2: FA"))
+                self.assertEqual((row["finish_reason"], row["complete"]), (reason, complete))
+                self.assertIn(notice or "", row.get("notice", ""))
+                self.assertEqual("notice" in row, notice is not None)
+        cohort, = dispatch.usage(self.store.snapshot())["cohorts"]
+        self.assertEqual((cohort["attempts"], cohort["incomplete_answers"]), (7, 2))
+
+    def test_json_adapter_reports_the_end_only_when_the_reply_states_it(self):
+        self.register("json-http")
+        self.answer["value"] = dict(result="part")
+        self.assertFalse({"finish_reason", "complete", "notice"} & self.call("a").keys())
+        self.answer["value"] = dict(result="part", finish_reason="length")
+        row = self.call("b")
+        self.assertEqual((row["result"], row["complete"]), ("part", False))
+
+    def test_failed_call_names_the_disabled_deployment(self):
+        self.register()
+        self.answer["status"] = 503
+        row = self.call()
+        self.assertEqual((row["status"], row["error"], row["reason"], row["deployment_disabled"]),
+                         ("UNKNOWN", "ValueError", "provider status 503", True))
+        self.assertIn("eng_sk /eng_sk_models enable d", row["notice"])
+        self.assertFalse(self.enabled())
+        self.assertEqual(dispatch.usage(self.store.snapshot())["attempts"][0]["notice"], row["notice"])
+        self.answer["status"] = 200
+        with self.assertRaisesRegex(ValueError, "models disabled"):
+            self.call("b")
+        control(self.store, "/eng_sk_models enable d")
+        self.assertEqual(self.call("b")["status"], "RESULT")
+
+    def test_time_limit_covers_the_complete_reply(self):
+        self.register(timeout=1)
+        for number, fields in enumerate((dict(piece=1, pause=0.25), dict(piece=1, pause=0.25, length=False),
+                                         dict(before=4))):
+            with self.subTest(fields=fields):
+                self.answer.update(dict(before=0, piece=None, pause=0, length=True), **fields)
+                start = time.monotonic()
+                row = self.call(str(number))
+                self.assertLess(time.monotonic() - start, 3)
+                self.assertEqual((row["status"], row["error"], row["deployment_disabled"]), ("UNKNOWN", "TimeoutError", True))
+                self.assertNotIn("cancelled", row)
+                control(self.store, "/eng_sk_models enable d")
+
+    def test_stop_order_ends_the_call_and_keeps_the_deployment(self):
+        self.register()
+        for number, fields in enumerate((dict(before=8), dict(piece=1, pause=0.25), dict(piece=1, pause=0.25, length=False))):
+            with self.subTest(fields=fields):
+                self.answer.update(dict(before=0, piece=None, pause=0, length=True), **fields)
+                self.stop_after(0.5)
+                start = time.monotonic()
+                row = self.call(str(number))
+                self.assertLess(time.monotonic() - start, 4)
+                self.assertEqual((row["status"], row["cancelled"], self.enabled()), ("UNKNOWN", True, True))
+                self.assertNotIn("deployment_disabled", row)
+                self.assertIn("The deployment d stays enabled", row["notice"])
+
+    def test_stop_order_before_the_request_sends_nothing(self):
+        self.register()
+        route = providers.eligibility(self.store.snapshot(), policy.resolve(self.store, self.store.snapshot()), "d")
+        payload = dict(task="review", input="text", attempt_id="a", model="m", revision="1", max_output_tokens=16)
+        with self.assertRaises(TimeoutError):
+            providers.invoke(route, payload, lambda: True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(providers.invoke(route, payload, lambda: False)["result"], "Case 1: PASS. Case 2: FA")
+        with self.assertRaisesRegex(ValueError, "unreadable order"):
+            self.answer["before"] = 2
+            orders = iter([False])
+            providers.invoke(route, payload, lambda: next(orders, None) is None and self.fail_order())
+
+    def fail_order(self):
+        raise ValueError("unreadable order")
+
+    def test_child_processes_of_a_command_end_with_the_call(self):
+        mark = self.base / "mark"
+        child = f"(/bin/sleep 2; echo late > {mark}) &\n"
+        self.register("json-command", "#!/bin/sh\n" + child + "/bin/sleep 30\n", timeout=1)
+        for order in (False, True):
+            with self.subTest(stop_order=order):
+                if order:
+                    control(self.store, "/eng_sk_services update s", dict(timeout=20))
+                    control(self.store, "/eng_sk_services enable s")
+                    control(self.store, "/eng_sk_models enable d")
+                    self.stop_after(0.5)
+                self.assertEqual(self.call(str(order))["status"], "UNKNOWN")
+                time.sleep(2.5)
+                self.assertFalse(mark.exists())
+
+    def test_command_that_ends_normally_keeps_its_result(self):
+        self.register("json-command", "#!/bin/sh\necho '{\"result\": \"done\"}'\n")
+        row = self.call()
+        self.assertEqual((row["status"], row["result"]), ("RESULT", "done"))
+        self.assertFalse({"finish_reason", "complete", "notice", "reason"} & row.keys())
+
+    def test_other_command_protocol_keeps_its_record(self):
+        self.register("codex", "#!/bin/sh\n", location="host")
+        with patch.object(providers, "invoke", return_value=dict(result="done")):
+            row = self.call("a")
+        self.assertEqual(row["status"], "RESULT")
+        new = {"finish_reason", "complete", "notice", "reason", "cancelled", "deployment_disabled"}
+        self.assertFalse(new & row.keys())
+
+        def stopped(*_):
+            control(self.store, "/eng_sk_llm stop")
+            raise TimeoutError("provider cancellation or timeout")
+
+        for key, effect in (("b", ValueError("provider command failed")), ("c", stopped)):
+            with self.subTest(key=key), patch.object(providers, "invoke", side_effect=effect):
+                row = self.call(key)
+                self.assertEqual((row["status"], row["calls"], self.enabled()), ("UNKNOWN", None, False))
+                self.assertFalse(new & row.keys())
+                control(self.store, "/eng_sk_models enable d")
+
+    def test_credential_field_names_its_missing_effect(self):
+        self.register(credential_ref="keychain:lab")
+        self.assertNotIn("credential_ref", control(self.store, "/eng_sk_services add")["form"])
+        for row in (control(self.store, "/eng_sk_services list")["s"], control(self.store, "/eng_sk_routing")["d"]):
+            self.assertIn("credential_ref has no effect", row["notice"])
+        self.assertNotIn("notice", self.store.snapshot()["services"]["s"])
+        self.assertEqual(control(self.store, "/eng_sk_routing")["d"]["exclusions"], [])
+        self.call()
+        self.assertNotIn("lab", json.dumps(self.calls))
+        control(self.store, "/eng_sk_services update s", dict(credential_ref=None))
+        self.assertNotIn("notice", control(self.store, "/eng_sk_services list")["s"])
+        self.assertNotIn("notice", control(self.store, "/eng_sk_routing")["d"])
+
+    def test_form_names_each_required_field(self):
+        records = dict(providers=dict(id="p", protocol="json-http"), services=self.service(), models=self.model())
+        for group, record in records.items():
+            form = control(self.store, f"/eng_sk_{group} add")
+            self.assertEqual(list(form["types"]), form["required"])
+            for field in form["required"]:
+                with self.subTest(group=group, field=field):
+                    with self.assertRaisesRegex(ValueError, f"absent required fields: {field}$"):
+                        control(self.store, f"/eng_sk_{group} add", {k: v for k, v in record.items() if k != field})
+                    with self.assertRaises(ValueError):
+                        control(self.store, f"/eng_sk_{group} add", dict(record, **{field: ""}))
+            if group == "models":
+                self.assertEqual(len(form["required"]), 11)
+                with self.assertRaises(ValueError) as caught:
+                    control(self.store, "/eng_sk_models add", {})
+                shown = operations.safe_failure(caught.exception)["reason"]
+                self.assertTrue(all(field in shown for field in form["required"]), shown)
+            control(self.store, f"/eng_sk_{group} add", record)
+        control(self.store, "/eng_sk_providers add", dict(id="program", protocol="json-command"))
+        self.assertIn("executable_sha256", control(self.store, "/eng_sk_services add")["conditional"])
+        with self.assertRaisesRegex(ValueError, "absent required fields: executable_sha256"):
+            control(self.store, "/eng_sk_services add", self.service(id="x", provider="program"))
+        with self.assertRaisesRegex(ValueError, "unknown provider"):
+            control(self.store, "/eng_sk_services add", self.service(id="x", provider="none"))
+
+    def test_registration_changes_and_goes_away(self):
+        self.register()
+        changed = control(self.store, "/eng_sk_models update d", dict(max_output_tokens=32, priority=2))["d"]
+        self.assertEqual((changed["max_output_tokens"], changed["priority"], changed["enabled"], changed["name"]),
+                         (32, 2, False, "m"))
+        self.assertNotIn("priority", control(self.store, "/eng_sk_models update d", dict(priority=None))["d"])
+        before = self.store.snapshot()["models"]
+        for record, reason in ((dict(name=None), "absent required fields: name|supply|text|expected"), (dict(id="e"), "does not change"),
+                               (dict(enabled=True), "starts disabled"), (dict(tasks=[]), "supply tasks"),
+                               (dict(other=1), "unknown catalogue field"), (dict(service="none"), "unknown service")):
+            with self.subTest(record=record), self.assertRaisesRegex(ValueError, reason):
+                control(self.store, "/eng_sk_models update d", record)
+        self.assertEqual(self.store.snapshot()["models"], before)
+        self.assertEqual(control(self.store, "/eng_sk_models update d"), control(self.store, "/eng_sk_models add"))
+        for action in ("update none", "remove none", "enable none", "disable none"):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                control(self.store, "/eng_sk_services " + action, dict(trust="x") if action.startswith("update") else None)
+        self.assertEqual(control(self.store, "/eng_sk_services remove s"), dict(removed="s", dependents=["d"]))
+        self.assertEqual(control(self.store, "/eng_sk_routing")["d"]["exclusions"], ["service missing"])
+        with self.assertRaisesRegex(ValueError, "service missing"):
+            self.call()
+        control(self.store, "/eng_sk_services add", self.service())
+        self.assertEqual(control(self.store, "/eng_sk_providers remove p"), dict(removed="p", dependents=["s"]))
+        self.assertEqual(control(self.store, "/eng_sk_routing")["d"]["exclusions"], ["provider missing"])
+        self.assertEqual(control(self.store, "/eng_sk_refresh")["changed"], ["d"])
+        self.assertEqual(control(self.store, "/eng_sk_models remove d"), dict(removed="d", dependents=[]))
+        self.assertEqual(control(self.store, "/eng_sk_models list"), {})
+
+    def test_deployment_that_goes_away_during_its_call_keeps_the_attempt(self):
+        self.register()
+
+        def gone(*_):
+            control(self.store, "/eng_sk_models remove d")
+            raise ValueError("provider status 500")
+
+        with patch.object(providers, "invoke", side_effect=gone):
+            row = self.call()
+        self.assertEqual((row["status"], row["reason"]), ("UNKNOWN", "provider status 500"))
+        self.assertNotIn("deployment_disabled", row)
 
 
 if __name__ == "__main__":

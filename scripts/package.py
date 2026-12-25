@@ -3,10 +3,12 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import unquote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,6 +169,19 @@ def route(m, role, mode):
             for key in (writing['id'], *writing['on_request'])
         ]
     return result
+
+
+def runtime_state():
+    """Say what the project helper found on the bytes of this runtime. Nothing without a finding."""
+    state = os.environ.get('ENGINEERING_SKILLS_RUNTIME_STATE')
+    if os.environ.get('ENGINEERING_SKILLS_RUNTIME') != str(ROOT) or state not in ('MODIFIED', 'NOT_RECORDED'):
+        return {}
+    if state == 'NOT_RECORDED':
+        return {'runtime_state': state, 'runtime_message':
+                'The project binding holds no digests of its code files. A changed runtime file stays unknown.'}
+    changed = json.loads(os.environ.get('ENGINEERING_SKILLS_RUNTIME_CHANGED', '[]'))
+    return {'runtime_state': state, 'runtime_changed_files': changed, 'runtime_message':
+            f'{len(changed)} files of this runtime differ from the installed package. This reply uses the present files.'}
 
 
 def intake(record_path):
@@ -570,6 +585,26 @@ def compact_references(m, role, mode, skills, root=ROOT, *, operation=None, subj
     return references
 
 
+def broken_links(names, read_text):
+    """List each relative link of the Markdown files in names whose target is not in names."""
+    present = set(names) | {parent.as_posix() for name in names for parent in Path(name).parents}
+    rows = []
+    for name in sorted(names):
+        if not name.endswith('.md'):
+            continue
+        text = re.sub(r'```.*?```|`[^`\n]*`', '', read_text(name), flags=re.S)
+        # Three forms: [text](target), a line [name]: target, and an HTML attribute. <> can enclose a target with spaces.
+        for link in (re.findall(r'\]\((?=[^\s<])([^)\s]+)', text) + re.findall(r'\]\(<([^>\n]+)>', text)
+                     + re.findall(r'^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?=[^\s<])(\S+)', text, flags=re.M)
+                     + re.findall(r'^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*<([^>\n]+)>', text, flags=re.M)
+                     + [value for _, value in re.findall(r'''(?:src|href)=(["'])(.+?)\1''', text)]):
+            target = unquote(link.split('#')[0])
+            if (target and not re.match(r'[\w+.-]+:', target)
+                    and posixpath.normpath(posixpath.join(posixpath.dirname(name), target)) not in present):
+                rows.append({'file': name, 'link': link})
+    return {'count': len(rows), 'items': rows}
+
+
 def build(m, destination):
     generated_index = verify_route_sections(m)
     check_drafting_fallback(m)
@@ -582,15 +617,17 @@ def build(m, destination):
         raise ValueError(f"archive already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     candidates=[read(ROOT/'installers'/client/'CANDIDATE.json') for client in ('codex-cli','multiclient')]
-    identity=candidates[0]
-    write_receipt=destination.name==identity['candidate_archive']
-    if write_receipt:
-        receipt=destination.with_name(destination.name+'.sha256')
-        if any(c['candidate_archive']!=destination.name or c['candidate_archive_receipt']!=receipt.name for c in candidates):
-            raise ValueError('candidate digest receipt mismatch')
-        if receipt.exists():
-            raise ValueError('candidate digest receipt already exists')
+    receipt = destination.with_name(destination.name + '.sha256')
+    if destination.name == candidates[0]['candidate_archive'] and any(
+            c['candidate_archive'] != destination.name or c['candidate_archive_receipt'] != receipt.name
+            for c in candidates):
+        raise ValueError('candidate digest receipt mismatch')
+    if receipt.exists():
+        raise ValueError(f'digest receipt already exists: {receipt}')
     reserved = {'.engineering-skills', '.git', '__pycache__', 'node_modules'}
+    local = [name for name in m['files'] if Path(name).name in ('.env', '.env.local')]
+    if local:
+        raise ValueError(f"the package holds no local settings file: {', '.join(local)}. It holds .env.example")
     with NamedTemporaryFile(dir=destination.parent) as tmp:
         with ZipFile(tmp, 'w', ZIP_DEFLATED) as archive:
             for name in m['files']:
@@ -605,18 +642,19 @@ def build(m, destination):
         tmp.flush()
         # Publish only the completed archive, without overwriting an existing release.
         os.link(tmp.name, destination)
-        if write_receipt:
-            try:
-                tmp.seek(0)
-                checksum=hashlib.file_digest(tmp,'sha256').hexdigest()
-                with NamedTemporaryFile(mode='w', dir=destination.parent) as proof:
-                    proof.write(f"{checksum}  {destination.name}\n")
-                    proof.flush()
-                    os.link(proof.name,receipt)
-            except BaseException:
-                destination.unlink()
-                raise
-    return {'archive': str(destination), 'version': m['version'], 'files':len(m['files'])}
+        try:
+            tmp.seek(0)
+            checksum = hashlib.file_digest(tmp, 'sha256').hexdigest()
+            with NamedTemporaryFile(mode='w', dir=destination.parent) as proof:
+                proof.write(f"{checksum}  {destination.name}\n")
+                proof.flush()
+                os.link(proof.name, receipt)
+        except BaseException:
+            destination.unlink()
+            raise
+    links = broken_links(m['files'], lambda name: inside(ROOT, name).read_text(encoding='utf-8'))
+    return {'archive': str(destination), 'receipt': str(receipt), 'sha256': checksum, 'version': m['version'],
+            'files': len(m['files']), 'broken_links': links}
 
 
 def main():
@@ -659,6 +697,7 @@ def main():
                 result = selection['route']
                 if 'specialist' in result:
                     result['skill_digests'] = selection['skill_digests']
+            result = dict(result, **runtime_state())
         elif args.action == 'resolve-section':
             sys.path.insert(0, str(ROOT))
             from harness.operations import route_section

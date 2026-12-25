@@ -178,10 +178,240 @@ class ExtractTablesTest(unittest.TestCase):
         self.check("quarx.tsv", [("quarx.tsv", 2)], ['quarx.tsv {"row":1}', 'quarx.tsv {"row":2}'],
                    'quarx.tsv {"row":1}', ["code: A", "label: Alpha, first"])
 
-    def test_broken_csv_and_tsv_files_get_the_invalid_source_mark(self):
-        self.check_broken("broken.csv", b"code,label\nA,\xff\xfe\n")
-        (self.out / extract.EXTRACT_LOG).unlink()
-        self.check_broken("broken.tsv", b"code\tlabel\nA\t\xc3\n")
+    def reader_lines(self):
+        """The (record, reason) of the lines of the error document of step extract for the source t0."""
+        path = self.out / "errors.jsonl"
+        lines = [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+        return [(line["record"], line["reason"]) for line in lines if line["source"] == "t0"]
+
+    def read(self, name, data):
+        """Write src/NAME, run the extraction, and return (rows as dicts, gap texts). Each gap stands in the manifest, in
+        the error document and in the text that the command prints."""
+        (self.src / name).write_bytes(data.encode("utf-8") if isinstance(data, str) else data)
+        manifest = self.run_main([name])
+        self.assertEqual(self.log_lines(), [])
+        gaps = manifest["files"][0].get("source_gaps", [])
+        self.assertEqual(self.reader_lines(), [("content", gap) for gap in gaps])
+        printed = "\n".join(extract.report_lines(manifest))
+        for gap in gaps:
+            self.assertIn(f"source t0, content: {gap}", printed)
+        self.assertNotIn("your", printed.lower().split())
+        return [dict(row["columns"]) for row in self.rows()], gaps
+
+    def test_open_quotation_mark_takes_no_later_row(self):
+        table = 'code{0}desc{0}n\nA{0}x{0}1\nB{0}"3/4 in valve{0}2\nC{0}y{0}3\nD{0}z{0}4\n'
+        for name, separator in (("a.csv", ","), ("a.tsv", "\t")):
+            with self.subTest(name=name):
+                rows, gaps = self.read(name, table.format(separator))
+                self.assertEqual([(row["code"], row["n"]) for row in rows],
+                                 [("A", "1"), ("B", "2"), ("C", "3"), ("D", "4")])
+                self.assertEqual(rows[1]["desc"], '"3/4 in valve')
+                self.assertEqual(len(gaps), 1)
+                self.assertIn("no mark closes it by the rules of CSV (lines: 3)", gaps[0])
+
+    def test_open_quotation_mark_keeps_the_quoted_cells_of_later_rows(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nB,"3/4 in, brass,2\nC,"a, b",3\nD,"e\nf",4\n')
+        self.assertEqual(rows[1:], [{"code": "C", "desc": "a, b", "n": "3"}, {"code": "D", "desc": "e\nf", "n": "4"}])
+        self.assertIn("the header has 3 cells", gaps[0])
+        self.assertIn("line 2: 4", gaps[0])
+
+    def test_two_open_marks_that_close_each_other_give_one_row_and_a_gap(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nB,"3/4 in valve,2\nC,y,3\nD,pipe 5",4\nE,w,5\n')
+        self.assertEqual([row["code"] for row in rows], ["B", "E"])
+        self.assertIn("D,pipe 5", rows[0]["desc"])
+        self.assertIn("(lines: 2-4)", gaps[0])
+        self.assertIn("the source does not show if the later lines are rows", gaps[0])
+
+    def test_text_after_a_closing_mark_keeps_the_row_and_gives_a_gap(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nA,"M10, steel" bolt,1\nB,"one\nsays "hi" there",2\nC,z,3\n')
+        self.assertEqual([row["code"] for row in rows], ["A", "B", "C"])
+        self.assertEqual(rows[0]["desc"], "M10, steel bolt")
+        self.assertIn("(lines: 2-4)", gaps[0])
+        self.assertIn("each of these line ranges gives one row: 3-4", gaps[0])
+
+    def test_two_open_marks_and_one_more_separator_keep_both_rows(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nA,x,1\nB,"3/4 in, valve,2\nC,"1/2 in valve,3\nD,z,4\n')
+        self.assertEqual([row["code"] for row in rows], ["A", "B", "C", "D"])
+        self.assertEqual((rows[2]["n"], list(rows[1].values())), ("3", ["B", '"3/4 in', " valve", "2"]))
+        self.assertIn("(lines: 3-4)", gaps[0])
+        self.assertIn("can stand in a wrong column: line 3: 4", gaps[0])
+
+    def test_parts_of_an_open_cell_are_named_with_their_lines(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nB,"line one\nline "two" three\nline four",2\nC,y,3\n')
+        self.assertEqual(rows[-1], {"code": "C", "desc": "y", "n": "3"})
+        self.assertIn("they can be parts of the open cell", gaps[0])
+        self.assertTrue(gaps[0].endswith("line 3: 1, line 4: 2"), gaps[0])
+
+    def test_correct_cell_of_two_lines_gives_no_gap(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nB,"a\nb",2\nC,z,3\n')
+        self.assertEqual((rows[0]["desc"], len(rows), gaps), ("a\nb", 2, []))
+
+    def test_bytes_outside_utf8_keep_the_rows_and_give_a_gap(self):
+        rows, gaps = self.read("a.csv", "code,d\nA,20 µm\nB,5 °C\n".encode() + b"C,\xe9\n")
+        self.assertEqual([row["d"] for row in rows], ["20 µm", "5 °C", "é"])
+        self.assertIn("(bytes: 1, lines: 4)", gaps[0])
+        self.assertIn("read other signs as UTF-8 (lines: 2-3)", gaps[0])
+        rows, gaps = self.read("b.tsv", b"code\tlabel\nA\t\xc3\nB\tz\n")
+        self.assertEqual([row["label"] for row in rows], ["Ã", "z"])
+        self.assertEqual(len(gaps), 1)
+
+    def test_cell_above_the_field_limit_of_csv_stays_whole(self):
+        import csv
+        limit = csv.field_size_limit()
+        rows, gaps = self.read("a.csv", "code,d\nA," + "x" * 200000 + "\nB,z\n")
+        self.assertEqual((len(rows[0]["d"]), rows[1]["d"], gaps), (200000, "z", []))
+        self.assertEqual(csv.field_size_limit(), limit)
+
+    def test_json_value_outside_the_number_range_keeps_the_other_records(self):
+        for name, text in (("nan.json", "NaN"), ("big.json", "1e999"), ("minus.json", "-Infinity")):
+            with self.subTest(name=name):
+                rows, gaps = self.read(name, '[{"code":"A","v":1},{"code":"B","v":%s},{"code":"C","v":3}]' % text)
+                self.assertEqual([row["v"] for row in rows], ["1", text, "3"])
+                self.assertIn(f"the value {text} ", gaps[0])
+                self.assertIn("[2].v", gaps[0])
+
+    def test_json_half_surrogate_pair_keeps_the_other_records(self):
+        rows, gaps = self.read("s.json", r'[{"code":"A","v":"\ud83d\ude00"},{"code":"B","v":"\ud800"},'
+                                         r'{"code":"C","v":"\\ud800"}]')
+        self.assertEqual([row["v"] for row in rows], ["\U0001f600", "\\ud800", "\\ud800"])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("(lines: 1)", gaps[0])
+
+    def test_json_integers_keep_the_text_of_the_source(self):
+        large = "9" * 5000
+        rows, gaps = self.read("a.json", '[{"a": -0, "b": 7}, {"a": %s}, {"a": 3}]' % large)
+        self.assertEqual([row["a"] for row in rows], ["-0", large, "3"])
+        self.assertEqual(rows[0]["b"], "7")
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("outside the range of a 64-bit number", gaps[0])
+
+    def test_json_numbers_keep_the_text_of_the_source(self):
+        rows, gaps = self.read("n.json", '[{"a": 0.12345678901234567890123, "b": 10.50, "c": 1E3, "d": 7, '
+                                         '"list": [10.50, {"x": 2.0}]}]')
+        self.assertEqual(rows, [{"a": "0.12345678901234567890123", "b": "10.50", "c": "1E3", "d": "7",
+                                 "list": '[10.50, {"x": 2.0}]'}])
+        self.assertEqual(gaps, [])
+
+    def test_repeated_title_gets_its_position(self):
+        self.read("a.csv", "code,min,unit,max,unit\nA,1,mm,2,in\n")
+        self.assertEqual(self.rows()[0]["columns"], [["code", "A"], ["min", "1"], ["unit", "mm"], ["max", "2"],
+                                                     ["unit (column 5)", "in"]])
+        self.assertEqual(len(set(extract._column_names(["a", "a", "a (column 2)"]))), 3)
+        self.assertEqual(extract._column_names(["a (column 2)", None, "b"]), ["a (column 2)", "column 2", "b"])
+
+    def test_manifest_lists_the_titles_of_a_column_without_a_value(self):
+        self.read("a.csv", 'code,"Length, mm"\nA,\nB,\n')
+        self.assertEqual(extract.read_manifest(self.out)["files"][0]["table"][0]["columns"], ["code", "Length, mm"])
+
+    def test_another_reader_revision_or_encoding_reads_the_source_again(self):
+        self.read("a.csv", "code,d\nA,5 µm\n".encode("cp1252"))
+        self.assertEqual(self.run_main(["a.csv"])["kept"], ["t0"])
+        manifest = extract.read_manifest(self.out)
+        del manifest["files"][0]["reader"]
+        extract.write_json(self.out / "manifest.json", manifest, 2)
+        self.assertEqual(self.run_main(["a.csv"])["extracted"], ["t0"])
+        listing = write_list(self.tmp, [dict(id="t0", path="src/a.csv", encoding="windows-1252")])
+        manifest = extract.main(listing, self.out)
+        self.assertEqual((manifest["extracted"], "source_gaps" in manifest["files"][0]), (["t0"], False))
+        self.assertEqual(extract.main(listing, self.out)["kept"], ["t0"])
+
+    def workbook(self, rows, edit=None, **options):
+        """Save src/x.xlsx with the rows of one sheet S; edit(sheet) changes it."""
+        import openpyxl
+        book = openpyxl.Workbook(**options)
+        sheet = book.create_sheet("S") if options else book.active
+        sheet.title = "S"
+        for row in rows:
+            sheet.append(row)
+        if edit:
+            edit(sheet)
+        book.save(self.src / "x.xlsx")
+        return (self.src / "x.xlsx").read_bytes()
+
+    def change_sheet(self, data, pattern, text):
+        """The bytes of the workbook data with pattern replaced by text in the sheet XML."""
+        import io
+        import re
+        import zipfile
+        target = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(target, "w") as archive:
+            for info in source.infolist():
+                content = source.read(info)
+                if info.filename == "xl/worksheets/sheet1.xml":
+                    content, count = re.subn(pattern, text, content)
+                    self.assertGreater(count, 0)
+                archive.writestr(info, content)
+        return target.getvalue()
+
+    def test_xlsx_formula_without_a_stored_result_keeps_its_text(self):
+        data = self.workbook([["code", "b", "total"], ["A", 2, "=B2*2"], ["B", 3, "=B3*2"]])
+        rows, gaps = self.read("x.xlsx", data)
+        self.assertEqual(rows, [{"code": "A", "b": "2", "total (formula)": "=B2*2"},
+                                {"code": "B", "b": "3", "total (formula)": "=B3*2"}])
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("sheet S", gaps[0])
+        self.assertIn("C2, C3", gaps[0])
+        self.assertIn("the values of these cells are unknown", gaps[0])
+        self.assertIn("total (formula)", extract.read_manifest(self.out)["files"][0]["table"][0]["columns"])
+
+    def test_xlsx_formula_with_a_stored_result_gives_the_result(self):
+        data = self.workbook([["code", "total", "note"], ["A", "=1+1", '=""']])
+        data = self.change_sheet(data, rb"<f>1\+1</f><v></v>", b"<f>1+1</f><v>2</v>")
+        data = self.change_sheet(data, rb'<c r="C2"[^>]*><f>""</f><v></v></c>',
+                                 b'<c r="C2" t="str"><f>""</f><v></v></c>')
+        self.assertEqual(self.read("x.xlsx", data), ([{"code": "A", "total": "2"}], []))
+
+    def test_xlsx_array_formula_and_data_table_name_their_range(self):
+        from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
+
+        def edit(sheet):
+            sheet["B2"] = ArrayFormula("B2:B3", "=A2:A3*2")
+            sheet["C2"] = DataTableFormula("C2:C3", r1="A1")
+        data = self.workbook([["n", "twice", "table"], [1], [2]], edit)
+        rows, gaps = self.read("x.xlsx", data)
+        self.assertEqual(rows[0]["twice (formula)"], "=A2:A3*2 (array formula of B2:B3)")
+        self.assertEqual(rows[0]["table (formula)"], "data table of C2:C3, input cells A1")
+        self.assertIn("B2:B3, C2:C3", gaps[0])
+        first = extract.read_manifest(self.out)["files"][0]["rows_sha256"]
+        (self.out / "rows" / "t0.jsonl").unlink()
+        self.assertEqual(self.run_main(["x.xlsx"])["files"][0]["rows_sha256"], first)
+
+    def test_xlsx_rows_outside_the_stated_range_stay(self):
+        rows = [["code", "v"], ["A", 1], ["B", 2], ["C", 3]]
+        data = self.change_sheet(self.workbook(rows), rb'<dimension ref="[^"]*"', b'<dimension ref="A1"')
+        found, gaps = self.read("x.xlsx", data)
+        self.assertEqual(([row["code"] for row in found], gaps), (["A", "B", "C"], []))
+        notes = extract.read_manifest(self.out)["files"][0]["notes"]
+        self.assertEqual(notes, ["sheet S: the file states A1 as the last cell; the reader read the values up to B4"])
+
+    def test_xlsx_without_a_stated_range_gives_each_row_and_no_note(self):
+        data = self.workbook([["code"], ["A"], ["B"]], write_only=True)
+        found, gaps = self.read("x.xlsx", data)
+        self.assertEqual(([row["code"] for row in found], gaps), (["A", "B"], []))
+        self.assertEqual(extract.read_manifest(self.out)["files"][0]["notes"], [])
+
+    def test_xlsx_unit_of_a_format_and_a_comment_stay_beside_the_value(self):
+        from openpyxl.comments import Comment
+
+        def edit(sheet):
+            sheet["B2"].number_format, sheet["C2"].number_format = '0.0" mm"', "0%"
+            sheet["E2"].number_format = '_-* #,##0.00_-;-* #,##0.00_-;_-* "-"??_-'
+            sheet["B2"].comment = Comment("valid only below 40 C", "x")
+            sheet["B1"].comment = Comment("measured at 20 C", "x")
+        data = self.workbook([["code", "len", "share", "day", "plain"], ["A", 12.5, 0.05, datetime(2030, 1, 2), 3]], edit)
+        rows, gaps = self.read("x.xlsx", data)
+        self.assertEqual(rows, [{"code": "A", "len": "12.5", "len (format)": '0.0" mm"',
+                                 "len (comment)": "valid only below 40 C", "share": "0.05", "share (format)": "0%",
+                                 "day": "2030-01-02T00:00:00", "plain": "3"}])
+        self.assertEqual(gaps, [])
+        self.assertIn("comment of the cell B1: measured at 20 C",
+                      extract.read_manifest(self.out)["files"][0]["table"][0]["header"])
+
+    def test_format_text_finds_a_unit_and_leaves_plain_formats_out(self):
+        for shown in ('0.0" mm"', "0%", "0.0\\m", "[$€-407]0.00", "$#,##0.00", '0" °C";[Red]-0" °C"'):
+            self.assertEqual(extract._format_text(shown), shown)
+        for plain in (None, "General", "0.00", "#,##0", "0.00E+00", '_-* "-"??_-', "[Red]0.0"):
+            self.assertIsNone(extract._format_text(plain))
 
     def test_xlsx_reader_gives_one_table_per_sheet_with_the_sheet_row_numbers(self):
         import openpyxl
@@ -228,6 +458,33 @@ class ExtractTablesTest(unittest.TestCase):
                            ['Feuil A {"row":2}', 'Feuil A {"row":4}'],
                            'Feuil A {"row":4}', ["code: B", "value: 2.5"])
         self.assertIn("xlrd", entry["tools"])
+
+    def test_xls_unit_of_a_format_and_a_comment_stay_beside_the_value(self):
+        import xlrd
+        from xlrd.sheet import Cell
+        number, text = xlrd.XL_CELL_NUMBER, xlrd.XL_CELL_TEXT
+        cells = [[Cell(text, "code"), Cell(text, "len")], [Cell(text, "A"), Cell(number, 12.5)]]
+        sheet = types.SimpleNamespace(
+            nrows=2, row=lambda index: cells[index], cell_xf_index=lambda row, column: column,
+            cell_note_map={(1, 1): types.SimpleNamespace(text="at 20 C")})
+        formats = {5: types.SimpleNamespace(format_str='0.0" mm"'), 0: types.SimpleNamespace(format_str="General")}
+        book = types.SimpleNamespace(
+            sheet_names=lambda: ["S"], sheet_by_name=lambda name: sheet, datemode=0, format_map=formats,
+            xf_list=[types.SimpleNamespace(format_key=0), types.SimpleNamespace(format_key=5)],
+            release_resources=lambda: None)
+        with mock.patch.object(xlrd, "open_workbook", return_value=book):
+            rows, gaps = self.read("x.xls", b"mock")
+        self.assertEqual((rows, gaps), ([{"code": "A", "len": "12.5", "len (format)": '0.0" mm"',
+                                          "len (comment)": "at 20 C"}], []))
+
+        def refuse_formats(*_, formatting_info, **__):
+            if formatting_info:
+                raise NotImplementedError("formats")
+            return book
+        with mock.patch.object(xlrd, "open_workbook", side_effect=refuse_formats):
+            rows, gaps = self.read("y.xls", b"mock without formats")
+        self.assertEqual(rows, [{"code": "A", "len": "12.5", "len (comment)": "at 20 C"}])
+        self.assertIn("a unit or a percent sign of a format is absent", gaps[0])
 
     def test_xls_cell_text_converts_each_cell_type(self):
         import xlrd
@@ -379,7 +636,7 @@ class ExtractTablesTest(unittest.TestCase):
     def test_row_file_holds_a_repeated_column_name(self):
         (self.src / "quarx.csv").write_text("code,code\nA,B\n", encoding="utf-8")
         self.run_main(["quarx.csv"])
-        self.assertEqual(self.rows()[0]["columns"], [["code", "A"], ["code", "B"]])
+        self.assertEqual(self.rows()[0]["columns"], [["code", "A"], ["code (column 2)", "B"]])
 
     def test_table_reader_imports_no_docling_module(self):
         import ast
@@ -494,13 +751,6 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertEqual(entry["notes"], ["repeated key z at rep.json", "z: 2", "repeated key a at rows",
                                           "repeated key q at rows.n"])
 
-    def test_json_nan_goes_to_the_error_document(self):
-        reason = self.check_broken("nan.json", b'[{"a": NaN}]')
-        self.assertIn("NaN", reason)
-        errors = [json.loads(line) for line in (self.out / "errors.jsonl").read_text().splitlines()]
-        self.assertEqual([(line["step"], line["record"], line["reason"]) for line in errors],
-                         [("extract", None, reason)])
-
     def test_json_rows_come_from_a_generator(self):
         path = self.src / "items.json"
         path.write_text('[{"code": "A"}, {"code": "B"}]', encoding="utf-8")
@@ -563,7 +813,8 @@ class ExtractTablesTest(unittest.TestCase):
         manifest = self.run_main(["quarx.csv"])
         self.assertEqual(manifest["extracted"], ["t0"])
         self.assertEqual(manifest["files"][0]["table"], [{"table": "quarx.csv", "rows": 3, "read": 3,
-                                                          "header": ["columns: code", 'separator: ","']}])
+                                                          "header": ["columns: code", 'separator: ","'],
+                                                          "columns": ["code"]}])
 
     def test_keep_rule_reads_again_a_table_entry_with_fewer_rows_read_than_rows(self):
         (self.src / "quarx.tsv").write_text("code\nA\nB\n", encoding="utf-8")
@@ -574,7 +825,8 @@ class ExtractTablesTest(unittest.TestCase):
         again = self.run_main(["quarx.tsv"])
         self.assertEqual((again["extracted"], again["kept"]), (["t0"], []))
         self.assertEqual(again["files"][0]["table"], [{"table": "quarx.tsv", "rows": 2, "read": 2,
-                                                       "header": ["columns: code", 'separator: "\\t"']}])
+                                                       "header": ["columns: code", 'separator: "\\t"'],
+                                                       "columns": ["code"]}])
 
     def test_entry_class_of_a_table_suffix_reads_no_file(self):
         for name in ("a.csv", "b.TSV", "c.xlsx", "d.xls", "e.parquet", "f.tabs", "g.xml", "h.json"):

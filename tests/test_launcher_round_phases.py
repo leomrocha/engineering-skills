@@ -27,7 +27,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_measurement_change_detection_uses_local_imports_without_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             kb = root / 'kb'
             kb.mkdir()
             (kb / 'benchmark.py').write_text('import scores\n')
@@ -38,6 +38,31 @@ class ScheduleTests(unittest.TestCase):
                              {'kb/benchmark.py', 'kb/scores.py', 'kb/common_score.py',
                               'pyproject.toml', 'kb/benchmark/version.json'})
 
+    def test_measurement_inputs_hold_each_data_file_that_a_measuring_module_names(self):
+        import ast
+        root = Path(__file__).resolve().parents[1]
+        found = phases.measurement_inputs(root)
+        for name in ('kb/ontology.sql', 'kb/schema.sql', 'kb/checks.json', 'kb/triage_rules.json', 'uv.lock',
+                     'kb/ontology-engineering/oops_catalogue.json', 'tests/fixtures/ontology_defects.json',
+                     'skills/knowledge-curation/agents/benchmark-answer.md'):
+            self.assertIn(name, found)
+        self.assertTrue(all((root / name).is_file() for name in found))
+        self.assertIn('kb/ontology-engineering/checks.json', found)
+        # A prompt of the build is no part of the measure: the comparison tests it.
+        self.assertNotIn('skills/knowledge-curation/agents/pdf.md', found)
+
+    def test_a_new_data_constant_of_a_measuring_module_is_a_measurement_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / 'kb/limits').mkdir(parents=True)
+            (root / 'kb/benchmark.py').write_text("LIMITS = 'kb/limits/new.json'\nABSENT = 'kb/absent.json'\n"
+                                                  "SCRIPT = 'local.sql'\nOUTSIDE = '../outside.json'\n")
+            (root / 'kb/limits/new.json').touch()
+            (root / 'kb/local.sql').touch()
+            self.assertEqual(phases.measurement_inputs(root),
+                             {'kb/benchmark.py', 'kb/limits/new.json', 'kb/local.sql', 'pyproject.toml',
+                              'kb/benchmark/version.json'})
+
     def test_manager_scope_and_limit(self):
         task = dict(id='x', kind='change', scope='generic', title='x', proposal='', commit='', task='x')
         for tasks in ([task], [dict(task, scope='loop')] * 2,
@@ -47,7 +72,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_only_collected_proposal_and_sibling_patch(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             file = Path('tmp/improvement-loop/loops/a/iteration-1/proposals/P-1.json')
             path = root / file
             path.parent.mkdir(parents=True)
@@ -73,7 +98,7 @@ class GitCustodyTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.git('init', '-q', '-b', 'master')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.invalid')
@@ -113,6 +138,10 @@ class GitCustodyTests(unittest.TestCase):
             git_op(self.root, 'commit', 1, 1, '1')
         receipt = self.root / phases.WORK / 'dispatch/round-1-L1/operations/round-change-1-tests.json'
         receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps(dict(status='done', result=dict(
+            candidate_sha256=checked['patch_sha256'], tests=2, skips=2, failures=0, errors=0, exit_code=0))))
+        with self.assertRaisesRegex(ValueError, 'test receipt'):
+            git_op(self.root, 'commit', 1, 1, '1')
         receipt.write_text(json.dumps(dict(status='done', result=dict(candidate_sha256=checked['patch_sha256'],
                                                                      tests=1, failures=0, errors=0, exit_code=0))))
         result = git_op(self.root, 'commit', 1, 1, '1')
@@ -144,7 +173,7 @@ class RoundDecisionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.ctx = SimpleNamespace(root=self.root, round=1, launch=1, seed=1)
         self.folder = phases.WORK / 'rounds/round-1'
         (self.root / self.folder).mkdir(parents=True)
@@ -182,7 +211,7 @@ class RoundDecisionTests(unittest.TestCase):
         def fixed(key, argv):
             calls.append(key)
             code = int(key == 'test-run-stop-1')
-            return dict(exit_code=code, errors=0, failures=code, changed=True, ok=True)
+            return dict(exit_code=code, tests=1, errors=0, failures=code, changed=True, ok=True)
         def worker(key, role, brief, schema):
             calls.append(key)
             return dict(changed=True, not_done='', error='')
@@ -191,6 +220,39 @@ class RoundDecisionTests(unittest.TestCase):
         self.assertEqual(results['run2']['exit_code'], 0)
         self.assertEqual(calls, ['test-run-stop-1','test-fix-snapshot','test-fixer-stop','test-fix-inspect','test-run-stop-2',
                                  'test-fix-commit'])
+
+    def test_a_run_without_an_executed_test_is_blocked_and_starts_no_fixer(self):
+        self.ctx.call = lambda *args: self.fail('no failure exists for the fixer')
+        for result, text in [
+                (dict(ids=0, exit_code=0, tests=0, failures=0, errors=0, skips=0), '0 test identifiers'),
+                (dict(ids=0, exit_code=5, tests=0, failures=0, errors=0, skips=0), '0 test identifiers'),
+                (dict(ids=3, exit_code=0, tests=3, failures=0, errors=0, skips=3), '3 tests, 3 skipped'),
+                (dict(ids=2, exit_code=5, tests=1, failures=0, errors=0, skips=1, executed=0), '1 tests, 1 skipped')]:
+            with self.subTest(result=result):
+                self.ctx.fixed = lambda key, argv: result
+                cycle = phases.test_cycle(self.ctx, self.ids, phases.WORK / 'logs/round-1-L1')
+                self.assertIn('no test ran', cycle['blocked'])
+                self.assertIn(text, cycle['blocked'])
+                self.assertIn(str(self.ids), cycle['blocked'])
+        cycle = phases.test_cycle(SimpleNamespace(fixed=lambda *_: dict(
+            ids=2, exit_code=0, tests=1, failures=0, errors=0, skips=1, executed=1)), self.ids, phases.WORK / 'logs')
+        self.assertNotIn('blocked', cycle)
+        # A result of an earlier version has no key skips.
+        self.ctx.fixed = lambda key, argv: dict(exit_code=0, tests=2, failures=0, errors=0)
+        self.assertNotIn('blocked', phases.test_cycle(self.ctx, self.ids, phases.WORK / 'logs/round-1-L1'))
+
+    def test_second_run_without_an_executed_test_commits_nothing(self):
+        def fixed(key, argv):
+            self.assertNotIn('commit', key)
+            if key == 'test-run-stop-1':
+                return dict(ids=1, exit_code=1, tests=1, failures=1, errors=0, skips=0)
+            if key == 'test-run-stop-2':
+                return dict(ids=1, exit_code=0, tests=1, failures=0, errors=0, skips=1)
+            return dict(ok=True, changed=True)
+        self.ctx.fixed = fixed
+        self.ctx.call = lambda *args: dict(changed=True, not_done='', error='')
+        cycle = phases.test_cycle(self.ctx, self.ids, phases.WORK / 'logs/round-1-L1')
+        self.assertIn('no test ran', cycle['blocked'])
 
     def test_prior_revert_requires_linked_finding_and_live_receipt(self):
         sha = '1' * 40
@@ -208,6 +270,36 @@ class RoundDecisionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'one live'):
             phases.earlier_revert(self.ctx, task, collection, 1)
 
+    def test_a_revert_finds_a_commit_that_the_shortened_suspect_list_leaves_out(self):
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=', *args], cwd=self.root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        if not (self.root / '.git').exists():
+            git('init', '-q')
+        commits = []
+        for n in range(4):
+            git('commit', '-q', '--allow-empty', '-m', f'c{n}')
+            commits.append(git('rev-parse', 'HEAD'))
+        self.ctx.round = 2
+        receipt = self.root / self.folder / 'launch-1/applied-1.json'
+        receipt.parent.mkdir()
+        name = 'tmp/improvement-loop/loops/a/iteration-2/report.md'
+        report = (self.root / name).with_suffix('.json')
+        report.parent.mkdir(parents=True)
+
+        def revert(commit, rest):
+            receipt.write_text(json.dumps(dict(hash=commit)))
+            finding = dict(suspects=[dict(commit=commits[3])], suspects_rest=rest)
+            report.write_text(json.dumps(dict(findings=dict(reopened_other_target=dict(findings=[finding])))))
+            return phases.earlier_revert(self.ctx, dict(commit=commit), dict(reopened=[], reports=[name]), 1)
+
+        command = f'git log --format="%H %s" {commits[0]}..{commits[3]}'
+        self.assertEqual(revert(commits[1], command), commits[1])
+        for commit, rest in ((commits[0], command), (commits[1], None),
+                             (commits[1], f'git log {"0" * 40}..{commits[3]}')):
+            with self.subTest(rest=rest), self.assertRaisesRegex(ValueError, 'links this commit'):
+                revert(commit, rest)
+
     def test_missing_benchmark_probe_blocks_generic_comparison(self):
         config = self.root / phases.TARGETS
         config.parent.mkdir(parents=True)
@@ -222,6 +314,23 @@ class RoundDecisionTests(unittest.TestCase):
         self.assertEqual(phases.missing_probe_inputs(self.ctx, probes), ['one', 'two'])
 
     def test_round_holds_generic_proposal_and_skips_apply_when_probes_missing(self):
+        summary = self.hold_generic_proposal(dict(ok=True, files=0, counts={'demo': 0}), None)
+        self.assertIn('missing benchmark probe inputs for demo', summary['failures'][0]['cause'])
+
+    def test_round_holds_generic_proposal_when_no_probe_build_can_run(self):
+        probe = self.root / phases.WORK / 'probe/demo.json'
+        probe.parent.mkdir(parents=True)
+        probe.write_text(json.dumps({'targets': ['sample.md']}))
+        (self.root / 'sample.md').write_text('local input')
+        summary = self.hold_generic_proposal(dict(ok=True, files=1, counts={'demo': 1}), 'fixture runtime cause')
+        cause = summary['failures'][0]['cause']
+        self.assertIn('no probe build can run on this host: fixture runtime cause', cause)
+        self.assertNotIn('missing benchmark probe', cause)
+        self.assertEqual(summary['applied'][0]['status'], 'held')
+        self.assertEqual(summary['held'], 1)
+        self.assertIn(cause, (self.root / phases.WORK / 'to-review.md').read_text())
+
+    def hold_generic_proposal(self, probes, runtime):
         from unittest.mock import patch
         config = self.root / phases.TARGETS
         config.parent.mkdir(parents=True)
@@ -234,7 +343,7 @@ class RoundDecisionTests(unittest.TestCase):
             if key == 'target-count':
                 return dict(targets=2, ok=True)
             if key == 'probe-sets':
-                return dict(ok=True, files=0, counts={'demo': 0})
+                return probes
             if key == 'round-collect':
                 (self.root / self.folder / 'collect.json').write_text(json.dumps(dict(proposals=[])))
             return {}
@@ -245,11 +354,12 @@ class RoundDecisionTests(unittest.TestCase):
             (self.root / self.folder / 'report-L1.md').write_text('Fixture report')
             return dict(changed=True, not_done='', note='', error='')
         self.ctx.fixed, self.ctx.call = fixed, worker
-        with patch('launcher_iteration.iteration', return_value=dict(end='complete', failures=[])):
+        with patch('launcher_iteration.iteration', return_value=dict(end='complete', failures=[])), \
+                patch('launcher_benchmark.probe_runtime_error', return_value=runtime):
             summary = phases.run_round(self.ctx)
         self.assertNotIn('apply-1', commands)
         self.assertEqual(summary['applied'][0]['hash'], '')
-        self.assertIn('missing benchmark probe inputs for demo', summary['failures'][0]['cause'])
+        return summary
 
     def test_unavailable_sandbox_never_dispatches_test_fixer(self):
         self.ctx.fixed = lambda key, argv: {'sandbox_unavailable': True, 'exit_code': 126}
@@ -305,6 +415,20 @@ class RoundDecisionTests(unittest.TestCase):
         with patch.dict(sys.modules, launcher_benchmark=SimpleNamespace(generalize=generalize)):
             checks = phases.generalization_checks(self.ctx, self.folder, self.folder/'launch-1', applied,
                                                   {}, lambda label, reason: lost.append(reason))
-        self.assertEqual(checks, [dict(check=1, changes=1, ran=False, passed=False)])
+        self.assertEqual(checks, [dict(check=1, changes=1, ran=False, passed=False,
+                                       coverage='coverage of the source types not recorded')])
         self.assertNotIn('reverted', applied[0])
         self.assertEqual(lost, ['missing frozen source revision'])
+
+    def test_passed_comparison_stands_beside_the_source_types_without_a_probe(self):
+        applied = [dict(id='one', scope='generic', kind='apply-proposal', hash='1'*40)]
+        text = 'demo: source types with a probe: html (2 of 2 sources); source types without a probe: pdf (7 sources)'
+        outcome = lambda *args: {'ran': True, 'passed': True, 'bad_measures': 0}
+        with patch.dict(sys.modules, launcher_benchmark=SimpleNamespace(generalize=outcome)):
+            checks = phases.generalization_checks(self.ctx, self.folder, self.folder/'launch-1', applied,
+                                                  {'coverage_text': text}, self.fail)
+        self.assertEqual(checks, [dict(check=1, changes=1, ran=True, passed=True, coverage=text)])
+
+
+if __name__ == '__main__':
+    unittest.main()

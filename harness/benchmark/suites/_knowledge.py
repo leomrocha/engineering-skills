@@ -227,12 +227,12 @@ def vectors_on(source, target):
     if not place.exists():
         shutil.copyfile(target, place)     # a cache file of this run, no knowledge base
     local_models.change(vectors=True, model=MODEL)
-    model, size, full, path = local_models.vector_choice(local_models.settings(), source)
+    record = local_models.vector_model(local_models.settings(), source)
     atexit.register(local_models.stop)
     end = time.monotonic() + 90
     while time.monotonic() < end:
-        if local_models.request('search', 5, wait=True, index=str(path), model=model, size=size, full_size=full,
-                                text='start', kinds=['statement'], limit=1) is not None:
+        if local_models.request('search', 5, wait=True, index=record['index'], model=record, size=record['size'],
+                                full_size=record['full_size'], text='start', kinds=['statement'], limit=1) is not None:
             return
     raise TimeoutError('the local model process gave no answer in 90 s')
 

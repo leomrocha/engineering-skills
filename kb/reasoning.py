@@ -16,6 +16,7 @@ a kb:violates fact whose premises are the claims, so each conclusion that uses o
 subjects that share an identifying value give a kb:possibleSameAs fact. No rule copies facts across it. An asserted
 owl:sameAs keeps its OWL 2 RL effect. identity='merge' gives the closure of the OWL 2 RL specification.
 """
+from datetime import date, timedelta
 import hashlib
 import json
 import re
@@ -25,8 +26,10 @@ from fact_attestations import OCCURRENCE_PREFIX
 from relational import identity as _identity
 from row_write import write
 from rule_evaluation import (  # noqa: F401  (the names of the compiler stay available here)
-    EVALUATION, NUMERIC, SAME, SHARED_VALUE_RULES, VIOLATION, Evaluation, _is_var, _literal, compile_pattern, drop_facts,
-    fact_id, number, number_test, open_facts, patterns_of, read_only, register, rule_only, run_rule, stored_fact_id)
+    ALWAYS, EVALUATION, LIST_START, NUMERIC, SAME, SHARED_VALUE_RULES, VIOLATION, Evaluation, _is_var, _literal, common,
+    compile_pattern, drop_facts, fact_id, fact_periods, has_supports, invalid_dates, joined, list_members, list_tables, number, number_test,
+    numeric, open_facts, open_lists, patterns_of, read_only, readable, register, rule_only, run_rule, stored_fact_id,
+    unread_lists, valid_at, without)
 import units
 
 POSSIBLE_IDENTITY = 'kb:possibleSameAs'
@@ -51,6 +54,7 @@ def validate(db, sql):
     temporary = db.execute("SELECT 1 FROM temp.sqlite_schema WHERE name='active_fact'").fetchone() is None
     if temporary:
         db.execute('CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact')
+    list_tables(db)
     try:
         cursor = db.cursor()
         db.set_authorizer(rule_only)
@@ -65,7 +69,7 @@ def validate(db, sql):
         raise ValueError('invalid rule body: ' + str(error)) from error
     finally:
         if temporary:
-            db.execute('DROP VIEW temp.active_fact')
+            drop_facts(db)
 
 
 def rule_record(rule):
@@ -90,21 +94,66 @@ def rule_record(rule):
 
 
 def active_rules(db, as_of, kinds=('owl2rl', 'kb')):
-    valid = "status='active' AND (valid_from IS NULL OR valid_from<=:d) AND (valid_until IS NULL OR valid_until>:d)"
-    names = {f'k{i}': kind for i, kind in enumerate(kinds)}
-    marks = ','.join(':' + k for k in names)
-    rules = db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql FROM kb_inference_rule r
-        WHERE kind IN ({marks}) AND {valid}
-          AND version=(SELECT max(version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id AND {valid.replace('status', 'v.status')})
-        ORDER BY stratum,priority,rule_id""", dict(names, d=as_of)).fetchall()
+    """The rules of the date as_of: the highest active version of each rule at the date. as_of None: each version of
+    rule_periods."""
+    marks = ','.join('?' * len(kinds))
+    if as_of is None:
+        versions = rule_periods(db, kinds)
+        rules = [rule for rule in db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql
+            FROM kb_inference_rule WHERE kind IN ({marks}) ORDER BY stratum,priority,rule_id,version""", kinds).fetchall()
+            if (rule[0], rule[1]) in versions]
+    else:
+        rules = db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql FROM kb_inference_rule r
+        WHERE kind IN ({marks}) AND status='active' AND {valid_at(as_of, 'r.')}
+          AND version=(SELECT max(version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id AND v.status='active' AND {valid_at(as_of, 'v.')})
+        ORDER BY stratum,priority,rule_id""", kinds).fetchall()
     strata = run_order(db, rules)
-    return sorted(((*rule[:3], strata[rule[0]], *rule[4:]) for rule in rules), key=lambda rule: (rule[3], rule[4], rule[0]))
+    return sorted(((*rule[:3], strata[rule[0]], *rule[4:]) for rule in rules), key=lambda rule: (rule[3], rule[4], rule[0], rule[1]))
+
+
+def day_period(day):
+    """The period of one day."""
+    return ((day, None if day == date.max.isoformat() else (date.fromisoformat(day) + timedelta(days=1)).isoformat()),)
+
+
+def rule_periods(db, kinds=('owl2rl', 'kb')):
+    """{(rule ID, version): period} for a question without a date: the days on which this version is the highest active one."""
+    stored, found = {}, {}
+    for rule_id, version, start, end in db.execute(
+            f"""SELECT rule_id,version,valid_from,valid_until FROM kb_inference_rule WHERE status='active'
+                AND kind IN ({','.join('?' * len(kinds))}) ORDER BY rule_id,version DESC""", tuple(kinds)):
+        stored.setdefault(rule_id, []).append((version, (readable(start), readable(end))))
+    for rule_id, versions in stored.items():
+        days = sorted({day for _, dates in versions for day in dates if day})
+        for start, end in zip([None, *days], [*days, None]):
+            version = next((v for v, dates in versions if common((dates,), ((start, end),)) == ((start, end),)), None)
+            if version is not None:
+                found.setdefault((rule_id, version), []).append((start, end))
+    return {key: joined(spans) for key, spans in found.items()}
+
+
+def earlier_versions(db, as_of, rules):
+    """The rules that run in a version below their highest one, because the higher version ended or was withdrawn: rule ID,
+    version, newer version with its status and its dates. A version that starts after as_of is no higher version yet."""
+    ran, rows = {}, []
+    for rule in rules:
+        ran[rule[0]] = max(rule[1], ran.get(rule[0], 0))
+    for rule_id, version, status, start, end in db.execute(
+            """SELECT rule_id,version,status,valid_from,valid_until FROM kb_inference_rule r
+               WHERE version=(SELECT max(v.version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id
+                 AND (?1 IS NULL OR v.valid_from IS NULL OR v.valid_from<=?1 OR date(v.valid_from) IS NOT v.valid_from))
+               ORDER BY rule_id""", (as_of,)):
+        if version > ran.get(rule_id, version):
+            rows.append(dict(rule_id=rule_id, version=ran[rule_id], newer_version=version, newer_status=status,
+                             newer_valid_from=start, newer_valid_until=end))
+    return rows
 
 
 def conclusions_and_negations(db, rules):
     """{rule ID: (conclusion, [negated])}, each as (predicate, class). None stands for any predicate or any class.
 
-    The class is set for rdf:type with a named class in a pattern. A rule of kind owl2rl negates nothing."""
+    The class is set for rdf:type with a named class in a pattern. A rule of kind owl2rl negates nothing. Two versions of
+    one rule (a question without a date) give one row: what each of them negates, and their common conclusion."""
     patterns, result = patterns_of(db, rules), {}
 
     def term(triple):
@@ -112,7 +161,7 @@ def conclusions_and_negations(db, rules):
         return None if _is_var(triple[1]) else triple[1], triple[2] if named else None
 
     for rule in rules:
-        pattern = patterns.get((rule[0], rule[1]))
+        pattern, other = patterns.get((rule[0], rule[1])), result.get(rule[0])
         declared = exceptions(db, rule[0], rule[1])
         if pattern:
             groups = [term(triple) for group in pattern.get('negated', []) for triple in group]
@@ -121,6 +170,9 @@ def conclusions_and_negations(db, rules):
             result[rule[0]] = term(pattern['head']), negated
         else:
             result[rule[0]] = (rule[5], None), [(name, None) for name in declared]
+        if other:
+            (first, negated), (second, more) = other, result[rule[0]]
+            result[rule[0]] = tuple(a if a == b else None for a, b in zip(first, second)), negated + [x for x in more if x not in negated]
     return result
 
 
@@ -139,11 +191,11 @@ def _reads(db, rules):
     for rule_id, version, kind, *_ in rules:
         pattern = patterns.get((rule_id, version))
         if not pattern:
-            result[rule_id] = [(None, None)] if kind == 'kb' else []
+            result[rule_id] = [(None, None)] if kind == 'kb' else result.get(rule_id, [])
             continue
         reads = [(None if _is_var(t[1]) else t[1], t[2] if t[1] == 'rdf:type' and not _is_var(t[2]) else None)
                  for t in pattern['body']]
-        result[rule_id] = reads if kind == 'kb' or all(possible(term) for term in reads if term[0]) else []
+        result[rule_id] = result.get(rule_id, []) + reads if kind == 'kb' or all(possible(term) for term in reads if term[0]) else result.get(rule_id, [])
     return result
 
 
@@ -224,6 +276,10 @@ def check_negation(body_sql, declared, kind='kb'):
     An aggregate of a rule of kind kb needs a declared predicate too: a later fact can change its value, so a conclusion
     can lose its support. run_order then puts the rule above each producer of that predicate. A rule of kind owl2rl
     uses aggregates to select one proof."""
+    if kind == 'owl2rl':
+        # The reader of the lists tests the end of a list. It negates no conclusion of a rule.
+        for name in LIST_START.findall(body_sql):
+            body_sql = body_sql.replace(list_members(name), '')
     if kind == 'kb' and not declared and aggregates(body_sql):
         raise ValueError(f'a rule body with {aggregates(body_sql)[0]}() must declare each predicate that it aggregates '
                          'in kb_rule_exception')
@@ -297,9 +353,10 @@ def runnable_rules(db, rules, excluded=None):
         rest = [rule for rule in rest if rule[0] not in excluded]
 
 
-def rule_digest(db, rules):
-    """The digest of a run: the version of the evaluation and the rules. A run of another evaluation has another digest."""
-    state = hashlib.sha256(json.dumps(['evaluation', EVALUATION]).encode() + b'\n')
+def rule_digest(db, rules, evaluation=None):
+    """The digest of a run: the version of the evaluation and the rules. A run of another evaluation has another digest.
+    evaluation: another version than EVALUATION."""
+    state = hashlib.sha256(json.dumps(['evaluation', evaluation or EVALUATION]).encode() + b'\n')
     for rule in rules:
         state.update(json.dumps([rule[0], rule[1], rule[3], rule[4], rule[6]]).encode() + b'\n')
     return state.hexdigest()
@@ -340,25 +397,40 @@ def ungrounded(db):
     return sorted(set(proofs) - grounded(leaves, proofs.items()))
 
 
-SUPPORT_COLUMNS = ('passage_id', 'status', 'valid_from', 'valid_until', 'annotations')
+SUPPORT_COLUMNS = ('passage_id', 'status', 'valid_from', 'valid_until', 'annotations', 'support_key')
 
 
 def fact_supports(db, fact_id, schema='main'):
-    """The passages that state an asserted fact, as dicts of SUPPORT_COLUMNS: the passage of kb_fact first, then the
-    others in the order of their insert. A derived fact gives an empty list. The passage of kb_fact without a row in
-    src_fact_passage, or in a database without this table, has the status active and the dates of kb_fact."""
-    stored = db.execute(f"SELECT 1 FROM {schema}.sqlite_schema WHERE name='src_fact_passage'").fetchone()
-    annotations = 'annotations' if stored or any(
+    """The statements of the passages that state an asserted fact, as dicts of SUPPORT_COLUMNS: the passage of kb_fact
+    first, then the others in the order of their insert. Of one passage, an active statement without an end comes first.
+    A derived fact gives an empty list. The passage of kb_fact without a row in src_fact_passage, or in a database
+    without this table, has the status active and the dates of kb_fact. support_key is '' for the first statement of a
+    passage; a further one has another interval or another applicability."""
+    names = {row[1] for row in db.execute(f"PRAGMA {schema}.table_info(src_fact_passage)")}
+    annotations = 'annotations' if names or any(
         row[1] == 'annotations' for row in db.execute(f'PRAGMA {schema}.table_info(kb_fact)')) else 'NULL'
-    fact = db.execute(f"SELECT passage_id,'active',valid_from,valid_until,{annotations} FROM {schema}.kb_fact "
+    fact = db.execute(f"SELECT passage_id,'active',valid_from,valid_until,{annotations},'' FROM {schema}.kb_fact "
                       "WHERE fact_id=? AND origin='asserted'", (fact_id,)).fetchone()
     if fact is None:
         return []
-    rows = db.execute(f"SELECT {','.join(SUPPORT_COLUMNS)} FROM {schema}.src_fact_passage WHERE fact_id=? "
-                      'ORDER BY passage_id<>?,_created_at,passage_id', (fact_id, fact[0])).fetchall() if stored else []
+    columns = ','.join(c if c in names else "''" for c in SUPPORT_COLUMNS)
+    rows = db.execute(f"SELECT {columns} FROM {schema}.src_fact_passage WHERE fact_id=? ORDER BY passage_id<>?,"
+                      'min(_created_at) OVER (PARTITION BY passage_id),passage_id,'
+                      "status<>'active' OR valid_until IS NOT NULL,_created_at,rowid",
+                      (fact_id, fact[0])).fetchall() if names else []
     if not rows or rows[0][0] != fact[0]:
         rows.insert(0, fact)
     return [dict(zip(SUPPORT_COLUMNS, row)) for row in rows]
+
+
+# The active facts of one date as SQL text with two literals of the date, for the tools of tools/kb-identity. A run reads the
+# facts through open_facts.
+ACTIVE_FACT = f"""CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f
+    WHERE subject NOT GLOB '{OCCURRENCE_PREFIX}*' AND predicate NOT GLOB '{OCCURRENCE_PREFIX}*'
+    AND (object_kind='literal' OR object NOT GLOB '{OCCURRENCE_PREFIX}*')
+    AND (origin='derived'
+    OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))
+    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace))"""
 
 
 def clear_derived(db):
@@ -368,20 +440,13 @@ def clear_derived(db):
     write(db, 'kb_reasoning_run', delete=True)
 
 
-ACTIVE_FACT = f"""CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f
-    WHERE subject NOT GLOB '{OCCURRENCE_PREFIX}*' AND predicate NOT GLOB '{OCCURRENCE_PREFIX}*'
-    AND (object_kind='literal' OR object NOT GLOB '{OCCURRENCE_PREFIX}*')
-    AND (origin='derived'
-    OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))
-    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace))"""
-
-
 # Each query returns the declaration premises as a JSON array, then the subject and the property. The values follow
 # from active_fact, except for cls-maxqc3, which counts the values of one class.
+CARDINAL = f"m.object_kind='literal' AND m.datatype IN ({','.join(map(_literal, NUMERIC))})"
 _RESTRICTION = """SELECT json_array(m.fact_id,q.fact_id%s,t.fact_id),t.subject,q.object%s FROM active_fact m
   JOIN active_fact q ON q.subject=m.subject AND q.predicate='owl:onProperty'%s
   JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.subject AND t.object_kind='entity'
-  WHERE m.predicate='%s' AND m.object='1' AND m.datatype='xsd:nonNegativeInteger'%s"""
+  WHERE m.predicate='%s' AND """ + CARDINAL + """ AND same_value(m.object,'1')%s"""
 _ON_CLASS = " JOIN active_fact c ON c.subject=m.subject AND c.predicate='owl:onClass'"
 ONE_VALUE = {
     'owl2rl:prp-fp': """SELECT DISTINCT json_array(d.fact_id),f.subject,f.predicate,NULL FROM active_fact d
@@ -418,16 +483,59 @@ def _reaches(db, start, goal):
         SELECT 1 FROM up WHERE node=?""", (start, *NARROWER, goal)).fetchone() is not None
 
 
-def relation_of_values(db, a, b):
+def statement_conditions(annotations):
+    """Each declared applicability of a fact. rule_evaluation.open_facts writes the list applicability_of_statements for a
+    fact that its passages state for different conditions. An empty object is a statement without conditions."""
+    several = json.loads(annotations).get('applicability_of_statements') if annotations else None
+    return several or [applicability(annotations)]
+
+
+def conditions_of_facts(facts):
+    """The declared conditions of several facts: ({key: [each different value]}, 'MIXED' when one key has two values, else
+    None). facts: rows with annotations. No source states that facts with two values of one condition hold together."""
+    found = {}
+    for key, value in (pair for note in facts for declared in statement_conditions(note) for pair in declared.items()):
+        values = found.setdefault(key, [])
+        if not any(units.equal_values(value, other, numeric_text=True) for other in values):
+            values.append(value)
+    return found, 'MIXED' if any(len(values) > 1 for values in found.values()) else None
+
+
+def _conditions_field(annotations):
+    """The declared conditions of one fact as {key: value}, or as {key: [each value]} when its statements differ."""
+    return {key: values[0] if len(values) == 1 else values for key, values in conditions_of_facts([annotations])[0].items()}
+
+
+def conditions_below(db, facts):
+    """conditions_of_facts for the assertions among the fact IDs facts of active_fact, as fields of a row."""
+    notes = [row[0] for fid in sorted(facts) for row in db.execute(
+        "SELECT annotations FROM active_fact WHERE fact_id=? AND origin='asserted' AND annotations IS NOT NULL", (fid,))]
+    return condition_fields(notes)
+
+
+def condition_fields(notes):
+    """The fields conditions and conditions_state of a row, from the annotations of its assertions. No field without conditions."""
+    found, state = conditions_of_facts(notes)
+    return dict(dict(conditions=found) if found else {}, **(dict(conditions_state=state) if state else {}))
+
+
+def _different_conditions(one, other):
+    """True when two declared applicabilities share a condition with two values, so that no case meets both."""
+    return any(key in other and not units.equal_values(other[key], value, numeric_text=True) for key, value in one.items())
+
+
+def relation_of_values(db, a, b, groups=None):
     """How two values of a property that allows one value relate. a and b are rows of active_fact as a dict.
 
     'agree'       equal numbers, equal quantities (1 km and 1000 m), one text in two languages, a stated identity, or one value narrower than the other.
-    'conditions'  both facts declare an applicability, and one shared condition has two values.
+    'conditions'  each statement of one fact has a condition with another value in each statement of the other fact. 20 and 20.0
+                  are one value. A statement without conditions holds for each condition.
     'different'   two literals, or two entities that a fact states to be different or disjoint.
     'unresolved'  two entities with no statement on their identity: two values, or two names of one thing.
+    groups: the result of different_groups, for a caller that compares many pairs.
     """
-    left, right = applicability(a['annotations']), applicability(b['annotations'])
-    if any(key in right and right[key] != value for key, value in left.items()):
+    if all(_different_conditions(one, other) for one in statement_conditions(a['annotations'])
+           for other in statement_conditions(b['annotations'])):
         return 'conditions'
     kinds = (a['object_kind'], b['object_kind'])
     if kinds == ('literal', 'literal'):
@@ -440,22 +548,61 @@ def relation_of_values(db, a, b):
         return 'different'
     if db.execute("""SELECT 1 FROM active_fact WHERE predicate IN ('owl:differentFrom','owl:disjointWith')
                      AND ((subject=? AND object=?) OR (subject=? AND object=?))""",
-                  (a['object'], b['object'], b['object'], a['object'])).fetchone() or _all_different(db, a['object'], b['object']):
+                  (a['object'], b['object'], b['object'], a['object'])).fetchone() or any(
+                      a['object'] in group and b['object'] in group for group in (different_groups(db) if groups is None else groups)):
         return 'different'
     if _reaches(db, a['object'], b['object']) or _reaches(db, b['object'], a['object']):
         return 'agree'
     return 'unresolved'
 
 
-def _all_different(db, x, y):
-    """True when one owl:AllDifferent or owl:AllDisjointClasses list holds both entities."""
-    return db.execute("""WITH RECURSIVE walk(owner,node) AS (
-        SELECT f.subject,f.object FROM active_fact f JOIN active_fact d ON d.subject=f.subject AND d.predicate='rdf:type'
-          AND d.object IN ('owl:AllDifferent','owl:AllDisjointClasses')
-          WHERE f.predicate IN ('owl:members','owl:distinctMembers')
-        UNION SELECT w.owner,r.object FROM walk w JOIN active_fact r ON r.subject=w.node AND r.predicate='rdf:rest')
-        SELECT 1 FROM walk w JOIN active_fact m ON m.subject=w.node AND m.predicate='rdf:first'
-        WHERE m.object IN (?,?) GROUP BY w.owner HAVING count(DISTINCT m.object)=2""", (x, y)).fetchone() is not None
+def different_groups(db):
+    """The groups of entities that differ from each other: the members of each owl:AllDifferent and owl:AllDisjointClasses
+    of the active facts, in each stored form of a list."""
+    groups = {}
+    if db.execute("""SELECT 1 FROM active_fact WHERE predicate='rdf:type' AND object IN ('owl:AllDifferent','owl:AllDisjointClasses')
+                     LIMIT 1""").fetchone():
+        for predicate in ('owl:members', 'owl:distinctMembers'):
+            for owner, member in db.execute(list_members(predicate) + """SELECT m.owner,m.ci FROM member m
+                    JOIN active_fact d ON d.subject=m.c AND d.predicate='rdf:type' AND d.object IN ('owl:AllDifferent','owl:AllDisjointClasses')"""):
+                groups.setdefault((predicate, owner), set()).add(member)
+    return list(groups.values())
+
+
+CARDINALITIES = ('owl:maxCardinality', 'owl:maxQualifiedCardinality', 'owl:minCardinality', 'owl:minQualifiedCardinality',
+                 'owl:cardinality', 'owl:qualifiedCardinality')
+
+
+def unchecked_restrictions(db, rules):
+    """The cardinality restrictions of the active facts that no rule of rules reads: restriction, property, predicate, value,
+    datatype, passage and reason."""
+    register(db)
+    read, patterns = set(), patterns_of(db, rules)
+    ids = {rule[0] for rule in rules}
+    for key in ((rule[0], rule[1]) for rule in rules if rule[2] == 'owl2rl' and rule[0] not in ONE_VALUE):
+        for triple in (patterns.get(key) or {}).get('body', ()):
+            if triple[1] in CARDINALITIES:
+                limits = [f for f in patterns[key].get('filters', ()) if triple[2] in (f[0], f[2])]
+                read.update(row[0] for row in db.execute(
+                    f"SELECT json_extract(premises,'$[0]') FROM ({compile_pattern([triple], ['x', 'x', 'x'], (), limits)})"))
+    for rule_id, name in (('owl2rl:cls-maxc2', 'owl:maxCardinality'), ('owl2rl:cls-maxqc3', 'owl:maxQualifiedCardinality')):
+        if rule_id in ids:
+            read.update(row[0] for row in db.execute(
+                f"SELECT fact_id FROM active_fact m WHERE predicate=? AND {CARDINAL} AND same_value(m.object,'1')", (name,)))
+    rows = []
+    for fid, subject, predicate, value, datatype, passage in db.execute(
+            f"""SELECT fact_id,subject,predicate,object,datatype,passage_id FROM active_fact
+                WHERE predicate IN ({','.join('?' * len(CARDINALITIES))}) ORDER BY subject,predicate,fact_id""", CARDINALITIES).fetchall():
+        if fid in read:
+            continue
+        reason = ('minimum or exact cardinality' if not predicate.startswith('owl:max') else
+                  'datatype that no rule reads' if datatype not in NUMERIC or number(value) is None else
+                  'value above 1' if number(value) > 1 else 'no active rule reads this value')
+        properties = [row[0] for row in db.execute(
+            "SELECT object FROM active_fact WHERE subject=? AND predicate='owl:onProperty' ORDER BY object", (subject,))]
+        rows.append(dict(restriction=subject, property=properties[0] if len(properties) == 1 else properties or None,
+                         predicate=predicate, value=value, datatype=datatype, passage_id=passage, reason=reason))
+    return rows
 
 
 def _records(cursor):
@@ -463,13 +610,17 @@ def _records(cursor):
     return [dict(zip(names, row)) for row in cursor]
 
 
-def find_value_conflicts(db, versions):
+def find_value_conflicts(db, versions, periods=None, differences=None):
     """The groups of values that disagree for one subject and one property that allows one value.
 
     versions maps the ID of each rule of the run to its version. Result rows: rule_id, version, subject, property,
     status ('conflict': at least two values cannot both hold; 'unresolved': no fact states that the values differ), premises (the declaration and the claims) and values (the claims).
+    periods: the periods of the facts of a question without a date (Evaluation.periods). Two values whose dates do not
+    meet are no conflict. A row then has the key period: the days on which two of its values disagree.
+    differences: a list that receives a row for the values of one subject and property that differ in their conditions
+    (by 'conditions') or in their dates (by 'dates'): by, subject, property, state 'DIFFERENT' and values.
     """
-    found = {}
+    found, groups, periods, apart = {}, None, periods or {}, {}
     for rule_id, sql in ONE_VALUE.items():
         if rule_id not in versions:
             continue
@@ -485,18 +636,31 @@ def find_value_conflicts(db, versions):
                     (row['object'], of_class)).fetchone() for row in rows if row['object_kind'] == 'entity'}
                 rows = [row for row in rows if typed.get(row['object'])]
                 declared += [typed[row['object']][0] for row in rows]
-            values, states = {}, set()
+            values, states, days = {}, set(), ()
+            if len(rows) > 1 and groups is None:
+                groups = different_groups(db)
             for i, a in enumerate(rows):
                 for b in rows[i + 1:]:
-                    state = relation_of_values(db, a, b)
-                    if state in ('different', 'unresolved'):
+                    state = relation_of_values(db, a, b, groups)
+                    shared = common(periods.get(a['fact_id'], ALWAYS), periods.get(b['fact_id'], ALWAYS)) if periods else ALWAYS
+                    if state in ('different', 'unresolved') and shared:
                         states.add(state)
                         values.update({a['fact_id']: a, b['fact_id']: b})
+                        days = joined(days + shared)
+                    elif state != 'agree':
+                        by = 'conditions' if state == 'conditions' else 'dates'
+                        apart.setdefault((by, subject, predicate), {}).update({a['fact_id']: a, b['fact_id']: b})
             if values:
                 found[subject, predicate] = dict(
                     rule_id=rule_id, version=versions[rule_id], subject=subject, property=predicate,
                     status='conflict' if 'different' in states else 'unresolved',
-                    premises=list(dict.fromkeys(declared + sorted(values))), values=list(values.values()))
+                    premises=list(dict.fromkeys(declared + sorted(values))), values=list(values.values()),
+                    **(dict(period=days) if days not in ((), ALWAYS) else {}))
+    if differences is not None:
+        differences += [dict(by=by, subject=subject, property=predicate, state='DIFFERENT', values=[
+            dict(value=row['object'], sources=[fid], **(dict(conditions=_conditions_field(row['annotations'])) if by == 'conditions'
+                                                        else dict(periods=[list(span) for span in periods[fid]] if fid in periods else [])))
+            for fid, row in sorted(rows.items())]) for (by, subject, predicate), rows in sorted(apart.items())]
     return list(found.values())
 
 
@@ -533,7 +697,7 @@ def compare_choices(db, violation_fact_id):
     conflict = next((row for row in stored_value_conflicts(db) if row['violation_fact_id'] == violation_fact_id), None)
     if conflict is None:
         raise ValueError('unknown value conflict ' + violation_fact_id)
-    as_of = db.execute('SELECT as_of FROM kb_reasoning_run').fetchone()[0]
+    as_of = db.execute('SELECT as_of FROM kb_reasoning_run').fetchone()[0] or None
     from consult import Case
     claims = [value['fact_id'] for value in conflict['values']]
     with Case(db, as_of, proofs=True) as case:
@@ -619,7 +783,11 @@ class GapSearch:
                 continue
             (a, *_), (b, *_) = sides
             if operator in ('=', '<>'):
-                if (str(a) == str(b)) != (operator == '='):
+                # The same comparison as in _compile: two numbers compare as numbers, and each other pair as text.
+                numbers = all(kind == 'literal' and datatype in NUMERIC if _is_var(side) else numeric(side)
+                              for side, (_, kind, datatype) in zip((left, right), sides))
+                equal = str(a) == str(b) or numbers and units.equal_values(str(a), str(b), numeric_text=True)
+                if equal != (operator == '='):
                     return False
             elif any(kind is not None and (kind != 'literal' or datatype not in NUMERIC) for _, kind, datatype in sides):
                 return False
@@ -750,7 +918,20 @@ def conditions_of(pattern, missing, bound):
             if {left, right} & free]
 
 
-def missing_premises(db, goal, as_of, kinds=('kb',), limit=None):
+def active_records(db, as_of):
+    """What the rules cannot read in the assertions of the date as_of (None: every one): open_lists, unread_lists,
+    unchecked_restrictions and invalid_dates (kb/rule_evaluation.py). The function writes no row."""
+    register(db)
+    rules = active_rules(db, as_of)
+    open_facts(db, as_of)
+    try:
+        return dict(open_lists=open_lists(db), unread_lists=unread_lists(db, rules),
+                    unchecked_restrictions=unchecked_restrictions(db, rules), invalid_dates=invalid_dates(db))
+    finally:
+        drop_facts(db)
+
+
+def missing_premises(db, goal, as_of, kinds=('kb',), limit=None, dated=None):
     """The rules that can conclude the goal triple, each with the smallest set of body patterns that no active fact meets.
 
     A row holds rule_id, version, missing (patterns, a free term starts with '?'), premises (fact IDs that exist) and
@@ -760,16 +941,24 @@ def missing_premises(db, goal, as_of, kinds=('kb',), limit=None):
     through names, for a missing pattern that another rule can conclude, the rows of that rule: {position in missing:
     rows}. ask holds the facts to establish along the shortest way through the rules. A way that needs its
     own goal again is left out. limit gives the count of rows for a caller that wants fewer; the default gives all.
+    as_of None: each fact and each rule counts, the ended ones too. dated: a list that receives the used facts and rules
+    with a start or an end date (dated_rows). The conclusions come from the rules at as_of and not from the stored run.
     """
-    drop_facts(db)
-    db.execute(ACTIVE_FACT % (_literal(as_of), _literal(as_of)))
-    try:
-        rules = active_rules(db, as_of, kinds)
+    from consult import Case
+    with Case(db, as_of) as case:
+        rules = [rule for rule in case.rules if rule[2] in kinds]
         patterns = patterns_of(db, rules)
         rules = [(rule[0], rule[1], patterns[rule[0], rule[1]]) for rule in rules if (rule[0], rule[1]) in patterns]
-        return _ways(db, rules, list(goal), (), {})[0][:limit]
-    finally:
-        drop_facts(db)
+        rows = _ways(db, rules, list(goal), (), {})[0][:limit]
+        if dated is not None:
+            todo, facts, used = list(rows), set(), set()
+            while todo:
+                row = todo.pop()
+                facts.update(row['premises'])
+                used.add((row['rule_id'], row['version']))
+                todo += [way for ways in row.get('through', {}).values() for way in ways]
+            dated += case.dated_rows(case.below(facts), used)
+    return rows
 
 
 def _goal_key(goal):
@@ -819,8 +1008,100 @@ def _ways(db, rules, goal, path, known):
     return result, met
 
 
+def fact_digest(db):
+    """The digest of the content of the assertions: the typed triple, the dates and the annotations of each fact and of each
+    further passage. A write time is no content."""
+    found, passages = hashlib.sha256(), {}
+    if has_supports(db):
+        for row in db.execute("""SELECT fact_id,passage_id,status,valid_from,valid_until,annotations FROM src_fact_passage
+                                 ORDER BY 1,2,3,4,5,6"""):
+            passages.setdefault(row[0], []).append(list(row))
+    for row in db.execute("""SELECT fact_id,subject,predicate,object,object_kind,datatype,language,valid_from,valid_until,annotations
+                             FROM kb_fact WHERE origin='asserted' ORDER BY fact_id"""):
+        row, rows = list(row), passages.get(row[0], ())
+        if len(rows) > 1 or any(statement[2] != 'active' for statement in rows):
+            # A withdrawal of an ended statement changes no date. settle_fact selects the dates and the annotations of kb_fact from the passages, by the present day.
+            row[7:] = rows
+        found.update(json.dumps(row, ensure_ascii=False).encode() + b'\n')
+    return found.hexdigest()
+
+
+def add_run_columns(db):
+    """Add the column fact_digest to kb_reasoning_run of a layer of an earlier version. Its rows keep null."""
+    columns = [row[1] for row in db.execute('PRAGMA main.table_info(kb_reasoning_run)')]
+    if columns and 'fact_digest' not in columns:
+        db.execute('ALTER TABLE main.kb_reasoning_run ADD COLUMN fact_digest TEXT')
+
+
+def last_run(db):
+    """The last stored run: run_id, as_of (None for a run without a date), rule_digest, fact_digest and time. None without a run."""
+    columns = [row[1] for row in db.execute('PRAGMA main.table_info(kb_reasoning_run)')]
+    if not columns:
+        return None
+    names = ['run_id', 'as_of', 'rule_digest', 'fact_digest', '_created_at']
+    row = db.execute(f"SELECT {','.join(name if name in columns else 'NULL' for name in names)} FROM kb_reasoning_run "
+                     'ORDER BY rowid DESC LIMIT 1').fetchone()
+    if row is None:
+        return None
+    run = dict(zip(names, row))
+    return dict(run, as_of=run['as_of'] or None, time=run.pop('_created_at'))
+
+
+def changed_since_run(db):
+    """The state of the stored conclusions against the present records: dict(state, as_of, reasons, facts, rules, withdrawals).
+
+    state: 'current' (the assertions and the rules equal those of the last run), 'stale' (they differ), 'unknown' (the run
+    holds no digest of the facts and no row has a later write time) or 'no run'. facts, rules and withdrawals name the
+    rows with a write time after the run. Such a list can be empty in the state stale: a merge keeps earlier write times."""
+    run = last_run(db)
+    if run is None:
+        return dict(state='no run', as_of=None, reasons=['no reasoning run'], facts=[], rules=[], withdrawals=[])
+    later = {}
+    for name, sql in (('facts', "SELECT fact_id FROM kb_fact WHERE origin='asserted' AND _last_updated_at>? ORDER BY 1"),
+                      ('rules', 'SELECT rule_id,version FROM kb_inference_rule WHERE _last_updated_at>? ORDER BY 1,2'),
+                      ('withdrawals', "SELECT withdrawal_id FROM hist_record_withdrawal WHERE table_name IN "
+                                      "('kb_fact','kb_inference_rule','kb_fact_correction') AND _created_at>? ORDER BY 1")):
+        if name == 'facts' and has_supports(db):
+            sql = sql.replace('ORDER BY 1', "UNION SELECT fact_id FROM src_fact_passage WHERE _last_updated_at>?1 ORDER BY 1")
+        try:
+            rows = db.execute(sql, (run['time'],)).fetchall() if run['time'] else []
+        except sqlite3.OperationalError:
+            rows = []  # a layer of an earlier version without this table or its write times
+        later[name] = [row[0] if len(row) == 1 else list(row) for row in rows]
+    reasons = []
+    rules = active_rules(db, run['as_of'])
+    if run['rule_digest'] != rule_digest(db, rules):
+        earlier = next((v for v in range(1, EVALUATION) if run['rule_digest'] == rule_digest(db, rules, v)), None)
+        reasons.append('the rules differ from the rules of the run' if earlier is None else
+                       f'the rules equal the rules of the run, and the run used version {earlier} of the evaluation of the rules. '
+                       f'The present version is {EVALUATION}')
+    if run['fact_digest'] is None:
+        if later['facts'] or later['withdrawals']:
+            reasons.append('an assertion has a write time after the run')
+    elif run['fact_digest'] != fact_digest(db):
+        reasons.append('the assertions differ from the assertions of the run' + (
+            '' if later['facts'] or later['withdrawals'] else ', and no write time names the change'))
+    state = 'stale' if reasons else 'unknown' if run['fact_digest'] is None else 'current'
+    if state == 'unknown':
+        reasons = ['the run holds no digest of the facts']
+    return dict(dict(state=state, as_of=run['as_of'], reasons=reasons, facts=[], rules=[], withdrawals=[]),
+                **(later if state == 'stale' else {}))
+
+
+def run_note(db):
+    """The field reasoning of the reply of a command that writes facts or rules, or nothing while the last run is current."""
+    if last_run(db) is None:
+        return {}
+    change = changed_since_run(db)
+    return dict(reasoning=dict(state='stale', run_as_of=change['as_of'], reasons=change['reasons'])) if change['state'] == 'stale' else {}
+
+
 def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstratified=False):
     """Recompute all derived facts for the date as_of. Returns the run summary.
+
+    as_of None: no date. Each fact and each rule takes part, the ended ones too. A derived fact takes the common part of
+    the dates of its premises and of its rule, and periods_apart names each proof whose dates do not meet. The run row
+    holds an empty text as its date. dated names the used facts and rules with a start or an end date.
 
     An asserted fact outside its validity dates is inactive. When a rule derives the same triple at the date,
     the existing row gets a trace and becomes active through it; its origin stays 'asserted'.
@@ -834,18 +1115,26 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
     digest = rule_digest(db, every)
     rules, excluded = runnable_rules(db, every) if leave_out_unstratified else (every, {})
     check_stratification(db, rules)
-    run_id = _identity('run', as_of, digest)
+    run_id = _identity('run', as_of or '', digest)
+    spans = rule_periods(db, kinds) if as_of is None else {}
 
     def begin(rules):
         open_facts(db, as_of)
-        return Evaluation(db, rules, identity)
+        return Evaluation(db, rules, identity, periods=fact_periods(db) if as_of is None else None, rule_periods=spans)
 
+    differences = []
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
+        add_run_columns(db)
         clear_derived(db)
-        write(db, 'kb_reasoning_run', (run_id, as_of, digest), columns=('run_id', 'as_of', 'rule_digest'))
+        write(db, 'kb_reasoning_run', (run_id, as_of or '', digest, fact_digest(db)),
+              columns=('run_id', 'as_of', 'rule_digest', 'fact_digest'))
         run, states, possible, rules, excluded = settle(db, every, rules, excluded, begin, leave_out_unstratified)
+        find_value_conflicts(db, {rule[0]: rule[1] for rule in rules}, run.periods, differences)
+        reports = dict(open_lists=open_lists(db), unread_lists=unread_lists(db, rules),
+                       unchecked_restrictions=unchecked_restrictions(db, rules), invalid_dates=invalid_dates(db))
+        dated = _dated_run(db, run) if as_of is None else {}
         _write_run(db, run, run_id, states)
         missing = db.execute("""SELECT count(*) FROM kb_fact_premise p WHERE NOT EXISTS
             (SELECT 1 FROM kb_fact f WHERE f.fact_id=p.premise_fact_id)""").fetchone()[0]
@@ -859,8 +1148,141 @@ def reason(db, as_of, kinds=('owl2rl', 'kb'), identity='hold', leave_out_unstrat
         drop_facts(db)
     return dict(run_id=run_id, as_of=as_of, rules=len(rules), rounds=run.rounds, derived=len(run.new),
                 inconsistencies=violations, derived_by_rule=by_rule, value_conflicts=stored_value_conflicts(db),
-                possible_identities=possible,
+                possible_identities=possible, **difference_lists(differences), **reports, **dated,
+                earlier_versions=earlier_versions(db, as_of, every),
                 excluded_rules=[dict(rule_id=key, problems=sorted(value)) for key, value in sorted(excluded.items())])
+
+
+def difference_lists(rows):
+    """The rows of differences (find_value_conflicts) as the two lists of a reply, without the key by."""
+    return {f'{one}_differences': [{key: value for key, value in row.items() if key != 'by'} for row in rows if row['by'] == by]
+            for one, by in (('condition', 'conditions'), ('date', 'dates'))}
+
+
+def periods_apart(db, run, facts=None):
+    """The proofs of a question without a date whose dates do not meet, so that they give no conclusion: rule_id, version,
+    the conclusion, and dates. dates holds two premises whose dates do not meet, or a premise and the rule.
+    facts: only the proofs with a premise among these fact IDs."""
+    rows = []
+    for (rule_id, version, premises), terms in sorted(run.apart.items()):
+        if facts is not None and not facts.intersection(json.loads(premises)):
+            continue
+        spans = [(dict(fact_id=fid), run.period(fid)) for fid in json.loads(premises)]
+        spans.append((dict(rule_id=rule_id, version=version), next(
+            rule.period for rule in run.rules if (rule.rule_id, rule.version) == (rule_id, version))))
+        pair = next(((a, b) for i, a in enumerate(spans) for b in spans[i + 1:] if not common(a[1], b[1])), None)
+        # Three premises can meet in pairs and have no common day.
+        rows.append(dict(rule_id=rule_id, version=version, triple=list(terms[:3]), dates=[
+            dict(name, periods=[list(span) for span in period]) for name, period in (pair or [x for x in spans if x[1] != ALWAYS])]))
+        if (rule_id, version, premises) in run.limits:
+            rows[-1]['exceptions'] = _exception_facts(db, run, run.limits[rule_id, version, premises][1])
+    for row in rows:
+        for one in row['dates']:
+            if 'fact_id' in one:
+                found = db.execute('SELECT subject,predicate,object,passage_id FROM active_fact WHERE fact_id=?', (one['fact_id'],)).fetchone()
+                one.update(triple=list(found[:3]), passage_id=found[3])
+    return rows
+
+
+def _exception_facts(db, run, groups):
+    """The facts of the met exceptions groups, one time each: fact_id, triple, passage_id and periods."""
+    rows = []
+    for fid in dict.fromkeys(fid for facts in groups for fid in facts):
+        *triple, passage = db.execute('SELECT subject,predicate,object,passage_id FROM active_fact WHERE fact_id=?', (fid,)).fetchone()
+        rows.append(dict(fact_id=fid, triple=triple, passage_id=passage, periods=[list(span) for span in run.period(fid)]))
+    return rows
+
+
+def limited_by_exceptions(db, run, facts=None):
+    """The conclusions of a question without a date that lose days to an exception with dates: rule_id, version, triple,
+    periods (the days on which the conclusion holds) and exceptions. facts: only the conclusions with these fact IDs."""
+    return [dict(rule_id=rule_id, version=version, triple=list(terms[:3]), periods=[list(span) for span in run.period(run.ids[terms])],
+                 exceptions=_exception_facts(db, run, groups))
+            for (rule_id, version, premises), (terms, groups) in sorted(run.limits.items())
+            if (rule_id, version, premises) not in run.apart and (facts is None or run.ids[terms] in facts)]
+
+
+def days_text(periods):
+    """The days of a list of periods as text."""
+    if not periods:
+        return 'on no day'
+    return ' and '.join('on every day' if start is None and end is None else f'before {end}' if start is None else
+                        f'from {start}' if end is None else f'from {start} to the day before {end}' for start, end in periods)
+
+
+def dates_note(apart, limited):
+    """The sentences on the proofs that lose all their days (periods_apart) or some days (limited_by_exceptions)."""
+    def named(rows, one, name):
+        return '; '.join(map(one, rows[:3])) + (f'; the list {name} holds the others' if len(rows) > 3 else '')
+
+    def because(row):
+        return ' and '.join(f"{' '.join(fact['triple'])} holds {days_text(fact['periods'])}" for fact in row['exceptions'])
+
+    parts, covered = [], [row for row in apart if 'exceptions' in row]
+    if len(apart) > len(covered):
+        parts.append(f'{len(apart) - len(covered)} proofs give no conclusion, because the dates of their facts do not meet (periods_apart).')
+    if covered:
+        parts.append(f'{len(covered)} proofs give no conclusion, because an exception covers each of their days (periods_apart): '
+                     + named(covered, lambda row: f"{' '.join(row['triple'])}: {because(row)}", 'periods_apart') + '.')
+    if limited:
+        parts.append(f'An exception with dates limits {len(limited)} proofs (limited_by_exceptions): ' + named(
+            limited, lambda row: f"{' '.join(row['triple'])} holds {days_text(row['periods'])}, because the exception {because(row)}",
+            'limited_by_exceptions') + '.')
+    return parts
+
+
+def _dated_run(db, run):
+    """The fields of a run without a date: note, dated (the used facts and rules with a date), periods_apart,
+    limited_by_exceptions and unread_exception_dates."""
+    users = {}
+    for fid, row in run.new.items():
+        for key in (*row[6], row[7:9]):
+            users.setdefault(key, []).append(fid)
+    for terms, groups in run.limits.values():
+        for fact in {fact for facts in groups for fact in facts}:
+            users.setdefault(fact, []).extend([run.ids[terms]] if terms in run.ids and run.ids[terms] in run.known else [])
+    rows = []
+    for fid, triple_, passage, start, end in ((row[0], list(row[1:4]), *row[4:]) for row in db.execute(
+            """SELECT fact_id,subject,predicate,object,passage_id,valid_from,valid_until FROM active_fact WHERE origin='asserted'
+               ORDER BY fact_id""")):
+        if fid in run.periods and run.periods[fid] != ALWAYS and fid in users or (start or end) and fid in users:
+            rows.append(dict(fact_id=fid, triple=triple_, passage_id=passage, valid_from=start, valid_until=end,
+                             **period_field(run.period(fid)), used_by=len(users[fid])))
+    for rule_id, version, passage, start, end in db.execute(
+            'SELECT rule_id,version,passage_id,valid_from,valid_until FROM kb_inference_rule ORDER BY rule_id,version'):
+        if (start or end) and (rule_id, version) in users:
+            rows.append(dict(rule_id=rule_id, version=version, passage_id=passage, valid_from=start, valid_until=end,
+                             used_by=len(users[rule_id, version])))
+    apart, limited, unread = periods_apart(db, run), limited_by_exceptions(db, run), unread_exception_dates(db, run)
+    note = ' '.join(['No date was given.', *([f'{len(rows)} used facts and rules have a start or an end date.'] if rows else []),
+                     *dates_note(apart, limited), *unread_exception_note(unread)])
+    return dict(note=note, dated=rows, dated_total=len(rows), periods_apart=apart, periods_apart_total=len(apart),
+                limited_by_exceptions=limited, unread_exception_dates=unread)
+
+
+def unread_exception_dates(db, run):
+    """The rules with a hand-written SELECT and an exception whose facts have dates, for a question without a date: rule_id,
+    version, predicate and exceptions. Such a rule reads each exception as a fact of every day, so a conclusion of another
+    day can be absent."""
+    rows = []
+    for rule in run.rules if run.dated else ():
+        for predicate in exceptions(db, rule.rule_id, rule.version) if rule.body is None else ():
+            facts = [row[0] for row in db.execute('SELECT fact_id FROM active_fact WHERE predicate=? ORDER BY fact_id', (predicate,))]
+            facts = [[fid] for fid in facts if run.period(fid) != ALWAYS]
+            if facts:
+                rows.append(dict(rule_id=rule.rule_id, version=rule.version, predicate=predicate, exceptions=_exception_facts(db, run, facts)))
+    return rows
+
+
+def unread_exception_note(rows):
+    """The sentence on unread_exception_dates, as a list."""
+    return [f"{len(rows)} rules read an exception with dates as a fact of every day, so a conclusion of another day can be absent "
+            f"(unread_exception_dates): {', '.join(sorted({row['rule_id'] for row in rows})[:3])}."] if rows else []
+
+
+def period_field(period):
+    """{'periods': the intervals} of a fact with several intervals, else nothing."""
+    return dict(periods=[list(span) for span in period]) if len(period) > 1 else {}
 
 
 def settle(db, every, rules, excluded, begin, leave_out=True):
@@ -891,29 +1313,34 @@ def _add_conflicts(db, run, rules):
     versions = {rule[0]: rule[1] for rule in rules}
     states, possible = {}, 0
 
-    def add(terms, premises, rule_id, version, annotations=None):
+    def add(terms, premises, rule_id, version, annotations=None, period=ALWAYS):
         terms = (*terms, None, None)
         fid = stored_fact_id(db, terms) or fact_id(*terms)
         if fid in run.known:
             return False
         run.add(fid, terms, annotations=annotations)
+        if period != ALWAYS:
+            run.periods[fid] = period
         run.new[fid] = (*terms, premises, rule_id, version, run.rounds)
         states[fid] = annotations
         return True
 
     while True:
         before = len(run.new)
-        for row in find_value_conflicts(db, versions):
+        for row in find_value_conflicts(db, versions, run.periods):
             add((row['subject'], VIOLATION, f"{row['rule_id']}#{row['property']}", 'literal'), row['premises'],
-                row['rule_id'], row['version'], json.dumps(dict(status=row['status'])))
+                row['rule_id'], row['version'], json.dumps(dict(status=row['status'])), row.get('period', ALWAYS))
         for (x, y), (rule_id, version, premises) in sorted(run.shared.items()):
             if db.execute('SELECT 1 FROM active_fact WHERE subject=? AND predicate=? AND object=?', (x, SAME, y)).fetchone():
                 continue
+            period = ALWAYS
+            for premise in premises:
+                period = common(period, run.period(premise))
             pair = [dict(object=term, object_kind='entity', annotations=None) for term in (x, y)]
             if relation_of_values(db, *pair) == 'different':
-                add((x, VIOLATION, f'{rule_id}#{y}', 'literal'), premises, rule_id, version)
+                add((x, VIOLATION, f'{rule_id}#{y}', 'literal'), premises, rule_id, version, period=period)
             else:
-                possible += add((x, POSSIBLE_IDENTITY, y, 'entity'), premises, rule_id, version)
+                possible += add((x, POSSIBLE_IDENTITY, y, 'entity'), premises, rule_id, version, period=period)
         if len(run.new) == before:
             return states, possible
         run.run()
@@ -929,12 +1356,16 @@ def _write_run(db, run, run_id, states):
     stored = {row[0] for row in db.execute('SELECT fact_id FROM kb_fact')}
     for fid, (*terms, used, rule_id, version, round_) in run.new.items():
         if fid not in stored:
-            facts.append((fid, *terms, 'derived', run_id, states.get(fid)))
+            period, note = run.period(fid), states.get(fid)
+            if len(period) > 1:
+                note = json.dumps(dict(json.loads(note or '{}'), periods=[list(span) for span in period]))
+            facts.append((fid, *terms, 'derived', run_id, *(period[0] if len(period) == 1 else (None, None)), note))
         traces.append((fid, rule_id, version, run_id, round_))
         premises += [(fid, position, premise) for position, premise in enumerate(used)]
     if facts:
         write(db, 'kb_fact', rows=facts, columns=('fact_id', 'subject', 'predicate', 'object', 'object_kind', 'datatype',
-                                                  'language', 'origin', 'run_id', 'annotations'))
+                                                  'language', 'origin', 'run_id', 'valid_from', 'valid_until',
+                                                  'annotations'))
     if traces:
         write(db, 'kb_fact_trace', rows=traces)
     if premises:
@@ -953,11 +1384,13 @@ SUPPORT_PASSAGES = PROOF_TREE + """SELECT f.passage_id FROM step JOIN kb_fact f 
     JOIN kb_inference_rule r USING(rule_id,version) ORDER BY 1"""
 RULE_CHANGES = PROOF_TREE + """SELECT * FROM (SELECT DISTINCT t.rule_id,t.version,
     (SELECT max(v.version) FROM kb_inference_rule v WHERE v.rule_id=t.rule_id AND v.status='active'
-      AND (v.valid_from IS NULL OR v.valid_from<=?2) AND (v.valid_until IS NULL OR v.valid_until>?2)) AS selected
+      AND (v.valid_from IS NULL OR v.valid_from<=?2 OR date(v.valid_from) IS NOT v.valid_from)
+      AND (v.valid_until IS NULL OR v.valid_until>?2 OR date(v.valid_until) IS NOT v.valid_until)) AS selected
     FROM step JOIN kb_fact_trace t USING(fact_id)) WHERE selected IS NOT version ORDER BY 1,2"""
 INACTIVE_PREMISES = PROOF_TREE + """SELECT f.fact_id,f.valid_from,f.valid_until FROM step JOIN kb_fact f USING(fact_id)
     WHERE f.origin='asserted' AND f.fact_id NOT IN (SELECT fact_id FROM kb_fact_trace)
-      AND (f.valid_from>?2 OR f.valid_until<=?2) ORDER BY 1"""
+      AND (f.valid_from>?2 AND date(f.valid_from) IS f.valid_from OR f.valid_until<=?2 AND date(f.valid_until) IS f.valid_until)
+    ORDER BY 1"""
 DERIVED_MARKS = """
 WITH RECURSIVE step(fact_id) AS (
   SELECT fact_id FROM kb_fact_trace WHERE fact_id=?
@@ -985,7 +1418,15 @@ class ProofReader:
         self.exceptions = 'kb_rule_exception' in tables
         self.marks = {'kb_meaning', 'kb_entity', 'kb_vocabulary_gap'} <= tables and any(
             row[1] == 'definition_mark' for row in db.execute('PRAGMA table_info(kb_meaning)'))
-        self._violations = None
+        self._violations = self._change = None
+
+    @property
+    def change(self):
+        """changed_since_run of the database, one time for each state of the file."""
+        if self._change is None:
+            from file_cache import file_value
+            self._change = file_value(self.db, 'changed_since_run', changed_since_run)
+        return self._change
 
     def support(self, fact_id):
         """The passages of the stored proof: the premises without a trace and the rules."""
@@ -994,8 +1435,10 @@ class ProofReader:
     def derivation(self, fact_id):
         """The trace of one fact with its run, ordered premises and limits, or None without a trace.
 
-        freshness is 'stale' when a rule version or a premise date of the proof differs from the run. Else it is
-        'unknown': this read does not detect a fact or a rule that a later load added.
+        freshness is 'stale' when a rule version, a premise or an exception of the proof changed after the run, and
+        mismatches names the change. It is 'current' when the proof holds for the present records: the assertions and the
+        rules equal those of the run, or no rule of the proof has an exception, so a further fact removes nothing. Else it
+        is 'unknown': the run holds no digest of the facts, or a change can reach an exception through another rule.
         """
         row = self.available and self.db.execute(
             """SELECT t.rule_id,t.version,t.round,t.run_id,u.as_of,r.passage_id,f.origin FROM kb_fact_trace t
@@ -1005,6 +1448,7 @@ class ProofReader:
         if not row:
             return None
         rule_id, version, round_, run_id, as_of, passage, origin = row
+        as_of = as_of or None      # a run without a date stores an empty text
         result = dict(rule_id=rule_id, version=version, rule_passage_id=passage, run_id=run_id, as_of=as_of, round=round_,
                       premise_fact_ids=[p[0] for p in self.db.execute(
                           'SELECT premise_fact_id FROM kb_fact_premise WHERE fact_id=? ORDER BY position', (fact_id,))],
@@ -1027,15 +1471,38 @@ class ProofReader:
         return result
 
     def staleness(self, fact_id, as_of):
-        """The stale mark of the proof of one fact against the run date, or nothing."""
-        if as_of is None:
-            return {}
-        changes = [dict(reason='rule version differs', rule_id=r[0], version=r[1], selected_version=r[2])
-                   for r in self.db.execute(RULE_CHANGES, (fact_id, as_of))]
-        changes += [dict(reason='premise outside its validity dates', premise_fact_id=r[0], valid_from=r[1],
-                         valid_until=r[2]) for r in self.db.execute(INACTIVE_PREMISES, (fact_id, as_of))]
+        """The freshness of the proof of one fact, with its mismatches (derivation)."""
+        changes = []
+        if as_of:
+            changes = [dict(reason='rule version differs', rule_id=r[0], version=r[1], selected_version=r[2])
+                       for r in self.db.execute(RULE_CHANGES, (fact_id, as_of))]
+            changes += [dict(reason='premise outside its validity dates', premise_fact_id=r[0], valid_from=r[1], valid_until=r[2])
+                        for r in self.db.execute(INACTIVE_PREMISES, (fact_id, as_of))
+                        if not any(s['status'] == 'active' and common(((readable(s['valid_from']), readable(s['valid_until'])),), day_period(as_of))
+                                   for s in fact_supports(self.db, r[0])[1:])]
+        elif has_supports(self.db):
+            # A question without a date reads no withdrawn statement. At a date before its end, the statement still counts.
+            premises = [row[0] for row in self.db.execute(PROOF_TREE + """SELECT fact_id FROM step JOIN kb_fact f USING(fact_id)
+                WHERE f.origin='asserted' AND fact_id NOT IN (SELECT fact_id FROM kb_fact_trace) ORDER BY 1""", (fact_id,))]
+            changes = [dict(reason='premise withdrawn', premise_fact_id=fid) for fid in premises
+                       if all(s['status'] == 'withdrawn' for s in fact_supports(self.db, fid))]
+        change, state = self.change, 'unknown'
+        negated = {row[0] for row in self.db.execute(
+            PROOF_TREE + """SELECT DISTINCT e.negated_predicate FROM step JOIN kb_fact_trace t USING(fact_id)
+                            JOIN kb_rule_exception e USING(rule_id,version)""", (fact_id,))} if self.exceptions else set()
+        if change['state'] == 'stale' and negated:
+            named = [row[0] for row in self.db.execute(
+                f"""SELECT fact_id FROM kb_fact WHERE fact_id IN (SELECT value FROM json_each(?))
+                    AND predicate IN ({','.join('?' * len(negated))}) ORDER BY 1""", (json.dumps(change['facts']), *sorted(negated)))]
+            unnamed = [text for text in change['reasons'] if 'no write time' in text]
+            if named:
+                changes.append(dict(reason='a fact with a predicate of an exception changed after the run', fact_ids=named))
+            elif unnamed:
+                changes.append(dict(reason=unnamed[0]))
+        elif change['state'] in ('current', 'stale'):
+            state = 'current'
         if not changes:
-            return {}
+            return dict(freshness=state)
         return dict(freshness='stale', mismatches=changes, mismatch_count=len(changes))
 
     def conflicts(self, fact_id):
@@ -1059,7 +1526,7 @@ class ProofReader:
                     "SELECT f.subject,CASE WHEN instr(f.object,t.rule_id||'#')=1 THEN t.rule_id ELSE f.object END,u.as_of FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) "
                     'LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id WHERE f.fact_id=?', (violation,)).fetchone()
                 found.append(dict(violation_fact_id=violation, subject=subject, rule_id=rule_id,
-                                  premise_fact_ids=premises, shared_premise_fact_ids=shared, as_of=as_of,
+                                  premise_fact_ids=premises, shared_premise_fact_ids=shared, as_of=as_of or None,
                                   freshness='unknown') | self.staleness(violation, as_of))
         return found
 
@@ -1089,11 +1556,11 @@ def explain(db, root):
                     order.append(premise)
                     following.append(premise)
         frontier = following
-    steps = []
+    steps, notes = [], []
     for fid in sorted(order, key=lambda f: (depth[f], f)):
-        s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_, start, end = db.execute(
+        s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_, start, end, note = db.execute(
             """SELECT f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round,
-                      f.valid_from,f.valid_until
+                      f.valid_from,f.valid_until,f.annotations
                FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) LEFT JOIN kb_inference_rule r USING(rule_id,version)
                WHERE f.fact_id=?""", (fid,)).fetchone()
         steps.append(dict(fact_id=fid, depth=depth[fid], triple=[s, p, o], object_kind=kind, origin=origin,
@@ -1102,6 +1569,12 @@ def explain(db, root):
                           valid_until=end))
         if rule_id is not None and origin == 'asserted':
             steps[-1]['assertion_active'] = False
+        elif origin == 'asserted':
+            stated = [s['annotations'] for s in fact_supports(db, fid) if s['status'] == 'active'] if has_supports(db) else [note]
+            found, _ = conditions_of_facts(stated)
+            if found:
+                steps[-1]['applicability'] = {key: values[0] if len(values) == 1 else values for key, values in found.items()}
+                notes += stated
     historical = {step['passage_id'] for step in steps if step.get('assertion_active') is False}
     passages = {step['passage_id'] for step in steps if step.get('assertion_active') is not False}
     passages |= {step['rule']['passage_id'] for step in steps if step['rule']}
@@ -1109,4 +1582,4 @@ def explain(db, root):
     conflicts = reader.conflicts(root)
     return dict(fact_id=root, steps=steps, source_passages=sorted(passages - {None}),
                 historical_passages=sorted(historical - {None}), derivation=reader.derivation(root),
-                conflicts=conflicts, conflict_count=len(conflicts))
+                conflicts=conflicts, conflict_count=len(conflicts), **condition_fields(notes))

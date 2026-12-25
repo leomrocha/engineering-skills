@@ -15,6 +15,7 @@ folder of kb/build.py, loop_dir the --out folder of kb/improve.py, staging the s
 files_dir the folder of the source files. targets[].kb names a kbs entry. domain_id is a kb_domain row or null.
 Each path is relative to the repository root."""
 from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -148,9 +149,15 @@ def emit(value):
 # the parent of the wrapper is the init process and not the Bash call. The wrapper writes the record file, runs args
 # as its child with stdout to OUT and stderr to ERR, appends EXIT=N to OUT and writes exit_code into the record file.
 # Record file (in the loop folder, never in a build folder or a database):
-#   {"pid": PID OF THE WRAPPER, "out": OUT, "err": ERR, "start": ISO TIME, "exit_code": null while args run}
+#   {"pid": PID OF THE WRAPPER, "out": OUT, "err": ERR, "start": ISO TIME, "exit_code": null while args run,
+#    "child_pid": PID OF ARGS, "child_start": START TIME OF ARGS that ps gives, null when ps gives no answer}
 # The command line of the wrapper holds the path of the record file. process_alive compares it, so that a reused pid
-# of another process counts as dead.
+# of another process counts as dead. child_alive compares the start time for the same reason. A call is live while the
+# wrapper or its child lives. When the wrapper ended before its child, no process records the exit code: the record then
+# gets exit_code -1 and the key exit_code_cause after the end of the child. A record of an earlier version without
+# child_pid follows the wrapper only. On a host where ps is absent or refused, a call with a live pid counts as live and
+# identity_note states that no start time confirms the process. start_or_attach holds the lock LOOP_DIR/call.lock during
+# the search for a live call and the start, so that 2 callers never start 2 calls on one loop folder.
 LAUNCH_SECONDS = 60
 
 
@@ -162,8 +169,7 @@ def _write_record(record, value):
     os.replace(part, record)
 
 
-def process_alive(pid, record):
-    """True when pid is a live wrapper process of the record file record."""
+def pid_exists(pid):
     if not isinstance(pid, int) or pid <= 0:
         return False
     try:
@@ -172,16 +178,57 @@ def process_alive(pid, record):
         return False
     except PermissionError:
         pass
-    result = subprocess.run(['ps', '-ww', '-o', 'stat=,command=', '-p', str(pid)], capture_output=True, text=True)
-    text = result.stdout.strip()
-    if result.returncode != 0 or not text or text.startswith('Z'):
+    return True
+
+
+def process_text(pid, column):
+    """The column of ps for the live process pid: '' when ps finds no live process, None when ps gives no answer (an
+    absent program, a refused start or an unknown option)."""
+    try:
+        result = subprocess.run(['ps', '-ww', '-o', f'stat=,{column}=', '-p', str(pid)], capture_output=True, text=True,
+                                env=dict(os.environ, LC_ALL='C', TZ='UTC'))
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None if result.stderr.strip() else ''
+    state, _, text = result.stdout.strip().partition(' ')
+    return '' if state.startswith('Z') else text.strip()
+
+
+def process_alive(pid, record):
+    """True when pid is a live wrapper process of the record file record. Without an answer of ps, a live pid counts."""
+    if not pid_exists(pid):
         return False
-    return '_wrap' in text and str(Path(record).resolve()) in text
+    text = process_text(pid, 'command')
+    return text is None or '_wrap' in text and str(Path(record).resolve()) in text
+
+
+def process_start(pid):
+    """The start time of the live process pid: '' for no live process, None when ps gives no answer."""
+    return process_text(pid, 'lstart')
+
+
+def child_alive(value):
+    """True when the child process of the record value lives. Without a start time to compare, a live pid counts."""
+    pid, start = value.get('child_pid'), value.get('child_start')
+    if not pid_exists(pid):
+        return False
+    now = process_start(pid)
+    return now != '' if start is None or now is None else now == start
+
+
+def identity_note(value):
+    """The text for a live call whose process identity ps does not confirm, or None."""
+    if process_start(os.getpid()) is not None and value.get('child_start', '') is not None:
+        return None
+    return (f"ps gave no start time on this host. The pid of the record (wrapper {value.get('pid')}, command "
+            f"{value.get('child_pid')}) exists, and no check shows that it is still the process of this call")
 
 
 def call_status(record):
-    """('live', record value) or ('ended', record value) or ('absent', None). A record with exit_code null and a pid
-    that is not alive counts as ended: the function writes exit_code -1 into the record file."""
+    """('live', record value) or ('ended', record value) or ('absent', None). With a dead wrapper and a live child, the
+    returned value holds wrapper 'dead'. A record with exit_code null and no live process counts as ended: the function
+    writes exit_code -1 and exit_code_cause into the record file."""
     value = read_json(record)
     if value is None:
         return 'absent', None
@@ -191,7 +238,10 @@ def call_status(record):
         return 'live', value
     value = read_json(record) or value
     if value.get('exit_code') is None:
-        value['exit_code'] = -1
+        if child_alive(value):
+            return 'live', dict(value, wrapper='dead')
+        value.update(exit_code=-1, exit_code_cause='exit code not recorded: the wrapper process of the call '
+                                                   'ended without a result')
         _write_record(record, value)
     return 'ended', value
 
@@ -218,6 +268,22 @@ def start_detached(args, out, err, record):
     if code != 0 or value is None:
         raise RuntimeError(f'the launcher of the detached call ended with code {code} and record {value!r}')
     return value
+
+
+def start_or_attach(loop_dir, args, out, err, record, before=None):
+    """Attach to the live call of loop_dir, or start args as a detached call. Return the record file and True for an
+    attach. before runs under the lock and only before a start."""
+    loop_dir = Path(loop_dir)
+    loop_dir.mkdir(parents=True, exist_ok=True)
+    with open(loop_dir / 'call.lock', 'a', encoding='utf-8') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        live = find_live_call(loop_dir)
+        if live is not None:
+            return live, True
+        if before is not None:
+            before()
+        start_detached(args, out, err, record)
+        return Path(record), False
 
 
 def wait_detached(record, poll=2.0):
@@ -258,7 +324,10 @@ def _wrap(record, out, err, args):
     _write_record(record, value)
     try:
         with open(out, 'w', encoding='utf-8') as stdout, open(err, 'w', encoding='utf-8') as stderr:
-            code = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, cwd=ROOT).returncode
+            child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, cwd=ROOT)
+            value.update(child_pid=child.pid, child_start=process_start(child.pid))
+            _write_record(record, value)
+            code = child.wait()
     except OSError as error:
         with open(err, 'a', encoding='utf-8') as stderr:
             stderr.write(f'detached call: {error}\n')

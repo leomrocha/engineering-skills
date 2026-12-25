@@ -60,7 +60,7 @@ The assistant follows the selected skill. Local scripts run checks on the projec
 
 [![The assistant calls local tools. Scripts check project inputs. The knowledge reader opens enabled sources, and the project keeps its task records and reports.](assets/engineering-skills-overview.png)](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/detailed.md)
 
-[Architecture overview](architecture/overview.html) · [Diagrams of the assistant, tools and project data](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/detailed.md)
+[Architecture overview](https://leomrocha.github.io/engineering-skills/architecture/overview.html) · [Diagrams of the assistant, tools and project data](https://github.com/leomrocha/engineering-skills/blob/master/docs/architecture/detailed.md)
 
 ## Memory, recall and knowledge search
 
@@ -68,9 +68,9 @@ The assistant follows the selected skill. Local scripts run checks on the projec
 
 **Find a source.** Knowledge Search looks in the collections the project owner enables. It returns the procedure with its edition and section, so the reader can check the source.
 
-[![Two paths: a task ID leads to earlier project decisions and observations. A procedure search leads to a source edition and section in an enabled collection.](assets/recall-and-source-search.svg)](memory-and-knowledge.html)
+[![Two paths: a task ID leads to earlier project decisions and observations. A procedure search leads to a source edition and section in an enabled collection.](assets/recall-and-source-search.svg)](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
-[Set up a client project](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md#set-up-a-client-project) · [Reopen a logbook entry, resume a task or find a checklist](memory-and-knowledge.html)
+[Set up a client project](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md#set-up-a-client-project) · [Reopen a logbook entry, resume a task or find a checklist](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
 ## Engineering language
 

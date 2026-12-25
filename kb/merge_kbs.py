@@ -42,7 +42,8 @@ A fact that both databases assert keeps every passage that states it (src_fact_p
 database enters as a further support with its dates, its annotations and its row times, and a difference of the passage
 is no conflict. For a passage that both databases name, rule 3 compares its dates and its annotations. A fact
 that the into database derived and the from database asserts becomes an assertion. After the rows, ontology.settle_fact writes the passage, the
-dates and the annotations of kb_fact from the supports.
+dates and the annotations of kb_fact from the supports. A passage can hold several statements of one fact with other
+dates or another applicability (support_key), and each one enters.
 
 Records that need a link (result list links). The command writes no link: the user or a link agent reads the list
 and writes each link or each change.
@@ -63,7 +64,8 @@ ontology.upgrade. Two of these steps can delete rows of an earlier layer: drop_r
 left the layer, and upgrade_decisions deletes each lexical form of a form decision that no meaning uses.
 hist_record_withdrawal keeps each row of a dropped table and each deleted occurrence. Then the command runs
 marks.apply (the marks and the vocabulary gap rows of the known unknowns), and lists the rows with a broken foreign
-key (PRAGMA foreign_key_check) under foreign_key_problems.
+key (PRAGMA foreign_key_check) under foreign_key_problems. The key reasoning states that the last reasoning run of the
+output is earlier than a changed assertion or rule.
 
 Command:
   merge_kbs.py --into DB --from DB --output DB
@@ -226,7 +228,7 @@ def _share_fact(db, source_fact, passage, mine, theirs, times):
     if held is None:
         ontology.add_support(db, fact, place, *dates, times=times)
         return mine, mine, True
-    return {**mine, **{c: v for c, v in held.items() if c != 'status'}}, theirs, False
+    return {**mine, **{c: v for c, v in held.items() if c not in ('status', 'support_key')}}, theirs, False
 
 
 def _write_changes(db, table, mine, changes, where, params):
@@ -412,6 +414,8 @@ def merge(into_db, from_db, output):
             result['time_columns_added'] = add_time_columns(db)
             result['created'], result['columns_added'] = _sync_schema(db, SOURCE)
             add_time_columns(db)
+            if ontology.has_support_table(db):
+                ontology.add_support_table(db)
             tables = set(time_tables(db, SOURCE))
             remap = {t: {} for t in _remap_tables(db, tables)}
             if 'kb_entity' in tables:
@@ -435,6 +439,7 @@ def merge(into_db, from_db, output):
             result['marks'] = marks.apply(db)
         result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
                                           for r in db.execute('PRAGMA main.foreign_key_check')]
+        result.update(reasoning.run_note(db))
     except BaseException:
         if db is not None:
             db.close()

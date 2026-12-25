@@ -28,22 +28,38 @@ an absolute name, a drive name, a '..' part, a link, another kind than a regular
 earlier name after Unicode NFC normalization and case folding, a parent path that is a file, or an id of an entry of
 another source: the result lists it under refused with the reason, and stderr gets one line per refused member. The
 exit code stays 0 for refused members. An existing unpacked file stays as it is: the command reads its sha256, and
-the result gives differs true when the member has other bytes. A read failure of the archive or of one member gives
-the archive entry the invalid source mark with the reason "unpack failed: ...". The environment holds no 7z reader:
+the result gives differs true when the member has other bytes. Two members with one id (a/b.json and a--b.json): the
+first member keeps the id, and each later member gets '--' and the start of the SHA-256 of its name; a later call keeps
+the ids of the source list (member_ids). A member that the command cannot read gets an entry with the invalid source
+mark, the reason "unpack failed: member NAME: ..." and sha256 null; the other members get their entries. An archive
+that ends too early gives the members before the end. The key unpack_gaps of the archive entry lists each member that
+gave no file and an early end of the archive. An archive without a readable member and with a read failure gets the
+invalid source mark with the reason "unpack failed: ...". The environment holds no 7z reader:
 a .7z archive gets the mark with the reason "unpack failed: no 7z reader in the environment". A member entry of an
 earlier call that the call does not give again gets the mark with the reason "member absent from the archive" or
 "archive is an invalid source"; the result lists it under marked_members. The keys archive, member and unpacked
 appear only in the entries that hold a value for them. The optional --policy supplies a folder limit in bytes. The command sets no member count limit.
+Size of the unpacked files: without --max-unpacked-bytes, the command writes no member that leaves less than
+FREE_RESERVE bytes free on the disk. --max-unpacked-bytes N sets the limit of the written bytes of the call in place of
+this reserve, and 0 sets no limit. The command counts the real bytes. It continues with the other members, and the
+result lists each member over the limit under refused, with the limit, the written bytes, the size that the archive
+states and the option. A later call with another limit writes only the absent files.
+Existing file and another address: a call for the file of an entry with an equal sha256 and another DOWNLOAD_URL reads
+no byte from that address. The entry keeps its values. The key other_addresses lists the given address, edition, title,
+publisher, licence, language and encoding with observed false, and the result holds the text notice.
 Language: --language TAG writes the key language of the entry: the BCP 47 language tag of the text of the source
 (language_tag: a primary language subtag of 2 or 3 letters, then parts of 1 to 8 letters or digits, each after a '-';
 the command stores the tag in lowercase). A call without --language keeps the language of the existing entry. Each
 member entry of an archive takes the language of the archive entry. An entry without a language holds no key
 language. The build reads the key (kb/build.py, step language-check); no code gives a source a language by default.
+Encoding: --encoding NAME writes the key encoding of the entry: the encoding of a text source, for example iso8859-2.
+kb/extract.py reads the file with it. A call without --encoding keeps the stored value. Each member entry of an archive
+takes the value of the archive entry. An entry without a stated encoding holds no key encoding.
 Supply --policy FILE outside --root DIR to enforce folder_limit_bytes and publisher holds during transfer.
 The command records attempts in that policy. An HTTP 429 holds requests until an explicit host_resumed event.
 Audit completeness offline with kb/acquire.py audit MANIFEST --root SOURCE_FOLDER. See audit --help.
 Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT]
-       [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT] [--language TAG]
+       [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT] [--language TAG] [--encoding NAME]
 """
 import argparse
 import datetime
@@ -51,9 +67,11 @@ import hashlib
 import http.client
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 import re
 import ssl
+import shutil
 import stat
 import subprocess
 import sys
@@ -65,8 +83,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 LIMIT = 64 * 1024**2
+FREE_RESERVE = 1024**3  # free bytes of the disk that an unpack without --max-unpacked-bytes leaves
 INVALID_SOURCE = 'invalid-source'  # value of the key status of an entry whose file code cannot download or read
 
 
@@ -222,7 +242,9 @@ SVN_FIELDS = ('svn_revision', 'svn_retrieved', 'acquisition_failures')
 ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'sha256',
                 'extraction')
 MARK_FIELDS = ('status', 'reason')  # keys of the invalid source mark; an entry holds them only with the mark
-ARCHIVE_FIELDS = ('archive', 'member', 'unpacked')  # keys of an archive entry and of its member entries
+ARCHIVE_FIELDS = ('archive', 'member', 'unpacked', 'unpack_gaps')  # keys of an archive entry and of its member entries
+ADDRESS_FIELDS = ('other_addresses',)  # addresses that a call gave for an existing file: no byte comes from them
+TEXT_FIELDS = ('encoding',)  # the encoding of a text source; an entry holds it only with a value (kb/extract.py)
 LANGUAGE_FIELDS = ('language',)  # the language tag of the text of the source; an entry holds it only with a value
 # Shape of a BCP 47 language tag: a primary language subtag of 2 or 3 letters (ISO 639, for example fr or und), then
 # parts of 1 to 8 letters or digits, each after a '-' (RFC 5646 section 2.1).
@@ -239,12 +261,23 @@ def language_tag(text):
 def entry_record(entry, *, preserve_unknown=False):
     """The acquisition fields of an entry, and optional opaque fields for an identical upsert."""
     record = {key: entry.get(key) for key in ENTRY_FIELDS}
-    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS + SVN_FIELDS
+    record.update({key: entry[key] for key in (MARK_FIELDS + ARCHIVE_FIELDS + ADDRESS_FIELDS + LANGUAGE_FIELDS
+                                               + TEXT_FIELDS + SVN_FIELDS)
                    if entry.get(key) is not None})
     if preserve_unknown:
-        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS + SVN_FIELDS)
+        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + ADDRESS_FIELDS + LANGUAGE_FIELDS + TEXT_FIELDS
+                    + SVN_FIELDS)
         record.update({key: value for key, value in entry.items() if key not in known})
     return record
+
+
+def text_encoding_name(text):
+    """The name text of an encoding. ValueError when Python has no text decoder of this name."""
+    try:
+        ''.encode(text)
+    except (LookupError, UnicodeError) as error:
+        raise ValueError(f'encoding {text!r}: no text decoder has this name, for example utf-8 or iso8859-2') from error
+    return text
 
 
 def sha256_file(path):
@@ -325,10 +358,28 @@ def upsert_entry(list_file, entry):
     return upsert_entries(list_file, [entry])[0]
 
 
+@contextmanager
+def source_list_lock(list_file):
+    """Hold the exclusive lock of the folder of the source list. The lock leaves no file and ends with the process."""
+    import fcntl
+    folder = os.open(Path(list_file).absolute().parent, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
 def upsert_entries(list_file, new_entries, *, guard=None):
-    """Add each entry, or replace the entry with the same id, in one write of the source list.
+    """Add each entry, or replace the entry with the same id, in one write of the source list under source_list_lock.
     Returns one action per entry: 'added' or 'updated'."""
     path = Path(list_file).absolute()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with source_list_lock(path):
+        return _upsert_entries(path, new_entries, guard)
+
+
+def _upsert_entries(path, new_entries, guard):
     raw_lines = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
     entries, line_by_id = _parse_source_lines(path, raw_lines, preserve_unknown=True)
     by_id = {entry['id']: entry for entry in entries}
@@ -397,6 +448,8 @@ def stored_path(destination, list_file):
 
 
 ARCHIVE_SUFFIXES = ('.tar.bz2', '.tar.bz', '.tar.gz', '.tgz', '.zip', '.7z')  # longest suffix first
+# Read failures of an archive or of a member. zlib.error is no OSError.
+READ_ERRORS = (zipfile.BadZipFile, tarfile.TarError, zlib.error, EOFError, OSError, RuntimeError, NotImplementedError)
 
 
 class UnpackFailed(ValueError):
@@ -433,8 +486,9 @@ def member_parts(name):
 
 
 def archive_members(archive):
-    """Yield (name, kind, open_member) for each member of the archive. kind is 'file', 'folder', 'link' or 'other'.
-    open_member() returns a binary stream of a member of kind 'file'. UnpackFailed for an archive that the
+    """Yield (name, kind, open_member, size) for each member of the archive. kind is 'file', 'folder', 'link' or
+    'other'. open_member() returns a binary stream of a member of kind 'file'. size: the byte count that the archive
+    states. UnpackFailed for an archive that the
     environment cannot read."""
     suffix = archive_suffix(archive)
     try:
@@ -450,7 +504,7 @@ def archive_members(archive):
                         kind = 'file'
                     else:
                         kind = 'other'
-                    yield info.filename, kind, (lambda info=info: bundle.open(info))
+                    yield info.filename, kind, (lambda info=info: bundle.open(info)), info.file_size
         elif suffix == '.7z':
             raise UnpackFailed('no 7z reader in the environment')
         else:
@@ -464,14 +518,14 @@ def archive_members(archive):
                         kind = 'file'
                     else:
                         kind = 'other'
-                    yield member.name, kind, (lambda member=member: bundle.extractfile(member))
+                    yield member.name, kind, (lambda member=member: bundle.extractfile(member)), member.size
     except UnpackFailed:
         raise
-    except (zipfile.BadZipFile, tarfile.TarError, EOFError, OSError, RuntimeError, NotImplementedError) as error:
+    except READ_ERRORS as error:
         raise UnpackFailed(str(error) or type(error).__name__) from error
 
 
-def write_member(stream, destination, *, guard=None):
+def write_member(stream, destination, *, guard=None, limit=None):
     """Write the bytes of stream to destination through a temporary file in its folder; return the sha256.
     os.link fails when the destination appeared meanwhile: no file is replaced."""
     digest = hashlib.sha256()
@@ -482,6 +536,8 @@ def write_member(stream, destination, *, guard=None):
                 digest.update(chunk)
                 if guard:
                     guard.reserve(len(chunk), unpack=True)
+                if limit:
+                    limit.reserve(len(chunk))
                 temporary.write(chunk)
             temporary.flush()
             os.fsync(temporary.fileno())
@@ -491,10 +547,42 @@ def write_member(stream, destination, *, guard=None):
     return digest.hexdigest()
 
 
+LONGEST_ID = 200  # bytes of a member ID; a file name of 255 bytes then also holds each suffix of the build
+
+
 def member_id(archive_id, member):
     """The source-list id of a member: the archive id, '--' and the member name with '--' for each '/'.
-    The build uses an id as a file name: the id holds no '/'. Example: A1 and rules/x.json give A1--rules--x.json."""
-    return f"{archive_id}--{member.replace('/', '--')}"
+    The build uses an id as a file name: the id holds no '/'. Example: A1 and rules/x.json give A1--rules--x.json. An
+    id above LONGEST_ID bytes ends early, and '--' with the start of the SHA-256 of the member name follows."""
+    text = f"{archive_id}--{member.replace('/', '--')}"
+    raw = text.encode('utf-8')
+    if len(raw) <= LONGEST_ID:
+        return text
+    digest = hashlib.sha256(member.encode('utf-8')).hexdigest()[:12]
+    return f"{raw[:LONGEST_ID - 14].decode('utf-8', errors='ignore')}--{digest}"
+
+
+def _disk_key(text):
+    """One key per name on a disk that ignores case or Unicode normalization (APFS, NTFS)."""
+    return unicodedata.normalize('NFC', text).casefold()
+
+
+def member_ids(archive_id, members, entries):
+    """{member: id} of the members of one archive. A member of the source-list entries entries keeps its id. Another
+    member gets member_id, and '--' with the start of the SHA-256 of its name when another member of the archive has
+    that id."""
+    ids = {entry['member']: entry['id'] for entry in entries if entry.get('archive') == archive_id and entry.get('member')}
+    taken = {_disk_key(value) for value in ids.values()}
+    for member in members:
+        if member in ids:
+            continue
+        base = ids[member] = member_id(archive_id, member)
+        digest, length = hashlib.sha256(member.encode('utf-8')).hexdigest(), 12
+        while _disk_key(ids[member]) in taken:
+            ids[member] = f'{base}--{digest[:length]}'
+            length += 4
+        taken.add(_disk_key(ids[member]))
+    return ids
 
 
 def member_digest(stream):
@@ -505,22 +593,60 @@ def member_digest(stream):
     return digest.hexdigest()
 
 
-def unpack(archive, *, guard=None):
-    """Unpack the archive into unpack_folder(archive). Returns (folder, files, refused). files lists
+class _UnpackLimit:
+    """The limit of the bytes that one unpack writes: maximum bytes, no limit for 0, or for None the bytes that leave
+    FREE_RESERVE bytes free on the disk of folder."""
+
+    def __init__(self, folder, maximum=None):
+        self.folder, self.maximum, self.written = folder, None if maximum is None else _byte_count(maximum), 0
+
+    def fits(self, length):
+        if self.maximum is None:
+            return shutil.disk_usage(self.folder).free - length >= FREE_RESERVE
+        return not self.maximum or self.written + length <= self.maximum
+
+    def reserve(self, length):
+        if not self.fits(length):
+            raise _OverLimit
+        self.written += length
+
+    def reason(self, size):
+        limit = (f'the {FREE_RESERVE} bytes that stay free on the disk ({shutil.disk_usage(self.folder).free} bytes '
+                 'are free)' if self.maximum is None else f'the limit of {self.maximum} bytes for this call')
+        return (f'no file written: the member exceeds {limit}. The archive states {size} bytes for the member. The call '
+                f'wrote {self.written} bytes of other members. The option --max-unpacked-bytes N sets the limit, and 0 '
+                'sets no limit')
+
+
+def unpack(archive, *, guard=None, max_bytes=None):
+    """Unpack the archive into unpack_folder(archive). Returns (folder, files, refused, gaps). files lists
     {member, path, sha256, written, differs} for each regular file: written is False for a file that existed,
-    differs is True when that file has other bytes than the member. refused lists {member, reason}.
-    UnpackFailed for an archive or a member that the environment cannot read."""
+    differs is True when that file has other bytes than the member, and None when the member cannot be read. A member
+    that the environment cannot read and that has no file on disk has sha256 None and the key reason. refused lists
+    {member, reason}. gaps lists the texts of the unread members and of an early end of the archive. max_bytes:
+    _UnpackLimit. UnpackFailed for an archive with a read failure and without a file."""
     folder = unpack_folder(archive)
     if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
         raise UnpackFailed(f'unpack folder is no plain folder: {folder}')
     folder.mkdir(exist_ok=True)
-    files, refused, seen = [], [], set()
-    for name, kind, open_member in archive_members(archive):
+    limit = _UnpackLimit(folder, max_bytes)
+    files, refused, gaps, seen, last = [], [], [], set(), None
+    members = archive_members(archive)
+    while True:
+        try:
+            name, kind, open_member, size = next(members)
+        except StopIteration:
+            break
+        except UnpackFailed as error:
+            if last is None:
+                raise
+            gaps.append(f'the archive ends after member {last}: {error}. The members after it are unknown')
+            break
+        last = name
         if kind == 'folder':
             continue
         parts, reason = member_parts(name)
-        # One key per name on a disk that ignores case or Unicode normalization (APFS, NTFS).
-        key = unicodedata.normalize('NFC', '/'.join(parts)).casefold() if parts else None
+        key = _disk_key('/'.join(parts)) if parts else None
         if reason is None and kind == 'link':
             reason = 'link member'
         elif reason is None and kind == 'other':
@@ -545,22 +671,45 @@ def unpack(archive, *, guard=None):
         if destination.is_symlink() or (destination.exists() and not destination.is_file()):
             refused.append(dict(member=name, reason='existing path is no regular file'))
             continue
-        prior = guard.remaining if guard else None
+        prior, written = guard.remaining if guard else None, limit.written
+        existed = destination.exists()
         try:
+            if not existed and not limit.fits(size):
+                raise _OverLimit
             with open_member() as stream:
-                if destination.exists():
+                if existed:
                     digest = sha256_file(destination)
                     files.append(dict(member=member, path=destination, sha256=digest, written=False,
                                       differs=member_digest(stream) != digest))
                 else:
-                    files.append(dict(member=member, path=destination, sha256=write_member(stream, destination, guard=guard),
-                                      written=True, differs=False))
+                    files.append(dict(member=member, path=destination, written=True, differs=False,
+                                      sha256=write_member(stream, destination, guard=guard, limit=limit)))
+        except _OverLimit:
+            limit.written = written
+            if guard:
+                guard.remaining = prior
+            refused.append(dict(member=member, reason=limit.reason(size)))
+            gaps.append(f'member {member}: {limit.reason(size)}')
         except _MemberAllowance as error:
-            guard.remaining = prior
+            guard.remaining, limit.written = prior, written
             refused.append(dict(member=member, reason=str(error), allowance_exceeded=True))
-        except (zipfile.BadZipFile, tarfile.TarError, EOFError, RuntimeError, NotImplementedError, OSError) as error:
-            raise UnpackFailed(f'member {name}: {error}' if str(error) else f'member {name}: {type(error).__name__}') from error
-    return folder, files, refused
+        except READ_ERRORS as error:
+            limit.written = written
+            if guard:
+                guard.remaining = prior
+            cause = f'member {name}: {error}' if str(error) else f'member {name}: {type(error).__name__}'
+            if existed:
+                gaps.append(f'{cause}. The file on disk stays, and a comparison with the member is absent')
+                files.append(dict(member=member, path=destination, sha256=sha256_file(destination), written=False,
+                                  differs=None))
+            else:
+                gaps.append(f'{cause}. The member gave no file')
+                files.append(dict(member=member, path=destination, sha256=None, written=False, differs=None,
+                                  reason=cause))
+    unread = next((item['reason'] for item in files if 'reason' in item), None)
+    if not any(item['sha256'] for item in files) and (unread or any(gap.startswith('the archive ends') for gap in gaps)):
+        raise UnpackFailed(unread or gaps[-1])
+    return folder, files, refused, gaps
 
 
 def _byte_count(number):
@@ -593,6 +742,10 @@ def _occupied(root):
             if stat.S_ISREG(info.st_mode):
                 size += info.st_size
     return size
+
+
+class _OverLimit(UnpackFailed):
+    """An archive member exceeds the limit of the unpacked bytes (_UnpackLimit)."""
 
 
 class _MemberAllowance(UnpackFailed):
@@ -632,17 +785,20 @@ class _Allowance:
 
 
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None, language=None, svn_revision=None, *, policy=None, root=None):
+          licence=None, language=None, svn_revision=None, *, policy=None, root=None, max_unpacked_bytes=None,
+          encoding=None):
     """Supply --policy FILE and --root DIR to enforce the audit manifest at acquisition time.
 
     The caller stores the policy and attempt history outside the measured source
     folder. A 429 pauses future requests to that publisher until an explicit
     host_resumed event. Files already on disk remain available for local work.
+    max_unpacked_bytes: the limit of the written bytes of an archive (_UnpackLimit).
+    encoding: the encoding of a text source, written into the key encoding of the entry.
     """
     args = (download_url, path, list_file, entry_id, title, publisher, edition, url, licence,
             language, svn_revision)
     if policy is None and root is None:
-        return _fetch(*args)
+        return _fetch(*args, max_unpacked_bytes=max_unpacked_bytes, encoding=encoding)
     if policy is None or root is None:
         raise ValueError('supply --root and --policy together')
     import fcntl
@@ -657,7 +813,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
         manifest = json.loads(before)
         guard = _Allowance(root, manifest)
         try:
-            return _fetch(*args, guard=guard)
+            return _fetch(*args, guard=guard, max_unpacked_bytes=max_unpacked_bytes, encoding=encoding)
         finally:
             if guard.started:
                 attempt = dict(url=download_url, bytes=guard.received)
@@ -669,8 +825,21 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
                 _atomic_write_source_bytes(policy, (json.dumps(manifest, ensure_ascii=False) + '\n').encode())
 
 
+def _check_svn_receipt(old, download_url, svn_revision, digest=False):
+    """ValueError when a call for download_url and svn_revision cannot replace the stored entry old: one of the two is an SVN
+    retrieval and the other is another retrieval, or digest (of the present file, False: not read) differs."""
+    if svn_revision is None:
+        if old.get('svn_revision') is not None:
+            raise ValueError('use a separate source ID for an alternative download')
+    elif old.get('sha256'):
+        if (old.get('svn_revision'), old.get('download_url')) != (svn_revision, download_url):
+            raise ValueError('use a separate source ID and destination for another SVN revision or URL')
+        if digest is not False and digest != old['sha256']:
+            raise ValueError('SVN file does not match the recorded digest; preserve the earlier record')
+
+
 def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None, language=None, svn_revision=None, *, guard=None):
+          licence=None, language=None, svn_revision=None, *, guard=None, max_unpacked_bytes=None, encoding=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
     Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the
     values that the call gives; a value that the call omits stays as in the existing entry of the same id. language:
@@ -680,18 +849,18 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
     bytes or a read error (OSError) of the file gives the entry the keys status (INVALID_SOURCE) and reason; sha256 is
     then null when no readable file exists. A readable file with bytes gives an entry without both keys."""
     language = language_tag(language) if language is not None else None
+    encoding = text_encoding_name(encoding) if encoding is not None else None
     destination = Path(path).absolute()
     downloaded = not (destination.exists() or destination.is_symlink())
     existing = {e['id']: e for e in read_source_list(list_file)}
     old = existing.get(entry_id, {})
     if svn_revision is not None or download_url.lower().startswith('svn:'):
         check_svn_request(download_url, svn_revision)
-        if old.get('sha256') and (old.get('svn_revision'), old.get('download_url')) != (svn_revision, download_url):
-            raise ValueError('use a separate source ID and destination for another SVN revision or URL')
+        _check_svn_receipt(old, download_url, svn_revision)
         if not downloaded and not old.get('sha256'):
             raise ValueError('existing file lacks a matching SVN retrieval record')
-    elif old.get('svn_revision') is not None:
-        raise ValueError('use a separate source ID for an alternative download')
+    else:
+        _check_svn_receipt(old, download_url, svn_revision)
     status = reason = digest = None
     if downloaded:
         try:
@@ -711,60 +880,104 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
                 digest = sha256_file(destination)
         except OSError as error:
             status, reason = INVALID_SOURCE, f'read failed: {error.strerror or error}'
-    if svn_revision and old.get('sha256') and digest != old['sha256']:
-        raise ValueError('SVN file does not match the recorded digest; preserve the earlier record')
-    stored = stored_path(destination, list_file)
-    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language)
-    entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
-    if svn_revision:
-        entry['svn_revision'] = svn_revision
-        if status is None:
-            entry['svn_retrieved'] = (datetime.datetime.now(datetime.timezone.utc).isoformat()
-                                      if downloaded else old.get('svn_retrieved'))
-        failures = list(old.get('acquisition_failures', []))
-        if old.get('status') == INVALID_SOURCE:
-            failure = {key: old[key] for key in ('download_url', 'svn_revision', 'reason') if key in old}
-            if failure not in failures:
-                failures.append(failure)
-        if failures:
-            entry['acquisition_failures'] = failures
-    entry['extraction'] = old.get('extraction')
-    for key, value in given.items():
-        entry[key] = value if value is not None else old.get(key)
-    if entry['url'] is None:
-        entry['url'] = download_url
-    members, refused, missing = [], [], []
+    _check_svn_receipt(old, download_url, svn_revision, digest)
+    unpacked = unpack_error = None
     if status is None and archive_suffix(destination):
         try:
-            folder, files, refused = unpack(destination, guard=guard)
+            unpacked = unpack(destination, guard=guard, max_bytes=max_unpacked_bytes)
         except UnpackFailed as error:
-            entry.update(status=INVALID_SOURCE, reason=f'unpack failed: {error}')
-        else:
-            entry['unpacked'] = stored_path(folder, list_file)
-            for item in files:
-                new_id = member_id(entry_id, item['member'])
-                other = existing.get(new_id, {})
-                if other and other.get('archive') != entry_id:
-                    refused.append(dict(member=item['member'], reason=f'id {new_id} belongs to another entry'))
-                    continue
-                members.append(dict(
-                    id=new_id, path=stored_path(item['path'], list_file), title=entry['title'],
-                    publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
-                    download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
-                    extraction=other.get('extraction'), archive=entry_id, member=item['member'],
-                    language=entry['language'], written=item['written'], differs=item['differs']))
-    # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
-    given_ids = {m['id'] for m in members}
-    for old_member in existing.values():
-        if old_member.get('archive') == entry_id and old_member['id'] not in given_ids:
-            reason = ('archive is an invalid source' if entry.get('status') else 'member absent from the archive')
-            missing.append(dict(old_member, status=INVALID_SOURCE, reason=reason))
-    actions = upsert_entries(list_file, [entry] + members + missing, guard=guard)
+            unpack_error = error
+    listing = Path(list_file).absolute()
+    listing.parent.mkdir(parents=True, exist_ok=True)
+    with source_list_lock(listing):
+        # Another call can change the source list during the download: the new entries start from its present content.
+        existing = {e['id']: e for e in read_source_list(listing)}
+        old = existing.get(entry_id, {})
+        _check_svn_receipt(old, download_url, svn_revision, digest)
+        stored = stored_path(destination, list_file)
+        given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language,
+                     encoding=encoding)
+        notice, addresses, stored_url = None, list(old.get('other_addresses') or []), old.get('download_url')
+        if not downloaded and digest and digest == old.get('sha256') and stored_url and stored_url != download_url:
+            # The bytes come from the stored address: the entry keeps the address and the edition of these bytes.
+            address = dict({key: value for key, value in dict(download_url=download_url, **given).items()
+                            if value is not None}, observed=False)
+            if address not in addresses:
+                addresses.append(address)
+            notice = (f"The file {destination.name} exists, and its bytes come from {stored_url} (edition "
+                      f"{old.get('edition') or 'not stated'}). The command did not read {download_url} (edition "
+                      f"{edition or 'not stated'}). The equality of the two files is unknown. The entry {entry_id} keeps its "
+                      'address and its edition, and other_addresses lists the other address. A file of another address has '
+                      'its own --path and --id.')
+            others = [f"{key} {value!r} (entry: {old.get(key) or 'not stated'})" for key, value in given.items()
+                      if key not in ('url', 'edition') and value is not None and value != old.get(key)]
+            if others:
+                notice += (f" The call gives these values with the other address, and the entry does not take them: "
+                           f"{', '.join(others)}.")
+            download_url, given = stored_url, dict.fromkeys(given)
+        addresses = [address for address in addresses if address['download_url'] != download_url]
+        entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
+        if addresses:
+            entry['other_addresses'] = addresses
+        if svn_revision:
+            entry['svn_revision'] = svn_revision
+            if status is None:
+                entry['svn_retrieved'] = (datetime.datetime.now(datetime.timezone.utc).isoformat()
+                                          if downloaded else old.get('svn_retrieved'))
+            failures = list(old.get('acquisition_failures', []))
+            if old.get('status') == INVALID_SOURCE:
+                failure = {key: old[key] for key in ('download_url', 'svn_revision', 'reason') if key in old}
+                if failure not in failures:
+                    failures.append(failure)
+            if failures:
+                entry['acquisition_failures'] = failures
+        entry['extraction'] = old.get('extraction')
+        for key, value in given.items():
+            entry[key] = value if value is not None else old.get(key)
+        if entry['url'] is None:
+            entry['url'] = download_url
+        members, refused, missing = [], [], []
+        if status is None and archive_suffix(destination):
+            if unpack_error:
+                entry.update(status=INVALID_SOURCE, reason=f'unpack failed: {unpack_error}')
+            else:
+                folder, files, refused, gaps = unpacked
+                entry['unpacked'] = stored_path(folder, list_file)
+                entry['unpack_gaps'] = gaps or None
+                ids = member_ids(entry_id, [item['member'] for item in files], existing.values())
+                for item in files:
+                    new_id = ids[item['member']]
+                    other = existing.get(new_id, {})
+                    if other and other.get('archive') != entry_id:
+                        refused.append(dict(member=item['member'], reason=f'id {new_id} belongs to another entry'))
+                        continue
+                    members.append(dict(
+                        id=new_id, path=stored_path(item['path'], list_file), title=entry['title'],
+                        publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
+                        download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
+                        extraction=other.get('extraction'), archive=entry_id, member=item['member'],
+                        language=entry['language'], encoding=entry['encoding'], written=item['written'], differs=item['differs'],
+                        status=INVALID_SOURCE if 'reason' in item else None,
+                        reason=f"unpack failed: {item['reason']}" if 'reason' in item else None))
+        # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
+        given_ids = {m['id'] for m in members}
+        refusals = {item['member']: item['reason'] for item in refused}
+        for old_member in existing.values():
+            if old_member.get('archive') == entry_id and old_member['id'] not in given_ids:
+                reason = ('archive is an invalid source' if entry.get('status') else
+                          refusals.get(old_member.get('member'), 'member absent from the archive'))
+                missing.append(dict(old_member, status=INVALID_SOURCE, reason=reason))
+        actions = _upsert_entries(listing, [entry] + members + missing, guard)
     result = dict(action=actions[0], downloaded=downloaded, entry=entry_record(entry))
     if 'unpacked' in entry:
         result['members'] = [dict(id=m['id'], action=action, written=m['written'], differs=m['differs'])
                              for m, action in zip(members, actions[1:])]
         result['refused'] = refused
+        for item, member in zip(result['members'], members):
+            if member['reason']:
+                item['reason'] = member['reason']
+    if notice:
+        result['notice'] = notice
     if missing:
         result['marked_members'] = [m['id'] for m in missing]
     return result
@@ -875,12 +1088,23 @@ def main(argv=None):
     parser.add_argument('--language', metavar='TAG',
                         help='BCP 47 language tag of the text of the source, for example fr; written into the key '
                              'language of the entry')
+    parser.add_argument('--encoding', metavar='NAME',
+                        help='encoding of a text source, for example iso8859-2; written into the key encoding of the '
+                             'entry')
+    parser.add_argument('--max-unpacked-bytes', type=int, metavar='N',
+                        help='limit of the bytes that the unpack of an archive writes; 0: no limit; default: the bytes '
+                             f'that leave {FREE_RESERVE} bytes free on the disk')
     args = parser.parse_args(argv)
     result = fetch(args.download_url, args.path, args.source_list, args.id, args.title, args.publisher,
-                   args.edition, args.url, args.licence, args.language, args.svn_revision, policy=args.policy, root=args.root)
+                   args.edition, args.url, args.licence, args.language, args.svn_revision, policy=args.policy, root=args.root,
+                   max_unpacked_bytes=args.max_unpacked_bytes, encoding=args.encoding)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     for item in result.get('refused', []):
         print(json.dumps({'refused': item}, ensure_ascii=False), file=sys.stderr)
+    for text in result['entry'].get('unpack_gaps') or []:
+        print(json.dumps({'gap': text}, ensure_ascii=False), file=sys.stderr)
+    if 'notice' in result:
+        print(json.dumps({'notice': result['notice']}, ensure_ascii=False), file=sys.stderr)
     if any(item.get('allowance_exceeded') for item in result.get('refused', [])):
         return 2
     if result['entry'].get('status') == INVALID_SOURCE:

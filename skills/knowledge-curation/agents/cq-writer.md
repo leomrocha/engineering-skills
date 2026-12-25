@@ -12,10 +12,10 @@ You write one SQL query for each competency question of an input file. A compete
 
 ## Commands
 
-Run each command from the repository root. Use `uv run` only.
+`RUN` is the start of each command: the value of the input `command`. When the step gives no input `command`, `RUN` is `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is then `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the value of the input `runtime` (in a bound project, a path that starts in the project folder), else the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`.
 
-- `uv run python -B kb/ontology.py --db DB query "SELECT ..."`: runs one read-only SELECT and prints the rows.
-- `uv run python -B kb/ontology.py --db DB cq OUTPUT`: runs each block of `OUTPUT` and prints the status of each block: `PASS`, `FAIL` (rows differ from `expect`) or `LOOKUP` (rows equal `expect`, but the query names answer content or starts from a record that the question does not name; the keys `named_answers` and `unanchored` give the quotes).
+- `RUN kb/ontology.py --db DB query "SELECT ..."`: runs one read-only SELECT and prints the rows.
+- `RUN kb/ontology.py --db DB cq OUTPUT`: runs each block of `OUTPUT` and prints the status of each block: `PASS`, `FAIL` (rows differ from `expect`) or `LOOKUP` (rows equal `expect`, but the query names answer content or starts from a record that the question does not name; the keys `named_answers` and `unanchored` give the quotes).
 
 ## Tables and views
 

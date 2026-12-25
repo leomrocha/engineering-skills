@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
 from file_cache import file_value  # noqa: E402
+from settings import count_limit  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
 SCHEMA_VERSION = 1
@@ -39,6 +40,10 @@ DISCOVERY_STATES = {'ready', 'partial', 'failed', 'excluded'}
 SEARCH_LIMIT = 100
 # A catalog search reads the rows of its page and of the pages before it in one call.
 EXCERPT_LIMIT = 600
+# A record with more characters is a file and no page: the search reads no page role from it. 0 reads each record.
+ROLE_TEXT = 1_000_000
+# The search for the excerpt of a long text reads one part after the other. Two parts share PART_OVERLAP characters.
+EXCERPT_PART, PART_OVERLAP = 1_000_000, 10_000
 
 
 def _json(value):
@@ -92,7 +97,8 @@ def _bounded_json(value, limit=EXCERPT_LIMIT, depth=0):
 
 
 EVIDENCE_PART = 160_000
-RECORD_TEXT = 1000
+RECORD_TEXT = 1000              # characters of each text in a list of the records of a source
+ONE_RECORD_TEXT = 10_000        # characters of the text when the request names a page or a record
 RECORD_PAGE = 1000
 
 
@@ -1734,6 +1740,10 @@ ADDED_FORMS = 40
 # Result tiers. A tier number divided by 4 is the lower bound of the score of its rows.
 # A contents or index page has a quarter of that score, so it follows each other row.
 EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
+# The word rule of a page, beside its tier.
+RECORD_RULE, TYPED_RULE, FORM_RULE, SUBJECT_RULE, PART_RULE, ANY_RULE = (
+    'record or source ID', 'typed text', 'other written form', 'subject words together', 'part of a word', 'any subject word')
+ANY_BEGINNING_RULE = 'beginning of any subject word'
 # A search with fewer rows than QUESTION_ROWS adds every row with any subject word of the question. Another search names
 # the words in subject_words_omitted when a row holds only some of them.
 QUESTION_ROWS = 10
@@ -1788,33 +1798,38 @@ def listing_role(content):
 
 
 class _Folds(dict):
-    """Cache per character: its casefold form without diacritics."""
-    def __missing__(self, char):
+    """Cache per code point: the casefold form of the character without diacritics."""
+    def __missing__(self, code):
+        char = chr(code)
         # The sound mark of a Japanese character changes the word. A diacritic of another script does not.
         if UNSPACED_SCRIPT.match(char):
             value = unicodedata.normalize('NFKC', char).casefold()
         else:
             value = ''.join(part for part in unicodedata.normalize('NFKD', char).casefold()
                             if not unicodedata.combining(part))
-        self[char] = value
+        self[code] = value
         return value
 
 
 FOLDS = _Folds()
 
 
+def _fold(text):
+    """Return the text in casefold without diacritics."""
+    return text.lower() if text.isascii() else text.translate(FOLDS)
+
+
 def _folded(text):
     """Return the text in casefold without diacritics, and the position in the text of each returned character."""
-    parts = [FOLDS[char] for char in text]
-    folded = ''.join(parts)
-    if len(folded) == len(text) and '' not in parts:
+    folded = _fold(text)
+    if text.isascii() or all(len(FOLDS[ord(char)]) == 1 for char in set(text)):
         return folded, range(len(text))
-    return folded, [position for position, part in enumerate(parts) for _ in part]
+    return folded, [position for position, char in enumerate(text) for _ in FOLDS[ord(char)]]
 
 
 def _words(text):
     """Return the words of a text as the full-text tokenizer compares them, joined by one space."""
-    return ' '.join(re.findall(r'[^\W_]+', _folded(text)[0]))
+    return ' '.join(re.findall(r'[^\W_]+', _fold(text)))
 
 
 def _word_pattern(text, *, prefix=False, substring=False):
@@ -1822,8 +1837,11 @@ def _word_pattern(text, *, prefix=False, substring=False):
     words = _words(text).split()
     if not words:
         return None
-    body = r'[\W_]*'.join(''.join(words)) if substring else r'[\W_]+'.join(words)
-    return re.compile(body if substring else r'(?<![^\W_])' + body + ('' if prefix else r'(?![^\W_])'))
+    if substring:
+        return re.compile(r'[\W_]*'.join(''.join(words)))
+    # The pattern starts with the first word itself: re then reads a long text with its search for a fixed text.
+    first = words[0] + r'(?<![^\W_]' + words[0] + ')'
+    return re.compile(r'[\W_]+'.join([first, *words[1:]]) + ('' if prefix else r'(?![^\W_])'))
 
 
 def _uppercase_form(form):
@@ -1842,81 +1860,150 @@ def _match_query(query):
     prefix = query.endswith('*') and not query.endswith('**')
     body = query[:-1].strip() if prefix else query
     # The match stands between quotation marks, so a quotation mark of the text becomes a space.
-    body = body.replace('"', ' ').strip()
+    # SQLite reads the match up to its first NUL character.
+    body = body.replace('"', ' ').replace('\0', ' ').strip()
     if not any(char.isalnum() for char in body):
         raise ValueError('query must be plain text with an optional final prefix *')
     ngrams = _ngram_text(body)
     return f'{WORD_COLUMNS} : "{body}"' + ('*' if prefix else ''), f'ngram_text : "{ngrams}"' if ngrams else ''
 
 
-def _form_words(db):
-    """Return the IDs of the stored written forms for each word sequence."""
-    result = {}
-    for form_id, written in db.execute('SELECT form_id,written_form FROM kb_lexical_form ORDER BY form_id'):
-        words = _words(written)
+def form_rows(db):
+    """Yield (words, meaning ID) for each written form. The ID is '' for a form without a meaning."""
+    last = words = None
+    for form_id, written, meaning in db.execute(
+            'SELECT f.form_id,f.written_form,mf.meaning_id FROM kb_lexical_form f '
+            'LEFT JOIN kb_meaning_form mf ON mf.form_id=f.form_id WHERE f.written_form IS NOT NULL'):
+        if (form_id, written) != last:
+            last, words = (form_id, written), _words(written)
         if words:
-            result.setdefault(words, []).append(form_id)
-    return result
+            yield words, meaning or ''
 
 
-def _form_meanings(db):
-    """Return the meaning IDs of each written form. The table has no index on form_id."""
+def entity_rows(db):
+    """Yield (entity ID, meaning ID) for each meaning."""
+    yield from db.execute('SELECT entity_id,meaning_id FROM kb_meaning WHERE entity_id IS NOT NULL AND meaning_id IS NOT NULL '
+                          'ORDER BY entity_id,meaning_id')
+
+
+def _grouped(rows):
     result = {}
-    for form_id, meaning in db.execute('SELECT form_id,meaning_id FROM kb_meaning_form ORDER BY form_id,meaning_id'):
-        result.setdefault(form_id, []).append(meaning)
+    for key, meaning in rows:
+        result.setdefault(key, []).append(meaning)
     return result
 
 
-def entity_meanings(db):
-    """Return the meaning IDs of each entity. The table has no index on entity_id."""
-    result = {}
-    for entity, meaning in db.execute('SELECT entity_id,meaning_id FROM kb_meaning ORDER BY entity_id,meaning_id'):
-        result.setdefault(entity, []).append(meaning)
-    return result
+def _table_values(db, table, key, value, change=str):
+    """Return the values of one column for each key: change(text of the other column).
+
+    The table is read one time for each process and each state of the file. A time limit can stop the reading. The rows that
+    it gave stay, and the next call for the same state of the file continues after them.
+    """
+    name, new = f'{table} by {key}', lambda _: {}
+    kept = file_value(db, name, new)        # 'complete': the values, 'open': the values and the last row that was read
+    if 'complete' in kept:
+        return kept['complete']
+    # A view and a table without row numbers give no place to continue at.
+    numbered = db.execute("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table' AND sql NOT LIKE '%WITHOUT%ROWID%'",
+                          (table,)).fetchone()
+    number, order = ('rowid', ' ORDER BY rowid') if numbered else ('NULL', '')
+    known, last = first = kept.pop('open', None) or ({}, None)      # no other call has this part now
+    try:
+        for row, text, item in db.execute(f'SELECT {number},{key},{value} FROM {table}'
+                                          + (' WHERE rowid>?' if last is not None else '') + order,
+                                          () if last is None else (last,)):
+            if text is not None and item is not None and (text := change(text)):
+                known.setdefault(text, []).append(item)
+            last = row
+    except sqlite3.OperationalError:
+        if last is not None:
+            other = kept.get('open')
+            if other is None or other[1] < last:
+                kept['open'] = known, last
+        raise
+    if first[1] is not None and file_value(db, name, new) is not kept:
+        return _table_values(db, table, key, value, change)     # the file changed between the two parts
+    kept['complete'] = known
+    return known
+
+
+def form_meanings(db, keys):
+    """Return the meaning IDs of the word sequences that are stored written forms. The ID is '' for a form without a meaning."""
+    forms = _table_values(db, 'kb_lexical_form', 'written_form', 'form_id', _words)
+    # The table has no index on form_id.
+    meanings = _table_values(db, 'kb_meaning_form', 'form_id', 'meaning_id')
+    return {key: sorted({meaning for form in forms[key] for meaning in meanings.get(form, ('',))})
+            for key in keys if key in forms}
+
+
+def entity_meanings(db, keys=None):
+    """Return the meaning IDs of the entities, or of each entity without keys. The table has no index on entity_id."""
+    known = _table_values(db, 'kb_meaning', 'entity_id', 'meaning_id')
+    return {key: sorted(known[key]) for key in (known if keys is None else keys) if key in known}
+
+
+def stored_meanings(db, read, keys):
+    """Return the meaning IDs of the keys that are stored. read is form_meanings or entity_meanings.
+
+    The word index holds the same rows with an index on the key. Without them, read(db, keys) uses the source tables.
+    """
+    from search_index import name_rows
+    found = name_rows(db, read.__name__, keys)
+    return read(db, keys) if found is None else _grouped(found)
 
 
 def expand_query(db, query, tables, as_of=None):
-    """Return, per entity, the other written forms of the current meanings that have the query as a form.
+    """Return, per entity, the other written forms of the meanings that have the query as a form.
 
     The comparison ignores case, diacritics and the characters between words. Each item holds entity_id, label (the
-    canonical form) and forms (form, language, form_type).
+    canonical form) and forms (form, language, form_type). as_of selects the meanings that are current on a date. Without a
+    date every meaning counts. A form then shows the validity dates that its meaning and its entity have in common.
     """
     wanted = _words(query)
     if not wanted or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
         return []
     from passages import current_filter
-    condition, dates = current_filter(db, as_of or datetime.now(timezone.utc).date().isoformat())
+    condition, dates = current_filter(db, as_of) if as_of else ('', ())
+    period = []
+    for alias, table in (('m', 'kb_meaning'), ('e', 'kb_entity')):
+        known = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+        period += [f'{alias}.{name}' if name in known and not as_of else 'NULL' for name in ('valid_from', 'valid_until')]
+    entity_row = 'LEFT JOIN kb_entity e ON e.entity_id=m.entity_id' if period[2:] != ['NULL', 'NULL'] else ''
     current = ' AND ' + condition if condition else ''
-    same = file_value(db, 'form_words', _form_words).get(wanted, [])
-    if not same:
+    meanings = sorted(set(stored_meanings(db, form_meanings, [wanted]).get(wanted, ())) - {''})
+    if not meanings:
         return []
-    by_form = file_value(db, 'form_meanings', _form_meanings)
-    meanings = sorted({meaning for form_id in same for meaning in by_form.get(form_id, ())})
     entities = [row[0] for row in db.execute(
         f'SELECT DISTINCT m.entity_id FROM kb_meaning m '
         f'WHERE m.meaning_id IN (SELECT value FROM json_each(?)){current} ORDER BY m.entity_id',
         (json.dumps(meanings), *dates))]
     if not entities:
         return []
-    by_entity = file_value(db, 'entity_meanings', entity_meanings)
+    by_entity = stored_meanings(db, entity_meanings, entities)
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
-    for entity, form, language, form_type in db.execute(
-            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type FROM kb_meaning m
-                CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id)
+    for entity, form, language, form_type, start, end, entity_start, entity_end in db.execute(
+            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{','.join(period)} FROM kb_meaning m
+                CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id) {entity_row}
                 WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
                 ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
                          WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
             (json.dumps(meanings), *dates)):
-        found[entity].append({'form': form, 'language': language, 'form_type': form_type})
+        start = max(filter(None, (start, entity_start)), default=None)
+        end = min(filter(None, (end, entity_end)), default=None)
+        found[entity].append({'form': form, 'language': language, 'form_type': form_type,
+                              **{name: value for name, value in (('valid_from', start), ('valid_until', end)) if value}})
     groups = []
     for entity, forms in found.items():
-        seen, added = {wanted}, []
+        seen, added = {wanted: None}, []
         for item in forms:
             words = _words(item['form'])
             if words and words not in seen:
-                seen.add(words)
+                seen[words] = item
                 added.append(item)
+            elif words and seen[words] and not {'valid_from', 'valid_until'} & item.keys():
+                # Another meaning without dates gives the same form.
+                seen[words].pop('valid_from', None), seen[words].pop('valid_until', None)
         if added:
             groups.append({'entity_id': entity, 'label': forms[0]['form'], 'forms': added})
     return groups
@@ -1940,15 +2027,16 @@ def question_match(db, query, tables, as_of=None):
     """Return a full-text match for any subject word of a question, the subject words and the added written forms.
 
     A run of words of the question that is a stored written form adds the other forms of the same entity, for example the
-    English form of a French term. The match is '' for a question with fewer than two subject words.
+    English form of a French term. The match is '' for a text without a subject word.
     """
     sequence = _words(query).split()
     subject = [word for word in dict.fromkeys(sequence) if word not in QUESTION_WORDS]
-    if len(subject) < 2:
+    if not subject:
         return '', subject, []
     added, taken = [], set()
     if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
-        stored = file_value(db, 'form_words', _form_words)
+        stored = stored_meanings(db, form_meanings, {' '.join(sequence[start:end]) for start in range(len(sequence))
+                                                     for end in range(start + 1, len(sequence) + 1)})
         for length in range(len(sequence), 0, -1):
             for start in range(len(sequence) - length + 1):
                 places = set(range(start, start + length))
@@ -1992,14 +2080,43 @@ def _form_in(form, text, folded):
     """True when the text holds the form: with case for an uppercase form, as a substring for an unspaced script."""
     if _uppercase_form(form):
         return re.search(r'(?<![^\W_])' + re.escape(form) + r'(?![^\W_])', text) is not None
-    pattern = _word_pattern(form, substring=bool(UNSPACED_SCRIPT.search(form)))
+    if UNSPACED_SCRIPT.search(form):
+        pattern = _word_pattern(form, substring=True)
+    else:       # the test of the single words needs less time than the pattern in a long text
+        pattern = _word_pattern(form) if all(word in folded for word in _words(form).split()) else None
     return pattern is not None and pattern.search(folded) is not None
+
+
+def _around(content, patterns):
+    """Return the text around the match that _excerpt shows of a long text, and True when text stands before it.
+
+    Without a match in a part, the text is the first part. A match of more than PART_OVERLAP characters is not found."""
+    patterns, found = [pattern for pattern in patterns if pattern], {}
+    for begin in range(0, len(content), EXCERPT_PART - PART_OVERLAP):
+        folded, positions = _folded(content[begin:begin + EXCERPT_PART])
+        last = begin + EXCERPT_PART >= len(content)
+        for place, pattern in enumerate(patterns):
+            # The next part and the part before it show a match at the edge with its neighbor characters.
+            if place not in found and (match := pattern.search(folded, 1 if begin else 0)) and match.end() and (
+                    last or match.end() < len(folded)):
+                found[place] = begin + positions[match.start()], begin + positions[match.end() - 1] + 1
+        if last or 0 in found:
+            break
+    if not found:
+        return content[:EXCERPT_PART], False
+    first, last = found[min(found)]
+    space = re.compile(r'\s').search(content, max(0, first - PART_OVERLAP), first) if first > PART_OVERLAP else None
+    start = space.end() if space else max(0, first - PART_OVERLAP)
+    return content[start:last + PART_OVERLAP], start > 0
 
 
 def _excerpt(content, patterns):
     """Return the text around the first match of the first pattern that matches, on at most EXCERPT_LIMIT characters."""
     if len(content) <= EXCERPT_LIMIT:
         return content
+    before = False
+    if len(content) > EXCERPT_PART:
+        content, before = _around(content, patterns)
     content = re.sub(r'\s*\n\s*', '\n', re.sub(r'[^\S\n]{2,}', ' ', content)).strip()
     folded, positions = _folded(content)
     found = next((match for pattern in patterns if pattern and (match := pattern.search(folded))), None)
@@ -2014,7 +2131,7 @@ def _excerpt(content, patterns):
     if end < len(content):
         space = content.rfind(' ', last, end)
         end = space if space > last else end
-    return ('\u2026 ' if start else '') + content[start:end].strip() + (' \u2026' if end < len(content) else '')
+    return ('\u2026 ' if start or before else '') + content[start:end].strip() + (' \u2026' if end < len(content) else '')
 
 
 def _score(tier, rank):
@@ -2054,12 +2171,17 @@ def _record_filter(args):
     filters = ["r.rowid NOT IN (SELECT rowid FROM discovery_record WHERE discovery_status='excluded')"]
     params = []
     for key, column in (('source_id', 'r.source_id'), ('edition_id', 'r.edition_id'),
-                        ('kind', 'r.kind'), ('source_kind', 'r.source_kind'), ('language', 'r.language'),
+                        ('kind', 'r.kind'), ('source_kind', 'r.source_kind'),
                         ('discovery_status', 'r.discovery_status'), ('text_status', 'r.text_status')):
         value = args.get(key)
         if value is not None:
             filters.append(f'{column}=?')
             params.append(str(value))
+    if args.get('language') is not None:
+        from search_index import language_condition
+        condition, values = language_condition('lower(r.language)', str(args['language']))
+        filters.append(condition)
+        params += values
     return ' AND '.join(filters), params
 
 
@@ -2095,7 +2217,8 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
     """Return every matching record in its order, and the state. No count limits the records.
 
     The value holds rows, a list of (row number, score, discovery ID), and the parts that describe_discoveries needs.
-    A contents page keeps its place in rows: page_roles names it, and the caller moves it.
+    A contents page keeps its place in rows: page_roles names it, and the caller moves it. The reading of the other written
+    forms gets half of the time that is left, so the rows of the typed words stay when it needs more.
     """
     query = str(args.get('query', args.get('term', ''))).strip()
 
@@ -2104,6 +2227,7 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
         if not {'discovery_record', 'discovery_fts'} <= tables:
             return None, {'index': 'missing', 'count': 0, 'has_more': False, 'offset': 0,
                           'outcome': 'unavailable', 'reason': 'discovery index tables are absent'}
+        from search_index import ANY_BEGINNING, _fts_groups, word_steps
         words, substring = _match_query(query)
         typed = [word for word in query.split() if re.search(r'[^\W_]', word)]
         first_words = _match_query(' '.join(typed[:LONG_QUERY_WORDS]).rstrip('*')) if len(typed) > LONG_QUERY_WORDS else None
@@ -2122,44 +2246,91 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             # text without such a page needs no comparison.
             return first_words is None or not first_words[place] or next(matching(first_words[place], '0.0'), None) is not None
 
-        def keep(rows, tier):
+        unread = []     # texts whose other written forms the time limit left out
+
+        def other_forms(text):
+            if not automatic or unread:
+                return []
+            try:
+                if deadline is not None:
+                    now = time.monotonic()
+                    end = now + max(0, deadline - now) / 2
+                    db.set_progress_handler(lambda: int(stopped() or time.monotonic() >= end), 1000)
+                return expand_query(db, text, tables)
+            except sqlite3.OperationalError as error:
+                if stopped() or 'interrupted' not in str(error).lower():
+                    raise
+                unread.append(text)
+                return []
+            finally:
+                if deadline is not None:
+                    db.set_progress_handler(lambda: int(stopped()), 1000)
+
+        rules = {}      # row number -> name of the rule that gave the score
+        counts = {}     # rule -> 0 for each rule that ran
+
+        def keep(rows, tier, rule):
+            counts.setdefault(rule, 0)
             for rank, rowid, *identity in rows:
                 score = _score(tier, rank)
                 if rowid not in found or score > found[rowid][0]:
                     found[rowid] = (score, *identity)
+                    rules[rowid] = rule
 
         for row in db.execute(f"""SELECT {fields} FROM discovery_record r
                 WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}""",
                               (query, query, *params)):
             found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
-        if possible(0):
-            keep(matching(words), TYPED_TIER)
-        unspaced = bool(UNSPACED_SCRIPT.search(query))
-        if substring and not possible(1):
-            substring = ''
-        if substring and unspaced:
-            keep(matching(substring), TYPED_TIER)
+            rules[row[0]] = RECORD_RULE
+        if not query:       # without a text, the filters alone select the records
+            found.update((row[0], (0.0, *row[1:])) for row in db.execute(f'SELECT {fields} FROM discovery_record r WHERE {where}', params))
         automatic = args.get('mode', 'auto') == 'auto' and not query.endswith('*')
-        groups = expand_query(db, query, tables) if automatic else []
-        plain, uppercase = _form_matches(groups)
-        for match in plain:
-            keep(matching(match), FORM_TIER)
-        for form in uppercase:
-            keep(matching(f'{WORD_COLUMNS} : "{_words(form)}"',
-                          condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)), FORM_TIER)
-        if substring and not unspaced:
-            # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
-            ranked = len(found) < SEARCH_LIMIT and ' ' not in query
-            keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER)
+
+        def search_text(text, words, substring, tier, rule):
+            """Find a text, its other written forms and the text as a part of a word. Return the groups of the forms."""
+            if words:
+                keep(matching(words), tier, rule)
+            unspaced = bool(UNSPACED_SCRIPT.search(text))
+            if substring and unspaced:
+                keep(matching(substring), tier, rule)
+            groups = other_forms(text)
+            plain, uppercase = _form_matches(groups)
+            for match in plain:
+                keep(matching(match), FORM_TIER, FORM_RULE)
+            for form in uppercase:
+                keep(matching(f'{WORD_COLUMNS} : "{_words(form)}"',
+                              condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)),
+                     FORM_TIER, FORM_RULE)
+            if substring and not unspaced:
+                # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
+                ranked = len(found) < SEARCH_LIMIT and ' ' not in text
+                keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER, PART_RULE)
+            return groups
+
+        groups = search_text(query, words if possible(0) else '', substring if possible(1) else '', TYPED_TIER, TYPED_RULE)
         question = []
         omitted = []
         if automatic:
             match, subject, _ = question_match(db, query, set())
-            if len(found) < QUESTION_ROWS:
+            if subject and len(subject) < len(set(_words(query).split())) and '"' not in query:
+                # The words of a question that name no subject stand on few pages beside the subject.
+                together = ' '.join(subject)
+                parts = _match_query(together)
+                if first_words is not None:
+                    first = _match_query(' '.join(subject[:LONG_QUERY_WORDS]))
+                    parts = [part if part and first[place] and next(matching(first[place], '0.0'), None) else ''
+                             for place, part in enumerate(parts)]
+                known = {group['entity_id'] for group in groups}
+                groups += [group for group in search_text(together, *parts, FORM_TIER, SUBJECT_RULE)
+                           if group['entity_id'] not in known]
+            beginnings = _fts_groups(dict(word_steps(query.replace('"', ' '))).get(ANY_BEGINNING, ()))
+            if match and len(found) < QUESTION_ROWS and (len(subject) > 1 or '"' in query):
                 question = subject
-                if match:
-                    keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER)
-            elif match and any(row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({match})', '0.0')):
+                keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER, ANY_RULE)
+                if beginnings and not found:
+                    keep(matching(f'{WORD_COLUMNS} : ({beginnings})'), QUESTION_TIER, ANY_BEGINNING_RULE)
+            if len(subject) > 1 and (beginnings or not question) and any(
+                    row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({beginnings or match})', '0.0')):
                 omitted = subject
 
         order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
@@ -2172,18 +2343,24 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             if (digest not in shared or first_source.setdefault((digest, locator), source) == source
                     or score == 1.0):
                 rows.append((rowid, score, ident))
-        state = {'index': 'ready', 'count': len(rows), 'has_more': False, 'offset': 0, 'outcome': 'complete'}
+        for rowid, _, _ in rows:
+            if rowid in rules:
+                counts[rules[rowid]] = counts.get(rules[rowid], 0) + 1
+        state = {'index': 'ready', 'count': len(rows), 'has_more': False, 'offset': 0, 'outcome': 'complete',
+                 **({'words': counts} if query else {})}
         if question:
             state['subject_words'] = question
         if omitted:
             state['subject_words_omitted'] = omitted
         if groups:
             state['added_forms'] = groups
-        return dict(rows=rows, groups=groups, question=question, query=query), state
+        if unread:
+            state.update(outcome='incomplete', reason=(
+                'the time limit ended the reading of the stored written forms, so this result holds no page that has only '
+                f'another written form of "{unread[0]}"; the word index of this source has no current table of these forms; '
+                'the next search of the same process continues this reading while the file of the source stays the same'))
+        return dict(rows=rows, groups=groups, question=question, query=query, rules=rules), state
 
-    if not query:
-        return dict(rows=[], groups=[], question=[], query=''), {
-            'index': 'ready', 'count': 0, 'has_more': False, 'offset': 0, 'outcome': 'complete'}
     try:
         return _guarded(db, args, deadline, 0, work)
     except ValueError as error:
@@ -2191,14 +2368,20 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
                       'outcome': 'incomplete', 'reason': str(error)}
 
 
-def page_roles(db, rowids):
-    """Return the role of each record: 'contents', 'index' or ''. The call reads the text of the records."""
-    result = {}
+def page_roles(db, rowids, limit=ROLE_TEXT):
+    """Return the role of each record: 'contents', 'index' or ''. The call reads the text of the records.
+
+    A record with more than limit characters gets the role '' without a read of its text. 0 or None means no limit.
+    """
+    result, limit = {}, count_limit(limit)
+    # octet_length() takes the size from the head of the row. One character has 1 to 4 bytes in UTF-8.
+    small = ('1' if limit is None else f'octet_length(content)<={4 * limit}' if sqlite3.sqlite_version_info >= (3, 43)
+             else f'length(content)<={limit}')
     for start in range(0, len(rowids), 200):
         for rowid, content in db.execute(
-                'SELECT rowid,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
-                (json.dumps(rowids[start:start + 200]),)):
-            result[rowid] = listing_role(content or '')
+                f'SELECT rowid,CASE WHEN {small} THEN content END FROM discovery_record '
+                'WHERE rowid IN (SELECT value FROM json_each(?))', (json.dumps(rowids[start:start + 200]),)):
+            result[rowid] = listing_role(content) if content and (limit is None or len(content) <= limit) else ''
     return result
 
 
@@ -2227,9 +2410,10 @@ def describe_discoveries(db, match, chosen):
         record_title = row.get('title', '')
         row['title'] = row.pop('source_title', record_title)
         text = '\n'.join((record_title, metadata_text, content))
-        folded = _folded(text)[0] if groups else ''
+        folded = _fold(text) if groups else ''
         added = [{'entity_id': group['entity_id'], 'label': group['label'], 'form': item['form'],
-                  'language': item['language']} for group in groups for item in group['forms']
+                  'language': item['language'], **{name: item[name] for name in ('valid_from', 'valid_until') if name in item}}
+                 for group in groups for item in group['forms']
                  if _form_in(item['form'], text, folded)]
         if added:
             row['added_forms'] = added
@@ -2238,8 +2422,13 @@ def describe_discoveries(db, match, chosen):
         row['excerpt'] = _excerpt(content or row['title'] or metadata_text,
                                   [*typed_patterns, *form_patterns, _word_pattern(typed, substring=True),
                                    *question_patterns])
+        role_limit = count_limit(match.get('role_text', ROLE_TEXT))
         if role:
             row['page_role'] = role
+        elif role_limit is not None and len(content) > role_limit:
+            row['page_role_missing'] = (f'the text has {len(content):,} characters, and the search reads the role of a contents '
+                                        f'page or an index page from texts of up to {role_limit:,} characters; '
+                                        'the place of this record in the order uses no role')
         if row['source_sha256'] in shared:
             others = [other[0] for other in db.execute(
                 """SELECT DISTINCT s.source_id FROM discovery_source s JOIN discovery_record o
@@ -2269,6 +2458,7 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     source_sha256 and one locator give one row, and other_source_ids names the other sources.
     mode: 'auto' (default) adds the other forms and the subject words; each other mode searches the typed text only.
     page_size sets the count of the rows of one page. offset has no upper limit, and state['count'] counts all rows.
+    role_text sets the longest text, in characters, that gives a page role (default ROLE_TEXT, 0 for no limit).
     """
     page_size = args.get('page_size', args.get('limit', 10))
     offset = args.get('offset', 0)
@@ -2276,10 +2466,12 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
         raise ValueError('page_size must be a positive integer')
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
+    role_text = args.get('role_text', ROLE_TEXT)
     match, state = match_discoveries(db, args, deadline, catalog_order=catalog_order)
     state['offset'] = offset
     if match is None or not match['rows']:
         return [], state
+    match['role_text'] = role_text
 
     def work(stopped):
         # Read page texts in their order until the requested page is full. Contents and index pages go to the end.
@@ -2289,7 +2481,7 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
                 raise sqlite3.OperationalError('interrupted')
             batch = rows[position:position + max(10, min(200, needed - len(selected)))]
             position += len(batch)
-            roles = page_roles(db, [row[0] for row in batch])
+            roles = page_roles(db, [row[0] for row in batch], role_text)
             for rowid, score, _ in batch:
                 role = '' if score == 1.0 else roles.get(rowid, '')
                 (listings if role else selected).append((rowid, score / 4 if role else score, role))
@@ -2300,22 +2492,24 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     return output or [], state
 
 
-def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, offset=0, record_id=None, text_offset=0,
+def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=0, record_id=None, text_offset=0,
                   evidence_offset=None, evidence_limit=EVIDENCE_PART, record_limit=RECORD_PAGE):
     """Return source metadata and one page of ``record_limit`` records, with ``limit`` characters of the text of each one.
 
     offset counts records and text_offset counts characters. total and next_offset lead to the other records, and
     next_text_offset of a record leads to the rest of its text. evidence and metadata are short forms. When one leaves
     something out, evidence_offset=0 gives the stored JSON text in parts of evidence_limit characters, and
-    next_evidence_offset or next_metadata_offset leads to the next part. The limits have no upper bound.
+    next_evidence_offset or next_metadata_offset leads to the next part. The limits have no upper bound, and 0 means no
+    limit. content_length counts the characters of the complete text.
     """
     for name, value in (('offset', offset), ('text_offset', text_offset),
                         ('evidence_offset', 0 if evidence_offset is None else evidence_offset)):
         if type(value) is not int or value < 0:
             raise ValueError(name + ' must be a nonnegative integer')
-    for name, value in (('limit', limit), ('evidence_limit', evidence_limit), ('record_limit', record_limit)):
-        if type(value) is not int or value < 1:
-            raise ValueError(name + ' must be a positive integer')
+    complete = 2**62
+    excerpt = count_limit(limit, RECORD_TEXT) or complete
+    limit = count_limit(limit, RECORD_TEXT if page is None and record_id is None else ONE_RECORD_TEXT) or complete
+    evidence_limit, record_limit = (count_limit(value) or complete for value in (evidence_limit, record_limit))
     where, params = ['source_id=?'], [source_id]
     if edition_id is not None:
         where.append('edition_id=?')
@@ -2343,7 +2537,7 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, 
     def shorten(row, name):
         """Replace the stored JSON of a field with its short form. Return the fields that lead to the complete text."""
         stored, fields = row.pop(name + '_json'), {}
-        row[name], shortened = _shortened(json.loads(stored), limit)
+        row[name], shortened = _shortened(json.loads(stored), excerpt)
         if shortened:
             fields = {name + '_truncated': True, f'next_{name}_offset': 0}
         if evidence_offset is not None:
@@ -2353,13 +2547,14 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, 
 
     for row in db.execute('SELECT * FROM discovery_record WHERE ' + ' AND '.join(record_where) +
                            ' ORDER BY page_number,locator,discovery_id LIMIT ? OFFSET ?',
-                          (*record_params, min(record_limit, 2**62), min(offset, 2**62))):
+                          (*record_params, min(record_limit, complete), min(offset, complete))):
         value = dict(row)
         shorten(value, 'evidence')
         value.pop('ngram_text', None)
         value.pop('metadata_text', None)
         content = value.get('content', '')
         end = text_offset + limit
+        value['content_length'] = len(content)
         value['content_truncated'] = len(content) > end
         if len(content) > end:
             value['next_text_offset'] = end

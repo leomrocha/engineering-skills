@@ -109,6 +109,8 @@ class GapTests(unittest.TestCase):
 
 class IterationFileTests(unittest.TestCase):
     def test_failing_question_becomes_an_input_and_a_target(self):
+        # The command takes paths relative to the checkout. A new checkout has no work folder.
+        (ROOT / 'tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / 'tmp') as name:
             folder = Path(name)
             kb = folder / 'demo'

@@ -54,6 +54,54 @@ class CheckRecords(unittest.TestCase):
         self.assertEqual({e['status'] for e in rejected}, {'field_removed'})
         self.assertEqual(len(accepted['forms']), 1)
 
+    def test_a_number_keeps_its_sign_its_exponent_and_its_unit(self):
+        different = (('Power 5 MW max', 'Power 5 mW max'), ('at 10³ Pa now', 'at 103 Pa now'), ('at -40 °C', '40 °C'),
+                     ('set 40 °C and tem-\nperature', 'set -40 °C'), ('load 10 kN/m', 'load 10 kN'), ('5 MPa/s', '5 MPa'),
+                     ('10 m s⁻¹', '10 m'), ('10 N m', '10 N'), ('5 m²', '5 m'), ('5 mΩ', '5 MΩ'), ('10 ms', '10 mS'),
+                     ('load 15 MW', '5 MW'), ('flow 5 mW\npower 5 MW', 'flow 5 MW'), ('5 machines', '5 m'),
+                     ('M100 bolt', 'M10'))
+        equal = (('5 pumps', '5 Pumps'), ('10 µm', '10 μm'), ('-40 °C', '−40 °C'), ('pres-\nsure', 'pressure'),
+                 ('5 Bar limit', '5 bar limit'), ('TABLE 2 MM SIZES', 'Table 2 mm sizes'), ('10 kN/m load', '10 kN/m'),
+                 ('5 pumps/valves', '5 pumps'), ('5 mm-10 mm', '5 mm'), ('10 °C min', '10 °C'),
+                 ('flow 5 mW\npower 5 MW', 'power 5 MW'), ('published 1990 in Paris', 'published 1990'),
+                 ('1 000 bar', '1000 bar'), ('10 m³ tank', '10 m3 tank'), ('CO₂ gas', 'CO2 gas'), ('M10 bolt', 'M10'))
+        for expected, pairs in ((False, different), (True, equal)):
+            for page, wording in pairs:
+                with self.subTest(page=page, wording=wording):
+                    self.assertIs(check_records.holds(page, wording), expected)
+
+    def test_a_line_end_a_dash_and_a_power_sign_change_no_number(self):
+        equal = (('is 10 V\nA fuse', 'is 10 V'), ('10 N\nm of', '10 N m of'), ('In 10 min a pump', 'In 10 Min a pump'), ('5–10 mm', '5-10 mm'),
+                 ('10 N m', '10 N·m'), ('10³ Pa', '10^3 Pa'), ('5 ºC', '5 °C'), ('–40 °C', '-40 °C'))
+        different = (('10³ Pa', '103 Pa'), ('5 kn', '5 kN'), ('–40 °C', '40 °C'), ('2·5 mm', '25 mm'), ('10 nm', '10 N m'),
+                     ('10 kN\n/m', '10 kN'), ('820.22 A maker', '820'))
+        for expected, pairs in ((True, equal), (False, different)):
+            for page, wording in pairs:
+                with self.subTest(page=page, wording=wording):
+                    self.assertIs(check_records.holds(page, wording), expected)
+
+    def test_a_date_that_is_no_calendar_date_stays_and_is_named(self):
+        fact = dict(triple=['ex:Gear', 'ex:partOf', 'ex:Wheel'], passage_id=P)
+        for day, named in (('2026-02-30', 1), ('2026-02-28', 0)):
+            with self.subTest(day=day):
+                accepted, _, rejected = self.check(facts=[dict(fact, valid_until=day)])
+                self.assertEqual(accepted['facts'][0]['valid_until'], day)
+                self.assertEqual([(e['status'], e['field']) for e in rejected], [('note', 'valid_until')] * named)
+                self.assertTrue(all(day in e['error'] for e in rejected))
+
+    def test_a_definition_with_another_unit_names_both_texts_and_keeps_the_meaning(self):
+        pages = {P: dict(PAGES[P], text='A drive is a motor with a power of 5 MW.')}
+        given = meaning(definition='A drive is a motor with a power of 5 mW.')
+        accepted, _, rejected = check_records.check(data(meanings=[given]), pages, KNOWN)
+        self.assertEqual(accepted['meanings'][0]['definition'], '')
+        self.assertEqual([(e['status'], e['record']['definition']) for e in rejected], [('field_removed', given['definition'])])
+        self.assertIn('states "5 MW", and the record states "5 mW"', rejected[0]['error'])
+        self.assertIn('stays without a definition', rejected[0]['error'])
+
+    def test_a_definition_that_the_page_lacks_names_the_absent_text(self):
+        _, _, rejected = check_records.check(data(), {P: dict(PAGES[P], text='')}, KNOWN)
+        self.assertIn(f'the passage {P} does not hold the definition', rejected[0]['error'])
+
     def test_two_column_page(self):
         left = ['the process of', 'finding defects by', 'reading the code'] * 5
         right = ['an unrelated text', 'fills this column', 'of the same page'] * 5

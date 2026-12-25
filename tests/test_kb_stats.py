@@ -140,6 +140,30 @@ class Counts(Case):
         self.assertEqual(self.value(store, 'orphan_references'), {})
         self.assertEqual(store['ratios']['fact_evidence_coverage']['value'], 0.75)
 
+    def test_without_a_date_the_result_counts_the_recorded_dates_only(self):
+        path = filled_store(self.folder / 'a.sqlite3')
+        execute(path, "UPDATE kb_fact SET valid_from='2025-01-01' WHERE fact_id IN ('k1','k2')")
+        result = kb_stats.collect(paths=[path], mode='exact')
+        store = result['stores']['store-1']
+        self.assertEqual((result['as_of'], result['state']), (None, 'complete'))
+        dates = {'facts_with_start_date': 2, 'facts_with_end_date': 1, 'facts_without_dates': 2}
+        self.assertEqual({name: self.value(store, name) for name in dates}, dates)
+        for name in ('facts_by_validity', 'stale_facts'):
+            self.assertEqual({key: store['metrics'][name][key] for key in ('value', 'status', 'reason')},
+                             {'value': None, 'status': 'unavailable', 'reason': 'no_date_in_question'})
+        text = kb_stats.markdown(result)
+        self.assertIn('As-of date: none.', text)
+        self.assertIn('The request gives no date, so the result counts no valid, future or ended facts. path-1: 2 facts have a '
+                      'start date, 1 have an end date, 2 have no date.', text)
+        self.assertIn('Unavailable, the request gives no date (--as-of), and this count needs one: facts_by_validity, stale_facts.', text)
+        dated = kb_stats.collect(paths=[path], mode='exact', as_of=DAY)
+        self.assertEqual({name: self.value(dated['stores']['store-1'], name) for name in dates}, dates)
+        self.assertNotIn('The request gives no date', kb_stats.markdown(dated))
+        self.assertIn('The as-of dates differ (none and 2026-06-01)', kb_stats.markdown(kb_stats.compare(result, dated)))
+        self.assertIn('these counts belong to --mode exact', kb_stats.markdown(kb_stats.collect(paths=[path])))
+        with self.assertRaises(ValueError):
+            kb_stats.collect(paths=[path], as_of='')
+
     def test_every_count_has_its_definition_and_state(self):
         store, _ = self.one(filled_store(self.folder / 'a.sqlite3'))
         definitions = readers.definitions()
@@ -192,18 +216,20 @@ class Counts(Case):
 
 
 class Indexes(Case):
-    def vectors(self, path, sizes=(2,), leave_out=0):
+    def vectors(self, path, sizes=(2,), leave_out=0, key='small@1', name=None):
         """A vector file with the layout of vector_index and invented values."""
-        target = vector_index.index_path(path)
+        target = vector_index.index_path(path, key if name else None)
         with closing(sqlite3.connect(path)) as source, closing(vector_index.open_index(target)) as db:
             token = search_index._source_token(source)
             parts = [('fact', 'k1', 0, 0, b'a'), ('fact', 'k1', 0, 1, b'b'), ('fact', 'k2', 0, 0, b'a'),
                      ('passage', 'p1', 0, 0, b'c')]
             db.executemany('INSERT INTO record_part VALUES(?,?,?,?,?)', parts)
             for size in sizes:
-                db.executemany("INSERT INTO embedding VALUES('small@1',?,?,'float16',?)",
-                               [(size, digest, bytes(2 * size)) for digest in (b'a', b'b', b'c')[leave_out:]])
-                db.execute('INSERT INTO vector_state VALUES(?,?)', (f'ready:small@1:{size}', token))
+                db.executemany("INSERT INTO embedding VALUES(?,?,?,'float16',?)",
+                               [(key, size, digest, bytes(2 * size)) for digest in (b'a', b'b', b'c')[leave_out:]])
+                db.execute('INSERT INTO vector_state VALUES(?,?)', (f'ready:{key}:{size}', token))
+            if name:
+                db.execute('INSERT INTO vector_state VALUES(?,?)', (f'definition_text:{key}', json.dumps(dict(name=name))))
             db.commit()
 
     def test_absent_then_ready_then_stale_word_index(self):
@@ -248,6 +274,43 @@ class Indexes(Case):
         other = filled_store(self.folder / 'b.sqlite3')
         result = kb_stats.collect(paths=[other], as_of=DAY)
         self.assertEqual(result['index_leftovers']['kb-search']['files'], 1)
+
+    def test_each_index_name_of_a_store_belongs_to_the_store(self):
+        path = filled_store(self.folder / 'a.sqlite3')
+        name = readers.local_models.vector_index_path(path)
+        name.parent.mkdir(parents=True)
+        for suffix in ('', '-' + 'a' * 32, '-rules', '-' + 'a' * 32 + '-rules'):
+            (name.parent / f'{name.stem}{suffix}.sqlite3').write_bytes(b'')
+        leftovers = lambda: kb_stats.collect(paths=[path], as_of=DAY)['index_leftovers']['kb-vectors']['files']
+        self.assertEqual(leftovers(), 0)
+        (name.parent / ('f' * 24 + '-' + 'a' * 32 + '.sqlite3')).write_bytes(b'')
+        self.assertEqual(leftovers(), 1)
+
+    def test_the_vector_file_of_a_choice_and_a_faulty_choice(self):
+        path = filled_store(self.folder / 'a.sqlite3')
+        self.vectors(path)
+        (self.folder / 'kb.json').write_text('{"vectors": "own.json"}')
+        store, _ = self.one(path)
+        self.assertEqual((store['indexes']['vector']['state'], store['indexes']['vector']['reason']),
+                         ('unavailable', 'vector_definition'))
+        self.assertIn('kb.json', readers.REASONS['vector_definition'])
+        self.assertTrue(kb_stats.markdown(kb_stats.collect(paths=[path], as_of=DAY, mode='exact')))
+        files = [dict(path=name, bytes=1, sha256='a' * 64) for name in ('config.json', 'tokenizer.json', 'model.safetensors')]
+        (self.folder / 'own.json').write_text(json.dumps(dict(
+            version=1, name='invented', repository='example-org/invented', commit='1' * 40, license='Example-1.0',
+            languages='English', type='transformer', pooling='cls', max_tokens=64, query_prefix='', passage_prefix='',
+            sizes=[2], size=2, full_size=None, files=files)))
+        store, _ = self.one(path)
+        self.assertEqual(store['indexes']['vector']['state'], 'missing')
+        record = readers.local_models.vector_model(readers.local_models.settings(), path)
+        self.vectors(path, key=record['key'], name='invented')
+        store, _ = self.one(path)
+        self.assertEqual(store['indexes']['vector']['sets'],
+                         [dict(model='invented', model_revision=record['key'], size=2, state='ready')])
+        self.assertEqual(self.value(store, 'embeddings'), {f"{record['key']}:2": 3})
+        (self.folder / 'kb.json').unlink()
+        self.assertEqual(self.one(path)[0]['indexes']['vector']['sets'],
+                         [dict(model='small', model_revision='1', size=2, state='ready')])
 
 
 class States(Case):

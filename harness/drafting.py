@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+from .state import printable
+
 
 INSTRUCTIONS = (
     "Explain only the supplied reason and consequence. Preserve their exact text. "
@@ -19,7 +21,7 @@ def _canonical(value):
 
 
 def _valid(text, clauses):
-    if type(text) is not str or not text or not text.isprintable():
+    if not printable(text) or not text:
         return False
     if len(clauses) == 1:
         return text == clauses[0]
@@ -68,10 +70,10 @@ def draft_sections(rows, *, writer=None, cache=None, terminology=None):
         # Deliberately project only the permitted selected explanation fields.
         reason = row.get("reason", "")
         consequence = row.get("consequence", "")
-        if any(type(value) is not str or not value.isprintable() for value in (reason, consequence)):
+        if not (printable(reason) and printable(consequence)):
             raise ValueError("reason and consequence must be printable text")
         observation = row.get("deviation") or row.get("observation") or ""
-        if type(observation) is not str or not observation.isprintable():
+        if not printable(observation):
             raise ValueError("observation must be printable text")
         clauses = [value for value in (reason, consequence) if value]
         if not clauses:

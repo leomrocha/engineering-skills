@@ -124,6 +124,73 @@ class Load(Facts):
                 self.assertEqual(self.facts(), [('5000', *expected)])
                 self.assertEqual([s[2] for s in sorted(self.supports())], [first[1], second[1]])
 
+    def current(self, day=None):
+        with closing(ontology.open_db(self.path, 'read')) as db:
+            ontology.use_as_of(db, day or ontology.present_day())
+            return db.execute('SELECT object,passage_id FROM current_fact ORDER BY 1').fetchall()
+
+    def test_a_later_interval_leaves_the_present_one(self):
+        ended, later, last = (dict(valid_until='2990-01-01'), dict(valid_from='2992-01-01', valid_until='2993-01-01'),
+                              dict(valid_from='2995-01-01'))
+        for name, order in {'in order': 'ABC', 'later first': 'CBA', 'present between': 'BAC'}.items():
+            with self.subTest(name):
+                self.setUp()
+                given = dict(A=ended, B=later, C=last)
+                for source in order:
+                    self.load(fact(f'P{source}', **given[source]))
+                self.assertEqual(self.facts(), [('5000', 'PA', None, '2990-01-01')])
+                self.assertEqual(self.current(), [('5000', 'PA')])
+                self.assertEqual({s[0] for s in self.supports()}, {'PA', 'PB', 'PC'})
+
+    def test_no_interval_holds_the_present_day(self):
+        for name, first, second, expected in (
+                ('two later ones', ('2995-01-01', None), ('2992-01-01', '2993-01-01'), ('PB', '2992-01-01', '2993-01-01')),
+                ('an ended and a later one', ('2020-01-01', '2021-01-01'), ('2992-01-01', None), ('PB', '2992-01-01', None)),
+                ('two ended ones', ('2020-01-01', '2021-01-01'), ('2010-01-01', '2011-01-01'), ('PA', '2020-01-01', '2021-01-01'))):
+            with self.subTest(name):
+                self.setUp()
+                for passage, dates in (('PA', first), ('PB', second)):
+                    self.load(fact(passage, **{k: v for k, v in zip(('valid_from', 'valid_until'), dates) if v}))
+                self.assertEqual((self.facts(), self.current()), ([('5000', *expected)], []))
+
+    def test_the_passage_of_the_fact_holds_the_present_day(self):
+        self.load(fact('PA', valid_until='2992-01-01', annotations=dict(note='a')))
+        self.load(fact('PB', valid_from='2990-01-01', annotations=dict(note='b')))
+        self.assertEqual(self.facts(), [('5000', 'PA', None, None)])
+        self.assertIn('"a"', self.rows('SELECT annotations FROM kb_fact')[0][0])
+
+    def test_an_interval_starts_on_its_first_day_and_ends_before_its_last(self):
+        self.load(fact('PA', valid_until='2990-01-01'), fact('PB', valid_from='2992-01-01'))
+        for day, passage in (('2989-12-31', 'PA'), ('2990-01-01', 'PB'), ('2991-12-31', 'PB'), ('2992-01-01', 'PB')):
+            with self.subTest(day), mock.patch.object(ontology, 'present_day', return_value=day), \
+                    closing(ontology.open_db(self.path)) as db, db:
+                ontology.settle_fact(db, self.rows('SELECT fact_id FROM kb_fact')[0][0])
+                self.assertEqual(db.execute('SELECT passage_id FROM kb_fact').fetchone()[0], passage)
+
+    def test_the_next_write_gives_the_interval_of_the_present_day(self):
+        def per_record():
+            with closing(ontology.open_db(self.path, 'load')) as db:
+                ontology.load_per_record(db, dict(facts=[]), self.dir / 'log.jsonl')
+        for name, write in {'load': self.load, 'per record': per_record}.items():
+            with self.subTest(name):
+                self.setUp()
+                self.load(fact('PA', valid_until='2990-01-01'), fact('PB', valid_from='2992-01-01'))
+                with mock.patch.object(ontology, 'present_day', return_value='2993-01-01'):
+                    write()
+                    self.assertEqual((self.facts(), self.current()), ([('5000', 'PB', '2992-01-01', None)], [('5000', 'PB')]))
+                    before = self.rows('SELECT * FROM kb_fact')
+                    write()
+                    self.assertEqual(self.rows('SELECT * FROM kb_fact'), before)
+
+    def test_reason_corrects_the_later_interval_of_an_earlier_version(self):
+        self.load(fact('PA', valid_until='2990-01-01'), fact('PB', valid_from='2992-01-01'))
+        self.execute("UPDATE kb_fact SET passage_id='PB',valid_from='2992-01-01',valid_until=NULL")
+        self.assertEqual(self.facts(), [('5000', 'PB', '2992-01-01', None)])
+        self.assertEqual(self.current(), [('5000', 'PA')])  # the view reads the interval of the date
+        self.command('reason')
+        self.assertEqual(self.facts(), [('5000', 'PA', None, '2990-01-01')])
+        self.assertEqual(self.current(), [('5000', 'PA')])
+
     def test_the_end_of_one_source_ends_its_own_support(self):
         self.load(fact('PA'), fact('PB'))
         self.load(fact('PA', valid_until='2025-01-01'))
@@ -285,6 +352,35 @@ class Correction(loops.LoopCase):
         self.load('S0', '500')
         self.assertEqual(self.current(), [('500', pid('S0')), ('5000', pid('S1'))])
         self.assertEqual([line['status'] for line in self.error_lines()], ['note'])
+
+    def test_a_correction_leaves_the_support_of_the_present_day_before_a_later_one(self):
+        self.prepare('S1', 'S2')
+        self.load('S0', '5000')
+        self.by_command(fact(pid('S1'), valid_until='2990-01-01'), fact(pid('S2'), valid_from='2992-01-01'))
+        self.load('S0', '500')
+        self.assertEqual(self.rows("SELECT passage_id,valid_from,valid_until FROM kb_fact WHERE object='5000'"),
+                         [(pid('S1'), None, '2990-01-01')])
+        line, = self.error_lines()
+        self.assertEqual(line['status'], 'note')
+        self.assertIn(pid('S1'), line['error'])
+
+    def test_the_log_names_a_passage_that_states_the_fact_from_a_later_day(self):
+        self.prepare('S1')
+        self.load('S0', '5000')
+        self.by_command(fact(pid('S1'), valid_from='2992-01-01'))
+        self.load('S0', '500')
+        self.assertEqual(self.rows("SELECT passage_id,valid_from FROM kb_fact WHERE object='5000'"), [(pid('S1'), '2992-01-01')])
+        self.assertEqual([line['status'] for line in self.error_lines()], ['replaced', 'note'])
+        self.assertIn(f"{pid('S1')} states this fact from 2992-01-01", self.error_lines()[1]['error'])
+
+    def test_the_start_of_the_loop_corrects_the_later_interval_of_an_earlier_version(self):
+        self.prepare('S1')
+        self.load('S0', '5000')
+        self.by_command(fact(pid('S0'), valid_until='2990-01-01'), fact(pid('S1'), valid_from='2992-01-01'))
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("UPDATE kb_fact SET passage_id=?,valid_from='2992-01-01',valid_until=NULL", (pid('S1'),))
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT passage_id,valid_until FROM kb_fact'), [(pid('S0'), '2990-01-01')])
 
     def test_a_source_of_another_work_folder_keeps_the_fact(self):
         self.load('S0', '5000')

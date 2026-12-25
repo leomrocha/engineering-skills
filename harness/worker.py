@@ -144,10 +144,15 @@ def require_sandbox():
     raise SystemExit("no sandbox restricts this procedure")
 
 
+# The launcher reads this line. Without it the host, and not the procedure, caused the failure.
+STARTED = "eng-sk-worker: started\n"
+
 if __name__ == "__main__":
     if sys.platform.startswith("linux"):
         restrict()
     require_sandbox()
     sys.argv.pop(0)
     sys.path.insert(0, str(Path(sys.argv[0]).resolve().parent))
+    sys.stderr.write(STARTED)
+    sys.stderr.flush()
     runpy.run_path(sys.argv[0], run_name="__main__")

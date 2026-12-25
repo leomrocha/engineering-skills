@@ -13,7 +13,16 @@ eng_sk /eng_sk_vectors off
 
 `on` downloads the selected model once, from a fixed commit, and compares each file with the SHA-256 of `kb/vector-models.json`. The search itself uses no network. The settings belong to the user of the computer: `~/.config/engineering-skills/local-models.json`.
 
-The build adds only absent vectors. A stopped build continues at the next call. `--seconds N` stops a build after N seconds. The build reads the records in parts of 50,000, so a large knowledge base needs little memory. `--facts text` gives a vector only to the facts with a language, for example names and definitions, and uses their text alone. The word search still finds the other facts. The cache file keeps this choice for the next build, and `--facts all` ends it. The build writes a cache file in `~/.cache/engineering-skills/kb-vectors/` and reads the knowledge base only.
+The build adds only absent vectors. A stopped build continues at the next call. Its status is `ready`, `partial` after a stop, or `incomplete` when records of a kind that the build did not read have no vector of the model; `kinds_to_build` then names the kinds. `--seconds N` stops a build after N seconds. The build reads the records in parts of 50,000, so a large knowledge base needs little memory. `--facts text` gives a vector only to the facts with a language, for example names and definitions, and uses their text alone. The word search still finds the other facts. The cache file keeps this choice for the next build, and `--facts all` ends it. The build writes a cache file in `~/.cache/engineering-skills/kb-vectors/` and reads the knowledge base only.
+
+The name of the cache file comes from the path of the knowledge base. After a move of the knowledge base, `rename` keeps the vectors:
+
+```sh
+python -B kb/vector_index.py models --db PATH
+python -B kb/vector_index.py rename --from FILE --db PATH
+```
+
+`models --db` shows the model of the knowledge base, its absent files, the state, and each vector file with its bytes, its rows, its open passes and the count of vectors without a row. It also lists the vector files whose knowledge base does not exist at the earlier path. When the state of the knowledge base changed after the build, `rename` removes the marks of a complete build, and the next `build` encodes only the texts without a vector. `rename` changes no file when the knowledge base of the vector file still exists at its earlier path. A vector file without this path gets the new name, and the reply says that the program did not check the earlier path.
 
 ## Models and sizes
 
@@ -21,11 +30,85 @@ The build adds only absent vectors. A stopped build continues at the next call. 
 
 A search has two steps. The first step compares the query with the small size of all records. The second step compares all records again with the larger size, and its values give the order. While the larger size loads, the small size answers, and `full_size` of the state is empty. No step leaves a record out. `eng_sk /eng_sk_vectors size N` sets the first size, `eng_sk /eng_sk_vectors full size N` sets the second one, and `full size 0` removes the second step. A new size needs a new build: `--size 256 --size 384`.
 
+## A model for one knowledge base
+
+The project that owns a knowledge base can name its vector model. The key `vectors` of the file `kb.json` beside the database holds the path of a definition file, relative to the folder of `kb.json`:
+
+```json
+{"domain": "bridges", "domain_label": "Bridges", "vectors": "../../_local/vectors/definition.json"}
+```
+
+An object names one definition for each file of the folder: `{"vectors": {"bridges.sqlite3": "a.json", "roads.sqlite3": "b.json"}}`. A file that the object does not name has no choice.
+
+A definition describes one model. All names and digests of this example are invented:
+
+```json
+{
+ "version": 1,
+ "name": "demo-bridge-encoder",
+ "repository": "example-org/demo-bridge-encoder",
+ "commit": "1111111111111111111111111111111111111111",
+ "license": "Example-1.0",
+ "languages": "French, English",
+ "type": "transformer",
+ "pooling": "cls",
+ "max_tokens": 64,
+ "lowercase": true,
+ "part_characters": 240,
+ "query_prefix": "",
+ "passage_prefix": "",
+ "dense": "projection.safetensors",
+ "sizes": [128, 256, 512],
+ "size": 256,
+ "full_size": null,
+ "files": [
+  {"path": "config.json", "bytes": 700, "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  {"path": "tokenizer.json", "bytes": 17000000, "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "repository": "example-org/demo-tokenizer", "commit": "2222222222222222222222222222222222222222"},
+  {"path": "model.safetensors", "bytes": 1100000000, "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
+  {"path": "projection.safetensors", "bytes": 2400000, "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "local": true}
+ ]
+}
+```
+
+- `part_characters` (1,200 without the field) is the length of one text part, and `lowercase` changes each text and each question to lower case.
+- `local` names a file beside the definition file. A file can have its own `repository` and `commit`.
+- `full_size: null` removes the second step of the search.
+- `type` is `transformer`, `static` or `image_text`. `static` needs `weights`, `tensor` and `tokenizer`, and `image_text` needs `image_side`, in place of `pooling` and `max_tokens`. An unknown field is an error, and the message names the first fault.
+
+The short form names a model of `kb/vector-models.json`: `{"version": 1, "model": "multilingual-large", "size": 256, "full_size": null}`. Absent sizes come from the registry.
+
+```sh
+python -B kb/vector_index.py models --db PATH
+python -B kb/vector_index.py get-model --db PATH
+python -B kb/vector_index.py build --db PATH
+python -B kb/vector_index.py build --db PATH --model FILE.json
+```
+
+These commands use the choice in `kb.json` first, then the settings of the user, then the default of the registry. A faulty choice ends the command with its reason, and no other model takes its place. `search_kbs` and `find_rules` use the same order. With a faulty choice they answer with the word search and name the reason.
+
+Only `get-model` downloads. It first prints the repository, the commit, the license, the sizes and the folder. It makes a link to an equal file of another model folder and downloads only the other files. A second `get-model` for the same folder waits for the first one and uses its files. Only `build` writes vectors.
+
+Each choice has its own vector file. A build for a choice changes no vector of the settings. A changed field that changes a vector gives the choice a new vector file and needs a new build. A changed `license`, `languages`, `name` or `sizes` keeps the vectors; a size without vectors needs a new build. A changed entry of `kb/vector-models.json` needs a new name.
+
 ## Search modes
 
-`search_kbs` with `page_size` uses the joined search (`hybrid`) for a query of three words or more that names no mode, when the option is ON. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. `language`, `subject` and `annotation_filters` apply to the word search only, so a query with one of them gets no vector rank. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
+When the option is ON, `search_kbs` uses the joined search (`hybrid`), with `page_size` and without it, for a query of three words or more that names no mode. A knowledge base with a choice in `kb.json` also gets it for a query of one or two words. A knowledge base without a choice keeps the word search for them. In a knowledge base with a choice, a query that is one identifier or code, for example `PX20.7` or `r-change-impact`, keeps the order of its word matches, and the records that only the vectors find follow. A code is one text without a space that holds a digit, `:` or `_`, or `-`, `/` or `.` between two letters, or only capital letters. A query of one or two words in quotation marks keeps the word search. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. `language`, `subject` and `annotation_filters` apply to the word search only, so a query with one of them gets no vector rank. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
 
-The joined search adds `1/(60+rank)` for the vector rank and `0.3/(60+rank)` for the word rank. Equal scores sort by kind, ID and revision. The joined list holds every record with a vector and every match of the word search, and the pages of `search_kbs` reach each one.
+The state `semantic` of a source names `model`, `size`, `count`, `total` and `index`:
+
+- `ready`: the vectors gave the rank.
+- `semantic-loading`: the process loads the model or the vectors, or the comparison needs more time than the search has for it. The limit is 3 seconds, and at most half of the time that the source has left. Repeat the query.
+- `semantic-files`: the model has no local files. The reason names the files and `get-model --db`.
+- `semantic-missing`: the knowledge base has no complete vectors of this model and size. The reason names the build.
+- `semantic-definition`: the definition or the key `vectors` has a fault. The reason names the first fault.
+- `semantic-unavailable`: the process gave another fault.
+
+One search can use a different model for each knowledge base. The server compares no `similarity` of two models. The sources alternate by the rank in each source.
+
+The vectors of one source give the 500,000 nearest records. When a source has more, `count` is smaller than `total`, and the field `action` names the call for every record. `vector_limit` sets another count from 1, with no upper limit.
+
+The joined search adds `1/(60+rank)` for the vector rank and `0.3/(60+rank)` for the word rank. Equal scores sort by kind, ID and revision. The joined list holds the records of the vectors and every match of the word search, and the pages of `search_kbs` reach each one.
 
 `similarity` orders records. It is no probability, and a low value does not prove that the knowledge base has no answer.
 
@@ -95,7 +178,7 @@ A long task holds several subjects. `sentence_points` in `kb/catalog_ranking.py`
 - Words and vectors, whole task: 0.42 and 0.66. With each sentence: 0.70 and 0.86. 16 tasks are better, 1 is worse and 3 are equal.
 - Words only, whole task: 0.49 and 0.64. With each sentence: 0.53 and 0.74. 8 tasks are better, 4 are worse and 8 are equal.
 
-`search_kbs` with `kinds=["rule"]` uses the vectors of the rules when the option is ON. The field `vectors` of the source state gives `on` or the reason for an order from words only. This measurement covers rules. Records and pages keep one rank for the whole request.
+`search_kbs` with `kinds=["rule"]` uses the vectors of the rules when the option is ON. The model is the choice of the knowledge base, then the model of the settings. `kb/rule_search.py --build-vectors` writes one file for each choice. The field `vectors` of the source state gives `on` or the reason for an order from words only. This measurement covers rules. Records and pages keep one rank for the whole request.
 
 ## Pictures
 

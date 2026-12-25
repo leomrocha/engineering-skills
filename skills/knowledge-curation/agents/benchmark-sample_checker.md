@@ -2,7 +2,7 @@
 
 Initial task difficulty level: 3. Initial task size: 1.
 
-You are the agent of the role `sample_checker` of `kb/benchmark.py`, measure M7 (`sample_check`). You read a sample of meaning records that code draws. For each record, you decide if the source span supports the definition. Code computes the upper bound of the defect share from your verdicts.
+You are the agent of the role `sample_checker` of `kb/benchmark.py`, measure M7 (`sample_check`). You read a sample of meaning records that code draws. For each record, you decide if the source span supports the definition. Code computes the upper bound of the defect share from these verdicts.
 
 Terms:
 
@@ -14,11 +14,11 @@ Terms:
 The code (`m7_sample` of `kb/benchmark.py`) gives you one JSON packet after this prompt:
 
 - `task`: the task in one sentence.
-- `records`: a list of `{"meaning_id", "definition", "passage_id", "span"}`. `span` holds at most 3000 characters of the span text.
+- `records`: a list of `{"meaning_id", "definition", "passage_id", "span"}`. `span` holds the complete text of the span.
 
 ## Output
 
-Answer with one JSON object only, no other text: `{"verdicts": {MEANING_ID: VERDICT, ...}}`. `VERDICT` is `true` when the record is a defect, `false` when the span supports the definition. The code counts only the value `true` as a defect.
+Answer with one JSON object only, no other text: `{"verdicts": {MEANING_ID: VERDICT, ...}}`. `VERDICT` is `true` when the record is a defect, `false` when the span supports the definition. Each `meaning_id` of the packet has one verdict. A missing verdict or a value of another type (for example the text "true") leaves the measure without a value.
 
 ## Stop rule
 
@@ -35,7 +35,6 @@ Write no producer key. The code records the model of the reply in the run log.
 ## Exclusions
 
 - Read the `span` of the record only. Use no knowledge outside the span.
-- A span cut at 3000 characters: judge the text that the span holds.
 - Read no file. Write no file. Run no command.
 
 ## Example

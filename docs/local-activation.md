@@ -58,8 +58,17 @@ eng_sk /eng_sk_vectors off
 
 `eng_sk /eng_sk_vectors on` turns the search by meaning on. `docs/kb-vector-search.md` describes it.
 
-### One process keeps the models
+### One process for each option keeps the models
 
-`kb/model_worker.py` holds the models of both options in one process of the user. Its Unix socket lies in `~/.cache/engineering-skills/worker/`, in a folder that only the user can read. The knowledge server starts the process when an option is ON. A model loads once. The process ends after 8 hours without a request, after `off`, and when the code changes. A prompt hook waits at most 0.25 seconds and a search waits at most 1 second for each source; without an answer in time, the word rules and the word search give the result.
+`kb/model_worker.py` holds the models of one option in one process of the user. The Unix sockets lie in `~/.cache/engineering-skills/worker/`, in a folder that only the user can read, and each socket has its own `.lock` file:
 
-`eng_sk /eng_sk_vectors status` shows the settings, the loaded parts with their load times, and failed loads.
+- `vectors-2-<12 characters>.sock`: the vector search. `2` is the number of the protocol, and the characters come from the versions of Python and of the libraries. Projects with equal versions share this process, also when their package versions differ, so a model stands in memory once.
+- `classifier-2-<12 characters>.sock`: the classifier. The characters also come from the program and the examples of the classifier, so two classifiers never answer for each other.
+
+The knowledge server starts a process when its option is ON. A model loads once. A failed load gets another attempt after 30 seconds. A process ends after 8 hours without a request, after `off` for its option, when the code of its own package copy changes, and when its package copy or its interpreter is absent.
+
+Versions up to 0.5.41 use the socket `models.sock`. A server that started before an update of its code gets no vectors after the update, and the search names the reason. Start its session again.
+
+A prompt hook waits at most 0.25 seconds and a search waits at most 1 second for each source while its model or its vectors load, and at most 3 seconds for the comparison of loaded vectors; without an answer in time, the word rules and the word search give the result.
+
+`eng_sk /eng_sk_vectors status` shows the settings, the loaded parts with their load times, and failed loads. `process` is the vector process, and `processes` lists the process of each socket.

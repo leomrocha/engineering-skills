@@ -59,6 +59,11 @@ class MeasureCacheTest(test_improve.MeasureRepoTestCase):
     def setUp(self):
         super().setUp()
         write_map_index(self.repo)
+        # The suite of the fixture repository fails. A failing result gives no reuse, so these tests take one that passes.
+        self.test_file = self.repo.root / 'tests' / 'test_demo.py'
+        self.failing_tests = self.test_file.read_text(encoding='utf-8')
+        self.test_file.write_text(KB_TEST, encoding='utf-8')
+        git(self.repo.root, 'commit', '-q', '-m', 'tests that pass', '--', 'tests/test_demo.py')
         self.real_gate = improve.run_gate
         self.gate = mock.patch.object(improve, 'run_gate', wraps=improve.run_gate)
         self.tests = mock.patch.object(improve, 'test_measures', wraps=improve.test_measures)
@@ -146,6 +151,72 @@ class MeasureCacheTest(test_improve.MeasureRepoTestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('Ran 1 test', result.stderr)
 
+    def test_failing_suite_runs_again_and_an_absent_cause_gives_a_passing_result(self):
+        flag = self.repo.root / '_local' / 'full-disk'
+        flag.write_text('', encoding='utf-8')
+        self.test_file.write_text('import os\n' + KB_TEST.replace(
+            'self.assertTrue(True)', "self.assertFalse(os.path.exists('_local/full-disk'))"), encoding='utf-8')
+        self.run_iteration(between=lambda context: flag.unlink())
+        self.assertEqual(self.counts(), (1, 2))
+        self.assertEqual([self.measures(1, step)['tests']['failures'] for step in ('measure', 'measure-after')], [1, 0])
+        self.run_iteration(target=OTHER_TARGET)
+        self.assertEqual(self.counts()[1], 2)
+
+    def test_measure_after_runs_the_code_on_disk(self):
+        code = self.repo.root / 'kb' / 'ontology.py'
+        real = Path(improve.ontology.__file__).resolve()
+        body = ('import importlib.util, json, sys\n'
+                f'sys.path.insert(1, {str(real.parent)!r})\n'
+                f"spec = importlib.util.spec_from_file_location('real_ontology', {str(real)!r})\n"
+                'real = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(real)\n'
+                'gate = real.gate\n')
+        code.write_text(body, encoding='utf-8')
+
+        def change(context):
+            code.write_text(body + "\n\ndef gate(db, folder, inputs=None):\n"
+                            '    real.gate(db, folder, inputs)\n'
+                            "    path = folder / 'gate.json'\n"
+                            '    result = json.loads(path.read_text())\n'
+                            "    result['source']['cq'] = dict(status='ERROR', error='the changed code ran')\n"
+                            '    path.write_text(json.dumps(result))\n', encoding='utf-8')
+        self.run_iteration(between=change)
+        self.assertEqual(self.counts()[0], 2)
+        before, after = (self.measures(1, step)['gate']['checks']['source.cq'] for step in ('measure', 'measure-after'))
+        self.assertNotEqual(before['status'], 'ERROR')
+        self.assertEqual((after['status'], after['error']), ('ERROR', 'the changed code ran'))
+
+    def test_error_of_the_child_process_names_the_type_and_the_text(self):
+        with tempfile.TemporaryDirectory() as folder, self.assertRaises(improve.CodeError) as caught:
+            self.real_gate(self.repo.root, Path(folder) / 'absent.sqlite3', folder, Path(folder) / 'absent.json',
+                           Path(folder) / 'absent-kb.json', {})
+        self.assertRegex(str(caught.exception), r'^\w+(Error|Exit)?: .*absent')
+
+    def test_held_out_blocks_come_from_the_child_process_with_identifiers_and_statuses_only(self):
+        folder = self.repo.root / 'tmp' / 'held'
+        folder.mkdir(parents=True)
+        value = improve.held_out_measures(self.repo.root, self.repo.db, self.repo.kb / 'held-out.sql', '2026-12-01',
+                                          folder)
+        self.assertEqual(value['blocks'], sum(value['by_status'].values()))
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ['held-out.json', 'held-out.txt'])
+        self.assertEqual((folder / 'held-out.txt').read_text(encoding='utf-8'), '')
+
+    def test_change_of_the_tree_during_a_measure_stores_nothing_and_the_report_names_it(self):
+        def changing(*args):
+            result = self.real_gate(*args)
+            (self.repo.root / 'other.txt').write_text(str(self.gate_runs.call_count), encoding='utf-8')
+            return result
+        self.gate_runs.side_effect = changing
+        self.run_iteration()
+        measures = self.measures(1, 'measure')
+        self.assertEqual(list(measures['not_stored']), ['gate'])
+        self.assertEqual(self.counts()[0], 2)
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('measure gate not stored', review)
+        self.assertIn('changed while the measure ran', review)
+        summary = improve.measure_summary(dict(measures=str(self.repo.root /
+                                                            'tmp/loop/iteration-1/measure/measures.json')))
+        self.assertEqual(list(summary['not_stored']), ['gate'])
+
     def test_moved_first_folder_runs_the_gate_again(self):
         self.run_iteration(between=self.change_database)
         git(self.repo.root, 'commit', '-q', '-m', 'database', '--', 'kb/demo/demo.sqlite3')
@@ -214,6 +285,15 @@ class TreeFingerprintTest(unittest.TestCase):
         (self.root / 'notes.txt').write_text('new\n', encoding='utf-8')
         self.assertNotEqual(improve.tree_fingerprint(self.root), first)
 
+    def test_executable_bit_changes_the_value_and_a_commit_keeps_it(self):
+        path = self.root / 'tests' / 'test_demo.py'
+        first = improve.tree_fingerprint(self.root)
+        path.chmod(0o755)
+        changed = improve.tree_fingerprint(self.root)
+        self.assertNotEqual(changed, first)
+        git(self.root, 'commit', '-q', '-a', '-m', 'mode')
+        self.assertEqual(improve.tree_fingerprint(self.root), changed)
+
     def test_commit_of_an_unchanged_content_keeps_the_value(self):
         (self.root / 'tests' / 'test_demo.py').write_text('# changed\n', encoding='utf-8')
         changed = improve.tree_fingerprint(self.root)
@@ -249,8 +329,9 @@ class RoundStartTestsTest(test_improve_rounds.RoundRepoTestCase):
         record = self.record()
         self.assertEqual(record['fingerprint'], improve.tests_fingerprint(self.repo.root))
         stored = Path(record['start_tests'])
-        self.assertEqual(stored.parent, self.rdir / 'measure-cache')
-        self.assertEqual(stored.name, f'tests-{improve.tests_key(record["fingerprint"], "suite")}.json')
+        self.assertEqual(stored, self.rdir / 'round-1' / 'start-tests.json')
+        self.assertTrue((self.rdir / 'measure-cache' /
+                         f'tests-{improve.tests_key(record["fingerprint"], "suite")}.json').is_file())
         value = json.loads(stored.read_text(encoding='utf-8'))['tests']
         self.assertEqual((value['ran'], value['scope'], value['output']),
                          (1, 'suite', str(self.rdir / 'round-1' / 'start-tests.txt')))
@@ -269,7 +350,8 @@ class RoundStartTestsTest(test_improve_rounds.RoundRepoTestCase):
         self.assertEqual(runs.call_count, 1)
         self.assertIsNotNone(self.record(1)['check'])
         self.assertEqual(self.record(2)['fingerprint'], self.record(1)['fingerprint'])
-        self.assertEqual(self.record(2)['start_tests'], self.record(1)['start_tests'])
+        self.assertEqual([Path(self.record(number)['start_tests']).read_text(encoding='utf-8') for number in (1, 2)],
+                         [(self.rdir / 'round-1' / 'start-tests.json').read_text(encoding='utf-8')] * 2)
         self.assertFalse((self.rdir / 'round-2' / 'start-tests.txt').exists())
 
 
@@ -285,6 +367,7 @@ class RoundMeasureStoreTest(test_improve.MeasureRepoTestCase):
     def test_first_iteration_of_a_round_takes_the_start_tests_and_stores_in_rdir(self):
         write_map_index(self.repo)
         root, name = self.repo.root, 'demo-target'
+        (root / 'tests' / 'test_demo.py').write_text(KB_TEST, encoding='utf-8')
         tmp = root / 'tmp'
         tmp.mkdir()
         rdir, out = tmp / 'rounds', tmp / 'loop'
@@ -308,9 +391,10 @@ class RoundMeasureStoreTest(test_improve.MeasureRepoTestCase):
         self.assertEqual((runs.call_count, gates.call_count), (1, 1))
         before = self.repo.read('tmp/loop/iteration-1/measure/measures.json')
         after = self.repo.read('tmp/loop/iteration-1/measure-after/measures.json')
-        self.assertEqual(before['reused']['tests'], record['start_tests'])
+        self.assertEqual(Path(before['reused']['tests']).parent, rdir / 'measure-cache')
+        self.assertEqual(record['start_tests'], str(rdir / 'round-1' / 'start-tests.json'))
         self.assertEqual(Path(after['reused']['gate']).parent, rdir / 'measure-cache')
-        self.assertEqual(after['reused']['tests'], record['start_tests'])
+        self.assertEqual(after['reused']['tests'], before['reused']['tests'])
         self.assertFalse((out / 'measure-cache').exists())
 
 

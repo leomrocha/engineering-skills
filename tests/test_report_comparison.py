@@ -344,7 +344,7 @@ class ReportWorkflows(unittest.TestCase):
             with self.subTest(case=ident):
                 result = self.publish(dict(request_id=ident, original_request="Check handoff."), work)
                 self.assertTrue(comparison.verify_document(result["current"]))
-                self.assertIn("error", result["pipeline"])
+                self.assertTrue("error" in result["pipeline"] or result["pipeline"]["status"] == "BLOCKED")
                 self.assertFalse(result["comparable"])
         fixed = self.publish(dict(request_id="form", original_request="Return the form."), {},
                              lambda p, rev, data: (p.write_bytes(b"X,42") and rev), "submission.csv")

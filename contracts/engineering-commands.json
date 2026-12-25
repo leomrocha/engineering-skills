@@ -39,7 +39,8 @@
         {"action": "status", "suffix": "status", "aliases": ["ENGINEERING LLM STATUS"], "summary": "Show the model permission and outstanding work."},
         {"action": "local", "suffix": "local", "aliases": ["ENGINEERING LLM LOCAL ONLY"], "effect": "write", "summary": "Restrict eligible models to the local location."},
         {"action": "host", "suffix": "host", "aliases": ["ENGINEERING LLM HOST ONLY"], "effect": "write", "summary": "Restrict eligible models to the host location."},
-        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write", "summary": "Request cancellation of sent attempts and hold queued attempts."}
+        {"action": "any", "suffix": "any", "aliases": ["ENGINEERING LLM ANY"], "effect": "write", "summary": "Remove the location preference. A project policy that restricts the locations still applies."},
+        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write", "summary": "Request cancellation of sent attempts and hold queued attempts. The model permission stays."}
       ]
     },
     {
@@ -68,7 +69,7 @@
       "description": "Turn the local request classifier (spaCy) on or off for this computer user.",
       "menu_choices": "Turn the local request classifier on or off, or show status.",
       "scopes": ["project"],
-      "result_fields": ["option", "settings", "settings_file", "spacy_installed", "process", "on"],
+      "result_fields": ["option", "settings", "settings_file", "spacy_installed", "process", "processes", "on"],
       "recovery": "/eng_sk_classifier status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
@@ -80,7 +81,7 @@
           "suffix": "on",
           "aliases": ["ENGINEERING CLASSIFIER ON"],
           "effect": "write",
-          "summary": "Install spaCy when it is absent, turn the classifier on and load it in the resident local process."
+          "summary": "Turn the classifier on and load it in the resident local process. spaCy comes from the shared uv environment. With the file uv.lock of the package, uv installs an absent library. Without this file, the command names the library and changes no setting."
         },
         {
           "action": "off",
@@ -104,7 +105,7 @@
       "description": "Turn local search by meaning on or off for this computer user, and select its model and vector sizes.",
       "menu_choices": "Turn vector search on or off, select model or size, or show status.",
       "scopes": ["project"],
-      "result_fields": ["option", "settings", "settings_file", "spacy_installed", "process", "on", "models"],
+      "result_fields": ["option", "settings", "settings_file", "spacy_installed", "process", "processes", "on", "models"],
       "recovery": "/eng_sk_vectors status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
@@ -116,7 +117,7 @@
           "suffix": "on",
           "aliases": ["ENGINEERING VECTORS ON"],
           "effect": "write",
-          "summary": "Download the selected local model when it is absent, verify its digest and turn vector search on."
+          "summary": "Download the selected local model when it is absent, verify its digest and turn vector search on. The libraries come from the shared uv environment. With the file uv.lock of the package, uv installs an absent library. Without this file, the command names the library and changes no setting."
         },
         {
           "action": "off",
@@ -164,12 +165,12 @@
       "id": "providers",
       "slash": "/eng_sk_providers",
       "handler": "registry",
-      "description": "List, add, enable or disable providers.",
+      "description": "List, add, update, remove, enable or disable providers.",
       "menu_choices": "List, add, enable, or disable model providers.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
-      "record_form_fields": ["form", "required"],
+      "record_form_fields": ["form", "required", "types", "conditional"],
       "recovery": "/eng_sk_providers list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
@@ -180,19 +181,21 @@
         {"action": "list", "suffix": "list", "summary": "Show the registered providers."},
         {"action": "add", "suffix": "add", "aliases": ["LLM ADD PROVIDER"], "effect": "write", "record": true, "summary": "Show the provider registration form. Use the terminal record input to register a provider."},
         {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected provider."},
-        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected provider."}
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected provider."},
+        {"action": "update", "suffix": "update", "argument": "registry_key", "example": "Example.ID", "effect": "write", "record": true, "summary": "Show the provider registration form. The terminal record input holds the changed fields only, and null removes a field. The changed provider starts disabled."},
+        {"action": "remove", "suffix": "remove", "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Remove the selected provider. The reply names each service that depends on it."}
       ]
     },
     {
       "id": "services",
       "slash": "/eng_sk_services",
       "handler": "registry",
-      "description": "List, add, enable or disable services.",
+      "description": "List, add, update, remove, enable or disable services.",
       "menu_choices": "List, add, enable, or disable model services.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
-      "record_form_fields": ["form", "required"],
+      "record_form_fields": ["form", "required", "types", "conditional"],
       "recovery": "/eng_sk_services list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
@@ -203,19 +206,21 @@
         {"action": "list", "suffix": "list", "summary": "Show the registered services."},
         {"action": "add", "suffix": "add", "aliases": ["LLM ADD SERVICE"], "effect": "write", "record": true, "summary": "Show the service registration form. Use the terminal record input to register a service."},
         {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected service."},
-        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected service."}
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected service."},
+        {"action": "update", "suffix": "update", "argument": "registry_key", "example": "Example.ID", "effect": "write", "record": true, "summary": "Show the service registration form. The terminal record input holds the changed fields only, and null removes a field. The changed service starts disabled."},
+        {"action": "remove", "suffix": "remove", "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Remove the selected service. The reply names each model that depends on it."}
       ]
     },
     {
       "id": "models",
       "slash": "/eng_sk_models",
       "handler": "registry",
-      "description": "List, add, enable or disable models.",
+      "description": "List, add, update, remove, enable or disable models.",
       "menu_choices": "List, add, enable, or disable model deployments.",
       "scopes": ["project"],
       "result_fields": [],
       "result_id_map": true,
-      "record_form_fields": ["form", "required"],
+      "record_form_fields": ["form", "required", "types", "conditional"],
       "recovery": "/eng_sk_models list",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
@@ -225,15 +230,17 @@
         {"action": "list", "aliases": ["LLM MODELS"], "summary": "Show the registered models."},
         {"action": "list", "suffix": "list", "summary": "Show the registered models."},
         {"action": "add", "suffix": "add", "aliases": ["LLM ADD MODEL"], "effect": "write", "record": true, "summary": "Show the deployment registration form. Use the terminal record input to register a deployment."},
-        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected deployment."},
-        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected deployment."}
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Enable the selected deployment. A model call with an unknown result disables its deployment; the attempt record names the deployment and this command."},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Disable the selected deployment."},
+        {"action": "update", "suffix": "update", "argument": "registry_key", "example": "Example.ID", "effect": "write", "record": true, "summary": "Show the deployment registration form. The terminal record input holds the changed fields only, and null removes a field. The changed deployment starts disabled."},
+        {"action": "remove", "suffix": "remove", "argument": "registry_key", "example": "Example.ID", "effect": "write", "summary": "Remove the selected deployment."}
       ]
     },
     {
       "id": "refresh",
       "slash": "/eng_sk_refresh",
       "handler": "refresh",
-      "description": "Refresh saved route availability.",
+      "description": "Recalculate the route eligibility from the registry.",
       "menu_choices": "Refresh saved model route availability.",
       "scopes": ["project"],
       "result_fields": ["changed", "routes"],
@@ -243,7 +250,7 @@
       "chat_model_use": "UNKNOWN",
       "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
       "routes": [
-        {"action": "show", "aliases": ["LLM REFRESH"], "effect": "write", "summary": "Recalculate and save route availability."}
+        {"action": "show", "aliases": ["LLM REFRESH"], "effect": "write", "summary": "Recalculate the route eligibility from the registry and name each changed route. The command contacts no service."}
       ]
     },
     {

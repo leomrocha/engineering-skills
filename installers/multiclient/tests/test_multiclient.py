@@ -43,6 +43,9 @@ def project_modules():
 
 def run(args, cwd=None, ok=True):
     env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
+    # The binding of the shell that runs the tests is not the binding of the fixture project.
+    for name in ('ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME'):
+        env.pop(name, None)
     p = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True)
     if ok and p.returncode:
         raise AssertionError(f'{args}: exit {p.returncode}\n{p.stdout}\n{p.stderr}')
@@ -287,22 +290,6 @@ class MultiClientSetup(unittest.TestCase):
         self.assertIn('Owner addition.', skill.read_text())
         self.assertIn('claude-code', json.loads((project/'.engineering-skills/registry.json').read_text())['clients'])
 
-    def test_ambiguous_instruction_blocks_disable_without_writes(self):
-        project = self.project('ambiguous-disable')
-        self.install('codex-cli', project, 'ambiguous-disable-install', ['engineering-writing'])
-        instruction = project / 'AGENTS.md'
-        original = instruction.read_text()
-        instruction.write_text(original + '\n<!-- Engineering Skills managed block: codex-cli --> BEGIN\n')
-        before = (project / '.agents/skills/engineering-writing/SKILL.md').read_bytes()
-        stage = self.root / 'ambiguous-disable-stage'
-        failed = run([sys.executable, str(SETUP), 'stage-disable', '--project', str(project),
-                      '--client', 'codex-cli', '--stage-dir', str(stage)], ok=False)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertIn('managed instruction block or surrounding bytes changed', failed.stderr)
-        self.assertFalse(stage.exists())
-        self.assertEqual((project / '.agents/skills/engineering-writing/SKILL.md').read_bytes(), before)
-        self.assertIn('codex-cli', json.loads((project/'.engineering-skills/registry.json').read_text())['clients'])
-
     def test_disable_restores_original_instruction_bytes(self):
         project = self.project('crlf-disable')
         original = b'# Owner policy\r\nKeep the exact line endings.\r\n'
@@ -356,9 +343,314 @@ class MultiClientSetup(unittest.TestCase):
         runtime = project / result['runtime']
         self.assertFalse(list(runtime.rglob('*.sqlite3')))
         helper = project / '.engineering-skills/run.py'
-        route = run([sys.executable, '-B', str(helper), 'scripts/package.py', 'route', 'architect'])
+        route = run([sys.executable, '-B', str(helper), 'scripts/package.py', 'route', 'architect'], cwd=project)
         self.assertEqual(json.loads(route.stdout)['mode'], 'wait')
         self.assertFalse((helper.parent/'data.json').exists())
+
+
+# Stop the process before the Nth write below the test folder: an interrupted installation reaches no except block.
+STOP = '''
+import os, sys
+from pathlib import Path
+adapter, limit, below, *argv = sys.argv[1:]
+sys.path.insert(0, adapter)
+import project_setup
+left = [int(limit)]
+def hook(event, args):
+    if event == 'open':
+        if not isinstance(args[0], (str, os.PathLike)) or not (args[2] or 0) & (os.O_WRONLY | os.O_RDWR): return
+    elif event not in ('os.rename', 'os.mkdir', 'os.remove', 'os.rmdir', 'shutil.rmtree'): return
+    if not str(args[0]).startswith(below): return
+    if left[0] == 0: os._exit(77)
+    left[0] -= 1
+sys.addaudithook(hook)
+sys.argv = ['project_setup.py', *argv]
+sys.exit(project_setup.main())
+'''
+
+
+class SmallRuntimeSetup(unittest.TestCase):
+    """The lifecycle of one project with a runtime of a few files."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='engineering-skills-small-')
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.runtime = self.package('runtime', '1.0.0')
+        self.project = self.root / 'project'
+        self.project.mkdir()
+
+    def package(self, name, version):
+        folder = self.root / name
+        files = {'skills/notes/SKILL.md': '---\nname: notes\n---\nWrite notes.\n',
+                 'harness/policy.py': 'LIMIT = 1\n', 'kb/table.jsonl': '{}\n',
+                 'kb/hello.py': 'import os\nprint(os.environ["ENGINEERING_SKILLS_RUNTIME_STATE"], "ran")\n',
+                 'kb/mcp-catalog.json': '{"engineering": "kb/engineering/engineering.sqlite3", "other": "kb/other.sqlite3"}',
+                 'installers/multiclient/adapter/run.py': (ROOT / 'adapter/run.py').read_text(),
+                 'installers/multiclient/adapter/bind_runtime.py': (ROOT / 'adapter/bind_runtime.py').read_text()}
+        for path, text in files.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_text(text)
+        (folder / 'engineering-package.json').write_text(json.dumps(
+            {'version': version, 'files': [*files, 'engineering-package.json']}))
+        return folder
+
+    def setup(self, *args, ok=True):
+        return run([sys.executable, '-B', str(SETUP), *map(str, args)], ok=ok)
+
+    def upgrade(self, *args, ok=True):
+        return run([sys.executable, '-B', str(ROOT / 'adapter/project_upgrade.py'), *map(str, args)], ok=ok)
+
+    def stage(self, client='claude-code', name='stage'):
+        plan = json.loads(self.setup('stage', '--client', client, '--project', self.project,
+                                     '--stage-dir', self.root / name, '--runtime', self.runtime).stdout)
+        return ['--stage-dir', self.root / name, '--approval', plan['plan_id']]
+
+    def install(self, client='claude-code'):
+        return self.setup('apply', *self.stage(client, 'stage-' + client))
+
+    def disable(self, client='claude-code'):
+        folder = self.root / ('disable-' + client)
+        plan = json.loads(self.setup('stage-disable', '--client', client, '--project', self.project,
+                                     '--stage-dir', folder).stdout)
+        return self.setup('apply-disable', '--stage-dir', folder, '--approval', plan['plan_id'])
+
+    def move_to(self, runtime, ok=True):
+        folder = self.root / ('to-' + runtime.name)
+        staged = self.upgrade('stage', '--project', self.project, '--runtime', runtime, '--stage-dir', folder, ok=ok)
+        if ok:
+            self.upgrade('apply', '--stage-dir', folder, '--approval', json.loads(staged.stdout)['plan_id'])
+        return staged
+
+    def content(self):
+        """Every path of the project with its bytes, without the time of the installation."""
+        rows = {}
+        for path in sorted(self.project.rglob('*')):
+            data = path.read_bytes() if path.is_file() else None
+            if path.name == 'binding.json':
+                data = {k: v for k, v in json.loads(data).items() if k != 'installed_at'}
+            rows[path.relative_to(self.project).as_posix()] = data
+        return rows
+
+    def test_text_around_the_block_survives_disable(self):
+        cases = {'claude-code': (b'# Owner\n', b'local note\n', b'# Owner\nlocal note\n'),
+                 'codex-cli': (b'# Owner', b'\r\nnote', None), 'kiro': (None, b'note', b'note')}
+        for client, (first, note, expected) in cases.items():
+            with self.subTest(client=client):
+                path = self.project / CLIENTS[client]['instruction_file']
+                if first is not None:
+                    path.write_bytes(first)
+                self.install(client)
+                path.write_bytes(path.read_bytes() + note)
+                result = json.loads(self.disable(client).stdout)
+                self.assertEqual(result['status'], 'DISABLED')
+                self.assertIsNone(result['instruction_kept'])
+                data = path.read_bytes()
+                self.assertNotIn(b'managed block', data)
+                self.assertTrue(data.startswith(first or b''))
+                self.assertTrue(data.endswith(note))
+                if expected is not None:
+                    self.assertEqual(data, expected)
+                self.assertFalse((self.project / CLIENTS[client]['skills_dir'] / 'notes').exists())
+
+    def test_text_around_the_block_survives_an_upgrade_and_a_disable(self):
+        path = self.project / 'CLAUDE.md'
+        path.write_bytes(b'# Owner\n')
+        self.install()
+        path.write_bytes(b'# First line\n' + path.read_bytes() + b'local note\n')
+        self.move_to(self.package('newer', '1.1.0'))
+        data = path.read_bytes()
+        self.assertTrue(data.startswith(b'# First line\n# Owner\n'))
+        self.assertTrue(data.endswith(b'--> END\nlocal note\n'))
+        self.assertEqual(data.count(b'--> BEGIN'), 1)
+        binding = json.loads((self.project / '.engineering-skills/binding.json').read_text())
+        self.assertEqual(binding['package_version'], '1.1.0')
+        self.assertIn('/1.1.0-', binding['runtime_path'])
+        self.disable()
+        self.assertEqual(path.read_bytes(), b'# First line\n# Owner\nlocal note\n')
+
+    def test_an_edited_a_repeated_and_an_absent_block_stay_and_the_reply_names_them(self):
+        path = self.project / 'CLAUDE.md'
+        for case, change, reason in (
+                ('edited', lambda data: data.replace(b'Skills', b'Tools', 2)[:-1] + b'x\n', 'managed block'),
+                ('one word', lambda data: data.replace(b'BEGIN\n', b'BEGIN\nword '), 'differs from the installed bytes'),
+                ('repeated', lambda data: data * 2, '2 start lines'),
+                ('absent file', lambda data: None, 'the file is absent')):
+            with self.subTest(case=case):
+                self.install()
+                changed = change(path.read_bytes())
+                path.unlink() if changed is None else path.write_bytes(changed)
+                refused = self.move_to(self.package('newer', '1.1.0'), ok=False)
+                self.assertEqual(refused.returncode, 2)
+                self.assertIn('CLAUDE.md', refused.stderr)
+                reply = self.disable()
+                self.assertIn(reason, json.loads(reply.stdout)['instruction_kept'])
+                self.assertEqual(path.read_bytes() if path.exists() else None, changed)
+                self.assertFalse((self.project / '.claude/skills/notes').exists())
+                self.assertEqual(json.loads((self.project / '.engineering-skills/registry.json').read_text())['clients'], {})
+                path.unlink(missing_ok=True)
+                for folder in self.root.glob('*-claude-code'):
+                    shutil.rmtree(folder)
+
+    def test_a_stop_at_each_write_leaves_a_project_that_one_command_completes(self):
+        for client, earlier in (('claude-code', None), ('codex-cli', 'kiro')):
+            shutil.rmtree(self.project)
+            self.project.mkdir()
+            (self.project / CLIENTS[client]['instruction_file']).write_bytes(b'# Owner\r\n')
+            if earlier:
+                self.install(earlier)
+            approval = self.stage(client, 'stage-' + client)
+            before = self.content()
+            saved = self.root / ('saved-' + client)
+            shutil.copytree(self.project, saved / 'project')
+            shutil.copytree(self.root / ('stage-' + client), saved / 'stage')
+
+            def reset():
+                for name, target in (('project', self.project), ('stage', self.root / ('stage-' + client))):
+                    shutil.rmtree(target, ignore_errors=True)
+                    shutil.copytree(saved / name, target)
+
+            self.setup('apply', *approval)
+            complete = self.content()
+            self.assertNotIn('.engineering-skills/setup-journal.json', complete)
+            stops = 0
+            while True:
+                reset()
+                stopped = run([sys.executable, '-B', '-c', STOP, str(ROOT / 'adapter'), str(stops), str(self.root),
+                               'apply', *map(str, approval)], ok=False)
+                if stopped.returncode != 77:
+                    self.assertEqual(stopped.returncode, 0, stopped.stderr)
+                    break
+                with self.subTest(client=client, stop=stops):
+                    if self.content() != complete:
+                        self.setup('apply', *approval)
+                        self.assertEqual(self.content(), complete)
+                        reset()
+                        run([sys.executable, '-B', '-c', STOP, str(ROOT / 'adapter'), str(stops), str(self.root),
+                             'apply', *map(str, approval)], ok=False)
+                        self.setup('recover', '--project', self.project)
+                        self.assertEqual(self.content(), before)
+                stops += 1
+            self.assertGreater(stops, 15)
+
+    def test_an_interrupted_setup_names_its_plan_and_keeps_later_edits(self):
+        path = self.project / 'CLAUDE.md'
+        path.write_bytes(b'# Owner\n')
+        approval = self.stage()
+        stops = 0
+        while True:
+            stopped = run([sys.executable, '-B', '-c', STOP, str(ROOT / 'adapter'), str(stops), str(self.root),
+                           'apply', *map(str, approval)], ok=False)
+            if b'BEGIN' in path.read_bytes():
+                break
+            self.assertEqual(stopped.returncode, 77)
+            self.setup('recover', '--project', self.project)
+            stops += 1
+        path.write_bytes(path.read_bytes() + b'later note\n')
+        for args in (('stage', '--client', 'kiro', '--project', self.project, '--stage-dir', self.root / 'k',
+                      '--runtime', self.runtime),
+                     ('stage-disable', '--client', 'claude-code', '--project', self.project, '--stage-dir', self.root / 'd')):
+            refused = self.setup(*args, ok=False)
+            self.assertIn(approval[-1], refused.stderr)
+            self.assertIn('project_setup.py recover --project', refused.stderr)
+        self.assertEqual(json.loads(self.setup('recover', '--project', self.project).stdout)['status'], 'ROLLED_BACK')
+        self.assertEqual(self.content(), {'CLAUDE.md': b'# Owner\nlater note\n'})
+        again = json.loads(self.setup('recover', '--project', self.project).stdout)
+        self.assertEqual(again['status'], 'UNCHANGED')
+        self.assertIn('No interrupted setup', again['message'])
+
+    def test_recovery_keeps_and_names_each_later_edit_of_the_copied_folders(self):
+        (self.project / 'CLAUDE.md').write_bytes(b'# Owner\n')
+        approval = self.stage()
+        skill = '.claude/skills/notes/'
+        saved = self.root / 'saved'
+        shutil.copytree(self.project, saved)
+        stops = 0
+        while b'BEGIN' not in (self.project / 'CLAUDE.md').read_bytes():
+            shutil.rmtree(self.project)
+            shutil.copytree(saved, self.project)
+            run([sys.executable, '-B', '-c', STOP, str(ROOT / 'adapter'), str(stops), str(self.root),
+                 'apply', *map(str, approval)], ok=False)
+            stops += 1
+        journal = self.project / '.engineering-skills/setup-journal.json'
+        runtime = json.loads(journal.read_text())['runtime'] + '/'
+        shutil.rmtree(saved)
+        shutil.copytree(self.project, saved)
+        original = (self.project / skill / 'SKILL.md').read_bytes()
+        edits = {skill + 'SKILL.md': original + b'My line.\n', skill + 'own.md': b'own\n', skill + 'deep/own.md': b'x',
+                 runtime + 'harness/policy.py': b'LIMIT = 9\n'}
+        for case in ('recover', 'apply', 'journal of an earlier adapter', 'journal and stage of an earlier adapter'):
+            with self.subTest(case=case):
+                shutil.rmtree(self.project)
+                shutil.copytree(saved, self.project)
+                for name, data in edits.items():
+                    (self.project / name).parent.mkdir(exist_ok=True)
+                    (self.project / name).write_bytes(data)
+                if 'earlier' in case:
+                    record = json.loads(journal.read_text())
+                    del record['copied']
+                    journal.write_text(json.dumps(record))
+                if 'stage' in case:
+                    shutil.move(self.root / 'stage', self.root / 'moved')
+                if case == 'apply':
+                    reply = self.setup('apply', *approval, ok=False)
+                    self.assertEqual(reply.returncode, 2)
+                    self.assertIn('no writes made', reply.stderr)
+                else:
+                    reply = self.setup('recover', '--project', self.project)
+                    kept = [row['path'] for row in json.loads(reply.stdout)['kept']]
+                    if 'stage' in case:
+                        self.assertLess(set(edits), set(kept))  # No record tells the edits from the copies.
+                    else:
+                        self.assertEqual(sorted(kept), sorted(edits))
+                present = {name: data for name, data in self.content().items() if data is not None}
+                for name, data in edits.items():
+                    self.assertEqual(present[name], data)
+                    self.assertIn(name + ': ', reply.stderr)
+                if 'stage' not in case:
+                    self.assertEqual(present, {'CLAUDE.md': b'# Owner\n', **edits})
+
+    def test_a_changed_runtime_file_appears_in_the_next_command(self):
+        helper = self.project / '.engineering-skills/run.py'
+        binding = self.project / '.engineering-skills/binding.json'
+        for client in ('claude-code', 'codex-cli'):
+            self.install(client)
+        def command():
+            return run([sys.executable, '-B', str(helper), 'kb/hello.py'], cwd=self.project)
+        reply = command()
+        self.assertEqual((reply.stdout, reply.stderr), ('UNCHANGED ran\n', ''))
+        record = json.loads(binding.read_text())
+        self.assertIn('harness/policy.py', record['code_sha256'])
+        self.assertNotIn('kb/table.jsonl', record['code_sha256'])
+        runtime = self.project / record['runtime_path']
+        (runtime / 'harness/policy.py').write_text('LIMIT = 2\n')
+        (runtime / 'skills/notes/SKILL.md').unlink()
+        reply = command()
+        self.assertEqual(reply.stdout, 'MODIFIED ran\n')
+        self.assertIn('2 files of the bound runtime', reply.stderr)
+        self.assertIn('harness/policy.py', reply.stderr)
+        self.assertIn('skills/notes/SKILL.md (absent)', reply.stderr)
+        # A new file can take the place of a module of the standard library.
+        (runtime / 'kb/os.py').write_text('raise SystemExit("other module")\n')
+        (runtime / 'kb/__pycache__').mkdir()
+        (runtime / 'kb/__pycache__/hello.pyc').write_bytes(b'')
+        reply = run([sys.executable, '-B', str(helper), 'kb/hello.py'], cwd=self.project, ok=False)
+        self.assertIn('3 files of the bound runtime', reply.stderr)
+        self.assertIn('kb/os.py (added)', reply.stderr)
+        self.assertNotIn('__pycache__', reply.stderr)
+        (runtime / 'kb/os.py').unlink()
+        # A binding of an earlier installer has no digests: the command runs.
+        del record['code_sha256']
+        binding.write_text(json.dumps(record))
+        reply = command()
+        self.assertEqual((reply.stdout, reply.stderr), ('NOT_RECORDED ran\n', ''))
+
+    def test_the_reply_names_the_knowledge_bases_that_the_project_cannot_read(self):
+        reply = self.install()
+        data = json.loads(reply.stdout)['data']
+        self.assertEqual((data['state'], data['readable'], data['unreadable']), ('none', [], ['engineering', 'other']))
+        self.assertIn('.engineering-skills/data.json is absent. This project cannot read these knowledge bases: '
+                      'engineering, other.', reply.stderr)
 
 
 if __name__ == '__main__':

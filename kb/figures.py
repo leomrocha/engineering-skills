@@ -29,6 +29,8 @@ LANGUAGE = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*')
 MIN_AREA = 0.05          # share of the page of a figure without a caption
 SCAN_AREA = 0.80         # share of the page of an image that is the page itself
 REPEAT_PAGES = 5         # pages with the same picture that make it page furniture
+MAX_OBJECTS = 1_000_000  # graphic objects of one page that find reads; the option --max-objects sets another count
+MAX_DEPTH = 100          # levels of forms inside forms that find reads
 CELL = 4.0               # grid step in points for the grouping of graphic objects
 PAD = 5.0                # margin in points around a region
 
@@ -291,21 +293,25 @@ def _path_shape(raw, item):
     return True, False
 
 
-def read_graphics(raw, page, matrix, width, height, limit=30000):
-    """Graphic objects [(box, kind, key)]: kind is image, drawn (curves, slanted lines) or lines (rules, boxes).
-    The key identifies the same picture on other pages."""
-    found, seen = [], 0
+def read_graphics(raw, page, matrix, width, height, limit=MAX_OBJECTS, deepest=MAX_DEPTH):
+    """([(box, kind, key)], count of the unread objects). kind is image, drawn (curves, slanted lines) or lines (rules,
+    boxes). The key identifies the same picture on other pages. limit 0 reads each object. An unread form counts as one."""
+    found, seen, unread = [], 0, 0
     l, b, r, t = (ctypes.c_float() for _ in range(4))
 
     def walk(count, get, to_page, depth):
-        nonlocal seen
+        nonlocal seen, unread
         for index in range(count):
-            seen += 1
-            if seen > limit:
+            if limit and seen >= limit:
+                unread += count - index
                 return
+            seen += 1
             item = get(index)
             kind = raw.FPDFPageObj_GetType(item)
-            if kind == raw.FPDF_PAGEOBJ_FORM and depth < 6:
+            if kind == raw.FPDF_PAGEOBJ_FORM and depth >= deepest:
+                unread += 1
+                continue
+            if kind == raw.FPDF_PAGEOBJ_FORM:
                 m = raw.FS_MATRIX()
                 raw.FPDFPageObj_GetMatrix(item, m)
                 walk(raw.FPDFFormObj_CountObjects(item), lambda i, form=item: raw.FPDFFormObj_GetObject(form, i),
@@ -329,7 +335,7 @@ def read_graphics(raw, page, matrix, width, height, limit=30000):
                 found.append((box, 'drawn' if drawn else 'lines', 'path %d %d %d %d' % tuple(map(round, box))))
 
     walk(raw.FPDFPage_CountObjects(page), lambda i: raw.FPDFPage_GetObject(page, i), matrix, 0)
-    return found
+    return found, unread
 
 
 def group(objects, width, height):
@@ -681,8 +687,8 @@ def region_of(box, width, height, pad=PAD):
             'height': round(min(y1 - y, frame[1] - y) - 0.005, 2), 'frame_width': frame[0], 'frame_height': frame[1]}
 
 
-def find_source(entry):
-    """All figures of one PDF file."""
+def find_source(entry, max_objects=MAX_OBJECTS):
+    """All figures of one PDF file. A figure of a page with unread graphic objects has region_state `partial`."""
     import pypdfium2 as pdfium
     import pypdfium2.raw as raw
     document = pdfium.PdfDocument(entry['file'])
@@ -693,14 +699,18 @@ def find_source(entry):
             width, height = page.get_size()
             matrix = page_matrix(raw, page.raw, width, height)
             textpage = page.get_textpage()
-            content = {'number': number, 'width': width, 'height': height,
-                       'lines': read_text(raw, textpage.raw, matrix),
-                       'graphics': read_graphics(raw, page.raw, matrix, width, height)}
+            graphics, unread = read_graphics(raw, page.raw, matrix, width, height, max_objects)
+            content = {'number': number, 'width': width, 'height': height, 'unread': unread,
+                       'lines': read_text(raw, textpage.raw, matrix), 'graphics': graphics}
             textpage.close()
             page.close()
         except Exception as error:
             errors.append({'page_number': number, 'error': f'{type(error).__name__}: {error}'})
             continue
+        if unread:
+            errors.append({'page_number': number, 'error': f'{unread} graphic objects are not read (limit --max-objects '
+                           f'{max_objects}, 0: no limit; {MAX_DEPTH} levels of forms): the figures of the page can be '
+                           'absent or have the region of the complete page'})
         pages.append(content)
         for _, _, key in content['graphics']:
             pictures[key].add(number)
@@ -721,7 +731,8 @@ def find_source(entry):
             name = f'p{number:06d}-f{position:02d}'
             region = region_of(figure.pop('box'), content['width'], content['height'], pad=0)
             figure = {'figure_id': f'fig:{entry["id"]}:{name}', 'name': name, 'page_number': number,
-                      'region': region, **figure, 'mentioned_on_pages': []}
+                      'region': region, **figure, 'mentioned_on_pages': [],
+                      **({'region_state': 'partial'} if content['unread'] else {})}
             figures.append(figure)
             if figure['number']:
                 by_number[figure['number']].append(figure)
@@ -755,14 +766,14 @@ def command_find(args):
                     continue
             except (ValueError, AttributeError):
                 pass
-        todo[i] = (entry,)
+        todo[i] = (entry, args.max_objects)
     todo = dict(sorted(todo.items(), key=lambda item: -os.path.getsize(item[1][0]['file'])))
     for name, result, error in run_isolated(find_source, todo, args.workers, args.timeout):
         if error:
             errors.append({'source_id': name, 'error': error})
         else:
             write_json(folder / f'{name}.json', result)
-    totals, scans, methods = Counter(), [], Counter()
+    totals, scans, methods, partial = Counter(), [], Counter(), 0
     for identifier in sources:
         path = folder / f'{identifier}.json'
         if not path.exists():
@@ -774,9 +785,10 @@ def command_find(args):
                       captions=sum(bool(f['caption']) for f in result['figures']))
         totals.update({f'skipped_{key}': value for key, value in result['skipped'].items()})
         methods.update(f['region_method'] for f in result['figures'])
+        partial += sum(f.get('region_state') == 'partial' for f in result['figures'])
     write_lines(args.out / 'scans.jsonl', scans)
     record_errors(args.out, 'find', errors)
-    return {**totals, 'methods': dict(methods), 'scan_pages': len(scans), 'duplicates': len(duplicates),
+    return {**totals, 'methods': dict(methods), 'figures_partial': partial, 'scan_pages': len(scans), 'duplicates': len(duplicates),
             'errors': len(errors)}
 
 
@@ -815,7 +827,8 @@ def load_figures(args):
                 'image_sha256': saved['sha256'] if verified else None,
                 'figure_label': row['figure_label'], 'caption': row['caption'],
                 'mentioned_on_pages': row['mentioned_on_pages'], 'region_method': row['region_method'],
-                'json_file': f'json/{identifier}/{row["name"]}.json', 'found_at': found['found_at']}
+                'json_file': f'json/{identifier}/{row["name"]}.json', 'found_at': found['found_at'],
+                **({'region_state': row['region_state']} if row.get('region_state') else {})}
     return sources, figures
 
 
@@ -976,9 +989,9 @@ def command_import(args):
             item = {'source': source, 'page': page, 'box': box, 'size': (width, height), 'caption': caption,
                     'text': meta['text'].strip(), 'created_by': meta.get('created_by') or 'not stated',
                     'origin': {'type': 'page_window', 'file': window['output'], 'picture': position,
-                               'window_page': inner, 'start_page': window['start_page']},
-                    'created_at': datetime.fromtimestamp(output.stat().st_mtime, timezone.utc).replace(
-                        microsecond=0).isoformat()}
+                               'window_page': inner, 'start_page': window['start_page'],
+                               'file_time': datetime.fromtimestamp(output.stat().st_mtime, timezone.utc).replace(
+                                   microsecond=0).isoformat()}}
         except (KeyError, IndexError, TypeError, ValueError) as error:
             errors.append({'file': window['output'], 'picture': position, 'error': f'{type(error).__name__}: {error}'})
             continue
@@ -1010,7 +1023,6 @@ def command_import(args):
             counts['added_region'] += 1
         useful = kind != 'decoration' and share >= args.min_share
         counts['useful' if useful else 'not_useful'] += 1
-        language = sources[source].get('language')
         target = args.out / figure['json_file']
         if target.exists() and json.loads(target.read_text(encoding='utf-8')).get('origin') is None:
             counts['kept_newer'] += 1
@@ -1021,8 +1033,7 @@ def command_import(args):
             'kind': kind if useful or kind == 'decoration' else 'decoration', 'description': item['text'],
             'visible_text': [], 'elements': [], 'relations': [], 'data_points': [], 'entity_ids': [],
             'unreadable': [], 'useful': useful,
-            'language': language if language and LANGUAGE.fullmatch(language) else None,
-            'created_by': item['created_by'], 'created_at': item['created_at'], 'origin': item['origin']})
+            'language': None, 'created_by': item['created_by'], 'created_at': None, 'origin': item['origin']})
     for source, rows in added.items():
         write_json(args.out / 'imported' / f'{source}.json', rows)
     record_errors(args.out, 'import', errors)
@@ -1033,6 +1044,9 @@ def command_import(args):
 
 KNOWN = ('figure_id', 'source_id', 'edition_id', 'source_sha256', 'page_number', 'passage_id', 'region',
          'image_file', 'image_sha256', 'figure_label', 'caption', 'mentioned_on_pages')
+DIGESTS = 'source_sha256', 'image_sha256'     # fill adds none: they state which picture the description shows
+NOT_CONFIRMED = ('digest not confirmed: the file states no source_sha256 and no image_sha256, so the description can belong '
+                 'to the picture of an earlier PDF file')
 WRITTEN = ('kind', 'description', 'visible_text', 'elements', 'relations', 'data_points', 'entity_ids',
            'unreadable', 'useful', 'language', 'created_by', 'created_at')
 
@@ -1046,13 +1060,14 @@ def check_description(value, figure, entities=None):
         if not good:
             (blocking if stops else fields).append({'field': field, 'error': message})
     for key in KNOWN + WRITTEN:
-        test(key in value, key, 'the field is missing', key in ('figure_id', 'kind', 'description', 'useful'))
+        test(key in value or key in DIGESTS, key, 'the field is missing', key in ('figure_id', 'kind', 'description', 'useful'))
     for key in ('figure_id', 'source_id', 'page_number', 'passage_id', 'image_file'):
         if key in value:
             test(value[key] == figure[key], key, f'the value differs from the figure: {figure[key]}', True)
     for key in ('edition_id', 'source_sha256', 'region'):
-        if key in value:
+        if value.get(key) is not None:
             test(value[key] == figure[key], key, 'the value differs from the figure', True)
+    test(any(value.get(key) for key in DIGESTS), 'image_sha256', NOT_CONFIRMED)
     if value.get('image_sha256'):
         test(value['image_sha256'] == figure.get('image_sha256'), 'image_sha256',
              'the digest differs from the PNG file' if figure.get('image_sha256') else
@@ -1074,15 +1089,16 @@ def check_description(value, figure, entities=None):
         test(good, key, 'each entry has the fields ' + ', '.join(needed))
         if good and key == 'data_points':
             test(all(r['read'] in ('printed', 'estimated') for r in rows), key, 'read is printed or estimated')
-    language = value.get('language')
-    test(language is None or isinstance(language, str) and LANGUAGE.fullmatch(language), 'language', 'the value is a language tag')
+    for key in ('language', 'description_language'):
+        language = value.get(key)
+        test(language is None or isinstance(language, str) and LANGUAGE.fullmatch(language), key, 'the value is a language tag')
     if 'created_by' in value:
         test(isinstance(value['created_by'], str) and value['created_by'].strip(), 'created_by', 'the value is a text')
-    if 'created_at' in value:
+    if value.get('created_at') is not None:
         try:
             datetime.fromisoformat(value['created_at'].replace('Z', '+00:00'))
         except (ValueError, AttributeError):
-            test(False, 'created_at', 'the value is an ISO 8601 time')
+            test(False, 'created_at', 'the value is an ISO 8601 time or null')
     if entities is not None and isinstance(value.get('entity_ids'), list):
         unknown = [v for v in value['entity_ids'] if isinstance(v, str) and v not in entities]
         test(not unknown, 'entity_ids', 'unknown entity IDs: ' + ', '.join(unknown[:10]))
@@ -1090,7 +1106,8 @@ def check_description(value, figure, entities=None):
 
 
 def read_descriptions(args, figures, entities=None, fill=False):
-    """({figure_id: valid description}, errors, files). fill adds the fields that the code knows."""
+    """({figure_id: valid description}, errors, files). fill adds the fields that the code
+    knows, without the digests: the present digest does not say which picture a description shows."""
     valid, errors, files = {}, [], 0
     by_file = {figure['json_file']: figure for figure in figures.values()}
     for path in sorted((args.out / 'json').glob('*/*.json')):
@@ -1106,7 +1123,7 @@ def read_descriptions(args, figures, entities=None, fill=False):
             errors.append({'file': name, 'blocking': True, 'field': '', 'error': f'{type(error).__name__}: {error}'})
             continue
         if fill and isinstance(value, dict):
-            more = {key: figure[key] for key in KNOWN if value.get(key) is None and figure.get(key) is not None}
+            more = {key: figure[key] for key in KNOWN if key not in DIGESTS and value.get(key) is None and figure.get(key) is not None}
             if more:
                 value = {**{key: None for key in KNOWN}, **value, **more}
                 write_json(path, value)
@@ -1143,7 +1160,8 @@ README = '''# Figures of the PDF sources
 
 The agent writes these fields:
 
-- `figure_id`: copy of the queue item.
+- `figure_id`, `source_sha256`, `image_sha256`: copies of the queue item. A description without a digest stays in use with
+  the error `digest not confirmed` and with `digest_state` in `index.jsonl`: it can belong to an earlier PDF file.
 - `kind`: `diagram`, `chart`, `table`, `screenshot`, `formula`, `photo` or `decoration`.
 - `description`: what the figure shows, 1 to 5 sentences.
 - `visible_text`: list of the labels, word for word in their language.
@@ -1154,11 +1172,14 @@ The agent writes these fields:
 - `unreadable`: list of regions with the reason.
 - `useful`: `false` for a logo, a decoration and an image without content.
 - `language`: language tag of the labels, or null.
-- `created_by`, `created_at`: origin and ISO 8601 time.
+- `description_language`: language tag of `description`, or null. The file can leave the field out.
+- `created_by`, `created_at`: origin and ISO 8601 time, or null for an unknown time.
 
-`check --fill` adds the fields that the code knows: `source_id`, `edition_id`, `source_sha256`, `page_number`,
-`passage_id`, `region`, `image_file`, `image_sha256`, `figure_label`, `caption`, `mentioned_on_pages`.
-`region` uses points from the top left corner of the page. `origin` exists in imported descriptions.
+`check --fill` adds the fields that the code knows: `source_id`, `edition_id`, `page_number`, `passage_id`,
+`region`, `image_file`, `figure_label`, `caption`, `mentioned_on_pages`.
+`region` uses points from the top left corner of the page. `origin` exists in imported descriptions; its
+`file_time` is the time of the imported file, and `created_at` is null. `region_state` `partial` marks a figure of a page
+with unread graphic objects.
 
 ## Rules
 
@@ -1176,7 +1197,8 @@ def write_index(args, figures, valid):
         state = 'open' if value is None else 'described' if value['useful'] else 'not_useful'
         states[state] += 1
         methods[figure['region_method']] += 1
-        rows.append({**figure, 'caption': figure['caption'] or (value or {}).get('caption') or '', 'state': state})
+        rows.append({**figure, 'caption': figure['caption'] or (value or {}).get('caption') or '', 'state': state,
+                     **({'digest_state': 'not confirmed'} if value and not any(map(value.get, DIGESTS)) else {})})
     write_lines(args.out / 'index.jsonl', rows)
     captions = sum(bool(row['caption']) for row in rows)
     waiting = sum(bool(row['caption']) and row['state'] == 'open' for row in rows)
@@ -1185,7 +1207,8 @@ def write_index(args, figures, valid):
     lines += [f'- State `{key}`: {value}' for key, value in sorted(states.items())]
     lines += [f'- Region method `{key}`: {value}' for key, value in methods.most_common()]
     write_text(args.out / 'README.md', README.format(counts='\n'.join(lines)))
-    return {'figures': len(rows), 'captions': captions, 'open_with_caption': waiting, **states}
+    unconfirmed = sum('digest_state' in row for row in rows)
+    return {'figures': len(rows), 'captions': captions, **({'digest_not_confirmed': unconfirmed} if unconfirmed else {}), 'open_with_caption': waiting, **states}
 
 
 def command_check(args):
@@ -1227,7 +1250,8 @@ def command_queue(args):
     files = 0
     for start in range(0, len(todo), args.size):
         write_json(folder / f'{files:04d}.json', [{
-            'figure_id': f['figure_id'], 'source_title': sources[f['source_id']]['title'], 'page_number': f['page_number'],
+            'figure_id': f['figure_id'], 'source_sha256': f['source_sha256'], 'image_sha256': f['image_sha256'],
+            'source_title': sources[f['source_id']]['title'], 'page_number': f['page_number'],
             'figure_label': f['figure_label'], 'caption': f['caption'],
             'png': str((args.out / f['image_file']).resolve()), 'output': str((args.out / f['json_file']).resolve()),
             'mentioned_on_pages': f['mentioned_on_pages'], 'region_method': f['region_method']}
@@ -1241,7 +1265,8 @@ def command_queue(args):
 
 def reference_of(figure, entry, value=None):
     """One reference in the form of add_reference. The row stays the same before and after a description exists:
-    the description is one more segment."""
+    the description is one more segment. The language of the source holds for the label and the caption of the source. The
+    label that this function makes and a description state their own language or none."""
     page = figure['page_number']
     locator = f'PDF physical page {page}'
     links = [url for url in (entry.get('url'), entry.get('download_url')) if str(url or '').startswith('https://')]
@@ -1254,14 +1279,16 @@ def reference_of(figure, entry, value=None):
     licence = (entry.get('licence') or '').strip()
     stated = [str(entry[key]) for key in ('title', 'publisher', 'edition') if entry.get(key)]
     place = {'page_number': page, 'source_locator': locator}
-    segments = [{'segment_type': 'figure', 'text': label, 'region': figure['region'], **place}]
+    segments = [{'segment_type': 'figure', 'text': label, 'region': figure['region'], **place,
+                 **({} if figure['figure_label'] else {'language': None})}]
     if caption:
         segments.append({'segment_type': 'caption', 'text': caption, **place})
     if value and value['useful']:
         text = value['description'].strip()
         shown = [v for v in value.get('visible_text') or [] if isinstance(v, str) and v.strip()]
         text += '\nText in the figure: ' + '; '.join(shown) if shown else ''
-        segments.append({'segment_type': 'description', 'text': text[:200000], 'attribution': value.get('created_by'), **place})
+        segments.append({'segment_type': 'description', 'text': text[:200000], 'attribution': value.get('created_by'),
+                         'language': value.get('description_language'), **place})
     return {
         'provider': 'other', 'record_id': figure['figure_id'], 'revision': figure['source_sha256'],
         'canonical_uri': links[0], 'source_page_uri': links[0], 'media_type': 'image', 'mime_type': 'image/png',
@@ -1272,13 +1299,16 @@ def reference_of(figure, entry, value=None):
         'locator': {'locator': locator, 'page_number': page, 'region': figure['region']},
         'metadata': {'source_id': figure['source_id'], 'edition_id': figure['edition_id'],
                      'image_file': figure['image_file'], 'region_method': figure['region_method'],
-                     'mentioned_on_pages': figure['mentioned_on_pages']},
+                     'mentioned_on_pages': figure['mentioned_on_pages'],
+                     **({'region_state': figure['region_state']} if figure.get('region_state') else {})},
         'segments': segments}
 
 
 def command_refs(args):
     """Figures with a caption or a useful description. A row that exists keeps its fields, because the database
-    refuses a second version of the same identity; --rebuild writes every row again."""
+    refuses a second version of the same identity; --rebuild writes every row again. A description of an earlier row with an
+    equal text also keeps its segment: another language gives a second segment in the database. An earlier version gave it
+    the language of the source; the count is `descriptions_with_source_language`."""
     from media_reference import normalize
     sources, figures = load_figures(args)
     valid, issues, _ = read_descriptions(args, figures)
@@ -1303,7 +1333,10 @@ def command_refs(args):
                 continue
             if before and before['revision'] == row['revision']:
                 kept = [s for s in before['segments'] if s['segment_type'] != 'description']
-                row = {**before, 'segments': kept + [s for s in row['segments'] if s['segment_type'] == 'description']}
+                present = [next((s for s in before['segments'] if s['segment_type'] == 'description' and 'language' not in s
+                                 and s['text'] == new['text']), new) for new in row['segments'] if new['segment_type'] == 'description']
+                counts['descriptions_with_source_language'] += sum('language' not in s for s in present)
+                row = {**before, 'segments': kept + present}
             normalize(row)
         except (ValueError, KeyError, TypeError) as error:
             errors.append({'figure_id': identifier, 'error': f'{type(error).__name__}: {error}'})
@@ -1311,6 +1344,7 @@ def command_refs(args):
         rows[figure['source_id']].append(row)
         counts['rows'] += 1
         counts['with_description'] += bool(value)
+        counts['digest_not_confirmed'] += bool(value) and not any(map(value.get, DIGESTS))
     for source, items in rows.items():
         target = args.out / 'refs' / f'{source}.media.jsonl'
         previous = {item['record_id']: item for item in read_lines(target)} if target.exists() else {}
@@ -1335,7 +1369,8 @@ def main(argv=None):
             command.add_argument('--force', action='store_true', help='write finished sources again')
         command.set_defaults(function=function)
         return command
-    add('find', command_find, True)
+    find = add('find', command_find, True)
+    find.add_argument('--max-objects', type=int, default=MAX_OBJECTS, help='graphic objects of one page (0: no limit)')
     render = add('render', command_render, True)
     render.add_argument('--dpi', type=float, default=150)
     render.add_argument('--max-side', type=int, default=1600, help='pixels of the longer side')

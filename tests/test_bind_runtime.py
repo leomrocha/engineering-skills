@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,7 @@ class BindRuntime(unittest.TestCase):
             'installers/multiclient/adapter/bind_runtime.py': (ROOT/'installers/multiclient/adapter/bind_runtime.py').read_bytes(),
             'kb/hello.py': b'import json,os\nprint(json.dumps({"runtime": os.environ["ENGINEERING_SKILLS_RUNTIME"]}))\n',
             'installers/multiclient/adapter/run.py': (ROOT / 'installers/multiclient/adapter/run.py').read_bytes(),
+            'kb/mcp-catalog.json': b'{"first": "kb/first.sqlite3", "second": "kb/second.sqlite3"}',
             'unlisted.txt': b'outside the manifest',
         }
         for name, data in files.items():
@@ -98,9 +100,57 @@ class BindRuntime(unittest.TestCase):
         (other / 'kb/hello.py').write_bytes(b'print("another runtime")\n')
         run = self.bind('--runtime', other)
         self.assertEqual(run.returncode, 2)
-        self.assertIn('existing binding names another runtime', json.loads(run.stderr)['error'])
+        error = json.loads(run.stderr)['error']
+        self.assertIn('existing binding names another runtime', error)
+        # The message names both runtimes and the commands of an upgrade.
+        self.assertIn(json.loads(before)['runtime_path'], error)
+        self.assertEqual(len(set(re.findall(r'\.engineering-skills/runtime/9\.8\.7-[0-9a-f]{12}', error))), 2)
+        self.assertIn(f'project_upgrade.py stage --project {self.project.resolve()}', error)
+        self.assertIn(f'--runtime {other.resolve()}', error)
+        self.assertIn('apply --stage-dir DIR --approval PLAN_ID', error)
         self.assertEqual((self.project / '.engineering-skills/binding.json').read_bytes(), before)
         self.assertEqual(len(list((self.project / '.engineering-skills/runtime').iterdir())), 1)
+
+    def test_the_reply_states_which_knowledge_bases_the_project_can_read(self):
+        reply = self.bind('--runtime', self.package)
+        result = json.loads(reply.stdout)
+        self.assertEqual((result['status'], result['data']['state']), ('BOUND', 'none'))
+        self.assertIn('.engineering-skills/data.json is absent. This project cannot read these knowledge bases: '
+                      'first, second.', reply.stderr)
+        owner = self.project / '.engineering-skills/data.json'
+        checkout = self.work / 'checkout'
+        (checkout / 'kb').mkdir(parents=True)
+        (checkout / 'kb/first.sqlite3').write_bytes(b'SQLite format 3\0fixture')
+        for text, reason in (('{"catalog": "mine.json"}', 'has no key data_root'),
+                             ('{broken', 'names no usable data checkout'),
+                             ('[]', 'it holds no JSON object'),
+                             ('{"data_root": 5}', 'data_root is not a path'),
+                             (json.dumps(dict(data_root=str(self.work / 'gone'))), 'is absent: ' + str(self.work / 'gone')),
+                             (json.dumps(dict(data_root=str(checkout))), 'is no Git checkout')):
+            with self.subTest(text=text):
+                owner.write_text(text)
+                reply = self.bind('--runtime', self.package)
+                self.assertEqual(json.loads(reply.stdout)['status'], 'UNCHANGED')
+                self.assertEqual(json.loads(reply.stdout)['data']['readable'], [])
+                self.assertIn(reason, reply.stderr)
+                self.assertIn('first, second', reply.stderr)
+                self.assertEqual(owner.read_text(), text)
+        (checkout / '.git').mkdir()
+        for value in (str(checkout), '../checkout'):
+            owner.write_text(json.dumps(dict(data_root=value)))
+            reply = self.bind('--runtime', self.package)
+            data = json.loads(reply.stdout)['data']
+            self.assertEqual((data['state'], data['readable'], data['unreadable']), ('designated', ['first'], ['second']))
+            self.assertIn('holds these knowledge bases: first. These files are absent: kb/second.sqlite3 (second).',
+                          reply.stderr)
+        for content in (b'junk', b''):
+            (checkout / 'kb/second.sqlite3').write_bytes(content)
+            reply = self.bind('--runtime', self.package)
+            data = json.loads(reply.stdout)['data']
+            self.assertEqual((data['readable'], data['unreadable']), (['first'], ['second']))
+            self.assertIn('first. These files hold no SQLite database that this command can read: '
+                          'kb/second.sqlite3 (second).', reply.stderr)
+            self.assertNotIn('absent', reply.stderr)
 
     def test_missing_manifest_file_writes_nothing(self):
         (self.package / 'kb/hello.py').unlink()

@@ -10,9 +10,9 @@ import sys
 import tempfile
 
 from resource_rules import contract, replay
-from resource_model import evaluate
+from resource_model import evaluate, open_items, open_text
 from resource_private import run as private_run
-from resource_store import ROOT, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, verify_common, verify_provenance
+from resource_store import DATE_APPLICABILITY, ROOT, Hits, by_goal_words, dbopen, discover, get, import_reviewed, parse_json, public_only, require, superseded_by, verify_common, verify_provenance
 
 
 def checked_args(args,allowed):
@@ -21,32 +21,85 @@ def checked_args(args,allowed):
             'unknown query input'+(': '+', '.join(unknown) if unknown else '')+'; accepted arguments: '+', '.join(allowed.split()))
 
 
+def withdrawn_records(db,resource,proof):
+    """The withdrawn rules and source statements behind an evaluation, each with its text."""
+    steps=proof['derivation'] if proof else []
+    found=[dict(kind='rule',id=step['rule']['id'],version=step['rule']['version'],status='withdrawn',superseded_by=[],
+                text=f"Rule {step['rule']['id']} version {step['rule']['version']} is withdrawn.")
+           for step in steps if (step['rule_record'] or {}).get('status')=='withdrawn']
+    statements={resource['source']:resource['citation']['status'],**{step['citation']['id']:step['citation']['status'] for step in steps}}
+    for key in (key for key,status in statements.items() if status=='withdrawn'):
+        later=superseded_by(db,key)
+        found.append(dict(kind='statement',id=key,version=None,status='withdrawn',superseded_by=later,
+                          text=f'Source statement {key} is withdrawn.'+(f" It is superseded by: {', '.join(later)}." if later else '')))
+    return found
+
+
 def decision(db,resource,args):
+    """The evaluation of one resource with its three flags (harness/flags.py). A date changes no outcome. A withdrawn rule or source,
+    and a cited statement that a withdrawn one supersedes, give no PASS: the outcome is UNKNOWN, and
+    result_with_withdrawn_records keeps the computed one."""
+    from harness.flags import QUESTION_DATE, flags, missing_text, sentence
     proof=None
     rule=resource.get('rule')
     if rule:
         proof=replay(db,resource,args)
-    answer=evaluate(resource,args,proof)
+    answer=evaluate(resource,args,proof and dict(proof,result=proof.get('result_with_withdrawn_records',proof['result'])))
+    answer['rule_proof']=proof
     if proof and args.get('scope')=='conflict':
         answer.update(outcome='CONFLICT',next_action=resource.get('branches',{}).get('CONFLICT','reconcile applicability'))
-    if args.get('as_of'):
-        temporal=applicability_dates(resource['dates'],args['as_of'])
-        answer['date_applicability']=temporal
-        if temporal!='inside' and answer['outcome']!='NOT_APPLICABLE':
-            answer['outcome']='UNKNOWN' if temporal=='unknown' else 'NOT_APPLICABLE'
-            answer['next_action']=resource.get('branches',{}).get(answer['outcome'],'check applicability dates')
-            if temporal=='unknown':answer['missing_facts'].append('applicability dates')
-            answer['calculation']=None
     if proof:
         if proof['applicability']=='applicable':
             answer['missing_facts']=sorted(set(answer['missing_facts']) |
                 {k for k,v in proof['primitive_observations'].items() if not v})
+    withdrawn,computed=withdrawn_records(db,resource,proof),answer['outcome']
+    doubted={step['citation']['id']:step['reason'] for step in (proof['derivation'] if proof else ()) if 'reason' in step}
+    if withdrawn or doubted:
+        answer['result_with_withdrawn_records']=computed
+        if computed=='PASS':
+            answer['outcome']='UNKNOWN'
+    asked=args.get('as_of') or None
+    sources=[dict(resource['dates'],label=f"resource {resource['id']} revision {resource['rev']}")]
+    for step in proof['derivation'] if proof else ():
+        sources.append(dict(step['rule_record'] or {},label=f"rule {step['rule']['id']} version {step['rule']['version']}"))
+    items=open_items(answer)+[dict(field=f"active record in place of {row['kind']} {row['id']}",affects='the outcome') for row in withdrawn]
+    items+=[dict(field='validity of source statement '+key,affects='the outcome') for key in doubted]
+    state=flags(answer['outcome'],items,sources,asked)
+    notes=[open_text(answer),*(row['text'] for row in withdrawn),*doubted.values()]
+    if withdrawn or doubted:
+        used=[*(f"{row['kind']} {row['id']}" for row in withdrawn),
+              *(f'statement {key}' for key in doubted if key not in {row['id'] for row in withdrawn})]
+        notes.append(f"With {' and '.join(used)} the result is {computed}.")
+    notes+=['The question names no date.' if asked is None and item['field']==QUESTION_DATE else 'Missing: '+missing_text(item)+'.'
+            for item in state['missing'][len(items):]]
+    notes=[note for note in notes if note]
+    # The sentence of the flags names the state, and the notes name each missing item one time.
+    answer.update(as_of=asked,information=state['information'],missing=state['missing'],validity=state['validity'],
+                  withdrawn_records=withdrawn,text=' '.join([sentence(dict(state,missing=[])),*notes]))
+    if asked and state['validity'][0]['validity'] in DATE_APPLICABILITY:
+        answer['date_applicability']=DATE_APPLICABILITY[state['validity'][0]['validity']]
+    open_dates=any(row['validity'] not in ('VALID','NO_DATE_IN_SOURCE') for row in state['validity'])
+    if withdrawn or doubted or computed=='PASS' and (notes or open_dates):
+        branch=answer['next_action'] if computed!='PASS' else resource.get('branches',{}).get(answer['outcome'])
+        answer['next_action']=' '.join([answer['text'],*([branch] if branch else [])])
     return answer
+
+
+def search_text(hits):
+    """The total, the steps and the way to the other rows of a search, as one line."""
+    from harness.flags import missing_text
+    search=hits.search
+    first=search['offset']+1
+    shown=f"Rows {first} to {first+len(hits)-1} of {search['total']}." if hits else f"No row from offset {search['offset']}. Total: {search['total']}."
+    steps=' Steps: '+', '.join(f"{step['match']} {step['total']}" for step in search['steps'])+'.' if search['steps'] else ''
+    rest=''.join(' Missing: '+missing_text(item)+'.' for item in search.get('missing',()))
+    rest+=f" offset {search['next_offset']} gives the next rows, and limit 0 gives every row." if search['next_offset'] is not None else ''
+    return shown+steps+rest
 
 
 def query(db,op,args):
     public_only(db)
-    search='term method kind goal scope publisher edition source subject snapshot history as_of'
+    search='term method kind goal scope publisher edition source subject snapshot history as_of limit offset'
     if op=='discover':
         checked_args(args,search)
         return discover(db,args)
@@ -54,20 +107,19 @@ def query(db,op,args):
         checked_args(args,search+' facts')
         require(all(isinstance(args.get(k),str) and args[k].strip() for k in ('kind','scope','goal')),'selection requires kind, scope and goal')
         filters={k:v for k,v in args.items() if k!='facts'}
-        comparisons=[]
-        for hit in discover(db,filters):
+        hits=discover(db,filters,any_word=False)
+        comparisons=Hits()
+        comparisons.search=hits.search
+        if not hits.search['total']:
+            # No resource has this goal and scope. The rows then hold words of both and are candidates without an evaluation.
+            found=by_goal_words(db,filters)
+            comparisons.search=dict(found.search,steps=hits.search['steps']+found.search['steps'])
+            comparisons.extend(dict({k:hit[k] for k in ('id','rev','title','goal','scope','validity') if k in hit},match=hit['match'],rank=place,
+                                    outcome='UNDETERMINED') for place,hit in enumerate(found,found.search['offset']+1))
+        for hit in hits:
             candidate=get(db,hit['id'],hit['rev'],args.get('snapshot'))
             result=decision(db,candidate,args)
-            covered={name for check in result['comparisons'] for name in check['observations']}
-            if result['rule_proof']:
-                covered.update(result['rule_proof']['primitive_observations'])
-            if result['calculation']:covered.update(result['calculation']['inputs'])
-            unknown=sorted(args.get('facts',{}).keys()-covered)
-            result['unmodeled_constraints']=unknown
-            if unknown and result['outcome']=='PASS':
-                result['outcome']='UNKNOWN'
-                result['next_action']='obtain a criterion for each uncovered constraint'
-            comparisons.append(dict(result,selected_because=filters))
+            comparisons.append(dict(result,match=hit['match'],selected_because={k:v for k,v in filters.items() if k not in ('limit','offset')}))
         return comparisons
     checked_args(args,'id rev snapshot'+(' scope facts as_of' if op=='evaluate' else ''))
     r=get(db,args['id'],args.get('rev'),args.get('snapshot'))
@@ -234,6 +286,9 @@ def main():
                 result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
             else:result=query_command(a,db,sys.stdin.read())
     print(json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False))
+    if isinstance(result,Hits):
+        # The list on stdout keeps its form. This text names the total, the steps and the way to the rest.
+        print(search_text(result),file=sys.stderr)
 
 
 if __name__=='__main__':

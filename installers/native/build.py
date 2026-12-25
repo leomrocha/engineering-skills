@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shlex
 import shutil
 import sys
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'engineering-skills'
 LAUNCH = ROOT / 'installers/native/launch.py'
 ROUTER = 'skills/engineering-router/SKILL.md'
+COMMAND_LINK = re.compile(rb'\[([^\]\n]+)\]\((?:\.\./)*(skills/[^)\s]+)\)')
 PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
 PLUGIN_RUNTIME = {'skills/feature-tolerances/scripts/assess.py'}
@@ -42,7 +44,7 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
         raise ValueError('marketplace parent must be a direct directory')
     package = json.loads((ROOT / 'engineering-package.json').read_text(encoding='utf-8'))
     from installers.native.command_skills import verify
-    from scripts.package import verify_route_sections
+    from scripts.package import broken_links, verify_route_sections
 
     verify_route_sections(package, ROOT)
     generated = verify(ROOT, package) if 'command_skills' in package else {}
@@ -89,16 +91,31 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
             skill_schema = entry in PLUGIN_JSON_SCHEMAS and entry in files and instructions
             skill_runtime = entry in runtime
             command_entry = command_skills and entry in generated
-            if not (path.suffix == '.md' and (instructions or references) or skill_schema or skill_runtime or command_entry):
+            # The Claude plugin is a complete package: a skill starts scripts that import harness/ and kb/, and
+            # bind_runtime.py takes the plugin folder as its --runtime. Codex alone lists the command skills.
+            packaged = host == 'claude' and entry not in generated
+            if not (packaged or path.suffix == '.md' and (instructions or references)
+                    or skill_schema or skill_runtime or command_entry):
                 continue
             if path.is_absolute() or (ROOT/path).resolve() != ROOT/path:
                 raise ValueError('skill path must be direct and repository relative')
             target = plugin / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT/path, target)
+            if packaged and path.suffix == '.md':
+                # A page names a command skill that this plugin leaves out, without a link to its absent file.
+                text = target.read_bytes()
+                named = COMMAND_LINK.sub(lambda m: m[1] if m[2].decode() in generated else m[0], text)
+                if named != text:
+                    target.write_bytes(named)
         if not (plugin / ROUTER).is_file():
             raise ValueError(f'router skill missing from the package files: {ROUTER}')
+        links = {}
         if host == 'claude':
+            contents = [name for name in package['files'] if name not in generated]
+            json_file(plugin / 'engineering-package.json', dict(
+                {key: value for key, value in package.items() if key != 'command_skills'}, files=contents))
+            links = dict(broken_links=broken_links(contents, lambda name: (plugin / name).read_text(encoding='utf-8')))
             (plugin / 'hooks').mkdir()
             (plugin / 'hooks/session_start.py').write_text(SESSION_START, encoding='utf-8')
             json_file(plugin / 'hooks/hooks.json', dict(hooks=dict(SessionStart=[dict(hooks=[dict(
@@ -122,7 +139,7 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
             json_file(hooks, spec)
         stage.rename(destination)
     return dict(host=host, marketplace='engineering-local', plugin=PACKAGE, version=package['version'],
-                command_skills=package.get('command_skills', []) if command_skills else [])
+                command_skills=package.get('command_skills', []) if command_skills else [], **links)
 
 
 def main():

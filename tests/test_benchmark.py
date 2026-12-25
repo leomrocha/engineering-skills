@@ -1,4 +1,6 @@
 """Benchmark code kb/benchmark.py: runs without a model. Agent calls go to a stub."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -120,14 +122,14 @@ class RunTests(Base):
         self.assertEqual(gold['components']['terms']['recall'], round(2 / 3, 4))
         self.assertEqual(gold['components']['terms']['precision'], 1.0)
         self.assertEqual(gold['components']['subclass_pairs']['f1'], 1.0)
-        self.assertEqual(gold['components']['definitions']['matched'], 2)
+        self.assertEqual(gold['components']['definitions_word_overlap']['matched'], 2)
         self.assertNotIn('M6', measures)
 
     def test_measures_without_inputs_have_no_entry(self):
         result = benchmark.run(benchmark.load_profile(None, name='empty', agents=False), self.dir / 'out')
         self.assertEqual(sorted(result['measures']), ['M10'])
-        text = (self.dir / 'out' / 'empty' / result['run'] / 'result.json').read_text()
-        self.assertNotIn('null', text)
+        self.assertEqual([key for key, value in result.items() if value is None], ['as_of'])
+        self.assertNotIn('null', json.dumps(result['measures']))
 
     def test_agent_measures_use_the_stub_and_the_cost_entry_counts_calls(self):
         questions = [question(1), question(2)]
@@ -260,6 +262,25 @@ class RunTests(Base):
                 handles[-1].execute('SELECT 1')
         self.assertFalse(list(self.dir.rglob('snapshot/*.sqlite3')))
 
+    def test_a_run_without_a_date_stores_none_reads_the_ended_records_and_names_them(self):
+        with contextlib.closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='ex:Ended', iri=NS + 'Ended', kind='class', valid_until='2020-01-01')]))
+        dated = self.run_it(name='dated')
+        self.assertNotIn('dated', dated)
+        profile = self.dir / 'profile.json'
+        profile.write_text(json.dumps(dict(name='t', db=str(self.db), agents=False, seed='s')))
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'benchmark.py'), 'run', '--profile', str(profile), '--db',
+                              str(self.db), '--out', str(self.dir / 'out')], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('The run has no date and reads each record, also a record with an end date.', out.stderr)
+        self.assertIn('Count of records in dated of result.json: 1.', out.stderr)
+        result = json.loads(next((self.dir / 'out' / 't').glob('*/result.json')).read_text())
+        self.assertEqual((result['as_of'], result['as_of_source'], result['source_revision']['as_of']), (None, benchmark.NO_DATE, None))
+        self.assertEqual(result['dated'], dict(count=1, items=[['kb_entity', 'ex:Ended', None, '2020-01-01', None]]))
+        missing = [run['measures']['M1']['by_list'].get('closure.entity_without_definition', 0) for run in (dated, result)]
+        self.assertEqual(missing[1], missing[0] + 1)
+        self.assertNotIn('closure.dated', result['measures']['M1']['by_list'])
+
     def test_version_file_matches_the_measure_code(self):
         stored = json.loads(benchmark.VERSION_FILE.read_text())
         self.assertEqual(stored['measures'], benchmark.measure_digests())
@@ -322,6 +343,96 @@ class DrawTests(unittest.TestCase):
 
 
 
+class MeasureValueTests(unittest.TestCase):
+    """Values of M4, M5 and M7 on graphs and replies in memory."""
+
+    def graph(self, text):
+        import rdflib
+        return rdflib.Graph().parse(data='@prefix : <http://example.org/x#> .\n'
+                                         '@prefix owl: <http://www.w3.org/2002/07/owl#> .\n'
+                                         '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
+                                         '@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n' + text,
+                                    format='turtle')
+
+    @unittest.skipUnless(benchmark.CATALOGUE.is_file(), 'no pitfall catalogue')
+    def test_m4_counts_items_and_names_an_absent_package(self):
+        def entry(count):
+            subject = mock.Mock(has_graph=True, graph=self.graph(''.join(f':C{n} a owl:Class .\n'
+                                                                         for n in range(count))))
+            return benchmark.m4_structure(subject, dict(seed=1))
+        small, large = entry(2), entry(40)
+        self.assertGreater(large['value'], small['value'])
+        self.assertEqual(large['pitfall_types'], small['pitfall_types'])
+        self.assertTrue(all(len(pitfall['items']) == pitfall['count'] for pitfall in large['pitfalls']))
+        self.assertGreater(large['entities'], 40)
+        with mock.patch.dict(sys.modules, owlrl=None):
+            owl = entry(2)['check_owl']
+        self.assertIsNone(owl['consistent'])
+        self.assertIn('owlrl', owl['cause'])
+
+    def gold(self, gold, found):
+        with mock.patch.object(benchmark, '_gold_graph', return_value=self.graph(gold)):
+            return benchmark.m5_gold(mock.Mock(has_graph=True, graph=self.graph(found)), dict(seed=1, gold=['g']))
+
+    def test_m5_leaves_out_a_component_without_gold_and_lists_differing_definitions(self):
+        text = ':A a owl:Class ; skos:definition "The valve is open" .\n'
+        entry = self.gold(text, text)
+        self.assertEqual((entry['value'], entry['differing_definitions']), (1.0, []))
+        self.assertEqual({name: part['in_mean'] for name, part in entry['components'].items()},
+                         dict(terms=True, subclass_pairs=False, domain_range=False, definitions_word_overlap=True))
+        entry = self.gold(text, text.replace('is open', 'is not open'))
+        self.assertEqual(entry['value'], 1.0)
+        self.assertEqual([(pair['gold'], pair['found']) for pair in entry['differing_definitions']],
+                         [('The valve is open', 'The valve is not open')])
+        notes = '\n'.join(benchmark.measure_notes('M5', entry))
+        self.assertIn('no statement for subclass_pairs, domain_range, so the value leaves out these components', notes)
+        self.assertIn('1 matched definitions have another text than the gold files', notes)
+        self.assertIn("gold 'The valve is open', found 'The valve is not open'", notes)
+        japanese = ':A a owl:Class ; skos:definition "この弁は通常時に全開である" .\n'
+        entry = self.gold(japanese, japanese.replace('全開', '全閉'))
+        self.assertEqual((entry['value'], len(entry['differing_definitions'])), (1.0, 1))
+        self.assertIsNone(self.gold('', text)['value'])
+
+    def test_m7_gives_the_agent_the_complete_text_of_a_passage(self):
+        with mock.patch.object(benchmark, '_digest_of', return_value='d'):
+            self.sample(dict(verdicts={}), text='x' * 50000 + ' the definition')
+        [record, *_] = self.packet['records']
+        self.assertEqual(record['span'], 'x' * 50000 + ' the definition')
+
+    def sample(self, reply, text='text'):
+        rows = [(f'm{n}', 'a definition', 'p') for n in range(30)]
+        subject = mock.Mock(has_db=True, dbs=[mock.Mock(execute=mock.Mock(return_value=rows))])
+        log = mock.Mock(call=mock.Mock(return_value=reply), models=mock.Mock(return_value='x'))
+        ctx = dict(agents=True, map_entries=['x'], seed=1, sample_size=30, log=log)
+        with mock.patch.object(benchmark, 'span_texts', return_value={'p': [text]}):
+            entry = benchmark.m7_sample(subject, ctx)
+        self.packet = log.call.call_args.args[1]
+        return entry
+
+    def test_result_names_the_source_of_the_as_of_date(self):
+        with mock.patch.object(benchmark, '_as_of_of', return_value=None):
+            self.assertEqual(benchmark.run_as_of(dict(as_of=AS_OF), 'x'), (AS_OF, 'profile'))
+            self.assertEqual(benchmark.run_as_of({}, 'x'), (None, benchmark.NO_DATE))
+        with mock.patch.object(benchmark, '_as_of_of', return_value=AS_OF):
+            self.assertEqual(benchmark.run_as_of({}, 'x'), (AS_OF, 'checks of the knowledge base'))
+
+    def test_m7_gives_no_value_for_an_incomplete_reply_and_names_the_records(self):
+        with mock.patch.object(benchmark, '_digest_of', return_value='d'):
+            names = {f'm{n}' for n in range(30)}
+            for reply in ({}, dict(verdicts=None), dict(verdicts=[])):
+                entry = self.sample(reply)
+                self.assertEqual((entry['value'], entry['numerator'], set(entry['missing'])), (None, None, names))
+            entry = self.sample(dict(verdicts={name: 'true' for name in names}))
+            self.assertEqual((entry['value'], set(entry['invalid'])), (None, names))
+            self.assertEqual(self.sample(dict(verdicts={name: True for name in names}))['value'], 1.0)
+            partial = {name: name == 'm1' for name in names - {'m0'}}
+            entry = self.sample(dict(verdicts=dict(partial, other=True)))
+            self.assertEqual((entry['value'], entry['received'], entry['unknown_ids']),
+                             (None, dict(count=29, defects=1), ['other']))
+            self.assertIn('29 of 30 records have a verdict true or false; 1 of them are defects. No verdict: m0.',
+                          entry['cause'])
+
+
 class CompareTests(unittest.TestCase):
     """Command compare BEFORE AFTER: the generalization check of kb/IMPROVEMENT-LOOP.md on fixture run folders."""
 
@@ -356,7 +467,7 @@ class CompareTests(unittest.TestCase):
         rows = {entry['code']: (entry['before'], entry['after'], entry['move']) for entry in result['measures']}
         self.assertEqual(rows, dict(M1=(4, 3, 'better'), M2=(0.5, 0.5, 'same'), M3=(0.5, 0.4, 'worse'),
                                     M4=(2, 2, 'same'), M5=(0.4, 0.4, 'same'), M10=(1.0, 0.5, 'not checked')))
-        self.assertEqual([entry['move'] for entry in result['tests']], ['unavailable', 'unavailable'])
+        self.assertEqual([entry['move'] for entry in result['tests']], [benchmark.NOT_MEASURED] * 2)
 
     def test_each_bad_direction_and_the_test_counts(self):
         for code, after in (('M1', 5), ('M2', 0.4), ('M4', 3), ('M5', 0.3)):
@@ -375,6 +486,103 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((result['passed'], result['worse']), (False, ['tests.failures']))
         self.assertEqual({entry['code']: entry['move'] for entry in result['tests']},
                          {'tests.failures': 'worse', 'tests.errors': 'better'})
+
+    def compare_entries(self, before, after, *options, **changes):
+        """The command compare of two results with the measure entries before and after. changes: a key of the result
+        file to its values before and after."""
+        import contextlib
+        import io
+        for number, (side, entries) in enumerate((('before', before), ('after', after))):
+            folder = self.dir / side
+            folder.mkdir(exist_ok=True)
+            (folder / 'result.json').write_text(json.dumps(dict(
+                run=side, measures=entries, **{key: values[number] for key, values in changes.items()})))
+        output, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+            code = benchmark.main(['compare', *options, str(self.dir / 'before'), str(self.dir / 'after')])
+        return code, json.loads(output.getvalue()), error.getvalue()
+
+    def test_smaller_base_gives_no_result_until_the_caller_accepts_it(self):
+        sides = [dict(M3=dict(value=value, numerator=part, denominator=whole))
+                 for value, part, whole in ((0.5, 50, 100), (1.0, 2, 2))]
+        code, result, text = self.compare_entries(*sides)
+        self.assertEqual((code, result['passed'], result['smaller_base']),
+                         (benchmark.COMPARE_NO_RESULT, None, ['M3']))
+        self.assertIn('M3 coverage: before 0.5 (50 of 100), after 1.0 (2 of 2); the run after measures fewer records',
+                      text)
+        self.assertEqual(self.compare_entries(*sides, '--accept-smaller-base')[0], 0)
+
+    def test_other_measure_code_and_other_conditions_give_no_result_with_the_cause(self):
+        def entry(value, digest):
+            return dict(M1=dict(value=value, digest=digest))
+        code, result, text = self.compare_entries(entry(4, 'a'), entry(1, 'b'))
+        self.assertEqual((code, result['not_comparable'], [(row['before'], row['after']) for row in result['measures']
+                                                           if row['code'] == 'M1']),
+                         (benchmark.COMPARE_NO_RESULT, ['M1'], [(4, 1)]))
+        self.assertIn('another measure code', text)
+        for key, values in (('profile', ('p', 'q')), ('seed', (1, 2)),
+                            ('targets', ([dict(path='a', sha256='1')], [dict(path='a', sha256='2')]))):
+            with self.subTest(key=key):
+                code, result, text = self.compare_entries(entry(4, 'a'), entry(4, 'a'), **{key: values})
+                self.assertEqual((code, result['conditions'][key]), (benchmark.COMPARE_NO_RESULT, 'different'))
+                self.assertIn(f'the two runs have another {key}', text)
+        moved = ([dict(path='a', sha256='1')], [dict(path='b/a', sha256='1')])
+        code, result, _ = self.compare_entries(entry(4, 'a'), entry(4, 'a'), targets=moved)
+        self.assertEqual((code, result['conditions']), (0, dict(profile='not recorded', seed='not recorded',
+                                                                targets='equal')))
+
+    def test_consistency_of_the_ontology(self):
+        def entry(consistent, **extra):
+            return dict(M4=dict(value=3, check_owl=dict(consistent=consistent, **extra)))
+        code, result, text = self.compare_entries(entry(True), entry(False))
+        self.assertEqual((code, result['worse']), (1, ['M4.consistent']))
+        self.assertIn('M4.consistent check_owl: before True, after False', text)
+        code, result, text = self.compare_entries(entry(True), entry(None, cause='the package owlrl is absent'))
+        self.assertEqual((code, result['unavailable']), (benchmark.COMPARE_NO_RESULT, ['M4.consistent']))
+        self.assertIn('after: the package owlrl is absent', text)
+        self.assertEqual(self.compare_entries(entry(None), entry(None))[0], 0)
+
+    def compare_tests(self, before, after):
+        for side, tests in (('before', before), ('after', after)):
+            shutil.rmtree(self.dir / side, ignore_errors=True)
+            self.write_run(side, 'r1', dict(M1=4), tests=tests)
+        return self.call()
+
+    def test_tests_of_one_side_give_no_result(self):
+        counts = dict(ran=1, failures=0, errors=0)
+        code, result = self.compare_tests(counts, None)
+        self.assertEqual((code, result['passed'], result['unavailable']),
+                         (benchmark.COMPARE_NO_RESULT, None, ['tests.failures', 'tests.errors']))
+
+    def test_test_identifiers(self):
+        def record(**outcomes):
+            values = list(outcomes.values())
+            return dict(ran=len(values), failures=values.count('failure'), errors=values.count('error'),
+                        outcomes={name.replace('__', '.'): value for name, value in outcomes.items()})
+        code, result = self.compare_tests(record(m__a='passed', m__b='failure'), record(m__a='failure', m__b='passed'))
+        self.assertEqual((code, result['worse']), (1, ['tests.newly_failed']))
+        changes = result['test_changes']
+        self.assertEqual((changes['newly_failed'], changes['newly_passed'], changes['identifiers']),
+                         ([dict(test='m.a', before='passed', after='failure')],
+                          [dict(test='m.b', before='failure', after='passed')], 'compared'))
+        before = record(m__a='passed', m__b='passed')
+        code, result = self.compare_tests(before, record(m__a='passed'))
+        self.assertEqual((code, result['unavailable']), (benchmark.COMPARE_NO_RESULT, ['tests.no_longer_passed']))
+        self.assertEqual((result['test_changes']['no_longer_passed'], result['test_changes']['ran']),
+                         ([dict(test='m.b', before='passed', after='did not run')], dict(before=2, after=1)))
+        imports = dict(ran=1, failures=0, errors=1, outcomes={'unittest.loader._FailedTest.m': 'error'})
+        self.assertEqual([entry['test'] for entry in self.compare_tests(before, imports)[1]['test_changes'][
+            'newly_failed']], ['unittest.loader._FailedTest.m'])
+        self.assertEqual(self.compare_tests(record(m__a='failure'), record(m__a='failure'))[0], 0)
+        old = {key: value for key, value in before.items() if key != 'outcomes'}
+        code, result = self.compare_tests(old, before)
+        self.assertEqual((code, result['test_changes']['identifiers']), (0, 'not recorded'))
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, result = self.compare_tests(dict(old, ran=900), dict(old, ran=1))
+        self.assertEqual(code, 0)
+        self.assertIn('no test identifiers', errors.getvalue())
+        self.assertIn('before 900, after 1', errors.getvalue())
+        self.assertEqual(self.compare_tests(before, before)[1]['notes'], [])
 
     def test_absent_measure_is_unavailable_and_the_last_run_of_a_folder_counts(self):
         self.write_run('before', '20261201T000000', dict(M1=4, M2=0.5))
@@ -516,11 +724,8 @@ class BuildTargetsTests(unittest.TestCase):
         db = self.dir / 'kb' / 'ontolgy.sqlite3'
         profile = benchmark.load_profile(None, name='g', targets=[str(self.target)], db=str(db), agents=False,
                                          seed='s')
-        try:
-            result = benchmark.run(profile, self.dir / 'out')
-        except Exception as error:  # a run on a missing database may stop; it builds nothing in both cases
-            result = dict(error=str(error))
-        self.assertNotIn('build', result)
+        with self.assertRaisesRegex(ValueError, 'no such file'):
+            benchmark.run(profile, self.dir / 'out')
         self.assertFalse(db.exists())
         self.assertFalse((self.dir / 'out' / 'sources.jsonl').exists())
         self.assertFalse((self.dir / 'out' / 'build').exists())

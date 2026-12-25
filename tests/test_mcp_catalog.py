@@ -155,7 +155,7 @@ class Catalog(unittest.TestCase):
                 self.assertNotIn('impact', aliases[alias]['tools'])
                 with self.assertRaises(ValueError):
                     dispatch({'sample':db},'impact',dict(kb=alias, kind='statement', id='id-a'))
-            for field,value in [('relation',['uses']),('rev',3),('limit',0),('depth','1')]:
+            for field,value in [('relation',['uses']),('rev',3),('limit',-1),('depth','1')]:
                 payload = dict(kind='statement',id='id-a',**{field:value})
                 cmd = subprocess.run([sys.executable,'-B',KB/'resources.py','--db',path,'impact'],
                                      input=json.dumps(payload), text=True, capture_output=True)
@@ -436,7 +436,7 @@ class Catalog(unittest.TestCase):
             shutil.copy(script, runtime)
         for relative in (
             'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
-            'harness/local_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
+            'harness/local_models.py', 'harness/vector_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
         ):
             target = runtime.parent / relative
             target.parent.mkdir(exist_ok=True)

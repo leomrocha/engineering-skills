@@ -21,7 +21,8 @@ DONE = state(exit_code=0, complete=True)
 
 
 class FixtureContext:
-    def __init__(self, states, *, prep_ok=True):
+    def __init__(self, states, *, prep_ok=True, refused_text=""):
+        self.refused_text = refused_text
         self.states = iter(states)
         self.prep_ok = prep_ok
         self.fixed_calls = []
@@ -31,7 +32,7 @@ class FixtureContext:
         self.fixed_calls.append((name, argv))
         helper = Path(argv[4]).stem
         if helper == "iteration_file":
-            return {"ok": self.prep_ok}
+            return {"ok": self.prep_ok, "refused_text": self.refused_text}
         if helper == "loop_call":
             return next(self.states)
         if helper == "empty_outputs":
@@ -64,6 +65,9 @@ class IterationTests(unittest.TestCase):
         self.assertEqual(len({row[0] for row in ctx.calls}), len(ctx.calls))
         self.assertIn("modulo 8 equals 7", ctx.calls[16][2])
         self.assertIn("proposal fixer", ctx.calls[8][2])
+        entries = [entry for entry in report["failures"] if "builder-change" in entry]
+        self.assertEqual(len(entries), 1)
+        self.assertIn("5 open, 3 agents; no agent for 3, 4", entries[0])
 
     def test_second_wait_creates_empty_outputs_and_third_ends(self):
         ctx = FixtureContext([state(step="meanings")] * 3 + [DONE])
@@ -80,6 +84,26 @@ class IterationTests(unittest.TestCase):
         self.assertEqual(ctx.fixed_calls[2][1][-4:], ["7", "1", "2", "--json"])
         self.assertEqual(ctx.fixed_calls[3][1][-3:], ["7", "2", "--json"])
         self.assertIn("1 failed loads above the corrector limit", report["failures"])
+
+    def test_a_batch_above_the_reader_limit_gets_a_failure_entry(self):
+        for count, expected in ((16, []), (17, [
+                "decision-review batches: 17 open, 16 agents; no agent for 17; "
+                "their decisions become open work in the build state"])):
+            ctx = FixtureContext([state(step="decision-review", attempt=1,
+                                        open_numbers=list(range(1, count + 1))), DONE])
+            report = iteration(ctx, 0, 1)
+            self.assertEqual(sum("-reader-" in name for name, _, _ in ctx.calls), 16)
+            self.assertEqual([entry for entry in report["failures"] if "no agent for" in entry], expected)
+
+    def test_refused_sources_reach_the_report_and_the_iteration_goes_on(self):
+        report = iteration(FixtureContext([DONE], refused_text="1 staged sources not registered: S-1"), 0, 1)
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["failures"], ["1 staged sources not registered: S-1"])
+
+    def test_an_unrecorded_exit_code_names_its_cause(self):
+        ctx = FixtureContext([state(exit_code=-1, exit_code_cause="exit code not recorded"), DONE])
+        report = iteration(ctx, 0, 1)
+        self.assertIn("runner call 1: exit code -1 (exit code not recorded)", report["failures"])
 
     def test_denial_never_runs_an_end_wait(self):
         ctx = FixtureContext([state(exit_code=-1, denied=True)])
@@ -175,3 +199,48 @@ class InputCustodyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     promote_sources.promote("targets.json", "demo", 1, 10)
             self.assertFalse((folder / "sources.jsonl").exists())
+
+    def test_each_refused_source_has_its_stage_and_error(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import promote_sources
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            folder = root / "kb/demo"
+            files = root / "_local/sources/demo"
+            folder.mkdir(parents=True)
+            files.mkdir(parents=True)
+            (files / "damaged.pdf").write_text("no PDF")
+            for name in ("good.html", "refused.html", "later.html"):
+                (files / name).write_text("text")
+            rows = [{"id": key, "path": f"../../_local/sources/demo/{name}", "sha256": "ab" * 32} for key, name in
+                    (("A", "good.html"), ("B", "refused.html"), ("C", "later.html"), ("D", "damaged.pdf"),
+                     ("E", "gone.html"))]
+            (folder / "staged.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            kb = {"name": "demo", "kb": "kb/demo", "staging": "kb/demo/staged.jsonl",
+                  "files_dir": "_local/sources/demo"}
+
+            def acquire(args, **kwargs):
+                refused = args[args.index("--id") + 1] == "B"
+                return SimpleNamespace(returncode=int(refused), stderr="digest differs\n" if refused else "", stdout="")
+
+            with patch.object(promote_sources, "ROOT", root), patch.object(
+                    promote_sources, "targets", return_value=({}, {"demo": kb})), patch.object(
+                    promote_sources.subprocess, "run", side_effect=acquire):
+                result = promote_sources.promote("targets.json", "demo", 2, 10)
+                named = promote_sources.promote("targets.json", "demo", 1, 10, ids=["D"])
+            refused = {row["id"]: row for row in result["refused"]}
+            self.assertEqual({key: row["stage"] for key, row in refused.items()},
+                             {"B": "registration", "D": "page count", "E": "file absent"})
+            self.assertEqual(refused["B"]["error"], "digest differs")
+            self.assertTrue(refused["D"]["error"])
+            self.assertEqual((result["promoted"], result["remaining"]), (["A"], 4))
+            self.assertEqual(result["waiting"], [{"id": "C", "pages": 0}])
+            text = promote_sources.refused_text(result["refused"])
+            for part in ("3 staged sources not registered", "B, registration: digest differs", "E, file absent"):
+                self.assertIn(part, text)
+            # --ids registers a PDF without a readable page count, and its page count stays unknown.
+            self.assertEqual((named["promoted"], named["pdf_pages"]), (["D"], 0))
+            self.assertNotIn("D", [row["id"] for row in named["refused"]])

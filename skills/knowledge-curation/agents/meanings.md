@@ -27,7 +27,7 @@ Web research: AGENTS.md, section "Research and evidence", rule 1, requires the a
 
 ## Commands
 
-Run each command from the repository root as `uv run python -B kb/ontology.py --db DB COMMAND ...` or `uv run python -B kb/passages.py COMMAND ...`.
+Run each command as `RUN kb/ontology.py --db DB COMMAND ...` or `RUN kb/passages.py COMMAND ...`. `RUN` is the start of each command: the value of the input `command`. When the step gives no input `command`, `RUN` is `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is then `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the value of the input `runtime` (in a bound project, a path that starts in the project folder), else the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`.
 
 
 1. **Entities and meanings**
@@ -74,7 +74,7 @@ Write a summary for each passage that a meaning cites (SKILL.md step 3.4). Load 
 
 7. **Checks**
 
-For each DoclingDocument file, run `kb/passages.py support OUT/docling/ID.json --format docling --db DB --map MAP` and `kb/passages.py quote-check OUT/docling/ID.json --format docling --db DB --map MAP`. Correct the citation or the definition of each listed meaning. Run `structure --defects OUT/work/meanings/structure.json` and correct `shared_canonical_label` and `entity_with_two_names`. Read `review.plural_canonical_label` and `review.phrase_form`.
+For each DoclingDocument file, run `RUN kb/passages.py support OUT/docling/ID.json --format docling --db DB --map MAP` and `RUN kb/passages.py quote-check OUT/docling/ID.json --format docling --db DB --map MAP`. Correct the citation or the definition of each listed meaning. Run `structure --defects OUT/work/meanings/structure.json` and correct `shared_canonical_label` and `entity_with_two_names`. Read `review.plural_canonical_label` and `review.phrase_form`.
 
 ## Output
 
@@ -105,14 +105,14 @@ Each record that you cannot complete stays in the database: the meaning without 
 
 ## Producer
 
-Write your model ID into the key `producer` of the marker file. The records of the database hold no producer field.
+Write the ID of the model that did the work into the key `producer` of the marker file. The records of the database hold no producer field.
 
 ## Exclusions
 
 - Open no database except the file of `db`.
 - Run no `reason` command. Run no `gate` command. Change no `checks.json` and no check code. Make no git commit.
 - Cite no title, heading, table of contents, front matter or site navigation as the support of a definition.
-- Write no definition from your own knowledge. Each definition comes from a passage, a domain reference or a reference work that you read, with its citation.
+- Write no definition from model memory. Each definition comes from a passage, a domain reference or a reference work that you read, with its citation.
 - Cite no search result snippet as a definition. Read the page of the reference work.
 - Add no property from an example of the source. Narrow no definition to the examples.
 - Write no summary from the meanings that cite the passage.

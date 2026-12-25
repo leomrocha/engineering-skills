@@ -9,7 +9,6 @@ import sqlite3
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 
 import catalog_search
-from harness import commands, local_models, operations
+from harness import commands, local_models, operations, vector_models
 
 try:
     import numpy as np
@@ -56,23 +55,22 @@ class Settings(Folders):
 
     def test_the_process_encodes_texts_with_a_model_that_it_loads_one_time(self):
         import numpy as np
-        sys.path[:0] = [str(ROOT / 'kb')]
         import embedding
         import model_worker
-        loads = []
+        loads, name = [], local_models.registry()['default']
 
         class Encoder:
             def texts(self, texts, task):
                 return np.array([[len(text), task == 'query'] for text in texts], dtype=np.float32)
 
-        with patch.object(embedding, 'load', lambda name, device: loads.append(name) or Encoder()):
-            worker, message = model_worker.Worker(), dict(operation='encode', model='small', key='small@1', texts=['a', 'bcd'])
+        with patch.object(embedding, 'load', lambda model, device: loads.append(model['name']) or Encoder()):
+            worker, message = model_worker.Worker(), dict(operation='encode', model=name, texts=['a', 'bcd'])
             until = time.monotonic() + 20
             while (answer := worker.answer(message))['state'] == 'loading' and time.monotonic() < until:
                 time.sleep(.01)
             self.assertEqual(answer, dict(state='ready', vectors=[[1, 1], [3, 1]]))
             worker.answer(message)
-        self.assertEqual(loads, ['small'])
+        self.assertEqual(loads, [name])
 
     def test_an_option_that_is_off_starts_no_process(self):
         with patch.object(local_models, 'start') as start:
@@ -83,9 +81,9 @@ class Settings(Folders):
     def test_size_and_model_commands_accept_registered_values_only(self):
         value = local_models.control('vectors', 'size', '128')['settings']
         self.assertEqual((value['model'], value['size']), (local_models.registry()['default'], 128))
-        self.assertEqual(local_models.vector_choice(value, 'x')[2], 384)
+        self.assertEqual(local_models.vector_model(value, self.root / 'x')['full_size'], 384)
         value = local_models.control('vectors', 'full_size', '0')['settings']
-        self.assertIsNone(local_models.vector_choice(value, 'x')[2])
+        self.assertIsNone(local_models.vector_model(value, self.root / 'x')['full_size'])
         for action, argument in (('size', '100'), ('size', 'all'), ('model', 'absent')):
             with self.subTest(argument=argument), self.assertRaises(ValueError):
                 local_models.control('vectors', action, argument)
@@ -132,29 +130,36 @@ class Suggestion(unittest.TestCase):
         self.assertEqual((with_model, calls), (self.route(prompt, None)[0], 0))
 
 
-@unittest.skipIf(np is None, 'numpy, safetensors or tokenizers is absent')
-class Vectors(Folders):
+def write_model(folder, order=1):
+    """Write the files of an invented static model with 8 values, and return its definition.
+
+    Words of one subject share a direction. "attente" is near "queue", and "poutre" is near "beam". order=-1 reverses
+    the values of each vector."""
+    folder.mkdir(parents=True)
+    table = np.eye(len(WORDS), 8, dtype=np.float32) * .2
+    for place, words in enumerate((('queue', 'broker', 'message', 'attente'), ('beam', 'steel', 'load', 'poutre'))):
+        for word in words:
+            table[WORDS.index(word), place] += 1
+    save_file({'embeddings': np.ascontiguousarray(table[:, ::order])}, folder / 'model.safetensors')
+    tokenizer = Tokenizer(models.WordLevel({word: n for n, word in enumerate(WORDS)}, unk_token='[UNK]'))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    tokenizer.save(str(folder / 'tokenizer.json'))
+    files = [dict(path=name, bytes=(folder / name).stat().st_size, sha256=embedding.file_sha256(folder / name))
+             for name in ('model.safetensors', 'tokenizer.json')]
+    return dict(type='static', weights='model.safetensors', tensor='embeddings', tokenizer='tokenizer.json',
+                unknown='[UNK]', repository='example/small', commit='1' * 40, sizes=[4, 8], size=4, full_size=8,
+                files=files, languages='invented', license='none')
+
+
+class VectorCase(Folders):
+    """A registry with the model `small`, and an invented knowledge base with three pages."""
+
     def setUp(self):
         super().setUp()
-        folder = embedding.model_folder('small')
-        folder.mkdir(parents=True)
-        # Words of one subject share a direction. "attente" is near "queue", and "poutre" is near "beam".
-        table = np.eye(len(WORDS), 8, dtype=np.float32) * .2
-        for place, words in enumerate((('queue', 'broker', 'message', 'attente'), ('beam', 'steel', 'load', 'poutre'))):
-            for word in words:
-                table[WORDS.index(word), place] += 1
-        save_file({'embeddings': table}, folder / 'model.safetensors')
-        tokenizer = Tokenizer(models.WordLevel({word: n for n, word in enumerate(WORDS)}, unk_token='[UNK]'))
-        tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
-        tokenizer.save(str(folder / 'tokenizer.json'))
-        files = [dict(path=name, bytes=(folder / name).stat().st_size, sha256=embedding.file_sha256(folder / name))
-                 for name in ('model.safetensors', 'tokenizer.json')]
-        self.spec = dict(type='static', weights='model.safetensors', tensor='embeddings', tokenizer='tokenizer.json',
-                         unknown='[UNK]', repository='example/small', commit='1' * 40, sizes=[4, 8], size=4,
-                         full_size=8, files=files, languages='invented', license='none')
+        self.spec = write_model(embedding.model_folder('small'))
         self.registry = self.root / 'models.json'
         self.registry.write_text(json.dumps(dict(version=1, default='small', models=dict(small=self.spec))))
-        change = patch.object(embedding, 'REGISTRY', self.registry)
+        change = patch.object(vector_models, 'REGISTRY', self.registry)
         change.start()
         self.addCleanup(change.stop)
         self.path = self.root / 'demo.sqlite3'
@@ -173,17 +178,21 @@ class Vectors(Folders):
         self.db.execute(f"INSERT OR REPLACE INTO discovery_record({','.join(columns)}) "
                         f"VALUES({','.join('?' * len(columns))})", tuple(columns.values()))
 
-    def search(self, text, **options):
+    def search(self, text, model='small', size=4, **options):
         from model_worker import Parts
+        record = vector_models.resolve(model)
         parts, searcher = Parts(), vector_index.Searcher()
         end = time.monotonic() + 20
         while time.monotonic() < end:
-            result = searcher.search(parts, str(vector_index.index_path(self.path)), 'small', 4, text, **options)
+            result = searcher.search(parts, str(vector_index.index_path(self.path, record['key'])), record, size, text, **options)
             if result is not None:
                 return result
             time.sleep(.01)
         self.fail('no answer')
 
+
+@unittest.skipIf(np is None, 'numpy, safetensors or tokenizers is absent')
+class Vectors(VectorCase):
     def test_build_adds_absent_vectors_only_and_removes_vectors_of_changed_text(self):
         first = vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
         self.assertEqual(first['status'], 'ready')
@@ -219,12 +228,10 @@ class Vectors(Folders):
     def test_vector_search_returns_every_record_and_refuses_numbers_of_another_file(self):
         vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
         answer = self.search('queue', full_size=8, numbers=True)
-        choice = 'small', 4, 8, vector_index.index_path(self.path)
-        options = dict(settings=lambda: dict(vectors=True), vector_choice=lambda *_: choice)
+        local_models.change(vectors=True)
         for name, reply, index, count in (('all', answer, 'ready', 3), ('replaced', dict(answer, known=9), 'semantic-loading', 0),
                                           ('no process', None, 'semantic-loading', 0)):
-            with self.subTest(name=name), patch.object(catalog_search, 'option_settings', lambda: SimpleNamespace(
-                    request=lambda *_, **__: reply, **options)):
+            with self.subTest(name=name), patch.object(local_models, 'request', return_value=reply):
                 rows, state = catalog_search.vector_search(self.db, 'queue', None)
                 self.assertEqual((state['index'], len(rows)), (index, count))
                 if rows:
@@ -233,8 +240,9 @@ class Vectors(Folders):
     def test_stopped_build_keeps_its_vectors_and_is_not_ready(self):
         part = vector_index.build(self.path, 'small', [4], kinds=('discovery',), seconds=0)
         self.assertEqual((part['status'], part['encoded']), ('partial', 1))
-        with self.assertRaisesRegex(ValueError, 'no complete set'):
-            self.search('queue')
+        answer = self.search('queue')
+        self.assertEqual(answer['state'], 'missing')
+        self.assertRegex(answer['reason'], 'no complete vectors of size 4 for small')
         self.assertEqual(vector_index.build(self.path, 'small', [4], kinds=('discovery',))['status'], 'ready')
 
     def test_search_finds_another_language_and_repeats_its_order(self):
@@ -328,7 +336,7 @@ class Process(Folders):
         for _ in range(3):
             local_models.request('warm', 5, wait=True, parts=[])
         self.assertEqual(local_models.status()['process']['process'], process['process'])
-        self.assertEqual(local_models.socket_path().parent.stat().st_mode & 0o077, 0)
+        self.assertEqual(local_models.socket_path('vectors').parent.stat().st_mode & 0o077, 0)
         with self.assertRaisesRegex(ValueError, 'unknown operation'):
             local_models.request('other', 5, wait=True)
         with patch.object(local_models, 'code_version', return_value='changed'):

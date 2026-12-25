@@ -122,7 +122,8 @@ class QuestionMatch(unittest.TestCase):
             match, subject, forms = discovery.question_match(db, 'How do I prevent a deadlock in the queue?', set())
             self.assertEqual(subject, ['prevent', 'deadlock', 'queue'])
             self.assertEqual((match, forms), ('"prevent" OR "deadlock" OR "queue"', []))
-            self.assertEqual(discovery.question_match(db, 'What is a deadlock?', set())[0], '')
+            self.assertEqual(discovery.question_match(db, 'What is a deadlock?', set())[0], '"deadlock"')
+            self.assertEqual(discovery.question_match(db, 'What is it?', set())[0], '')
 
 
 if __name__ == '__main__':

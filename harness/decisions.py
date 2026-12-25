@@ -8,6 +8,8 @@ import json
 import math
 import re
 
+from . import flags
+
 # An option leads only when its advantage in the score between 0 and 1 is larger. A question can state its own margin.
 MARGIN = 0.05
 MAX_WEIGHTED_GOALS = 8
@@ -48,15 +50,52 @@ def _states(claims):
                     state.setdefault(target, "undecided")
 
 
+BASIS = ("conditions", "scope", "datum")
+
+
+def _basis(row):
+    """The conditions, the scope and the datum that a claim states."""
+    return {key: row[key] for key in BASIS if row.get(key) not in (None, "", [], {})}
+
+
+def _by_basis(rows):
+    """Group claims by the stated basis. Claims without a basis form one group."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(json.dumps(_basis(row), sort_keys=True, ensure_ascii=False, default=str), []).append(row)
+    return list(groups.values())
+
+
+def _names(items, last="and"):
+    items = list(dict.fromkeys(map(str, items)))
+    return ", ".join(items[:-1]) + f" {last} " + items[-1] if len(items) > 1 else "".join(items)
+
+
+def _missing(field, ident, affects):
+    return dict(field=field, id=ident, affects=affects)
+
+
+def _different_basis(option, criterion, rows, missing):
+    """The values of one option and criterion that differ and that stand on different stated bases.
+
+    A claim that states no basis beside one that does enters the list of missing items."""
+    if any(map(_basis, rows)):
+        missing += [_missing("conditions", row["id"], f"the comparison of the claims {_names(r['id'] for r in rows)}")
+                    for row in rows if not _basis(row)]
+    return dict(option_id=option, criterion_id=criterion, claim_ids=[row["id"] for row in rows],
+                values=[dict(claim_id=row["id"], value=row.get("value"), unit=row.get("unit"), side=row["side"],
+                             basis=_basis(row) or None, evidence_id=row.get("evidence_id")) for row in rows])
+
+
 def _scores(options, goals, claims, state):
-    """Score ranges between 0 and 1, the contradictions and the absent evidence.
+    """Score ranges between 0 and 1, the contradictions, the values on different bases, the absent evidence and inputs.
 
     A score is the ratio to the best value. Two sources with two values give a range that holds both. An absent value
-    gives the range 0 to 1.
+    gives the range 0 to 1. Without a direction, options with different values get this range too: it holds both readings.
     """
     from .reporting import in_base_unit, values_agree
 
-    scores, contradictions, unknown = {}, [], []
+    scores, contradictions, different, unknown, missing = {}, [], [], [], []
     for goal in goals:
         ident, ranges, dimensions = goal["id"], {}, set()
         for option in options:
@@ -65,21 +104,33 @@ def _scores(options, goals, claims, state):
             if not rows:
                 unknown.append(dict(option_id=option, criterion_id=ident))
                 continue
-            bounds = []
+            bounds = {}
             for row in rows:
                 value = row["value"] if isinstance(row["value"], list) else [row["value"]] * 2
                 _check(len(value) == 2 and all(type(v) in (int, float) and math.isfinite(v) for v in value)
                        and value[0] <= value[1], f"claim {row['id']}: expected a number or a range [low, high]")
-                converted = [in_base_unit(v, row.get("unit"), row.get("uncertainty", 0)) for v in value]
+                converted = [in_base_unit(v, row.get("unit"), row.get("uncertainty") or 0) for v in value]
                 dimensions.add(converted[0][0])
-                bounds.append((converted[0][1] - converted[0][2], converted[1][1] + converted[1][2]))
-            ranges[option] = (min(low for low, _ in bounds), max(high for _, high in bounds))
-            if max(low for low, _ in bounds) > min(high for _, high in bounds) + 1e-9 * max(map(abs, ranges[option])):
-                contradictions.append(dict(option_id=option, criterion_id=ident, claim_ids=[row["id"] for row in rows],
-                                           values=[row["value"] for row in rows],
-                                           evidence_ids=[row.get("evidence_id") for row in rows]))
+                bounds[row["id"]] = (converted[0][1] - converted[0][2], converted[1][1] + converted[1][2])
+                if not isinstance(row["value"], list) and row.get("uncertainty") is None:
+                    missing.append(_missing("uncertainty", row["id"], f"the range of {option} on {ident}"))
+            ranges[option] = (min(low for low, _ in bounds.values()), max(high for _, high in bounds.values()))
+
+            def differ(members):
+                pairs = [bounds[row["id"]] for row in members]
+                return (max(low for low, _ in pairs)
+                        > min(high for _, high in pairs) + 1e-9 * max(map(abs, ranges[option])))
+
+            groups = _by_basis(rows)
+            for members in filter(differ, groups):
+                contradictions.append(dict(option_id=option, criterion_id=ident, claim_ids=[row["id"] for row in members],
+                                           values=[row["value"] for row in members],
+                                           evidence_ids=[row.get("evidence_id") for row in members],
+                                           **({"basis": _basis(members[0])} if _basis(members[0]) else {})))
+            if len(groups) > 1 and differ(rows):
+                different.append(_different_basis(option, ident, rows, missing))
         _check(len(dimensions) < 2, f"criterion {ident}: the claims use units that do not convert")
-        lower = goal.get("direction", "higher") == "lower"
+        lower = goal.get("direction") == "lower"
         ends = [end for pair in ranges.values() for end in pair]
         least, most = (min(ends), max(ends)) if ends else (0, 0)
 
@@ -91,25 +142,33 @@ def _scores(options, goals, claims, state):
                 return least / value if value > least else 1
             return value / most if most else 1
 
+        directed = goal.get("direction") in ("higher", "lower")
+        if not directed:
+            missing.append(_missing("direction", ident, f"the ranking of the options on {ident}"))
         for option in options:
-            pair = [score(end) for end in ranges[option]] if option in ranges else [0, 1]
+            pair = [score(end) for end in ranges[option]] if option in ranges and (directed or least == most) else [0, 1]
             scores[option, ident] = (min(pair), max(pair))
-    return scores, contradictions, unknown
+    return scores, contradictions, different, unknown, missing
 
 
 def _weightings(goals):
-    """The corners of the permitted weights. Without a weight, each goal alone is a corner: each weighting is possible."""
-    if not any("weight" in goal for goal in goals):
-        return [[float(i == j) for j in range(len(goals))] for i in range(len(goals))]
-    _check(len(goals) <= MAX_WEIGHTED_GOALS, f"at most {MAX_WEIGHTED_GOALS} goals can have weights")
+    """The corners of the permitted weights. Without a weight, each goal alone is a corner: each weighting is possible.
+
+    A goal without a weight beside goals with a weight has no upper end: its corners are the weight 0 and this goal alone."""
+    alone = [[float(i == j) for j in range(len(goals))] for i in range(len(goals))]
+    weighted = [goal.get("weight") is not None for goal in goals]
+    if not any(weighted):
+        return alone
+    _check(sum(weighted) <= MAX_WEIGHTED_GOALS, f"at most {MAX_WEIGHTED_GOALS} goals can have weights")
     ranges = []
-    for goal in goals:
-        weight = goal.get("weight", [0, 1])
+    for goal, stated in zip(goals, weighted):
+        weight = goal["weight"] if stated else [0, 0]
         weight = weight if isinstance(weight, list) else [weight, weight]
         _check(len(weight) == 2 and all(type(w) in (int, float) for w in weight) and 0 <= weight[0] <= weight[1] < math.inf,
                f"criterion {goal['id']}: expected a weight or a range [low, high]")
         ranges.append(weight)
     corners = [[w / sum(corner) for w in corner] for corner in product(*ranges) if sum(corner) > 0]
+    corners += [corner for corner, stated in zip(alone, weighted) if not stated]
     _check(corners, "one weight must be above zero")
     return corners
 
@@ -209,6 +268,8 @@ def weigh(question):
 
     conflict_effect gives the recommendation for each side of each contradiction between values.
     without_proposals gives the recommendation without the weights and grades that lack set_by "owner".
+    different_conditions holds values that stand on different stated conditions: they are no contradiction.
+    missing lists each absent input as field, id and the part of the result that it affects.
     """
     result = _weigh(question)
     claims = {row["id"]: row for row in question.get("claims", [])}
@@ -241,8 +302,10 @@ def _weigh(question):
     question holds options (id, statement) and optionally question_type ("design", "value" or "cause"), criteria,
     claims, tests and observations.
     criteria: a string, or id, kind ("goal" or "constraint"), direction ("higher" or "lower") and weight [low, high].
+    A criterion without a kind ranks as a goal, and a claim against it leaves its option undecided. A criterion without a
+    direction ranks no option.
     claims: id, option_id, side ("for" or "against"), text, evidence_id, and optionally criterion_id, value with unit
-    and uncertainty, grade (1 is the strongest) with grade_basis, attacks (the claim IDs that it refutes), origin (the
+    and uncertainty, conditions, scope, datum, grade (1 is the strongest) with grade_basis, attacks (the claim IDs that it refutes), origin (the
     kind of the statement, kb/lineage.py) and source (title, issuer or author, edition, revision, locator, document_id,
     sha256, derived_from). A source in another form, such as a text, stays in the claim and names no publication.
     observations: test_id, result, evidence_id, and optionally origin ("assumption" excludes nothing).
@@ -250,8 +313,8 @@ def _weigh(question):
     option. Only an observation excludes a cause, and a cause question always keeps the option "other".
     """
     _check(type(question) is dict, "expected a question object")
-    kind = question.get("question_type", "design")
-    _check(kind in ("design", "value", "cause"), "unknown question_type")
+    kind = question.get("question_type")
+    _check(kind in (None, "design", "value", "cause"), "unknown question_type")
     options = _keyed(question.get("options"), "options")
     _check(options, "a question needs an option")
     if kind == "cause":
@@ -270,27 +333,57 @@ def _weigh(question):
     margin = question.get("margin", MARGIN)
     _check(type(margin) in (int, float) and 0 <= margin < 1, "margin is a number from 0 to below 1")
     state, attackers = _states(claims)
-    goals = [row for row in criteria.values() if row.get("kind", "goal") == "goal"]
+    # A kind outside the two known ones is no statement of the kind.
+    unstated = [row["id"] for row in criteria.values() if row.get("kind") not in ("goal", "constraint")]
+    goals = [row for row in criteria.values() if row.get("kind") != "constraint"]
     excluded, contradictions = _excluded_causes(options, tests, question.get("observations", []))
-    disputed = {}
+    disputed, reasons_open, different, unproven, missing, attacked = {}, {}, [], [], [], False
+    if kind is None:
+        missing.append(_missing("question_type", question.get("id"), "the rule that selects between open options"))
+    for ident in unstated:
+        against = [c for c in claims.values() if c.get("criterion_id") == ident and c["side"] == "against"
+                   and state[c["id"]] != "defeated"]
+        missing.append(_missing("kind", ident, "the exclusion of " + _names(c["option_id"] for c in against) if against else
+                                f"the use of {ident} as a goal or as a constraint"))
+        for option in options if kind != "cause" else ():
+            if found := [c["id"] for c in against if c["option_id"] == option]:
+                reasons_open.setdefault(option, []).append(
+                    f"The criterion {ident} states no kind. As a constraint it excludes {option} (claim {_names(found)}).")
     for row in criteria.values():
-        if row.get("kind", "goal") != "constraint" or kind == "cause":
+        if row.get("kind") != "constraint" or kind == "cause":
             continue
         for option in options:
             stated = [c for c in claims.values() if c["option_id"] == option and c.get("criterion_id") == row["id"]]
             sides = {side: [c["id"] for c in stated if c["side"] == side and state[c["id"]] == "accepted"]
                      for side in ("for", "against")}
             unsettled = [c["id"] for c in stated if c["side"] == "against" and state[c["id"]] == "undecided"]
+            attacked = attacked or bool(unsettled)
             if unsettled or sides["for"] and sides["against"]:
                 disputed[option] = unsettled + sides["against"]
             if sides["for"] and sides["against"]:
-                contradictions.append(dict(option_id=option, criterion_id=row["id"],
-                                           claim_ids=sides["for"] + sides["against"]))
+                accepted = [c for c in stated if state[c["id"]] == "accepted"]
+                groups = _by_basis(accepted)
+                for members in groups:
+                    if {c["side"] for c in members} == {"for", "against"}:
+                        contradictions.append(dict(
+                            option_id=option, criterion_id=row["id"],
+                            claim_ids=[c["id"] for side in ("for", "against") for c in members if c["side"] == side],
+                            **({"basis": _basis(members[0])} if _basis(members[0]) else {})))
+                if len(groups) > 1:
+                    different.append(_different_basis(option, row["id"], accepted, missing))
             elif sides["against"]:
                 excluded.setdefault(option, []).extend(sides["against"])
+            elif all(state[c["id"]] == "defeated" for c in stated):
+                unproven.append(dict(option_id=option, criterion_id=row["id"]))
     viable = [option for option in options if option not in excluded]
-    scores, differing, unknown = _scores(viable, goals, claims, state)
+    scores, differing, bases, unknown, absent_inputs = _scores(viable, goals, claims, state)
     contradictions += differing
+    different += bases
+    missing += absent_inputs
+    unknown += [row for row in unproven if row["option_id"] in viable]
+    if any(goal.get("weight") is not None for goal in goals):
+        missing += [_missing("weight", goal["id"], "the range of the permitted weights") for goal in goals
+                    if goal.get("weight") is None]
     beaten = _dominated(viable, goals, scores, margin)
     close = [option for option in viable if option not in beaten]
     support = []
@@ -319,28 +412,67 @@ def _weigh(question):
         elif len(viable) == 1:
             reason = f"{selected} is the one option of the question. No comparison exists."
         else:
-            weighted = any("weight" in goal for goal in goals)
+            weighted = any(goal.get("weight") is not None for goal in goals)
             reason = (f"{selected} equals or exceeds each other option "
                       + ("in the full range of the weights." if weighted else "on each criterion."))
-    if selected in disputed:
+    if selected in disputed or selected in reasons_open:
         selected = None
+    if selected:
+        open_constraints = [row["criterion_id"] for row in unproven if row["option_id"] == selected]
+        if open_constraints:
+            reason += (f" No claim states that {selected} meets the constraint{'s' if len(open_constraints) > 1 else ''} "
+                       f"{_names(open_constraints)}.")
+        silent = [row["id"] for row in missing if row["field"] == "uncertainty"]
+        if silent and len(viable) > 1 and (beaten or kind == "value"):
+            reason += (f" {'The claims' if len(silent) > 1 else 'The claim'} {_names(silent)} state{'' if len(silent) > 1 else 's'} "
+                       "no uncertainty. The comparison uses the stated values.")
+        for row in missing:
+            if row["field"] in ("direction", "weight") or row["field"] == "kind" and viable != [selected]:
+                reason += f" The criterion {row['id']} states no {row['field']}."
     # A criterion on which another open or beaten option has a higher score is a reason against the selected option.
-    leaders = {goal["id"]: max(viable, key=lambda o: sum(scores[o, goal["id"]])) for goal in goals if viable}
-    better = [dict(criterion_id=goal["id"], better_option=leaders[goal["id"]]) for goal in goals
+    # A criterion without a direction has a leader only when it ranks no option above another one.
+    directed = [goal for goal in goals if goal.get("direction") in ("higher", "lower")]
+    leaders = {goal["id"]: max(viable, key=lambda o: sum(scores[o, goal["id"]])) for goal in directed if viable}
+    better = [dict(criterion_id=goal["id"], better_option=leaders[goal["id"]]) for goal in directed
               if selected and scores[leaders[goal["id"]], goal["id"]][0] > scores[selected, goal["id"]][1] + 1e-9]
-    needs = []
-    if selected is None:
+    needs, none_left = [], []
+    if not viable:
+        # Each option has its own exclusion. The facts name the constraint or the test, and the claims.
+        none_left = [dict(option_id=option, criterion_ids=list(dict.fromkeys(
+            claims[ident]["criterion_id"] for ident in excluded[option] if ident in claims)),
+            claim_ids=[ident for ident in excluded[option] if ident in claims],
+            test_ids=[ident for ident in excluded[option] if ident in tests and ident not in claims]) for option in options]
+        reason = "No option stays open. " + " ".join(
+            f"{row['option_id']}: " + "; ".join(filter(None, (
+                f"the constraint{'s' if len(row['criterion_ids']) > 1 else ''} {_names(row['criterion_ids'])} "
+                f"exclude{'' if len(row['criterion_ids']) > 1 else 's'} it (claim {_names(row['claim_ids'])})"
+                if row["claim_ids"] else "",
+                f"the observed result of {_names(row['test_ids'])} excludes it" if row["test_ids"] else ""))) + "."
+            for row in none_left)
+        if contradictions:
+            needs.append("a decision on the claims that disagree")
+    elif selected is None:
         absent = sorted({row["criterion_id"] for row in unknown if row["option_id"] in close})
         if absent:
             needs.append("evidence on " + ", ".join(absent))
-        if contradictions or disputed:
+        if undirected := [row["id"] for row in missing if row["field"] == "direction"]:
+            needs.append("the direction of " + ", ".join(undirected))
+        if unclear := [ident for ident in unstated if any(c.get("criterion_id") == ident and c["option_id"] in reasons_open
+                                                          for c in claims.values() if c["side"] == "against")]:
+            needs.append("the kind of " + ", ".join(unclear))
+        if contradictions or attacked:
             needs.append("a decision on the claims that disagree")
+        if different:
+            needs.append("the conditions that apply to " + _names(row["criterion_id"] for row in different))
         if kind == "cause":
             needs.append("a test that separates the open causes")
-        elif kind == "design" and len(set(leaders.values())) > 1 and not any("weight" in goal for goal in goals):
+        elif kind != "value" and len(set(leaders.values())) > 1 and not any(goal.get("weight") is not None for goal in goals):
             needs.append("the weight of " + ", ".join(leaders))
+        elif unweighted := [row["id"] for row in missing if row["field"] == "weight"]:
+            needs.append("the weight of " + ", ".join(unweighted))
         names = ", ".join(f"{option} ({', '.join(disputed[option])})" for option in close if option in disputed)
-        reason = ((f"A constraint of {names} is disputed. " if names else
+        reason = ("".join(f"{text} " for option in close for text in reasons_open.get(option, ())) +
+                  (f"A constraint of {names} is disputed. " if names else
                    f"The evidence does not separate {', '.join(close)}. " if len(close) > 1 else "") +
                   f"The decision needs {' and '.join(needs) or 'a further criterion'}.")
     conditions = [f"the weight of {row['criterion_id']} increases ({row['better_option']} is better on it)" for row in better]
@@ -360,7 +492,8 @@ def _weigh(question):
         excluded=[dict(option_id=option, excluded_by=reasons) for option, reasons in excluded.items()],
         dominated=[dict(option_id=option, by=other) for option, other in beaten.items()],
         scores=[dict(option_id=option, criterion_id=goal, range=list(pair)) for (option, goal), pair in scores.items()],
-        support=support, contradictions=contradictions, unknown=unknown, needs=needs,
+        support=support, contradictions=contradictions, different_conditions=different, unknown=unknown, needs=needs,
+        no_option_left=none_left, missing=missing,
         undecided_claims=[ident for ident in claims if state[ident] == "undecided"],
         defeated_claims=[dict(claim_id=ident, defeated_by=sorted(a for a in attackers[ident] if state[a] == "accepted"))
                          for ident in claims if state[ident] == "defeated"],
@@ -371,8 +504,10 @@ def _weigh(question):
 def next_test(question):
     """Return the test whose predictions separate the most pairs of open causes. Risk and then cost break a tie.
 
-    A test holds id, predictions (option ID to expected result), and optionally risk and cost as numbers. A cause
-    without a prediction is not separated. An observed test does not come again.
+    A test holds id, predictions (option ID to expected result), and optionally risk and cost as numbers. A value breaks
+    a tie only between two tests that state it. When an absent value leaves the tie, test_id is None, equal_tests names
+    the tests and missing names the values. A cause without a prediction is not separated. An observed test does not come
+    again.
     """
     tests = _keyed(question.get("tests", []), "tests")
     open_causes = [option for option in weigh(dict(question, question_type="cause"))["close_options"] if option != "other"]
@@ -383,16 +518,44 @@ def next_test(question):
         known = [option for option in open_causes if option in predictions]
         pairs = [[a, b] for i, a in enumerate(known) for b in known[i + 1:] if predictions[a] != predictions[b]]
         if pairs and ident not in observed:
-            ranked.append((-len(pairs), test.get("risk", 0), test.get("cost", 0), ident, pairs,
-                           [option for option in open_causes if option not in predictions]))
-    ranked.sort(key=lambda row: row[:4])
+            ranked.append((-len(pairs), ident, pairs, [option for option in open_causes if option not in predictions]))
     if not ranked:
-        return dict(test_id=None, separates=[], without_prediction=open_causes, other_tests=[],
+        return dict(test_id=None, separates=[], without_prediction=open_causes, other_tests=[], equal_tests=[], missing=[],
                     reason="No test separates the open causes.", final_decision="owner")
-    best = ranked[0]
-    return dict(test_id=best[3], separates=best[4], without_prediction=best[5], other_tests=[row[3] for row in ranked[1:]],
-                reason=f"{best[3]} separates {-best[0]} of {len(open_causes) * (len(open_causes) - 1) // 2} pairs of open causes.",
-                final_decision="owner")
+
+    def before(first, other):
+        """True when a stated risk, or else a stated cost, puts the first test before the other one."""
+        for name in ("risk", "cost"):
+            pair = [tests[ident].get(name) for ident in (first, other)]
+            if None not in pair and pair[0] != pair[1]:
+                return pair[0] < pair[1]
+        return False
+
+    most = -min(row[0] for row in ranked)
+    front = sorted(row[1] for row in ranked if -row[0] == most)
+    unbeaten = [ident for ident in front if not any(before(other, ident) for other in front)] or front
+    absent = [_missing(name, ident, f"the order of {_names(front)}") for ident in front for name in ("risk", "cost")
+              if len(front) > 1 and tests[ident].get(name) is None]
+    tied = len(unbeaten) > 1 and any(row["id"] in unbeaten for row in absent)
+    rows = {row[1]: row for row in ranked}
+    counts = f"{most} of {len(open_causes) * (len(open_causes) - 1) // 2} pairs of open causes"
+    rest = " ".join(f"{ident} states no {_names([row['field'] for row in absent if row['id'] == ident], 'and no')}."
+                    for ident in dict.fromkeys(row["id"] for row in absent))
+    if tied:
+        return dict(test_id=None, separates=[], without_prediction=[
+            option for option in open_causes if any(option in rows[ident][3] for ident in unbeaten)], equal_tests=unbeaten, missing=absent,
+                    other_tests=sorted((ident for ident in rows if ident not in unbeaten), key=lambda ident: (rows[ident][0], ident)),
+                    reason=f"{_names(unbeaten)} each separate {counts}. {rest} The stated values give no order between them.",
+                    final_decision="owner")
+    best = rows[unbeaten[0]]
+
+    def order(ident):
+        risk, cost = tests[ident].get("risk"), tests[ident].get("cost")
+        return rows[ident][0], risk is None, risk or 0, cost is None, cost or 0, ident
+
+    return dict(test_id=best[1], separates=best[2], without_prediction=best[3], equal_tests=[], missing=absent,
+                other_tests=sorted((ident for ident in rows if ident != best[1]), key=order),
+                reason=f"{best[1]} separates {counts}." + (f" {rest}" if rest else ""), final_decision="owner")
 
 
 DIRECTIONS = ("at_least", "at_most", "equal")
@@ -409,7 +572,7 @@ def answer(question):
 def _measure(row, name):
     _check(type(row) is dict and type(row.get("value")) in (int, float) and math.isfinite(row["value"])
            and isinstance(row.get("unit"), str) and row["unit"], f"{name}: expected a finite value and a unit")
-    uncertainty = row.get("uncertainty", 0)
+    uncertainty = row["uncertainty"] if row.get("uncertainty") is not None else 0
     _check(type(uncertainty) in (int, float) and 0 <= uncertainty < math.inf, f"{name}: invalid uncertainty")
     return row
 
@@ -456,70 +619,110 @@ def choice_preview(record):
     result = record_choice(record)
     weighed = result["weighing"]
     recommended = weighed["recommendation"]
-    lines = [f"Question: {result['question_id']}", f"Your choice: {result['option_id']}",
-             "Your reasons: " + "; ".join(record["reasons"]),
+    lines = [f"Question: {result['question_id']}", f"Choice: {result['option_id']}",
+             "Reasons: " + "; ".join(record["reasons"]),
              f"Recommendation: {recommended['option_id'] or 'none'}. {recommended['reason']}"]
     lines += [f"Not chosen: {row['option_id']}. {row['reason'] or 'No reason stated.'}" for row in result["rejected"]]
     lines += [f"Claims that disagree on {row.get('criterion_id', row.get('test_id'))}: {', '.join(map(str, row.get('values', row.get('claim_ids', []))))}"
               for row in weighed["contradictions"]]
+    lines += [f"Values on different conditions for {row['criterion_id']}: " + "; ".join(map(_stated_value, row["values"]))
+              for row in weighed["different_conditions"]]
+    unread = flags.unread_date(record["question"].get("as_of"))
+    lines += [f"Missing: {flags.missing_text(row)}" for row in [*weighed["missing"], *([unread] if unread else [])]]
     return lines
+
+
+def _stated_value(row):
+    """One value of different_conditions as text, with the basis that its claim states."""
+    value = row["side"] if row["value"] is None else " ".join(str(part) for part in (row["value"], row["unit"]) if part is not None)
+    basis = ", ".join(f"{key} {part}" for key, part in (row["basis"] or {}).items())
+    return f"{value} (claim {row['claim_id']}, {basis or 'no stated conditions'})"
 
 
 def compare_outcome(expected, record):
     """Compare a later observation with the expected outcome: met, not_met or unknown.
 
     unknown means that the uncertainty of the observation reaches over the limit, or that the units do not convert.
+    missing names each absent uncertainty: the comparison then uses the stated values. flags holds the three flags.
     """
     from .reporting import in_base_unit
 
     _check(isinstance(record.get("evidence_id"), str) and record["evidence_id"], "an outcome needs an evidence_id")
     observed = _measure(record.get("observed"), "observed")
+
+    def reply(result, reason, word, reopen=False, missing=()):
+        absent = [row["id"] for row in missing if row["field"] == "uncertainty"]
+        if absent:
+            reason += f". No uncertainty is stated for {_names(absent)}. The comparison uses the stated values"
+        return dict(result=result, reason=reason, reopen=reopen, missing=list(missing),
+                    flags=flags.flags(word, missing, [row for row in (expected, observed) if row], record.get("as_of")))
+
     if expected is None:
-        return dict(result="unknown", reason="the decision states no expected outcome", reopen=False)
+        return reply("unknown", "the decision states no expected outcome", "UNKNOWN",
+                     missing=[_missing("expected_outcome", None, "the comparison of the observation")])
     for key in ("quantity", "datum", "scope", "conditions"):
         if expected.get(key) != observed.get(key) or (key == "quantity" and not expected.get(key)):
-            return dict(result="unknown", reason=f"the {key} differs or is missing", reopen=False)
-    want, limit, tolerance = in_base_unit(expected["value"], expected["unit"], expected.get("uncertainty", 0))
-    have, value, spread = in_base_unit(observed["value"], observed["unit"], observed.get("uncertainty", 0))
+            return reply("unknown", f"the {key} differs or is missing", "UNKNOWN", missing=[
+                _missing(key, name, "the comparison of the observation")
+                for name, row in (("expected_outcome", expected), ("observed", observed)) if row.get(key) in (None, "")])
+    want, limit, tolerance = in_base_unit(expected["value"], expected["unit"], expected.get("uncertainty") or 0)
+    have, value, spread = in_base_unit(observed["value"], observed["unit"], observed.get("uncertainty") or 0)
     if want != have:
-        return dict(result="unknown", reason="the units do not convert", reopen=False)
+        return reply("unknown", "the units do not convert", "UNKNOWN", missing=[
+            _missing("a unit that converts", "observed", "the comparison of the observation")])
+    missing = [_missing("uncertainty", name, "the result of the comparison")
+               for name, row in (("expected_outcome", expected), ("observed", observed)) if row.get("uncertainty") is None]
     tolerance += max(math.ulp(float(limit)), math.ulp(float(value)))
     low, high = value - spread, value + spread
     inside = {"at_least": (limit - tolerance, math.inf), "at_most": (-math.inf, limit + tolerance),
               "equal": (limit - tolerance, limit + tolerance)}[expected["direction"]]
     if inside[0] <= low and high <= inside[1]:
-        return dict(result="met", reason="the observation is inside the expected range", reopen=False)
+        return reply("met", "the observation is inside the expected range", "PASS", missing=missing)
     if high < inside[0] or low > inside[1]:
-        return dict(result="not_met", reason="the observation is outside the expected range", reopen=True)
-    return dict(result="unknown", reason="the uncertainty of the observation reaches over the limit", reopen=False)
+        return reply("not_met", "the observation is outside the expected range", "FAIL", True, missing)
+    return reply("unknown", "the uncertainty of the observation reaches over the limit", "INCONCLUSIVE", missing=missing)
 
 
-def choice_states(events, actor):
-    """The current choice of each question of one actor, with its outcomes.
+def choice_key(event):
+    """The object and the question ID of a stored choice. A second object can use the same question ID."""
+    result, question = event.get("result") or {}, event["record"].get("question") or {}
+    return result.get("object", question.get("object")), result.get("question_id", question.get("id"))
 
-    status is open (an expected outcome waits for an observation), recorded, met, unknown or reopen.
+
+def choice_states(events, actor, diagnostics=None):
+    """The current choice of each question of each object of one actor, with its outcomes.
+
+    status is open (an expected outcome waits for an observation), recorded, met, unknown or reopen. An event that no
+    reader can use gives one line in `diagnostics`, and the other events stay readable. An absent field is None.
     """
-    rows = sorted((event for event in events.values() if event.get("actor") == actor), key=lambda event: event["sequence"])
-    current = {}
-    for event in rows:
-        if event["record"].get("action") == "select_option":
-            current[event["result"]["question_id"]] = event
-    outcomes = {}
-    for event in rows:
-        if event["record"].get("action") == "outcome":
-            outcomes.setdefault(event["record"]["decision_event_id"], []).append(event)
-    result = []
-    for question_id, event in current.items():
-        seen = outcomes.get(event["record"]["event_id"], [])
-        if seen:
-            last = seen[-1]["result"]["result"]
-            status = "reopen" if any(row["result"]["reopen"] for row in seen) else last
+    rows, current, outcomes = [], {}, {}
+    for ident, event in events.items():
+        try:
+            if event.get("actor") == actor and event["record"].get("action") in ("select_option", "outcome"):
+                rows.append((event["sequence"], ident, event, json.dumps(choice_key(event), default=str)))
+        except (AttributeError, KeyError, TypeError):
+            if diagnostics is not None:
+                diagnostics.append(f"malformed decision record {ident}")
+    rows.sort(key=lambda row: (type(row[0]) is not int, row[0] if type(row[0]) is int else 0, row[1]))
+    for _, ident, event, key in rows:
+        if event["record"]["action"] == "select_option":
+            current[key] = ident, event
         else:
-            status = "open" if event["record"].get("expected_outcome") else "recorded"
-        result.append(dict(question_id=question_id, object=event["result"]["object"], option_id=event["result"]["option_id"],
-                           event_id=event["record"]["event_id"], status=status,
-                           agrees_with_recommendation=event["result"]["agrees_with_recommendation"],
-                           outcome_event_ids=[row["record"]["event_id"] for row in seen]))
+            outcomes.setdefault(event["record"].get("decision_event_id"), []).append((ident, event))
+    result = []
+    for ident, event in current.values():
+        stored, record = event.get("result") or {}, event["record"]
+        seen = outcomes.get(ident, [])
+        found = [row.get("result") or {} for _, row in seen]
+        if seen:
+            status = "reopen" if any(row.get("reopen") for row in found) else found[-1].get("result", "unknown")
+        else:
+            status = "open" if record.get("expected_outcome") else "recorded"
+        name, question_id = choice_key(event)
+        result.append(dict(question_id=question_id, object=name, option_id=stored.get("option_id", record.get("option_id")),
+                           event_id=ident, status=status,
+                           agrees_with_recommendation=stored.get("agrees_with_recommendation"),
+                           outcome_event_ids=[row for row, _ in seen]))
     return result
 
 
@@ -774,7 +977,7 @@ def produce_characteristic_delivery(investigation, assessment):
                 f"The sources disagree on {item['subject']}: " + "; ".join(text for _, text in contested))
             if len(contested) == len(evidence) and record["verdict"] in {"PASS", "FAIL"}:
                 record.update(verdict="CONFLICT", evidence_status="conflict",
-                              action="Choose between the claims that disagree, or obtain a further observation.")
+                              action="The claims disagree, and the record states no decision between them.")
         gaps = list(item.get("missing_facts", []))
         for ident, issue in mismatches.items():
             gaps.append(dict(fact=f"{ident} {issue}", decision=item["subject"],
@@ -901,6 +1104,15 @@ def produce_characteristic_delivery(investigation, assessment):
                 continue
             if key in item and key not in record:
                 record[key] = item[key]
+        if "flags" in item:
+            # The delivery can change the verdict and add gaps after the comparison.
+            held = item["flags"]
+            known = {row["field"] for row in held["missing"]}
+            record["flags"] = dict(
+                held, result=record["verdict"] if record["verdict"] != item["verdict"] else held["result"],
+                missing=held["missing"] + [_missing(row["fact"], None, row["decision"])
+                                           for row in record.get("missing_facts", []) if row["fact"] not in known])
+            record["flags"]["information"] = "INCOMPLETE" if record["flags"]["missing"] else "COMPLETE"
         if record.get("missing_facts"):
             record.setdefault("recovery", item.get("continuation") or record["missing_facts"][0].get(
                 "next_action", "Obtain the missing evidence for this decision."))
@@ -909,7 +1121,18 @@ def produce_characteristic_delivery(investigation, assessment):
 
 
 def assess_limit(item, investigation):
-    """Derive a single-axis correction from pinned, same-unit bounds only."""
+    """Derive a single-axis correction from pinned, same-unit bounds only. The field flags holds the three flags."""
+    row, word, absent, sources = _assess_limit(item, investigation)
+    if absent:
+        names = _names(dict.fromkeys(entry["field"] for entry in absent), "and no")
+        row["deviation"] += f" The records state no {names}. The comparison uses the stated values."
+    row["flags"] = flags.flags(word, [*absent, *(_missing(gap["fact"], None, gap["decision"]) for gap in row["missing_facts"])],
+                               sources, item.get("as_of"))
+    return row
+
+
+def _assess_limit(item, investigation):
+    """Return the assessment, the word of its result, the absent inputs that the comparison leaves open, and the sources."""
     from decimal import Decimal
     from math import isfinite
 
@@ -962,6 +1185,8 @@ def assess_limit(item, investigation):
     limit_claim = claims.get(spec["limit"], {})
     observed_datum = observed_claim.get("datum")
     limit_datum = limit_claim.get("datum")
+    sources = [dict(claim["source"], label=ident) for ident, claim in zip(row["claim_ids"], (observed_claim, limit_claim))
+               if isinstance(claim.get("source"), dict)]
     if observed_datum is None and isinstance(observed_claim.get("conditions"), dict):
         observed_datum = observed_claim["conditions"].get("datum")
     if limit_datum is None and isinstance(limit_claim.get("conditions"), dict):
@@ -984,7 +1209,7 @@ def assess_limit(item, investigation):
             or not allowed.issuperset(row["claim_ids"]) or item.get("conflict")):
         gap("applicable same-unit numeric evidence with matching quantity, datum and conditions",
             item["subject"], "Cannot compare the observation.")
-        return row
+        return row, "UNKNOWN", [], sources
     uncertainty = spec.get("uncertainty", {})
     if "uncertainty" in spec:
         try:
@@ -997,7 +1222,7 @@ def assess_limit(item, investigation):
         except (InvalidOperation, KeyError, TypeError, ValueError):
             gap("valid asymmetric uncertainty bounds in the comparison unit", item["subject"],
                 "The measurement uncertainty cannot be applied.")
-            return row
+            return row, "UNKNOWN", [], sources
     else:
         lower = upper = None
     delta = (observed - limit) * sign
@@ -1006,6 +1231,10 @@ def assess_limit(item, investigation):
         deviation = f"Observed {observed} {unit} with uncertainty -{lower}/+{upper} {unit}."
     row.update(requirement=f"{direction.capitalize()} {limit} {unit}.",
                deviation=deviation, evidence_status="incomplete" if gaps else "complete")
+    absent = [_missing("uncertainty", ident, "the comparison with the limit")
+              for ident in row["claim_ids"][:1] if lower is None]
+    absent += [_missing("datum", ident, "the comparison with the limit")
+               for ident in row["claim_ids"][:2] if observed_datum is None]
     lower = lower if lower is not None else Decimal("0")
     upper = upper if upper is not None else Decimal("0")
     worst_delta = ((observed + upper - limit) if sign == 1
@@ -1018,7 +1247,7 @@ def assess_limit(item, investigation):
             f"Point assessment {point_verdict} is retained; the limit verdict remains unresolved.")
         row.update(verdict="UNKNOWN", point_verdict=point_verdict,
                    action="Resolve the limit decision using the applicable uncertainty rule.")
-        return row
+        return row, "INCONCLUSIVE", absent, sources
     if worst_delta <= 0:
         if spec.get("whole_range") is True:
             coverage_id = spec.get("coverage_claim_id")
@@ -1035,13 +1264,13 @@ def assess_limit(item, investigation):
                 return row
             row["claim_ids"].append(coverage_id)
         row.update(verdict="PASS", action=f"Retain the measured {item['subject']}.")
-        return row
+        return row, "PASS", absent, sources
     verb = "Reduce" if sign == 1 else "Increase"
     required_change = worst_delta
     row.update(verdict="FAIL", action=f"{verb} {item['subject']} by at least {required_change} {unit}.")
     if not advice_allowed(item):
         row["action"] = "Record the boundary condition and review the affected target."
-        return row
+        return row, "FAIL", absent, sources
     for field in ("consequence", "interfaces", "check"):
         if not item.get(field):
             gap(field, "correction", "Complete the engineering assessment before choosing a method.")
@@ -1101,7 +1330,7 @@ def assess_limit(item, investigation):
     if not options:
         gap("applicable adjustment and travel", "method selection", "The required change is known. Its feasibility is open.")
     row["alternatives"] = options
-    return row
+    return row, "FAIL", absent, sources
 
 
 def combine_investigations(results):

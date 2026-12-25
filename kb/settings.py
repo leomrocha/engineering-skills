@@ -95,3 +95,12 @@ def require_engineering_path(path, *, allow_unified=True):
         raise ValueError('the Engineering ontology path has retired; use kb/engineering/engineering.sqlite3')
     if state == 'unified' and not allow_unified:
         raise ValueError('use the in-place Knowledge Curation procedure for the unified Engineering database')
+
+
+def count_limit(value, default=None):
+    """The count that a caller asks for: None gives default, 0 gives None (no limit), and a positive integer stays."""
+    if value is None:
+        return default
+    if type(value) is not int or value < 0:
+        raise ValueError('a limit must be 0 for no limit or a positive integer')
+    return value or None

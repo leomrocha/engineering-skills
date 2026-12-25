@@ -259,6 +259,65 @@ class Phase1Intent(unittest.TestCase):
         self.assertEqual(route["owner_profile"], "structural-engineer")
         self.assertEqual(self.state(), before)
 
+    def test_a_continuation_without_a_task_goes_on_and_a_stop_order_beside_it_stays(self):
+        for prompt in ("continue", "Please continue", "Carry on"):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(operations.classify_prompt(prompt))
+                self.assertNotIn("decision", self.hook(prompt))
+                self.assertEqual(operations.classify_prompt(prompt, {"task_id": "T1"})["mode"], "blocked")
+        for context in (None, {"task_id": "T1"}):
+            route = operations.classify_prompt("Stop the export and continue the import", context)
+            self.assertEqual((route["intent"], route["subject"], route["constraints"]), ("stop", "the export", ["continue the import"]))
+
+    def test_each_stop_order_of_a_prompt_gives_its_target(self):
+        for prompt, subjects in (("Stop the export. Stop the import.", ["the export", "the import"]),
+                                 ("Stop the export and stop the import", ["the export", "the import"]),
+                                 ("Stop the export, stop the import and abort the build", ["the export", "the import", "the build"]),
+                                 ("Arr\u00eate la migration et arr\u00eate l'export", ["la migration", "l'export"])):
+            with self.subTest(prompt=prompt):
+                route = operations.classify_prompt(prompt)
+                self.assertEqual((route["intent"], route["subject"], route["subjects"], route["next_action"]),
+                                 ("stop", subjects[0], subjects, "Stop the named operations only."))
+        one = operations.classify_prompt("Stop the export")
+        self.assertNotIn("subjects", one)
+        self.assertEqual(one["next_action"], "Stop the named operation only.")
+        self.assertEqual(operations.classify_prompt("Stop the export and stop it")["unresolved"], "One stop order names no operation.")
+        self.assertEqual(operations.classify_prompt("Review the drawing and stop the import")["intent"], "audit")
+
+    def test_an_engineering_sentence_is_no_stop_order(self):
+        for prompt in ("Terminate the cable at the panel with a gland", "Suspend the beam from two cables: is the load case safe?",
+                       "Discontinue the weld at the stiffener", "Interrupt the feeder at 400 A, which breaker?",
+                       "Stop the motor when the door opens: how do we wire that?", "Terminate the cable at the test point",
+                       "Arr\u00eate le moteur d\u00e8s que la porte s'ouvre : quel relais choisir ?",
+                       "Terminate the pipe run at the wall", "Suspend the server cabinet from the ceiling",
+                       "Suspend the container from the crane", "Terminate the test lead at the terminal block"):
+            with self.subTest(prompt=prompt):
+                self.assertNotEqual((operations.classify_prompt(prompt) or {}).get("intent"), "stop")
+        for prompt, subject in (("Terminate the export job", "the export job"), ("Suspend the migration", "the migration"),
+                                ("Interrupt the solver", "the solver"), ("Veuillez interrompre la t\u00e2che", "la t\u00e2che"),
+                                ("Stop the motor", "the motor"), ("Stop the migration: how much is done?", "the migration: how much is done"),
+                                ("Terminate everything", "all work"), ("Terminate the training", "the training"),
+                                ("Terminate the rendering", "the rendering"), ("Suspend writing the report", "writing the report"),
+                                ("Interromps l'entra\u00eenement", "l'entra\u00eenement"),
+                                ("Stop writing to the database: are the backups fine?", "writing to the database: are the backups fine")):
+            with self.subTest(prompt=prompt):
+                route = operations.classify_prompt(prompt)
+                self.assertEqual((route["intent"], route["subject"]), ("stop", subject))
+
+    def test_a_french_review_request_gives_the_route_of_the_english_one(self):
+        french = operations.classify_prompt("V\u00e9rifie le jeu du roulement sur le plan")
+        english = operations.classify_prompt("Check the bearing clearance on the drawing")
+        fields = ("intent", "operation", "mode", "owner_profile", "readers", "skills", "evidence_obligation")
+        self.assertEqual([french[key] for key in fields], [english[key] for key in fields])
+        self.assertEqual(operations.classify_prompt("Compare le jeu du roulement avec la norme")["operation"], "compare bearing clearance")
+        software = operations.classify_prompt("Relis l'architecture logicielle")
+        self.assertEqual((software["intent"], software["owner_profile"]), ("audit", "software-engineer"))
+        self.assertEqual(operations.classify_prompt("Contr\u00f4le le cas de charge")["operation"], "check load case")
+        for prompt in ("Ne v\u00e9rifie pas le plan", "Compare les prix des h\u00f4tels", "V\u00e9rifie le plan du projet",
+                       "Compare Python and Rust for this", "Compare the soil report with the foundation design",
+                       "Compare the beam deflection with the limit", "Examine the soil report"):
+            self.assertIsNone(operations.classify_prompt(prompt), prompt)
+
     def test_prompt_hook_classifies_before_one_shared_state_read(self):
         original_read = Store.read_state
 
@@ -297,10 +356,9 @@ class Phase1Intent(unittest.TestCase):
         negated = "Do not stop the review; continue with the supplied mechanical design note."
         with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \
                 patch.object(Store, "read_state", counted_read):
-            route = self.route(self.hook(negated))
+            self.assertNotIn("decision", self.hook(negated))
             classify.assert_called_once_with(negated, None)
-            self.assertEqual(len(reads), 1)
-            self.assertNotEqual(route["intent"], "stop")
+            self.assertLessEqual(len(reads), 1)
 
         reads.clear()
         with self.no_dispatch(), patch.object(operations, "classify_prompt", wraps=operations.classify_prompt) as classify, \

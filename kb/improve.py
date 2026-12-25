@@ -1,16 +1,17 @@
 """Improvement loop of a knowledge base (kb/IMPROVEMENT-LOOP.md): iteration file, run configuration, state and resume.
 
-Command: uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR [--apply-changes]
-Command: uv run python -B kb/improve.py apply --proposal FILE [--findings FILE]...
+Command: uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR [--apply-changes] [--no-sandbox]
+Command: uv run python -B kb/improve.py apply --proposal FILE [--findings FILE]... [--no-sandbox]
 Command: uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...
 Command: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR [--skip TEXT | --close TEXT]
-Command: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR
+Command: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR [--run-config FILE]
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
-findings_per_iteration and the optional key iteration_tests (suite, the default, or kb; check_run_config refuses each
-other value). --out is the output folder of the loop. DIR lies under tmp/ or _local/ of the repository, and
-Git ignores DIR (git check-ignore). --apply-changes sets apply_changes to true for the run. Without the option, the
+findings_per_iteration and the optional keys iteration_tests (suite, the default, or kb; check_run_config refuses each
+other value), time_limits (run_child) and max_suspects (suspect_commits). --no-sandbox runs the tests of a patch without
+the sandbox of kb/loop_sandbox.py, with all rights of the user. --out is the output folder of the loop. DIR lies under
+tmp/ or _local/ of the repository, and Git ignores DIR (git check-ignore). --apply-changes sets apply_changes to true for the run. Without the option, the
 command takes the key APPLY_CHANGES of .env.local, else of .env (kb/settings.py), else the value false.
 
 The command checks the iteration file and the run configuration before it writes a file. A refused key or a refused
@@ -87,12 +88,14 @@ stops with the exit code ROUND_CHECK_WAIT (3) and names the waiting builds. The 
 agents, runs each build again and calls the command again. With end-wait.json, a probe set without 2
 complete builds gets the status unavailable. Measures: for each probe set and side, the command writes the profile file
 G/check-K/SIDE/NAME/profile.json (name, targets, domain, db, agents false, and the key maps when the map index of the
-build folder exists) and runs kb/benchmark.py run of the repository root with --no-agents and --out
+build folder exists) and runs kb/benchmark.py run of the commit of the round start (round_scorer) with --no-agents and --out
 G/check-K/SIDE/NAME/benchmark (run_probe_benchmark), then kb/benchmark.py compare --tolerance (compare_runs). Test
-counts (round_test_counts): before, the stored result of the full test suite for the key fingerprint of the round
-(RDIR/measure-cache/), or none; after, the full suite on the working tree through the same store. A count of failures
-or errors that moves up fails the check. Status of a check: failed with a probe set with the move worse or worse test
-counts; else passed when one probe set passed; else unavailable (no revert, one entry in to-review.md). A failed check
+comparison (round_test_counts, benchmark.compare_tests): before, the test record of the round start
+(RDIR/round-N/start-tests.json); after, the full suite on the working tree. A count of failures or errors that moves up
+and a newly failed test fail the check; a test that passed before and did not pass after gives no result. Status of a
+check: failed with a probe set or a test comparison with the move worse; else passed when each probe set passed and the
+test comparison has a result; else unavailable (no revert). The key without_result and one entry in to-review.md name
+each part without a result. A failed check
 K below ROUND_CHECKS reverts the newest generic change that still stands (revert_generic_change: the reverse diff of
 its commit, apply_to_repo under COMMIT_LOCK with an explicit path list, message revert(SCOPE): round N, the
 generalization check failed, SUBJECT), writes the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of
@@ -103,7 +106,8 @@ after which no generic change stands also starts check K+1. The key reverts_done
 revert step. A new call after a stop of the process runs the open revert step of the last failed check first, ends the
 command after a check with the status passed or unavailable, and prepares no check above ROUND_CHECKS. A revert that
 fails goes into to-review.md, and the command goes on with the next change. End (finish_round_check): the command removes the folders trees, writes G/generalization.json (status, checks
-with their sides, fingerprints, probe results and test counts, the generic changes, the reverted changes, the
+with their sides, fingerprints, probe results and test counts, the generic changes of the loop (own_commits), the
+commits without a record of the loop (foreign_changes, never reverted), the reverted changes, the
 proposals), sets the keys check and end of the round in rounds.jsonl and round.json and writes the report of the round
 (round_report, section "Generalization check"). A call after the end prints the stored result. An iteration of a round
 takes no key generalization; the key generalization of a run outside a round stays.
@@ -165,19 +169,21 @@ failure. The loop reads the build folder and the database and writes into neithe
 Reuse of measures (section "Reuse of measures" of kb/IMPROVEMENT-LOOP.md): the command stores each result of the tests
 and of the gate in the store RDIR/measure-cache/ (an iteration of a round, key round of the iteration file), else
 DIR/measure-cache/ (measure_store). tree_fingerprint(root, skip_suffixes) gives the content fingerprint of the working
-tree: the SHA-256 of the sorted lines "PATH HASH" of each tracked file and of each untracked file that Git does not
+tree: the SHA-256 of the sorted lines "PATH MODE HASH" of each tracked file and of each untracked file that Git does not
 ignore (git ls-files -s, git status --porcelain -z --untracked-files=all, git hash-object for each changed or untracked
 file; a removed file gives no line), without the files with a suffix of skip_suffixes. A commit of an unchanged
 content keeps the value, also a commit of a removal. Without Git the value is None. Key of the tests (tests_key): the SHA-256 of the fingerprint without the database files (tests_fingerprint)
-and of the scope (suite, or kb with the folder name). With the stored file tests-KEY.json, the command takes its
-value, adds reused_from (the path of the stored file) and runs no test; else it runs the tests and writes the file. A
+of the scope (suite, or kb with the folder name), of the Python version and of the platform. With the stored file
+tests-KEY.json without a failure (tests_reusable), the command takes its value, adds reused_from (the path of the stored file) and runs no test; else it runs the tests and writes the file. A
 run without the line "Ran N tests" writes no file. Without a fingerprint, the command runs the tests and stores
 nothing. Key of the gate (gate_key): the SHA-256 of tree_fingerprint(root, ('.sqlite3',)), of the SHA-256 of the
 database file, of both frozen checks files, of BUILD_OUT/build-state.json, of the map index and of the files cq_file
 and cq_expect (the text absent for a missing file). With the stored file gate-KEY.json whose first folder still holds
 gate.json, the command takes the stored values of gate and competency_queries (their paths name the first folder) and
 runs no gate; else it runs the gate and writes the file. A gate result with a check of the status ERROR gets
-no stored file (gate_storable). An equal key means equal inputs. measures.json holds the key
+no stored file (gate_storable). The gate and the held-out questions run in a new process with the present code of the
+repository (code_call). A result whose key after the run differs from its key before the run gets no stored file, and
+the key not_stored of measures.json names it. An equal key means equal inputs. measures.json holds the key
 reused (the paths of the stored files for tests and gate, or null) and the key seconds (gate, held_out, tests: the
 seconds of this step, null for a measure that the step did not run). The outputs of the step hold both keys.
 
@@ -202,8 +208,8 @@ reopen_count; read_findings reads a line without them as [], null and 0. Step bu
 measures report again gets the status reopened (reopen: reopened_by with the step findings, reopen_count plus 1),
 inside and outside the target. DIR/iteration-N/findings/findings.json holds the findings of the iteration inside the
 target with the records that they reach (record_refs) and the key reopened_other_target: each reopened line outside
-the target with check, item, targets, closed_by and suspects (suspect_commits: at most MAX_SUSPECTS commits, hash and
-subject, of git log C..S; C is the commit of the line of DIR/iterations.jsonl of the iteration closed_by, S is the
+the target with check, item, targets, closed_by, suspects, suspects_total and suspects_rest
+(suspect_commits: MAX_SUSPECTS commits or max_suspects, hash and subject, of git log C..S; C is the commit of the line of DIR/iterations.jsonl of the iteration closed_by, S is the
 commit of step start; an empty list when a commit is absent). The outputs of the step hold the count
 reopened_other_target.
 
@@ -279,8 +285,9 @@ writes the briefs, records the missing files in the key stopped_at of DIR/state.
 (AgentsPending); a later call resumes at the step. With each change file present, the command takes each change: it
 copies the tracked files of the working tree into DIR/iteration-N/builder-change/trials/K/tree (a Git repository of its
 own), checks the patch there with git apply --check, applies it, runs the tests of the change (the identifiers of the
-key tests and the test module of each changed file, change_tests) and removes the copy; the test output stays in
-trials/K/tests.txt. A patch that fails the check fails the change (to-review.md). The command applies the change to the
+key tests and the test module of each changed file, change_tests) and the test of the finding (test_items), and removes
+the copy; the test output stays in trials/K/tests.txt. The tests pass when at least one test passed and the test of the
+finding passed: a skip, or a test that did not run, does not pass (run_tests). A patch that fails the check fails the change (to-review.md). The command applies the change to the
 working tree and commits it (apply_to_repo) only when apply_changes is true, each file of the patch lies inside a target
 of kind files, the scope of the patch passes scope_errors with DIR/findings.jsonl, the patch removes or renames no table
 and no column (schema_reasons), the tests pass and the files of the patch hold no uncommitted change. Else the command
@@ -292,8 +299,8 @@ commit --only) under the commit lock of the process (COMMIT_LOCK), with the mess
 (SCOPE: the first part of the path of the first file; CHANGE: the first line of the reason). The command writes the
 result of each change into changes/K.result.json and the summary into
 DIR/iteration-N/builder-change/builder-change.json. A resume takes the stored result of a change; a result with the
-status applying (an interruption during the apply) gives the status applied when the last commit holds the message of
-the change.
+status applying (an interruption during the apply) gives the status applied when a commit since the tag holds the change
+(commit_of_patch: the message, the files and the tree of the patch).
 
 Scope of a change (scope_check): kb_folders gives the folders of the files kb.json that Git tracks or does not ignore
 (git ls-files -co --exclude-standard). path_scope gives the folder name NAME of a knowledge base for a file in its
@@ -334,8 +341,9 @@ HEAD into OUT/trees/before and OUT/trees/after (copy_tracked), runs python -B kb
 of a side, the command moves an earlier folder OUT/SIDE aside to OUT/moved-aside/SIDE-STAMP: the run then builds
 OUT/SIDE/kb.sqlite3 anew with the code steps of kb/build.py of the copy (kb/benchmark.py, build of the targets); the
 build stops before the first agent step and starts no agent. The command writes the
-test counts (ran, failures, errors) of step measure into OUT/before/tests.json and of step measure-after into
-OUT/after/tests.json, then runs python -B kb/benchmark.py compare OUT/before OUT/after. The check fails when a
+test record of step measure into OUT/before/score/tests.json and of step measure-after into
+OUT/after/score/tests.json. The kb/benchmark.py of the tag scores both databases into OUT/SIDE/score (score_side) and
+compares both folders (keys scorer, scorer_changed, scorer_files). The check fails when a
 measure of M1 to M5 or a test count moves in its bad direction. Else a measure of M1 to M5 with a value in one of
 the run folders only, or no measure of M1 to M5 with a value in both run folders, gives the status unavailable. A
 measure without entry in both run folders (move not measured: no run had its inputs) or without value in both run
@@ -383,13 +391,14 @@ line gets a new line with the status open and the target name in targets (key op
 writes DIR/iteration-N/close/close.json. The outputs of the step hold the count reopened_other_target. Only a measure
 closes a finding.
 
-Step report (step_report), cleanup of temporary files (cleanup_iteration): after report.md, the command deletes the
+Step report (step_report), cleanup of temporary files (cleanup_iteration): before report.md, the command deletes the
 files of each iteration folder older than the last KEEP_ITERATIONS iterations except KEPT_ITERATION_FILES, the stored
 measures that the last KEEP_ITERATIONS iterations did not use (a reuse sets the modification time of the stored file,
 touch), the records of build steps that kb/build.py --rerun replaced before the last KEEP_ITERATIONS reruns (suffix
 before-rerun-N in agent-done, agent-checks and work/decision-review), and the entries of BUILD_OUT/work/STEP/ older
 than the start of the oldest kept iteration (not work/decision-review). The database, the source files and the source
-lists stay. DIR/iteration-N/report/cleanup.json lists each removed path and its size.
+lists stay. An entry of the build folder that is older than the first iteration of DIR also stays (key
+kept_before_loop). DIR/iteration-N/report/cleanup.json lists each removed path and its size.
 
 Step report (step_report): the command commits the database file of the key db (commit_database: explicit path,
 commit lock, message chore(SCOPE): iteration N, database of the knowledge base) when the file holds uncommitted
@@ -442,23 +451,31 @@ size: M." (prompt_task_values). Step report sets the result of each task without
 agent configuration and an origin other than code.
 """
 import argparse
+import ast
 from collections import Counter
 import contextlib
+import contextvars
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
+import signal
 import sqlite3
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
+import benchmark
 import build
 import loop_custody
+import loop_sandbox
 import ontology
 import passages
 import paths
@@ -517,7 +534,10 @@ TARGET_KINDS = {
     'files': (('paths',), ()),
 }
 RUN_CONFIG_KEYS = ('difficulty_levels', 'agents_per_step', 'findings_per_iteration')
-RUN_CONFIG_OPTIONAL = ('iteration_tests',)
+RUN_CONFIG_OPTIONAL = ('iteration_tests', 'time_limits', 'max_suspects')
+# The processes that take a time limit of the key time_limits of the run configuration, in seconds. No value: no limit.
+LIMITED_PROCESSES = ('suite', 'trial', 'build', 'benchmark')
+RUNNING_FILE = 'running.json'
 ITERATION_TESTS = ('suite', 'kb')
 DIFFICULTY_LEVELS = ('1', '2', '3', '4')
 CHECK_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$')
@@ -571,9 +591,15 @@ def git(root, *args):
     return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True)
 
 
+def file_mode(path):
+    """The Git file mode of path: a link, a file that its owner can execute, or another file."""
+    mode = os.lstat(path).st_mode
+    return b'120000' if stat.S_ISLNK(mode) else b'100755' if mode & stat.S_IXUSR else b'100644'
+
+
 def tree_fingerprint(root, skip_suffixes=()):
     """The content fingerprint of the working tree of root (module text, "Reuse of measures"): the SHA-256 of the
-    sorted lines "PATH HASH" of each tracked file and of each untracked file that Git does not ignore, with the content
+    sorted lines "PATH MODE HASH" of each tracked file and of each untracked file that Git does not ignore, with the content
     of the working tree, without the files with a suffix of skip_suffixes. A removed file gives no line, so a commit
     of the removal keeps the value. None without Git."""
     def run_git(*args, data=None):
@@ -591,7 +617,7 @@ def tree_fingerprint(root, skip_suffixes=()):
     for record in listed.split(b'\0'):
         if record:
             meta, _, path = record.partition(b'\t')
-            hashes[path] = meta.split()[1]
+            hashes[path] = meta.split()[0] + b' ' + meta.split()[1]
     changed, tokens = [], iter(status.split(b'\0'))
     for token in tokens:
         if len(token) < 4:
@@ -612,7 +638,8 @@ def tree_fingerprint(root, skip_suffixes=()):
         values = out.split()
         if len(values) != len(changed):
             return None
-        hashes.update(zip(changed, values))
+        hashes.update({path: file_mode(Path(root) / os.fsdecode(path)) + b' ' + value
+                       for path, value in zip(changed, values)})
     suffixes = tuple(suffix.encode('utf-8') for suffix in skip_suffixes)
     lines = sorted(path + b' ' + value for path, value in hashes.items() if not (suffixes and path.endswith(suffixes)))
     return hashlib.sha256(b'\n'.join(lines)).hexdigest()
@@ -659,7 +686,9 @@ def check_run_config(config):
     """The refusal texts of the run configuration: the keys difficulty_levels (object with keys 1 to 4, each value a
     non-empty JSON object), agents_per_step (object with a step of STEPS as key and a positive integer as value) and
     findings_per_iteration (positive integer). Each key is required. The optional key iteration_tests takes a value of
-    ITERATION_TESTS. Another key is refused."""
+    ITERATION_TESTS. The optional key time_limits holds an object: a name of LIMITED_PROCESSES as key and a positive
+    number of seconds as value. The optional key max_suspects takes a positive integer or null (suspect_commits). Another
+    key is refused."""
     if not isinstance(config, dict):
         return ['run configuration: no JSON object']
     errors = [f'run configuration: key {key} unknown' for key in config
@@ -689,6 +718,17 @@ def check_run_config(config):
         errors.append('run configuration: findings_per_iteration is no positive integer')
     if 'iteration_tests' in config and config['iteration_tests'] not in ITERATION_TESTS:
         errors.append(f'run configuration: iteration_tests is no value of {", ".join(ITERATION_TESTS)}')
+    if config.get('max_suspects') is not None and not positive_int(config['max_suspects']):
+        errors.append('run configuration: max_suspects is no positive integer and no null')
+    limits = config.get('time_limits', {})
+    if not isinstance(limits, dict):
+        errors.append('run configuration: time_limits is no JSON object')
+    else:
+        for name, value in limits.items():
+            if name not in LIMITED_PROCESSES:
+                errors.append(f'run configuration: time_limits key {name} is no name of {", ".join(LIMITED_PROCESSES)}')
+            elif isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+                errors.append(f'run configuration: time_limits {name} is no positive number of seconds')
     return errors
 
 
@@ -1079,6 +1119,118 @@ def step_context(root, out, state, entry, config, iteration, step, done, round_i
                 target_name=target_name_of(entry), round=round_info)
 
 
+class ProcessLimit(Exception):
+    """A process that run_child stopped at its time limit."""
+
+
+class CodeError(Exception):
+    """An error of a function that ran in a child process; the text holds the name of its exception."""
+
+
+# The folder of running.json, the time limits, the step and the sandbox of the running command (child_context, run_child,
+# run_tests). sandbox false: a person gave the option --no-sandbox.
+CHILD_CONTEXT = contextvars.ContextVar('child_context', default=dict(folder=None, limits={}, step=None,
+                                                                             sandbox=True))
+
+
+@contextlib.contextmanager
+def child_context(**values):
+    """Set values (folder, limits, step, sandbox) for the calls of run_child in the block."""
+    token = CHILD_CONTEXT.set(dict(CHILD_CONTEXT.get(), **values))
+    try:
+        yield
+    finally:
+        CHILD_CONTEXT.reset(token)
+
+
+def process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError, TypeError):
+        return False
+    return True
+
+
+def report_running(folder):
+    """Print the process that FOLDER/running.json names: the file stays when the command that waited for the process
+    stopped before its end. A record of a process that no longer lives moves to running-interrupted.json."""
+    path = Path(folder) / RUNNING_FILE
+    record = stored_value(path)
+    if record is None:
+        return None
+    text = (f'step {record.get("step")}, process ID {record.get("pid")}, start {record.get("start")}, output '
+            f'{record.get("output")}, command {record.get("command")}')
+    if process_alive(record.get('pid')):
+        print(f'{path} names a process whose ID still lives: {text}', file=sys.stderr)
+        return record
+    record['interrupted'] = True
+    write_json(path.with_name('running-interrupted.json'), record)
+    path.unlink()
+    print(f'an earlier call stopped before the end of its process: {text}', file=sys.stderr)
+    return record
+
+
+@contextlib.contextmanager
+def running_record(command, pid, kind, output):
+    """The file running.json of the folder of child_context during the block."""
+    context = CHILD_CONTEXT.get()
+    running = Path(context['folder']) / RUNNING_FILE if context['folder'] else None
+    if running is None:
+        yield
+        return
+    running.parent.mkdir(parents=True, exist_ok=True)
+    write_json(running, dict(command=[str(part) for part in command], pid=pid, start=now(), step=context['step'],
+                             kind=kind, limit=context['limits'].get(kind), output=str(output) if output else None))
+    try:
+        yield
+    finally:
+        running.unlink(missing_ok=True)
+
+
+def run_child(command, cwd=None, env=None, output=None, kind=None):
+    """Run command and wait for its end. While the process runs, the file running.json of the folder of child_context
+    holds the command, the process ID, the start time, the step and the output file, and the output goes to the file
+    output (the standard output, then the error output, which goes to OUTPUT.stderr until the end). kind: the name of
+    the time limit (LIMITED_PROCESSES); without a value in the run configuration the process has no limit. At the
+    limit, the command stops the process group that it started, keeps the output and raises ProcessLimit. Result: the
+    completed process with the texts stdout and stderr."""
+    context = CHILD_CONTEXT.get()
+    limit = context['limits'].get(kind)
+    with tempfile.TemporaryDirectory() as temporary:
+        out = Path(output) if output else Path(temporary) / 'stdout'
+        out.parent.mkdir(parents=True, exist_ok=True)
+        err = out.with_name(out.name + '.stderr')
+        with out.open('wb') as stdout, err.open('wb') as stderr:
+            # A process with a limit gets its own group, so the stop at the limit reaches its child processes. Without a
+            # limit the process stays in the group of this command, and a stop of the group reaches both.
+            process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
+                                       stderr=stderr, start_new_session=limit is not None)
+            started = time.monotonic()
+            limit_reached = False
+            try:
+                with running_record(command, process.pid, kind, out if output else None):
+                    process.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                limit_reached = True
+            finally:
+                if process.poll() is None or limit_reached:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.killpg(process.pid, signal.SIGKILL) if limit is not None else process.kill()
+                    process.wait()
+        texts = [path.read_bytes().decode('utf-8', 'replace') for path in (out, err)]
+        out.write_text(''.join(texts), encoding='utf-8')
+        err.unlink()
+    done = subprocess.CompletedProcess(command, process.returncode, *texts)
+    done.seconds = round(time.monotonic() - started, 3)
+    if limit_reached:
+        raise ProcessLimit(f'the process reached its time limit of {limit} seconds (key time_limits.{kind} of the run '
+                           f'configuration); output before the stop: {output or texts}; command: '
+                           f'{shlex.join(str(part) for part in command)}')
+    return done
+
+
 def run(root, out, state, entries, config, steps=None, round_info=None):
     """Run the steps of each iteration from the first unfinished step. Write DIR/state.json after each step. Return 0
     when each step of each iteration is finished, else 3 (a step without code, or a step that waits for the files of
@@ -1110,7 +1262,8 @@ def run(root, out, state, entries, config, steps=None, round_info=None):
                 context['folder'].mkdir(parents=True, exist_ok=True)
                 started = now()
                 try:
-                    outputs = steps[step](context) or {}
+                    with child_context(folder=out, limits=config.get('time_limits') or {}, step=step):
+                        outputs = steps[step](context) or {}
                     record = dict(iteration=iteration, step=step, status='done', outputs=outputs, at=now())
                 except AgentsPending as pending:  # the step waits for the files of its agents
                     state['stopped_at'] = dict(iteration=iteration, step=step, waiting=pending.files)
@@ -1148,13 +1301,15 @@ CODE_STEP_UNITS = {'findings': {'count': 'findings'}}
 GENERIC_CHECKS = 'generic-checks.json'
 KB_CHECKS = 'kb-checks.json'
 UNAVAILABLE = 'unavailable'
-# Lists of a defects file of the gate that hold no defect: questions without a level, definitions that a passage check
-# skipped, and the review lists of structure (names that start with review.).
-NOT_DEFECT_LISTS = ('no_level', 'skipped_definitions')
+# Lists of a defects file of the gate that hold no defect: definitions that a passage check skipped and questions with an
+# accepted absence of a block, and the review lists of structure (names that start with review.).
+NOT_DEFECT_LISTS = ('skipped_definitions', 'accepted_absence')
+# The keys of a gate check that state a result without a complete check: the measures and the report show them.
+GATE_INFORMATION = ('information', 'reason')
 OPEN_STATUSES = ('open', 'reopened')
 FAILED_TEST = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)]*)\)', re.M)
 RAN_TESTS = re.compile(r'^Ran (\d+) tests? in ', re.M)
-FAILED_COUNTS = re.compile(r'^FAILED \(([^)]*)\)', re.M)
+TEST_COUNTS = re.compile(r'^(?:OK|FAILED) \(([^)]*)\)$', re.M)
 # The page of a passage locator: the document item reference plus ' p.N' (kb/passages.py, function of the docling
 # headings).
 LOCATOR_PAGE = re.compile(r'\sp\.(\d+)$')
@@ -1302,18 +1457,50 @@ def tag_errors(root, out, state, entries):
     return errors
 
 
-def run_gate(db, folder, generic, kb_checks, inputs):
-    """ontology.gate on the database file db with the frozen checks: generic replaces kb/checks.json and kb_checks
-    the checks.json of the knowledge base folder for the call. The call writes folder/gate.json, gate.ttl and
-    defects/."""
-    saved_generic, saved_kb = passages.CHECKS_FILE, passages.checks_file()
-    passages.CHECKS_FILE = Path(generic).resolve()
-    passages.use_checks(kb_checks)
-    try:
-        return ontology.gate(db, folder, inputs)
-    finally:
-        passages.CHECKS_FILE = saved_generic
-        passages.use_checks(saved_kb)
+# The program of code_call: it loads kb/ontology.py from the folder code of the argument, runs the function call and
+# prints its result as JSON. An error gives the exit code 1 and one line with the type and the text of the exception.
+CODE_RUNNER = """
+import contextlib, json, sys
+from pathlib import Path
+a = json.loads(sys.argv[1])
+sys.path.insert(0, a['code'])
+import ontology, passages
+try:
+    if a['call'] == 'gate':
+        passages.CHECKS_FILE = Path(a['generic']).resolve()
+        passages.use_checks(a['kb_checks'])
+        ontology.gate(a['db'], Path(a['folder']), a['inputs'])
+    else:
+        with contextlib.closing(ontology.open_db(a['db'], 'read')) as db:
+            ontology.use_as_of(db, a['as_of'])
+            blocks = [[row['id'], row.get('status', 'NONE')] for row in ontology.competency(db, a['path'])]
+        Path(a['output']).write_text(json.dumps(blocks), encoding='utf-8')
+except Exception as error:
+    sys.exit('CODE_ERROR ' + type(error).__name__ + ': ' + ' '.join(str(error).split()))
+"""
+
+
+def code_call(root, call, folder, **arguments):
+    """Run one measure in a new process that loads the present code of root/kb (the folder of this file when root holds
+    no kb/ontology.py), so a measure after a change shows the changed code. The output goes to folder/CALL.txt."""
+    folder = Path(folder)
+    code = Path(root) / 'kb' if (Path(root) / 'kb' / 'ontology.py').is_file() else Path(__file__).resolve().parent
+    argument = json.dumps(dict(arguments, call=call, folder=str(folder), code=str(code)), default=str)
+    output = folder / f'{call}.txt'
+    done = run_child([sys.executable, '-B', '-c', CODE_RUNNER, argument], output=output)
+    if done.returncode != 0:
+        last = (done.stderr.strip().splitlines() or ['no error output'])[-1]
+        raise CodeError(last.removeprefix('CODE_ERROR ') if last.startswith('CODE_ERROR ') else
+                        f'the process of the measure {call} ended with the exit code {done.returncode}: {last} '
+                        f'(output {output})')
+
+
+def run_gate(root, db, folder, generic, kb_checks, inputs):
+    """ontology.gate of the present code of root (code_call) on the database file db with the frozen checks: generic
+    replaces kb/checks.json and kb_checks the checks.json of the knowledge base folder. The call writes
+    folder/gate.json, gate.ttl and defects/. Result: the content of gate.json."""
+    code_call(root, 'gate', folder, db=db, generic=generic, kb_checks=kb_checks, inputs=inputs)
+    return read_json(Path(folder) / 'gate.json', 'gate result')
 
 
 def gate_checks(result):
@@ -1342,10 +1529,12 @@ def gate_measures(result):
     checks = {}
     for check, value in gate_checks(result):
         if value.get('status') == 'ERROR' or not value.get('defects_file'):
-            checks[check] = dict(status=value.get('status'), defects=UNAVAILABLE, error=value.get('error'))
+            checks[check] = dict(status=value.get('status'), defects=UNAVAILABLE, error=value.get('error'),
+                                 **{key: value[key] for key in GATE_INFORMATION if value.get(key)})
         else:
             checks[check] = dict(status=value.get('status'), defects_file=value['defects_file'],
-                                 defects={name: len(rows) for name, rows in defect_lists(value['defects_file']).items()})
+                                 defects={name: len(rows) for name, rows in defect_lists(value['defects_file']).items()},
+                                 **{key: value[key] for key in GATE_INFORMATION if value.get(key)})
             if 'consistent' in value:
                 checks[check]['consistent'] = value['consistent']
                 checks[check]['errors'] = [str(message) for message in value.get('errors') or []]
@@ -1357,7 +1546,10 @@ def gate_measures(result):
         else:
             competency_queries[check] = dict(status=value['status'], level=value.get('level'),
                                              blocks=value.get('blocks'), by_status=value.get('by_status'),
-                                             not_passed=(value.get('not_passed') or {}).get('count'))
+                                             not_passed=(value.get('not_passed') or {}).get('count'),
+                                             **{key: (value.get(key) or {}).get('count')
+                                                for key in ('no_level', 'without_block') if value.get(key)},
+                                             **{key: value[key] for key in GATE_INFORMATION if value.get(key)})
     derived = result.get('derived') or {}
     return dict(checks=checks, competency_queries=competency_queries, violates=derived.get('violates'),
                 options=result.get('checks', {}).get('options'))
@@ -1375,13 +1567,14 @@ def frozen_checks(start):
     return content
 
 
-def held_out_measures(db, path, as_of, folder):
-    """The blocks of the held-out competency question file path on the database db (read-only), with the status of
-    each block in folder/held-out.json. Result: the counts."""
-    with contextlib.closing(ontology.open_db(db, 'read')) as con:
-        ontology.use_as_of(con, as_of)
-        results = ontology.competency(con, path)
-    statuses = [[result['id'], result.get('status', 'NONE')] for result in results]
+def held_out_measures(root, db, path, as_of, folder):
+    """The blocks of the held-out competency question file path on the database db (read-only) with the present code of
+    root (code_call), with the status of each block in folder/held-out.json. Result: the counts."""
+    folder = Path(folder)
+    blocks = folder / 'held-out-blocks.json'
+    code_call(root, 'held-out', folder, db=db, path=path, as_of=as_of, output=blocks)
+    statuses = json.loads(blocks.read_text(encoding='utf-8'))
+    blocks.unlink()
     write_json(folder / 'held-out.json', dict(file=str(path), blocks=statuses))
     by_status = {}
     for _, status in statuses:
@@ -1398,6 +1591,7 @@ def test_id(name, inner):
 
 MEASURE_CACHE = 'measure-cache'
 START_TESTS = 'start-tests.txt'
+START_TESTS_RECORD = 'start-tests.json'
 
 
 # Test files whose results depend on the content of a knowledge base database: step gate measures the same competency
@@ -1406,9 +1600,15 @@ START_TESTS = 'start-tests.txt'
 DATABASE_TESTS = ('test_competency_queries.py', 'test_oops_pitfalls.py')
 TESTS_SKIP_SUFFIXES = ('.sqlite3',)
 # The runner of the tests of the loop: unittest discovery of START with the top folder TOP, without the test files of
-# the names of the third argument (a comma-separated list), with the output of unittest.TextTestRunner.
-TEST_RUNNER = """
-import os, sys, unittest
+# the names of the third argument (a comma-separated list), with the output of unittest.TextTestRunner and the outcome line
+# of loop_sandbox.OUTCOME_RUNNER. The variable of the environment OUTCOME_TOKEN names its token; the runner removes the
+# variable, so no process that a test starts takes the same token.
+OUTCOME_TOKEN = 'LOOP_OUTCOME_TOKEN'
+TOKEN_RUNNER = f'''
+import os
+token = os.environ.pop({OUTCOME_TOKEN!r}, 'outcomes')
+{loop_sandbox.OUTCOME_RUNNER}'''
+TEST_RUNNER = TOKEN_RUNNER + """
 start, top, skip = sys.argv[1], sys.argv[2], set(sys.argv[3].split(','))
 sys.path[:0] = [os.getcwd(), top]
 def keep(suite):
@@ -1422,7 +1622,7 @@ def keep(suite):
             kept.addTest(test)
     return kept
 suite = keep(unittest.defaultTestLoader.discover(start, top_level_dir=top))
-sys.exit(0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 1)
+sys.exit(0 if Runner().run(suite).wasSuccessful() else 1)
 """
 
 
@@ -1438,28 +1638,48 @@ def tests_fingerprint(root):
     return tree_fingerprint(root, TESTS_SKIP_SUFFIXES)
 
 
+def run_with_outcomes(command, cwd, output, env=None, kind='suite'):
+    """Run the test command command, which prints the outcome line of TOKEN_RUNNER, and write its output without this
+    line to the file output. Result: the completed process with the key outcomes (loop_sandbox.read_outcomes)."""
+    token = loop_sandbox.outcome_token()
+    result = run_child(command, cwd, dict(os.environ if env is None else env, **{OUTCOME_TOKEN: token}), output, kind)
+    result.stderr, result.outcomes = loop_sandbox.read_outcomes(result.stderr, token)
+    Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
+    return result
+
+
+# The counts of a test measure that state a defect, and the counts that a report shows. A measure of an earlier version
+# holds no unexpected_successes.
+FAILURE_COUNTS = ('failures', 'errors', 'unexpected_successes')
+REPORTED_COUNTS = ('ran', *FAILURE_COUNTS, 'skipped')
+
+
+def summary_counts(text):
+    """The counts of the last line OK (...) or FAILED (...) of the unittest output text, by name."""
+    found = TEST_COUNTS.findall(text)
+    return {key: int(value) for key, value in re.findall(r'([a-z][a-z ]*)=(\d+)', found[-1])} if found else {}
+
+
 def test_measures(root, output, command):
     """Run the test command command in the repository root and write its output to the file output. Result: ran,
-    failures, errors, failed (a list of [kind, test identifier], kind failure or error). ValueError when the output
-    holds no line Ran N tests."""
+    failures, errors, skipped, expected_failures, unexpected_successes, failed (a list of [kind, test identifier], kind
+    failure, error or unexpected_success) and outcomes (test identifier to outcome, or null when the process gave no
+    outcome line). ValueError when the output holds no line Ran N tests."""
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
-    output.write_text(result.stdout + result.stderr, encoding='utf-8')
+    result = run_with_outcomes(command, root, output)
     ran = RAN_TESTS.search(result.stderr)
     if ran is None:
-        raise ValueError(f'the test suite gave no line "Ran N tests" (exit code {result.returncode})')
-    counts = {}
-    summary = FAILED_COUNTS.search(result.stderr)
-    for part in (summary.group(1).split(',') if summary else ()):
-        key, _, value = part.strip().partition('=')
-        if value.isdigit():
-            counts[key] = int(value)
+        raise ValueError(f'the test suite gave no line "Ran N tests" (exit code {result.returncode}, output {output})')
+    counts = summary_counts(result.stderr)
     failed = [['failure' if kind == 'FAIL' else 'error', test_id(name, inner)]
               for kind, name, inner in FAILED_TEST.findall(result.stderr)]
+    failed += [['unexpected_success', name] for name, outcome in sorted((result.outcomes or {}).items())
+               if outcome == 'unexpected_success']
     return dict(ran=int(ran.group(1)), failures=counts.get('failures', 0), errors=counts.get('errors', 0),
-                skipped=counts.get('skipped', 0), failed=failed, returncode=result.returncode,
-                output=str(output))
+                skipped=counts.get('skipped', 0), expected_failures=counts.get('expected failures', 0),
+                unexpected_successes=counts.get('unexpected successes', 0), failed=failed, outcomes=result.outcomes,
+                returncode=result.returncode, output=str(output))
 
 
 def store_key(*parts):
@@ -1467,9 +1687,19 @@ def store_key(*parts):
 
 
 def tests_key(fingerprint, scope, name=None):
-    """The key of a stored result of the tests: the SHA-256 of the content fingerprint and of the scope (suite, or kb
-    with the folder name of the knowledge base)."""
-    return store_key('tests', fingerprint, scope if scope == 'suite' else f'{scope}:{name}')
+    """The key of a stored result of the tests: the SHA-256 of the content fingerprint, of the scope (suite, or kb with
+    the folder name of the knowledge base), of the Python version and of the platform."""
+    return store_key('tests-2', fingerprint, scope if scope == 'suite' else f'{scope}:{name}', sys.version, sys.platform)
+
+
+TREE_CHANGED = ('a file of the working tree changed while the measure ran; the measure can hold values of both '
+                'contents, and the store holds no copy of it')
+
+
+def tests_reusable(tests):
+    """True for a test record without a failure, an error and an unexpected success. A failure can have a cause outside
+    the key (a full disk), so the next measure runs the tests again."""
+    return isinstance(tests, dict) and not any(tests.get(key) for key in FAILURE_COUNTS)
 
 
 def measure_store(context):
@@ -1505,16 +1735,18 @@ def tests_result(root, output, store, scope, name):
     """The measure of the tests (module text, "Reuse of measures"). Result: (value, path of the stored file that the
     value reuses, or None)."""
     if scope == 'kb' and not (Path(root) / 'tests' / name).is_dir():
-        return dict(ran=0, failures=0, errors=0, skipped=0, failed=[], returncode=None, output=None, scope=scope,
+        return dict(ran=0, failures=0, errors=0, skipped=0, failed=[], outcomes={}, returncode=None, output=None, scope=scope,
                     note=f'no folder tests/{name}: the command ran no test'), None
     fingerprint = tests_fingerprint(root)
     path = None if fingerprint is None else Path(store) / f'tests-{tests_key(fingerprint, scope, name)}.json'
     stored = stored_value(path) if path else None
-    if stored is not None and isinstance(stored.get('tests'), dict):
+    if stored is not None and tests_reusable(stored.get('tests')):
         touch(path)
         return dict(stored['tests'], reused_from=str(path)), path
     value = dict(test_measures(root, output, test_command(scope, name)), scope=scope)
-    if path is not None:
+    if path is not None and tests_fingerprint(root) != fingerprint:
+        value['not_stored'] = TREE_CHANGED
+    elif path is not None:
         write_json(path, dict(fingerprint=fingerprint, scope=scope, kb=name if scope == 'kb' else None, tests=value,
                               at=now()))
     return value, None
@@ -1528,7 +1760,7 @@ def gate_key(root, db, start, build_out, inputs):
     files = [db, start['checks'][GENERIC_CHECKS]['file'], start['checks'][KB_CHECKS]['file'],
              Path(build_out) / build.STATE_FILE, inputs['maps_index'],
              *(repo_path(root, inputs[key]) if inputs.get(key) else None for key in ('cq_file', 'cq_expect'))]
-    return store_key('gate', fingerprint, *(file_digest(file) for file in files))
+    return store_key('gate-2', fingerprint, *(file_digest(file) for file in files))
 
 
 def gate_storable(gate):
@@ -1549,7 +1781,7 @@ def measure(context):
     def failed(key, error, file):
         """Record the failed measure key in errors and in DIR/iteration-N/to-review.md at the moment of the
         failure."""
-        errors[key] = f'{type(error).__name__}: {error}'
+        errors[key] = str(error) if isinstance(error, CodeError) else f'{type(error).__name__}: {error}'
         append_review(review_file(context), f'Step {context["step"]}: measure {key} unavailable',
                       f'Iteration {context["iteration"]}, step `{context["step"]}`: the measure `{key}` gets the value '
                       f'unavailable. Cause: {errors[key]}. File: `{file}`. Output: `{folder / "measures.json"}`.')
@@ -1569,6 +1801,7 @@ def measure(context):
     measures['gate_inputs'] = inputs
     store = measure_store(context)
     reused = measures['reused'] = dict(tests=None, gate=None)
+    measures['not_stored'] = {}
     seconds = measures['seconds'] = dict(gate=None, held_out=None, tests=None)
     clock = time.monotonic()
     try:
@@ -1581,12 +1814,15 @@ def measure(context):
             reused['gate'] = str(path)
             touch(path)
         else:
-            gate = gate_measures(run_gate(db, folder, start['checks'][GENERIC_CHECKS]['file'],
+            gate = gate_measures(run_gate(root, db, folder, start['checks'][GENERIC_CHECKS]['file'],
                                           start['checks'][KB_CHECKS]['file'], inputs))
+            key_after = gate_key(root, db, start, build_out, inputs)
             measures['gate'] = dict(file=str(folder / 'gate.json'), checks=gate['checks'], violates=gate['violates'],
                                     options=gate['options'])
             measures['competency_queries'] = gate['competency_queries']
-            if path is not None and gate_storable(measures['gate']):
+            if path is not None and key_after != key:
+                measures['not_stored']['gate'] = TREE_CHANGED
+            elif path is not None and gate_storable(measures['gate']):
                 write_json(path, dict(folder=str(folder), gate=measures['gate'],
                                       competency_queries=measures['competency_queries'], at=now()))
     except Exception as error:  # a measure that fails gets the value unavailable
@@ -1599,7 +1835,7 @@ def measure(context):
             as_of = frozen_checks(start).get('as_of')
             if as_of is None:
                 raise ValueError('the frozen checks hold no key as_of')
-            measures['held_out'] = held_out_measures(db, repo_path(root, entry['held_out']), as_of, folder)
+            measures['held_out'] = held_out_measures(root, db, repo_path(root, entry['held_out']), as_of, folder)
         except Exception as error:
             measures['held_out'] = UNAVAILABLE
             failed('held_out', error, repo_path(root, entry['held_out']))
@@ -1610,6 +1846,8 @@ def measure(context):
         measures['tests'], path = tests_result(root, folder / 'tests.txt', store, scope, context.get('kb_name')
                                                or Path(entry['kb']).name)
         reused['tests'] = None if path is None else str(path)
+        if measures['tests'].get('not_stored'):
+            measures['not_stored']['tests'] = measures['tests']['not_stored']
     except Exception as error:
         measures['tests'] = UNAVAILABLE
         failed('tests', error, folder / 'tests.txt')
@@ -1620,6 +1858,10 @@ def measure(context):
         entries = build_state.get('open_work') or []
         write_json(folder / 'open-work.json', dict(file=str(state_file), open_work=entries))
         measures['build_open_work'] = dict(count=len(entries), file=str(folder / 'open-work.json'))
+    for key, cause in measures['not_stored'].items():
+        append_review(review_file(context), f'Step {context["step"]}: measure {key} not stored',
+                      f'Iteration {context["iteration"]}, step `{context["step"]}`: {cause}. '
+                      f'File: `{folder / "measures.json"}`.')
     write_json(folder / 'measures.json', measures)
     return dict(measures=str(folder / 'measures.json'),
                 unavailable=sorted(key for key in ('gate', 'competency_queries', 'held_out', 'tests', 'build_open_work')
@@ -1645,8 +1887,9 @@ def finding_key(kb, check, item):
 
 # Keys of a finding line that an older line lacks, with the value of a line without the key (read_findings).
 FINDING_LINE_DEFAULTS = (('targets', list), ('reopened_by', lambda: None), ('reopen_count', lambda: 0))
-# The highest count of commits of the key suspects of a reopened finding of another target (suspect_commits).
-MAX_SUSPECTS = 20
+# The default count of commits of the key suspects of a reopened finding of another target (suspect_commits). The key
+# max_suspects of the run configuration gives another count, or null for each commit.
+MAX_SUSPECTS = 200
 
 
 def read_findings(path):
@@ -1671,22 +1914,28 @@ def reopen(line, iteration, step, name):
                 reopen_count=(line.get('reopen_count') or 0) + 1)
 
 
-def suspect_commits(root, out, closed_by, commit):
-    """The commits of git log C..S (hash and subject, at most MAX_SUSPECTS, newest first): C is the key commit of the
-    line of DIR/iterations.jsonl of the iteration closed_by, S is commit. An empty list when a commit is absent or
-    git log fails."""
+def suspect_commits(root, out, closed_by, commit, limit=MAX_SUSPECTS):
+    """The commits of git log C..S (hash and subject, newest first): C is the key commit of the line of
+    DIR/iterations.jsonl of the iteration closed_by, S is commit. limit: the highest count of the list, None for each
+    commit. Result: suspects (the list), suspects_total (the count of the range, None when a commit is absent or git log
+    fails) and suspects_rest (the command that prints each commit when the list holds fewer, else None)."""
+    unknown = dict(suspects=[], suspects_total=None, suspects_rest=None)
     start = next((line.get('commit') for line in read_jsonl(Path(out) / 'iterations.jsonl')
                   if line.get('iteration') == closed_by), None)
     if not start or not commit:
-        return []
+        return unknown
+    span = f'{start}..{commit}'
     try:
-        result = git(root, 'log', f'--max-count={MAX_SUSPECTS}', '--format=%H%x09%s', f'{start}..{commit}')
+        result = git(root, 'log', '--format=%H%x09%s', span)
     except OSError:
-        return []
+        return unknown
     if result.returncode != 0:
-        return []
-    return [dict(commit=hash_, subject=subject) for hash_, _, subject in
-            (text.partition('\t') for text in result.stdout.splitlines() if text.strip())]
+        return unknown
+    found = [dict(commit=hash_, subject=subject) for hash_, _, subject in
+             (text.partition('\t') for text in result.stdout.splitlines() if text.strip())]
+    listed = found if limit is None else found[:limit]
+    return dict(suspects=listed, suspects_total=len(found),
+                suspects_rest=None if len(listed) == len(found) else f'git log --format="%H %s" {span}')
 
 
 def collect_defects(folder, measures):
@@ -2102,7 +2351,8 @@ def step_findings(context):
         line.update(affected=record['affected'], last_iteration=iteration)
         other.append(dict(check=line['check'], item=line['item'], targets=line['targets'],
                           closed_by=line['closed_by'],
-                          suspects=suspect_commits(root, context['out'], line['closed_by'], commit)))
+                          **suspect_commits(root, context['out'], line['closed_by'], commit,
+                                            (context.get('run_config') or {}).get('max_suspects', MAX_SUSPECTS))))
     write_jsonl(path, lines)
     imported_count = sum(1 for record in inside if record['cause'] == IMPORTED_CAUSE)
     write_json(folder / 'findings.json', dict(iteration=iteration, kb=entry['kb'], measured=measured,
@@ -2768,8 +3018,7 @@ def step_content_change(context):
                    build_runs=(previous.get('build_runs') or 1 if resumed else 0) + 1,
                    reruns_before=previous['reruns_before'] if resumed else len(build_state.get('reruns') or []))
     write_json(folder / CONTENT_CHANGE_FILE, summary)
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
-    (folder / BUILD_RERUN_OUTPUT).write_text(result.stdout + result.stderr, encoding='utf-8')
+    result = run_child(command, root, output=folder / BUILD_RERUN_OUTPUT, kind='build')
     summary['returncode'] = result.returncode
     state = {}
     if result.returncode == 0:
@@ -2812,7 +3061,14 @@ COMMIT_LOCK = threading.RLock()
 HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
 GIT_HEADER = re.compile(r'^diff --git a/(\S+) b/(\S+)$')
 # An added line that removes or renames a table, a column, a view, an index or a trigger.
-SCHEMA_REMOVAL = re.compile(r'\b(DROP\s+(TABLE|COLUMN|VIEW|INDEX|TRIGGER)|RENAME\s+(TO|COLUMN))\b', re.I)
+# SQL_GAP is the space between two words of a statement: white space and comments.
+SQL_GAP = r'(?:\s|/\*[\s\S]*?\*/|--[^\n]*\n)+'
+SCHEMA_REMOVAL = re.compile(rf'\b(DROP{SQL_GAP}(TABLE|COLUMN|VIEW|INDEX|TRIGGER)|RENAME{SQL_GAP}(TO|COLUMN))\b', re.I)
+# A statement ALTER TABLE NAME DROP ... or ALTER TABLE NAME RENAME ... over one line or several lines. NAME can hold a
+# schema prefix, quotation marks, brackets, backticks or a placeholder {name}.
+SQL_NAME = r'(?:\\?"[^"\n]+"|\\?\'[^\'\n]+\'|\[[^\]\n]+\]|`[^`\n]+`|\{[^}\n]*\}|\w+)'
+ALTER_REMOVAL = re.compile(rf'\bALTER{SQL_GAP}TABLE{SQL_GAP}(?:IF{SQL_GAP}EXISTS{SQL_GAP})?{SQL_NAME}'
+                           rf'(?:\s*\.\s*{SQL_NAME})?{SQL_GAP}(?:DROP|RENAME)\b[^;\n]*', re.I)
 # A line of a table definition in any file: a CREATE TABLE text or a column definition NAME TYPE.
 TABLE_LINE = re.compile(r'\bCREATE\s+TABLE\b|^\s*\w+\s+(TEXT|INTEGER|REAL|BLOB|NUMERIC)\b', re.I)
 # A stored key in a line of a .json or .jsonl file.
@@ -2888,7 +3144,9 @@ def schema_reasons(parsed):
     a removed or changed line of a .sql file, and a removed or changed line of a table definition (TABLE_LINE) of
     another file (a change that only adds a table or a column removes no line; a trailing comma counts as no change);
     a removed stored key (stored_keys) of a .json, .jsonl or .py file that no added line of the same file holds;
-    an added line with DROP or RENAME of a table, a column, a view, an index or a trigger."""
+    an added line with DROP or RENAME of a table, a column, a view, an index or a trigger;
+    an added statement ALTER TABLE NAME DROP or RENAME, also over several lines (ALTER_REMOVAL). A statement that a
+    program joins from several string parts on several lines gives no reason."""
     reasons = []
     for file, lines in parsed['removed'].items():
         added = parsed['added'].get(file, [])
@@ -2911,6 +3169,12 @@ def schema_reasons(parsed):
         for line in lines:
             if SCHEMA_REMOVAL.search(line):
                 reasons.append(f'{file}: the change adds the line {line.strip()!r} (removal or rename)')
+        text = '\n'.join(lines)
+        for match in ALTER_REMOVAL.finditer(text):
+            first, last = (text.count('\n', 0, position) for position in (match.start(), match.end()))
+            if not any(SCHEMA_REMOVAL.search(line) for line in lines[first:last + 1]):
+                reasons.append(f'{file}: the change adds the statement {" ".join(match.group(0).split())!r} (removal or '
+                               f'rename)')
     return reasons
 
 
@@ -2966,9 +3230,17 @@ def copy_tracked(root, tree, revision='HEAD'):
         raise ValueError(f'git init {tree}: {made.stderr.strip()}')
 
 
-def run_tests(tree, ids, output):
-    """Run the tests ids in the folder tree (python -B -m unittest; tree/tests is on the module path, so the
-    identifiers of unittest discover -s tests resolve). Result: ids, returncode, ran, passed, output."""
+NO_SANDBOX = '--no-sandbox'
+
+
+def run_tests(tree, ids, output, required=()):
+    """Run the tests ids in the folder tree (tree/tests is on the module path, so the identifiers of unittest discover
+    -s tests resolve). required: the tests of the finding; each one also runs. passed needs the exit code 0, at least
+    one test with the outcome passed, and the outcome passed for each test of required (benchmark.test_outcome). The
+    tests run in the sandbox of kb/loop_sandbox.py. Without a sandbox no test runs, and reason names the cause and the
+    option NO_SANDBOX. Result: isolation (the name of the sandbox program, or none), ids, returncode, ran, passed_count,
+    skipped, outcomes, finding_test (identifier to outcome), passed, output, and reason when passed is false."""
+    ids = list(dict.fromkeys([*ids, *(benchmark.test_scope(item) or item for item in required)]))
     if not ids:
         return dict(ids=[], returncode=None, ran=0, passed=False, output=None, reason='the change names no test')
     try:
@@ -2978,28 +3250,60 @@ def run_tests(tree, ids, output):
         return dict(ids=ids, returncode=None, ran=0, passed=False, output=None, reason=str(error))
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join(str(p) for p in loop_custody.test_search_roots(tree))
-    if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
-        import loop_sandbox
+    context = CHILD_CONTEXT.get()
+    isolation = dict(isolation='none', option=NO_SANDBOX)
+    if context['sandbox'] or os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
         try:
-            result = loop_sandbox.run(tree, ids)
+            with running_record(['sandboxed tests', *ids], os.getpid(), 'trial', output):
+                result = loop_sandbox.run(tree, ids, timeout=context['limits'].get('trial'))
+        except loop_sandbox.SandboxTimeout as error:
+            Path(output).write_text(error.args[1], encoding='utf-8')
+            return dict(ids=ids, returncode=None, ran=0, passed=False, output=str(output),
+                        reason=f'{error.args[0]} (key time_limits.trial of the run configuration, output {output})')
         except loop_sandbox.SandboxUnavailable as error:
             Path(output).write_text(f'Test sandbox unavailable: {error}\n', encoding='utf-8')
-            return dict(ids=ids, returncode=126, ran=0, passed=False, output=str(output),
-                        sandbox_unavailable=True, reason=str(error))
+            return dict(ids=ids, returncode=126, ran=0, passed=False, output=str(output), isolation=None,
+                        sandbox_unavailable=True, reason=f'no test ran: the test sandbox is not available ({error}). '
+                        f'The option {NO_SANDBOX} of the command runs the tests of a patch with all rights of the user')
+        isolation = dict(isolation=result.isolation)
+        Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
     else:
-        result = subprocess.run([sys.executable, '-B', '-m', 'unittest', *ids], cwd=tree, env=env,
-                                capture_output=True, text=True)
-    Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
+        result = run_with_outcomes([sys.executable, '-B', '-c', TOKEN_RUNNER + loop_sandbox.NAMED_TESTS, *ids], tree,
+                                   output, env, 'trial')
     ran = RAN_TESTS.search(result.stderr)
-    count = int(ran.group(1)) if ran else 0
-    return dict(ids=ids, returncode=result.returncode, ran=count, passed=result.returncode == 0 and count > 0,
-                output=str(output))
+    outcomes = result.outcomes
+    counts = Counter((outcomes or {}).values())
+    record = dict(ids=ids, **isolation, returncode=result.returncode, ran=int(ran.group(1)) if ran else 0,
+                  passed_count=counts['passed'], skipped=counts['skipped'], outcomes=outcomes,
+                  finding_test={item: benchmark.test_outcome(outcomes, item) for item in required}, passed=False,
+                  output=str(output))
+    open_items = [f'the test of the finding {item} has the outcome {outcome}'
+                  for item, outcome in record['finding_test'].items() if outcome != 'passed']
+    if outcomes is None:
+        record['reason'] = (f'the test process gave no outcome of its tests (exit code {result.returncode}, output '
+                            f'{output})')
+    elif result.returncode != 0:
+        record['reason'] = '; '.join([f'the tests of the change failed (exit code {result.returncode}, output '
+                                      f'{output})', *open_items])
+    elif open_items:
+        record['reason'] = f'{"; ".join(open_items)} (output {output})'
+    elif not counts['passed']:
+        record['reason'] = f'no test of the change passed: {dict(counts)} (output {output})'
+    else:
+        record['passed'] = True
+    return record
 
 
-def trial(root, patch, files, tests, folder):
+def test_items(keys):
+    """The items of the finding keys whose check is a test (check name tests.KIND)."""
+    return [key['item'] for key in keys if str(key.get('check')).startswith(f'{MEASURE_PREFIX["tests"]}.')
+            and isinstance(key.get('item'), str)]
+
+
+def trial(root, patch, files, tests, folder, required=()):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
-    (copy_tracked), then run the tests of the change (change_tests) there. The copy leaves the working tree of root unchanged; the command removes the copy
-    after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
+    (copy_tracked), then run the tests of the change (change_tests) and the tests required of its finding (run_tests)
+    there. The copy leaves the working tree of root unchanged; the command removes the copy after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3019,7 +3323,7 @@ def trial(root, patch, files, tests, folder):
         if made.returncode != 0:
             return dict(check=False, check_output=made.stderr.strip(), test_result=None)
         return dict(check=True, check_output='',
-                    test_result=run_tests(tree, change_tests(tree, files, tests), folder / 'tests.txt'))
+                    test_result=run_tests(tree, change_tests(tree, files, tests), folder / 'tests.txt', required))
     finally:
         if tree.exists():
             shutil.rmtree(tree)
@@ -3110,16 +3414,35 @@ def message_parts(files, reason):
     return scope, title
 
 
-def commit_message(iteration, files, reason):
+def commit_message(iteration, files, reason, round_number=None):
     """The commit message TYPE(SCOPE): CHANGE of a change: type fix, the scope and the title of message_parts and the
-    iteration."""
+    iteration, or the round of a proposal of a round check that names no iteration."""
     scope, title = message_parts(files, reason)
-    return f'fix({scope}): iteration {iteration}, {title}'
+    origin = f'round {round_number}' if iteration is None and round_number is not None else f'iteration {iteration}'
+    return f'fix({scope}): {origin}, {title}'
 
 
-def last_subject(root):
-    result = git(root, 'log', '-1', '--format=%s')
-    return result.stdout.strip() if result.returncode == 0 else None
+def commit_of_patch(root, patch, files, subject, tag, excluded=()):
+    """The commit of the range TAG..HEAD (HEAD without tag) that holds the change of the file patch, else None: its
+    subject equals subject, its files equal files, no other record names it (excluded), and the patch on the tree of its
+    parent gives the tree of the commit. A later commit of another writer and an equal subject change no result."""
+    log = git(root, 'log', '--format=%H %s', f'{tag}..HEAD' if tag else 'HEAD')
+    if log.returncode != 0:
+        raise ValueError(f'git log: {log.stderr.strip()}')
+    for line in log.stdout.splitlines():
+        commit, _, text = line.partition(' ')
+        if text != subject or commit in excluded or commit_files(root, commit) != sorted(files):
+            continue
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / 'index'))
+            for args in (['read-tree', f'{commit}^'], ['apply', '--cached', str(Path(patch).resolve())],
+                         ['write-tree']):
+                done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
+                if done.returncode != 0:
+                    break
+        if done.returncode == 0 and done.stdout.strip() == git(root, 'rev-parse', f'{commit}^{{tree}}').stdout.strip():
+            return commit
+    return None
 
 
 def change_errors(change):
@@ -3220,7 +3543,9 @@ def scope_check(root, files, finding_keys, findings_files):
     if scope == 'generic':
         found = ', '.join(targets) or 'no target'
         if not finding_keys:
-            errors.append(f'scope generic: the change names no finding key (targets found: {found}); {GENERIC_RULE}')
+            errors.append(f'scope generic: the change names no finding key (targets found: {found}): the key '
+                          f'finding_keys is empty. An entry of this key holds kb, check, item and cause of a line of a '
+                          f'findings file; {GENERIC_RULE}')
         elif len(targets) < MIN_GENERIC_TARGETS:
             errors.append(f'scope generic: code found the targets {found}; {GENERIC_RULE}')
     else:
@@ -3333,8 +3658,12 @@ def process_change(context, number, finding, target_files):
         return failed('; '.join(errors))
     message = commit_message(iteration, files, change['reason'])
     if earlier and earlier.get('status') == 'applying':
-        if last_subject(root) == message:
-            result.update(earlier, status='applied', commit=git(root, 'rev-parse', 'HEAD').stdout.strip())
+        others = {(stored_value(path) or {}).get('commit') for path in result_file.parent.glob('*.result.json')
+                  if path != result_file}
+        tag = (context['outputs'].get('start') or {}).get('tag')
+        commit = commit_of_patch(root, patch, files, message, tag, others)
+        if commit:
+            result.update(earlier, status='applied', commit=commit)
             write_json(result_file, result)
             return result
         if undo_interrupted_apply(root, patch, files):
@@ -3353,14 +3682,12 @@ def process_change(context, number, finding, target_files):
         dirty = dirty_error(root, files)
         if dirty:
             keep.append(dirty)
-    tried = trial(root, patch, files, change['tests'], folder / 'trials' / str(number))
+    tried = trial(root, patch, files, change['tests'], folder / 'trials' / str(number), test_items(keys))
     if not tried['check']:
         return failed(f'git apply --check of {patch} failed on a copy of the tracked files: {tried["check_output"]}')
     result['test_result'] = tried['test_result']
     if not tried['test_result']['passed']:
-        cause = tried['test_result'].get('reason') or (
-            f'the tests of the change failed (exit code {tried["test_result"]["returncode"]}, output '
-            f'{tried["test_result"]["output"]})')
+        cause = tried['test_result']['reason']
         keep.append(cause)
         append_review(review_file(context), f'Step builder-change: tests of change {number}',
                       f'Iteration {iteration}, finding `{finding["check"]}`: {cause}. The change stays a proposal. '
@@ -3522,32 +3849,40 @@ def apply_proposal(root, path, findings=()):
         raise Refusal([str(error)]) from error
     if own.is_file() and own not in findings_files:
         findings_files.append(own)
+    absent = []
+    for name in proposal.get('findings_files') or []:
+        name = paths.local(name).resolve()
+        if name.is_file() and name not in findings_files:
+            findings_files.append(name)
+        elif not name.is_file():
+            absent.append(str(name))
     scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
     result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
                   scope=scope['scope'], kb=scope['kb'], targets=scope['targets'],
-                  findings=[str(name) for name in findings_files], evidence=scope['lines'])
+                  findings=[str(name) for name in findings_files], absent_findings_files=absent,
+                  evidence=scope['lines'])
     check = git(root, 'apply', '--check', str(patch))
     dirty = dirty_error(root, files)
     if scope['errors']:
-        result.update(status='refused', cause='; '.join(scope['errors']))
+        result.update(status='refused', cause='; '.join(scope['errors'] + [
+            f'the proposal names the findings file {name}, which is absent' for name in absent]))
     elif check.returncode != 0:
         result.update(status='refused', cause=f'git apply --check: {check.stderr.strip()}')
     elif dirty:
         result.update(status='refused', cause=dirty)
     else:
-        tried = trial(root, patch, files, proposal['tests'], folder)
+        tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))
         result['test_result'] = tried['test_result']
         if not tried['check']:
             result.update(status='refused', cause=f'git apply --check on a copy: {tried["check_output"]}')
         elif not tried['test_result']['passed']:
-            result.update(status='refused', cause=tried['test_result'].get('reason') or (
-                f'a test failed (exit code {tried["test_result"]["returncode"]}, output '
-                f'{tried["test_result"]["output"]})'))
+            result.update(status='refused', cause=tried['test_result']['reason'])
         else:
             try:
                 result.update(status='applied', commit=apply_to_repo(
-                    root, patch, files, commit_message(proposal['iteration'], files, proposal['reason'])))
+                    root, patch, files, commit_message(proposal['iteration'], files, proposal['reason'],
+                                                             proposal.get('round'))))
             except ValueError as error:
                 result.update(status='refused', cause=str(error))
     write_json(path.parent / f'{path.stem}.apply.json', result)
@@ -3559,9 +3894,12 @@ def main_apply(argv, root):
     parser.add_argument('--proposal', type=Path, required=True, metavar='FILE', help='proposal file P-K.json')
     parser.add_argument('--findings', type=Path, action='append', default=[], metavar='FILE',
                         help='findings file findings.jsonl of another output folder, any count')
+    parser.add_argument(NO_SANDBOX, action='store_true',
+                        help='run the tests of a patch without the sandbox, with all rights of the user')
     a = parser.parse_args(argv)
     try:
-        code, result = apply_proposal(root, a.proposal, a.findings)
+        with child_context(sandbox=not a.no_sandbox):
+            code, result = apply_proposal(root, a.proposal, a.findings)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
@@ -3655,6 +3993,53 @@ NOT_MEASURED = 'not measured'
 ABSENT = 'absent'
 
 
+def scorer_files(tree):
+    """The files of the measure code in the folder tree: kb/benchmark.py and each module of kb/ that it imports,
+    directly or through another module."""
+    folder, found, names = Path(tree) / 'kb', [], ['benchmark']
+    while names:
+        path = folder / f'{names.pop()}.py'
+        name = f'kb/{path.name}'
+        if name in found or not path.is_file():
+            continue
+        found.append(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                names += [alias.name.split('.')[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names.append(node.module.split('.')[0])
+    return sorted(found)
+
+
+def scorer_change(root, tree, before, after):
+    """The files of the measure code of tree (scorer_files) that differ between the commits before and after."""
+    files = scorer_files(tree)
+    if not files or not before or not after:
+        return []
+    listed = git(root, 'diff', '--name-only', before, after, '--', *files)
+    if listed.returncode != 0:
+        raise ValueError(f'git diff {before} {after}: {listed.stderr.strip()}')
+    return listed.stdout.split()
+
+
+def scorer_text(files):
+    """The review text of a change of the measure code."""
+    return (f'the change touches the measure code {", ".join(files)}. The measure code of the start commit gives the '
+            f'values of both sides; this check does not measure the changed measure code')
+
+
+def score_side(root, folder, side, targets, scorer):
+    """Score the database OUT/SIDE/kb.sqlite3 of the generalization check of one iteration with the measure code
+    scorer into OUT/SIDE/score. Result: the record of run_probe_benchmark."""
+    folder = Path(folder) / side
+    profile = dict(name='check', targets=targets, db=str(folder / 'kb.sqlite3'), agents=False)
+    index = folder / 'build' / 'spans' / 'maps' / '_index.json'
+    if index.is_file():
+        profile['maps'] = dict(index=str(index), source_dir=str(folder / 'build'))
+    write_json(folder / PROBE_PROFILE, profile)
+    return run_probe_benchmark(root, folder / PROBE_PROFILE, folder / 'score', folder / 'kb.sqlite3', scorer)
+
+
 def benchmark_command(tree, targets, folder):
     """The command kb/benchmark.py run of the folder tree on the targets, with --out folder, --db folder/kb.sqlite3 and
     --no-agents: the check reads only the measures M1 to M5 that code computes, and the run starts no agent outside the
@@ -3684,17 +4069,16 @@ def run_benchmark(tree, targets, folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     command = benchmark_command(tree, targets, folder)
-    done = subprocess.run(command, cwd=tree, capture_output=True, text=True)
-    (folder / 'benchmark.txt').write_text(done.stdout + done.stderr, encoding='utf-8')
+    done = run_child(command, tree, output=folder / 'benchmark.txt', kind='benchmark')
     return dict(command=command, returncode=done.returncode, output=str(folder / 'benchmark.txt'))
 
 
-def compare_runs(before, after, tolerance=0):
-    """Run kb/benchmark.py compare --tolerance TOLERANCE before after (BENCHMARK). Result: the JSON result of the
+def compare_runs(before, after, tolerance=0, scorer=None):
+    """Run kb/benchmark.py compare --tolerance TOLERANCE before after (the file scorer, else BENCHMARK). Result: the JSON result of the
     command. ValueError for an exit code other than 0 (check passed), 1 (check failed) and COMPARE_NO_RESULT (check
     without result: passed null) or for an output without JSON."""
-    done = subprocess.run([sys.executable, '-B', str(BENCHMARK), 'compare', '--tolerance', str(tolerance), str(before),
-                           str(after)], capture_output=True, text=True)
+    done = run_child([sys.executable, '-B', str(scorer or BENCHMARK), 'compare', '--tolerance', str(tolerance), str(before),
+                      str(after)], kind='benchmark')
     if done.returncode not in (0, 1, COMPARE_NO_RESULT):
         raise ValueError(f'kb/benchmark.py compare: exit code {done.returncode}: {done.stderr.strip()}')
     try:
@@ -3703,8 +4087,14 @@ def compare_runs(before, after, tolerance=0):
         raise ValueError(f'kb/benchmark.py compare: no JSON output ({error})') from None
 
 
+def test_record(tests):
+    """The keys of a test measure that benchmark.compare_tests reads, or None without a measure."""
+    return {key: tests[key] for key in (*REPORTED_COUNTS, 'failed', 'outcomes') if key in tests} \
+        if isinstance(tests, dict) else None
+
+
 def write_test_counts(measures_file, folder):
-    """Write the test counts (ran, failures, errors) of the measures file measures_file into folder/tests.json. No
+    """Write the test counts, failed and outcomes of the measures file measures_file into folder/tests.json. No
     file when the measures file or its test counts are absent. Result: the path or None."""
     measures = read_json_file(measures_file)
     tests = (measures or {}).get('tests')
@@ -3712,7 +4102,7 @@ def write_test_counts(measures_file, folder):
     path.unlink(missing_ok=True)
     if not isinstance(tests, dict):
         return None
-    write_json(path, {key: tests.get(key) for key in ('ran', 'failures', 'errors')})
+    write_json(path, test_record(tests))
     return path
 
 
@@ -3812,11 +4202,13 @@ def revert_applied_changes(context, folder):
 def generalization_check(context, outputs):
     """The generalization check of the key generalization (targets, out) of the iteration file. The command copies the
     tracked files of the tag of step start and of HEAD (copy_tracked) into OUT/trees/before and OUT/trees/after, moves
-    an earlier folder OUT/SIDE aside (move_side_aside), runs kb/benchmark.py run of each copy on the targets with --out
-    OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3 (run_benchmark: the run builds the database from the targets)
-    and removes the copies. The command writes the test counts of step measure into
-    OUT/before/tests.json and of step measure-after into OUT/after/tests.json, then runs kb/benchmark.py compare
-    OUT/before OUT/after (compare_runs). A failed check turns each applied change of the iteration into a proposal
+    an earlier folder OUT/SIDE aside (move_side_aside), and runs kb/benchmark.py run of each copy on the targets with
+    --out OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3 (run_benchmark: the run builds the database from the
+    targets). Then one measure code scores both databases into OUT/SIDE/score (score_side): kb/benchmark.py of the tag
+    (key scorer; the running code when the tag holds no such file). The keys scorer_changed and scorer_files name a
+    change of this code between the two commits. The command writes the test record of step measure into
+    OUT/before/score/tests.json and of step measure-after into OUT/after/score/tests.json, runs kb/benchmark.py compare
+    on both score folders (compare_runs) and removes the copies. A failed check turns each applied change of the iteration into a proposal
     (revert_applied_changes). A run or a compare that fails, or a compare without result (passed null: a measure of M1
     to M5 without value in one run folder, or no measure of M1 to M5 with a value in both), gives the status
     unavailable. The key not_measured lists the measures with the move not measured (no entry in both run folders): a
@@ -3834,7 +4226,8 @@ def generalization_check(context, outputs):
             and earlier.get('tag') == tag):
         return revert_failed_check(context, folder, earlier)
     check = dict(iteration=iteration, targets=targets, out=str(folder), tag=tag, head=None, runs={}, test_counts={},
-                 compare=None, status=None, worse=[], unavailable=[], not_measured=[], reverted=[], errors=[],
+                 scorer=None, scorer_changed=None, scorer_files=[], compare=None, status=None, worse=[], unavailable=[],
+                 not_measured=[], reverted=[], errors=[],
                  file=str(folder / GENERALIZATION_FILE))
     head = git(root, 'rev-parse', 'HEAD')
     if head.returncode == 0:
@@ -3861,27 +4254,35 @@ def generalization_check(context, outputs):
                                        f'{run_result["output"]})')
         except Exception as error:
             check['errors'].append(f'{side}: {type(error).__name__}: {error}')
-        finally:
-            if tree.exists():
-                shutil.rmtree(tree)
-    for side, measures_file in (('before', (context['outputs'].get('measure') or {}).get('measures')),
-                                ('after', outputs.get('measures'))):
-        written = write_test_counts(measures_file, folder / side)
-        check['test_counts'][side] = str(written) if written else None
-    if not check['errors']:
-        try:
-            check['compare'] = compare_runs(folder / 'before', folder / 'after')
-        except Exception as error:
-            check['errors'].append(f'compare: {type(error).__name__}: {error}')
+    tree = folder / 'trees' / 'before'
+    scorer = tree / 'kb' / 'benchmark.py'
+    scorer = scorer if scorer.is_file() else None
+    try:
+        if not check['errors']:
+            check['scorer'] = f'kb/benchmark.py of {tag}' if scorer else 'kb/benchmark.py of the running code'
+            check['scorer_files'] = scorer_change(root, tree, tag, check['head'])
+            check['scorer_changed'] = bool(check['scorer_files'])
+            if check['scorer_changed']:
+                append_review(review_file(context), 'Step measure-after: the change touches the measure code',
+                              f'Iteration {iteration}: {scorer_text(check["scorer_files"])}. File: `{check["file"]}`.')
+        for side in ('before', 'after') if not check['errors'] else ():
+            scored = score_side(root, folder, side, targets, scorer)
+            check['runs'][side]['score'] = scored
+            if scored['returncode'] != 0:
+                check['errors'].append(f'{side}: the measure code gave the exit code {scored["returncode"]} (output '
+                                       f'{scored["output"]})')
+        compare_generalization(context, check, folder, outputs, scorer)
+    except Exception as error:
+        check['errors'].append(f'score: {type(error).__name__}: {error}')
+    finally:
+        shutil.rmtree(folder / 'trees', ignore_errors=True)
     if not check['errors']:
         check['worse'] = check['compare'].get('worse', [])
         check['unavailable'] = check['compare'].get('unavailable', [])
         check['not_measured'] = [entry['code'] for entry in check['compare'].get('measures', [])
                                  if entry.get('move') in (NOT_MEASURED, ABSENT)]
         if check['compare'].get('passed') is None and not check['worse']:
-            check['errors'].append(f'compare: no result; the measures {", ".join(check["unavailable"])} have no value '
-                                   f'in one of the run folders' if check['unavailable'] else
-                                   'compare: no result; no measure of M1 to M5 has a value in both run folders')
+            check['errors'].append(f'compare: no result; {result_cause(check["compare"])}')
     if check['errors']:
         check['status'] = UNAVAILABLE
         append_review(review_file(context), 'Step measure-after: generalization check unavailable',
@@ -3896,6 +4297,19 @@ def generalization_check(context, outputs):
                       f'The command turns each applied change into a proposal. File: `{check["file"]}`.')
         return revert_failed_check(context, folder, check)
     return check
+
+
+def compare_generalization(context, check, folder, outputs, scorer):
+    """Write the test records of both sides beside their scores and compare the two scores (compare_runs)."""
+    for side, measures_file in (('before', (context['outputs'].get('measure') or {}).get('measures')),
+                                ('after', outputs.get('measures'))):
+        written = write_test_counts(measures_file, folder / side / 'score')
+        check['test_counts'][side] = str(written) if written else None
+    if not check['errors']:
+        try:
+            check['compare'] = compare_runs(folder / 'before' / 'score', folder / 'after' / 'score', scorer=scorer)
+        except Exception as error:
+            check['errors'].append(f'compare: {type(error).__name__}: {error}')
 
 
 def revert_failed_check(context, folder, check):
@@ -4002,7 +4416,7 @@ def step_close(context):
     path = Path(context['out']) / 'findings.jsonl'
     lines = read_findings(path)
     result = dict(iteration=iteration, kb=entry['kb'], measured=measured, closed=[], reopened=[], opened=[],
-                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[],
+                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[], test_not_passed=[],
                   reopened_other_target=[], against=against_of(context))
     start = read_json_file((context['outputs'].get('start') or {}).get('records'))
     start = start.get('digests') if isinstance(start, dict) else None
@@ -4033,6 +4447,12 @@ def step_close(context):
                 continue
             if not measured_by(line['check'], measured):
                 result['unmeasured'].append(finding_brief(line))
+                continue
+            items = test_items([line])
+            outcome = benchmark.test_outcome(measures['tests'].get('outcomes'), items[0]) if items else 'passed'
+            if outcome != 'passed':
+                result['test_not_passed'].append(dict(finding_brief(line),
+                                                      outcome=outcome or 'identifiers not recorded'))
                 continue
             extracted = []
             if line['cause'] == 'content':
@@ -4080,6 +4500,7 @@ def step_close(context):
     return dict(close=str(folder / CLOSE_FILE), file=str(path),
                 **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'open_without_passage',
                                                      'no_record', 'no_iteration_record', 'unmeasured',
+                                                     'test_not_passed',
                                                      'reopened_other_target')})
 
 
@@ -4125,15 +4546,15 @@ def measure_summary(outputs):
         for check, value in gate['checks'].items():
             defects = value.get('defects')
             checks[check] = dict(status=value.get('status'), defects=defects if defects == UNAVAILABLE else sum(
-                defects.values()))
+                defects.values()), **{key: value[key] for key in GATE_INFORMATION if value.get(key)})
     tests = measures.get('tests')
     open_work = measures.get('build_open_work')
     return dict(file=str(path), gate=checks, competency_queries=measures.get('competency_queries', UNAVAILABLE),
                 held_out=measures.get('held_out'),
-                tests=tests if not isinstance(tests, dict) else {key: tests[key] for key in ('ran', 'failures',
-                                                                                             'errors')},
+                tests=tests if not isinstance(tests, dict) else {key: tests[key] for key in REPORTED_COUNTS
+                                                                 if key in tests},
                 build_open_work=open_work.get('count') if isinstance(open_work, dict) else open_work,
-                errors=measures.get('errors', {}))
+                errors=measures.get('errors', {}), not_stored=measures.get('not_stored', {}))
 
 
 def failed_checks(summary, step, close):
@@ -4142,23 +4563,29 @@ def failed_checks(summary, step, close):
     failed = []
     if isinstance(summary, dict):
         if isinstance(summary['gate'], dict):
-            failed += [dict(step=step, check=check, status=value['status'], defects=value['defects'])
-                       for check, value in summary['gate'].items() if value['status'] in ('FAIL', 'ERROR')]
+            failed += [dict(value, step=step, check=check) for check, value in summary['gate'].items()
+                       if value['status'] in ('FAIL', 'ERROR', 'UNDETERMINED') or value.get('information')]
         if isinstance(summary['competency_queries'], dict):
-            failed += [dict(step=step, check=check, status=value['status'], not_passed=value.get('not_passed'))
-                       for check, value in summary['competency_queries'].items()
-                       if isinstance(value, dict) and value.get('status') != 'PASS']
+            keys = ('status', 'not_passed', 'no_level', 'without_block', *GATE_INFORMATION)
+            failed += [dict(step=step, check=check, **{key: value[key] for key in keys if value.get(key) is not None})
+                       for check, value in summary['competency_queries'].items() if isinstance(value, dict)
+                       and (value.get('status') != 'PASS' or value.get('information') or value.get('no_level')
+                            or value.get('without_block'))]
         held_out = summary.get('held_out')
         if isinstance(held_out, dict) and held_out.get('not_passed'):
             failed.append(dict(step=step, check='held_out', not_passed=held_out['not_passed']))
         tests = summary['tests']
-        if isinstance(tests, dict) and (tests['failures'] or tests['errors']):
-            failed.append(dict(step=step, check='tests', failures=tests['failures'], errors=tests['errors']))
+        if isinstance(tests, dict) and any(tests.get(key) for key in FAILURE_COUNTS):
+            failed.append(dict(step=step, check='tests', **{key: tests[key] for key in FAILURE_COUNTS if key in tests}))
     for item in (close or {}).get('open_without_passage', []):
         failed.append(dict(step='close', check='closure.cited_extracted_passage', finding=item['check'],
                            item=item['item'], cited=item['cited'], records=item.get('records', [])))
     for item in (close or {}).get('no_record', []):
         failed.append(dict(step='close', check='closure.record_of_item', finding=item['check'], item=item['item']))
+    for item in (close or {}).get('test_not_passed', []):
+        failed.append(dict(step='close', check='tests.outcome', finding=item['check'], item=item['item'],
+                           outcome=item['outcome'],
+                           cause=f'the finding stays open: its test has the outcome {item["outcome"]}, not passed'))
     for item in (close or {}).get('no_iteration_record', []):
         failed.append(dict(step='close', check='closure.record_of_iteration', finding=item['check'],
                            item=item['item'], cause=item['cause']))
@@ -4238,6 +4665,7 @@ def step_report(context):
         unavailable.append(dict(step='measure-after', measure='generalization',
                                 error='; '.join(generalization.get('errors') or [])))
     tasks = finish_tasks(out / f'iteration-{iteration}' / TASKS_FILE)
+    cleanup = cleanup_iteration(context)
     round_info = context.get('round') or {}
     report = dict(
         identity=dict(kb=entry['kb'], iteration=iteration,
@@ -4261,6 +4689,7 @@ def step_report(context):
                       no_record=(close or {}).get('no_record', []),
                       no_iteration_record=(close or {}).get('no_iteration_record', []),
                       unmeasured=(close or {}).get('unmeasured', []),
+                      test_not_passed=(close or {}).get('test_not_passed', []),
                       imported_open=sum(1 for record in all_lines if record.get('cause') == IMPORTED_CAUSE
                                         and record['status'] in OPEN_STATUSES),
                       reopened_other_target=dict(
@@ -4290,12 +4719,13 @@ def step_report(context):
                                   if task.get('agent') and task.get('origin') != 'code'),
                   task_seconds=sum(task['seconds'] for task in tasks if isinstance(task.get('seconds'), (int, float))),
                   iteration_seconds=seconds_between((line or {}).get('start'), end),
+                  cleanup=dict(removed=len(cleanup['removed']), bytes=cleanup['bytes'],
+                               kept_before_loop=cleanup.get('kept_before_loop'), file=str(folder / 'report' / CLEANUP_FILE)),
                   measures={name: {key: (outputs.get(name) or {}).get(key) for key in ('seconds', 'reused')}
                             for name in ('measure', 'measure-after')}))
     report['sections'] = [key for key, _ in REPORT_SECTIONS]
     write_json(folder / REPORT_FILE, report)
     (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
-    cleanup = cleanup_iteration(context)
     return dict(report=str(folder / REPORT_TEXT), report_json=str(folder / REPORT_FILE),
                 database_commit=database['status'], commit=report['identity']['commit_at_end'],
                 cleanup=str(folder / 'report' / CLEANUP_FILE), cleanup_bytes=cleanup['bytes'])
@@ -4336,8 +4766,9 @@ def cleanup_iteration(context):
     folders older than the last KEEP_ITERATIONS iterations, except KEPT_ITERATION_FILES; the stored measures that the
     last KEEP_ITERATIONS iterations did not use; the records of build steps that kb/build.py --rerun replaced before
     the last KEEP_ITERATIONS reruns; the agent work entries of BUILD_OUT/work/STEP/ older than the last
-    KEEP_ITERATIONS iterations. The database, the source files and the source lists stay. Result: the removed paths
-    with their sizes, written into DIR/iteration-N/report/CLEANUP_FILE."""
+    KEEP_ITERATIONS iterations. An entry of the build folder that is older than the first iteration of DIR stays (key
+    kept_before_loop). The database, the source files and the source lists stay. Result: the removed paths with their
+    sizes, written into DIR/iteration-N/report/CLEANUP_FILE."""
     root, entry, iteration = context['root'], context['entry'], context['iteration']
     out = Path(context['out'])
     build_out = repo_path(root, entry['build_out'])
@@ -4365,8 +4796,19 @@ def cleanup_iteration(context):
             for child in sorted(folder.iterdir()):
                 if child.name not in KEPT_ITERATION_FILES:
                     remove(child)
-    start = out / f'iteration-{max(oldest_kept, 1)}' / 'start'
-    cutoff = start.stat().st_mtime if start.exists() else None
+    start = out / f'iteration-{oldest_kept}' / 'start'
+    cutoff = start.stat().st_mtime if oldest_kept > 1 and start.exists() else None
+    # An entry of the build folder before the first iteration of this folder belongs to a build outside the loop.
+    first = next((line.get('start') for line in read_jsonl(out / 'iterations.jsonl')), None)
+    loop_start = datetime.fromisoformat(first).timestamp() if first else None
+    kept = {}
+
+    def outside_loop(path):
+        return loop_start is None or tree_mtime(path) < loop_start
+
+    def keep(path):
+        kept.setdefault(str(path.parent), []).append(path.name)
+
     store = measure_store(context)
     if cutoff is not None and store.is_dir():
         for path in sorted(store.glob('*.json')):
@@ -4382,18 +4824,24 @@ def cleanup_iteration(context):
         for path in sorted(folder.glob('*before-rerun-*')) if folder.is_dir() else []:
             match = BEFORE_RERUN.search(path.name)
             if match and int(match.group(1)) <= reruns - KEEP_ITERATIONS:
-                remove(path)
+                keep(path) if outside_loop(path) else remove(path)
     work = build_out / 'work'
     review = (build_out / build.REVIEW_DIR).resolve()
-    if cutoff is not None and work.is_dir():
+    if work.is_dir():
         for step in sorted(work.iterdir()):
             if not step.is_dir() or step.resolve() == review:
                 continue
             for child in sorted(step.iterdir()):
-                if tree_mtime(child) < cutoff:
+                if outside_loop(child):
+                    keep(child)
+                elif cutoff is not None and tree_mtime(child) < cutoff:
                     remove(child)
     result = dict(iteration=iteration, keep_iterations=KEEP_ITERATIONS, removed=removed,
-                  bytes=sum(item['bytes'] for item in removed), errors=errors, at=now())
+                  bytes=sum(item['bytes'] for item in removed), errors=errors, at=now(),
+                  kept_before_loop=dict(count=sum(map(len, kept.values())), folders={
+                      name: sorted(names) for name, names in sorted(kept.items())}, cause=None if not kept else
+                      'no line of iterations.jsonl gives the start of the loop' if loop_start is None else
+                      f'older than the start of the first iteration of the loop ({first})'))
     folder = out / f'iteration-{iteration}' / 'report'
     write_json(folder / CLEANUP_FILE, result)
     for error in errors:
@@ -4547,27 +4995,30 @@ def new_round(root, rounds, data):
 
 
 def round_start_tests(root, rdir, record):
-    """The full test suite 1 time at the start of a round (module text): without a stored result of the suite for the
-    key fingerprint of the round record in RDIR/measure-cache/, run the suite (output RDIR/round-N/start-tests.txt)
-    and store the result. Result: the path of the stored file, or None without a fingerprint or without the line Ran N
-    tests (the cause goes to the error output)."""
+    """The full test suite at the start of a round (module text): the test record in RDIR/round-N/start-tests.json. The
+    record comes from a stored result of the suite for the key fingerprint of the round record in RDIR/measure-cache/
+    (tests_reusable), else from 1 run of the suite (output RDIR/round-N/start-tests.txt), which also goes into the
+    store. The cleanup of an iteration removes no file of a round folder. Result: the path of the file, or None without
+    a fingerprint or without the line Ran N tests (the cause goes to the error output)."""
     fingerprint = record.get('fingerprint')
     if not fingerprint:
         print(f'round {record["round"]}: no content fingerprint (Git not available); the command runs no test suite',
               file=sys.stderr)
         return None
+    folder = round_folder(rdir, record['round'])
     path = Path(rdir) / MEASURE_CACHE / f'tests-{tests_key(fingerprint, "suite")}.json'
     stored = stored_value(path)
-    if stored is not None and isinstance(stored.get('tests'), dict):
-        return str(path)
-    output = round_folder(rdir, record['round']) / START_TESTS
-    try:
-        value = dict(test_measures(root, output, test_command('suite')), scope='suite')
-    except (OSError, ValueError) as error:
-        print(f'round {record["round"]}: the test suite gave no result ({error}); output {output}', file=sys.stderr)
-        return None
-    write_json(path, dict(fingerprint=fingerprint, scope='suite', kb=None, tests=value, at=now()))
-    return str(path)
+    if stored is None or not tests_reusable(stored.get('tests')):
+        output = folder / START_TESTS
+        try:
+            value = dict(test_measures(root, output, test_command('suite')), scope='suite')
+        except (OSError, ValueError, ProcessLimit) as error:
+            print(f'round {record["round"]}: the test suite gave no result ({error}); output {output}', file=sys.stderr)
+            return None
+        stored = dict(fingerprint=fingerprint, scope='suite', kb=None, tests=value, at=now())
+        write_json(path, stored)
+    write_json(folder / START_TESTS_RECORD, stored)
+    return str(folder / START_TESTS_RECORD)
 
 
 def next_line(record, progress):
@@ -4628,7 +5079,8 @@ def round_report(root, rdir, number):
         lines += ['- `status`: no record of the command round-check', '']
     else:
         lines += [f'- `{key}`: {report_value(summary[key])}' for key in ('status', 'file', 'tolerance',
-                                                                          'generic_changes', 'reverted', 'proposals')]
+                                                                          'generic_changes', 'foreign_changes',
+                                                                          'scorer', 'reverted', 'proposals')]
         lines.append('')
         for check in summary['checks']:
             lines += [f'### Check {check["check"]}', '']
@@ -4636,6 +5088,15 @@ def round_report(root, rdir, number):
             lines.append('')
     (folder / ROUND_REPORT_TEXT).write_text('\n'.join(lines), encoding='utf-8')
     return dict(report_json=str(folder / ROUND_REPORT_FILE), report=str(folder / ROUND_REPORT_TEXT))
+
+
+def report_tests(tests):
+    """The test comparison of a check for the report: the record without the outcome of each test, which stays in
+    generalization.json."""
+    if not isinstance(tests, dict):
+        return tests
+    return {key: {name: number for name, number in value.items() if name not in ('outcomes', 'failed')}
+            if key in ('before', 'after') and isinstance(value, dict) else value for key, value in tests.items()}
 
 
 def generalization_summary(path):
@@ -4648,12 +5109,15 @@ def generalization_summary(path):
         return None
     checks = [dict(check=check.get('check'), status=check.get('status'), sides=check.get('sides'),
                    probes={name: result.get('status') for name, result in (check.get('probe_results') or {}).items()},
-                   tests=check.get('tests'), reverted=check.get('reverted'))
+                   tests=report_tests(check.get('tests')), without_result=check.get('without_result', []),
+                   scorer_changed=check.get('scorer_files', []),
+                   reverted=check.get('reverted'))
               for check in state.get('checks') or []]
     return dict(status=state.get('status'), file=str(path), tolerance=state.get('tolerance'),
                 generic_changes=[dict(commit=change['commit'], subject=change['subject'],
                                       reverted=change.get('reverted'))
                                  for change in state.get('generic_changes') or []],
+                foreign_changes=state.get('foreign_changes', []), scorer=state.get('scorer'),
                 reverted=state.get('reverted'), proposals=state.get('proposals'), checks=checks)
 
 
@@ -4726,10 +5190,12 @@ def main_round(argv, root):
         if errors:
             raise Refusal(errors)
         counts = round_counts(data, config)
+        report_running(rdir)
         print(f'maximum agent count: {counts["agents"]} ({counts["rounds"]} rounds x {counts["targets"]} targets x '
               f'{counts["agents_per_round"]} agents per step round x {ROUNDS} step rounds); round count: {ROUNDS} '
               f'per step (one work round, one review, one fix)')
-        line = round_state(root, rdir, data, a.skip, a.close)
+        with child_context(folder=rdir, limits=config.get('time_limits') or {}, step='round'):
+            line = round_state(root, rdir, data, a.skip, a.close)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
@@ -4845,6 +5311,48 @@ def commit_files(root, commit):
     if listed.returncode != 0:
         raise ValueError(f'git diff-tree {commit}: {listed.stderr.strip()}')
     return sorted(name for name in listed.stdout.split('\0') if name)
+
+
+def own_commits(rdir):
+    """The commits of the loop in the records of each round of RDIR: changes/K.result.json of step builder-change and
+    P-K.apply.json of the command apply, with the status applied, in the folders DIR of the progress files (key out),
+    and P-K.apply.json in the proposal folders of the rounds. Result: (commit to the path of its record, the commits of
+    changes that the check of one iteration took back, with their revert commits)."""
+    records, withdrawn, files = {}, set(), []
+    for folder in sorted(Path(rdir).glob('round-*')):
+        files += sorted((folder / 'proposals').glob('*.apply.json'))
+        for line in read_records(folder / PROGRESS_FILE, 'progress file'):
+            if line.get('out'):
+                out = paths.local(line['out'])
+                files += sorted(out.glob('iteration-*/builder-change/changes/*.result.json'))
+                files += sorted(out.glob('iteration-*/proposals/*.apply.json'))
+    for path in files:
+        value = stored_value(path) or {}
+        if value.get('status') == 'applied' and value.get('commit'):
+            records.setdefault(value['commit'], str(path))
+        elif value.get('commit') and value.get('revert_commit'):
+            withdrawn |= {value['commit'], value['revert_commit']}
+    return records, withdrawn
+
+
+def split_changes(changes, rdir):
+    """The lists (own, foreign) of generic changes: a change that a record of own_commits names gets the key record;
+    each other change is foreign, and the command reverts no foreign change."""
+    records, withdrawn = own_commits(rdir)
+    own, foreign = [], []
+    for change in changes:
+        if change['commit'] in records:
+            own.append(dict(change, record=records[change['commit']]))
+        elif change.get('reverted'):
+            own.append(change)
+        elif change['commit'] not in withdrawn:
+            foreign.append({key: change[key] for key in ('commit', 'subject', 'files', 'generic_files')})
+    return own, foreign
+
+
+def foreign_text(state):
+    return ', '.join(f'`{change["commit"][:12]}` {change["subject"]} ({", ".join(change["files"])})'
+                     for change in state['foreign_changes'])
 
 
 def generic_changes(root, start, number):
@@ -4984,9 +5492,7 @@ def prepare_probe(root, commit, tree, folder, probe, side):
 def run_probe_build(entry, root):
     """Run the build command of the probe build entry 1 time from the repository root and write its output into the
     file of the key output. Result: the exit code."""
-    done = subprocess.run(entry['command'], cwd=root, capture_output=True, text=True)
-    Path(entry['output']).write_text(done.stdout + done.stderr, encoding='utf-8')
-    return done.returncode
+    return run_child(entry['command'], root, output=entry['output'], kind='build').returncode
 
 
 def make_side(root, rdir, check_folder, side, commit, probes, probes_sha):
@@ -5055,19 +5561,34 @@ def probe_profile(root, entry, probe, path):
     return path
 
 
-def run_probe_benchmark(root, profile, out, db):
-    """Run kb/benchmark.py run of the repository root (BENCHMARK) with --profile profile, --db db, --out out and
+def run_probe_benchmark(root, profile, out, db, scorer=None):
+    """Run kb/benchmark.py run (the file scorer, else BENCHMARK of the repository root) with --profile profile, --db db, --out out and
     --no-agents, and write its output into OUT/benchmark.txt. Result: command, returncode, output."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    command = [sys.executable, '-B', str(BENCHMARK), 'run', '--profile', str(profile), '--db', str(db), '--out',
+    command = [sys.executable, '-B', str(scorer or BENCHMARK), 'run', '--profile', str(profile), '--db', str(db), '--out',
                str(out), '--no-agents']
-    done = subprocess.run(command, cwd=root, capture_output=True, text=True)
-    (out / 'benchmark.txt').write_text(done.stdout + done.stderr, encoding='utf-8')
+    done = run_child(command, root, output=out / 'benchmark.txt', kind='benchmark')
     return dict(command=command, returncode=done.returncode, output=str(out / 'benchmark.txt'))
 
 
-def probe_result(root, check, probe, tolerance):
+def round_scorer(root, state):
+    """The measure code of a round check: kb/benchmark.py in G/scorer, a copy of the tracked files of the commit of the
+    round start (copy_tracked). The key scorer of the state follows the complete copy, so a call after a stop makes the
+    copy again. A start commit without this file gives BENCHMARK. Result: the path."""
+    folder = Path(state['folder']) / 'scorer'
+    if not state.get('scorer'):
+        if folder.exists():
+            shutil.rmtree(folder)
+        copy_tracked(root, folder, state['start'])
+        state['scorer'] = f'kb/benchmark.py of the commit {state["start"]}' \
+            if (folder / 'kb' / 'benchmark.py').is_file() else 'kb/benchmark.py of the running code'
+        write_json(state['file'], state)
+    path = folder / 'kb' / 'benchmark.py'
+    return path if path.is_file() else BENCHMARK
+
+
+def probe_result(root, check, probe, tolerance, scorer=None):
     """The result of one probe set in the check: status unavailable without 2 complete builds, for a failed benchmark
     run or for a compare without result; else passed or failed from kb/benchmark.py compare --tolerance."""
     entries = {entry['side']: entry for entry in read_builds(check['builds'])['builds']
@@ -5082,7 +5603,7 @@ def probe_result(root, check, probe, tolerance):
         folder.mkdir(parents=True, exist_ok=True)
         profile = probe_profile(root, entries[side], probe, folder / PROBE_PROFILE)
         try:
-            run = run_probe_benchmark(root, profile, folder / 'benchmark', entries[side]['db'])
+            run = run_probe_benchmark(root, profile, folder / 'benchmark', entries[side]['db'], scorer)
         except Exception as error:
             run = dict(returncode=None, output=None, error=f'{type(error).__name__}: {error}')
         result['runs'][side] = run
@@ -5091,7 +5612,7 @@ def probe_result(root, check, probe, tolerance):
             return result
         folders[side] = folder / 'benchmark'
     try:
-        result['compare'] = compare_runs(folders['before'], folders['after'], tolerance)
+        result['compare'] = compare_runs(folders['before'], folders['after'], tolerance, scorer)
     except Exception as error:
         result['error'] = f'compare: {type(error).__name__}: {error}'
         return result
@@ -5101,36 +5622,68 @@ def probe_result(root, check, probe, tolerance):
 
 
 def round_test_counts(root, rdir, state, check):
-    """The test counts of the check: before, the stored result of the full test suite for the key fingerprint of the
-    round record (RDIR/measure-cache/), or None; after, the full suite on the working tree (tests_result, the same
-    store). A count of failures or errors that moves up gives worse true."""
-    def counts(value):
-        return {key: value.get(key) for key in ('ran', 'failures', 'errors')} if isinstance(value, dict) else None
-
+    """The test comparison of the check (benchmark.compare_tests): before, the test record of the round start (the file
+    of the key start_tests; for a round of an earlier version, the stored result of the full suite for the key
+    fingerprint of the round record in RDIR/measure-cache/); after, the full suite on the working tree (tests_result,
+    the same store). errors names each side without a record. Result: before, after, moves, the lists of the
+    comparison, worse, available (both sides hold counts and no test left the outcome passed) and errors."""
     store = Path(rdir) / MEASURE_CACHE
-    stored = stored_value(store / f'tests-{tests_key(state["fingerprint"], "suite")}.json') \
-        if state.get('fingerprint') else None
-    record = dict(before=counts((stored or {}).get('tests')), after=None, moves={}, worse=False, error=None)
+    stored = stored_value(state['start_tests']) if state.get('start_tests') else None
+    if stored is None and state.get('fingerprint'):
+        stored = stored_value(store / f'tests-{tests_key(state["fingerprint"], "suite")}.json')
+    record = dict(before=test_record((stored or {}).get('tests')), after=None, errors=[])
+    if record['before'] is None:
+        record['errors'].append(f'before: no test record of the round start (key start_tests: '
+                                f'{state.get("start_tests")})')
+    output = Path(check['folder']) / 'tests.txt'
     try:
-        value, _ = tests_result(root, Path(check['folder']) / 'tests.txt', store, 'suite', None)
-        record['after'] = counts(value)
-    except (OSError, ValueError) as error:
-        record['error'] = f'{type(error).__name__}: {error}'
-    for key in ('failures', 'errors'):
-        old, new = ((record[side] or {}).get(key) for side in ('before', 'after'))
-        if not isinstance(old, int) or not isinstance(new, int):
-            record['moves'][key] = UNAVAILABLE
-        else:
-            record['moves'][key] = 'worse' if new > old else ('same' if new == old else 'better')
-    record['worse'] = 'worse' in record['moves'].values()
+        record['after'] = test_record(tests_result(root, output, store, 'suite', None)[0])
+    except (OSError, ValueError, ProcessLimit) as error:
+        record['errors'].append(f'after: {type(error).__name__}: {error} (output {output})')
+    compared = benchmark.compare_tests(record['before'], record['after'])
+    record['moves'] = {entry['code'].split('.')[1]: entry['move'] for entry in compared['counts']}
+    record.update({key: compared[key] for key in ('ran', 'newly_failed', 'newly_passed', 'no_longer_passed',
+                                                  'identifiers')})
+    record['worse'] = bool(compared['worse'])
+    record['available'] = not record['errors'] and not compared['unavailable']
+    if record['no_longer_passed']:
+        record['errors'].append('the tests passed before and did not pass after: ' + ', '.join(
+            f'{entry["test"]} ({entry["after"]})' for entry in record['no_longer_passed']))
+    if record['identifiers'] == 'not recorded' and not record['errors']:
+        record['note'] = 'one record holds no test identifiers: the check compared the counts only'
     return record
+
+
+def original_change(record):
+    """The keys of the change that a record of own_commits applied: finding, finding_keys, tests, cause, evidence,
+    target_name, iteration and findings_files (the findings files of the original apply). A record of step
+    builder-change gives them from changes/K.json and briefs/K.json, a record P-K.apply.json from its proposal. A file
+    that no longer exists gives no key."""
+    record = Path(record)
+    value = stored_value(record) or {}
+    if record.name.endswith('.result.json'):
+        number, folder = record.name.split('.')[0], record.parents[1]
+        change = stored_value(record.with_name(f'{number}.json')) or {}
+        brief = stored_value(folder / 'briefs' / f'{number}.json') or {}
+        finding = brief.get('finding') or value.get('finding') or {}
+        found = {key: change[key] for key in ('finding', 'tests', 'cause', 'evidence') if key in change}
+        if brief.get('kb') and finding.get('check'):
+            found['finding_keys'] = [dict(kb=brief['kb'], check=finding['check'], item=finding.get('item'),
+                                          cause=finding.get('cause'))]
+        return dict(found, target_name=brief.get('target_name'), iteration=brief.get('iteration'),
+                    findings_files=[str(folder.parents[1] / 'findings.jsonl')])
+    proposal = stored_value(paths.local(value['proposal'])) or {} if value.get('proposal') else {}
+    found = {key: proposal[key] for key in ('finding', 'finding_keys', 'tests', 'cause', 'evidence', 'target_name',
+                                            'iteration') if key in proposal}
+    return dict(found, findings_files=value.get('findings') or [])
 
 
 def revert_generic_change(root, rdir, state, change, check_number):
     """Revert the generic change change: the reverse diff of its commit (revert_patch on a failure), a commit under
     COMMIT_LOCK with an explicit path list and the message revert(SCOPE): round N, the generalization check failed,
     SUBJECT (apply_to_repo). Then write the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of the
-    commit, write_proposal: the subject as the reason, the test modules of its files in the key tests, the scope keys).
+    commit, write_proposal: the subject as the reason, the keys of original_change, the tests of the original change and
+    the test modules of its files in the key tests, the scope keys).
     Result: the change with the keys reverted, revert_commit and proposal."""
     number, commit, files = state['round'], change['commit'], change['files']
     scope, title = message_parts(files, change['subject'])
@@ -5145,11 +5698,15 @@ def revert_generic_change(root, rdir, state, change, check_number):
     revert = apply_to_repo(root, patch, files, message)
     proposals = round_folder(rdir, number) / 'proposals'
     proposal_number = len(list(proposals.glob('P-*.json'))) + 1 if proposals.is_dir() else 1
-    record = dict(finding=[], tests=[], reason=change['subject'], evidence=[state['file']], cause=None)
-    path = write_proposal(proposals, proposal_number, None, record, files, forward.stdout, None, root, None, [])
+    original = original_change(change['record']) if change.get('record') else {}
+    record = dict(finding=original.get('finding') or [], tests=original.get('tests') or [], reason=change['subject'],
+                  evidence=[*(original.get('evidence') or []), state['file']], cause=original.get('cause'))
+    path = write_proposal(proposals, proposal_number, original.get('iteration'), record, files, forward.stdout, None,
+                          root, original.get('target_name'), original.get('finding_keys') or [])
     proposal = read_json(path, 'proposal')
-    proposal.update(tests=change_tests(root, files, []), round=number, check=check_number, commit=commit,
-                    revert_commit=revert, generic_files=change['generic_files'])
+    proposal.update(tests=change_tests(root, files, record['tests']), round=number, check=check_number, commit=commit,
+                    revert_commit=revert, generic_files=change['generic_files'], record=change.get('record'),
+                    findings_files=original.get('findings_files') or [])
     write_json(path, proposal)
     change.update(reverted=True, revert_commit=revert, proposal=str(path), revert_error=None)
     return change
@@ -5182,7 +5739,7 @@ def revert_standing(root, rdir, state, check, count=None):
 def finish_round_check(root, rdir, rounds, state, status):
     """End of the command round-check: remove the folders trees, write G/generalization.json with the status, set the
     keys check and end of the round in rounds.jsonl and round.json and write the report of the round."""
-    for tree in Path(state['folder']).glob('check-*/trees'):
+    for tree in [*Path(state['folder']).glob('check-*/trees'), *Path(state['folder']).glob('scorer')]:
         shutil.rmtree(tree)
     state.update(status=status, end=now())
     write_json(state['file'], state)
@@ -5192,6 +5749,14 @@ def finish_round_check(root, rdir, rounds, state, status):
     write_round(rdir, rounds)
     round_report(root, rdir, state['round'])
     return state
+
+
+def result_cause(compared):
+    """The cause of a compare result without a value for passed."""
+    compared = compared or {}
+    lost = f'no value on one side: {", ".join(compared["unavailable"])}' if compared.get('unavailable') \
+        else 'no measure of M1 to M5 has a value on both sides'
+    return '; '.join(compared.get('causes') or [lost])
 
 
 def round_check(root, rdir, data):
@@ -5210,15 +5775,25 @@ def round_check(root, rdir, data):
     state = read_json_file(folder / GENERALIZATION_FILE)
     if not isinstance(state, dict) or state.get('round') != number:
         probes = data.get('probes') or []
+        own, foreign = split_changes(generic_changes(root, last.get('commit'), number), rdir)
         state = dict(round=number, status=None, start=last.get('commit'), fingerprint=last.get('fingerprint'),
-                     probes=probes, probes_sha=hash_text(json.dumps(probes, sort_keys=True, ensure_ascii=False)),
-                     tolerance=data.get('tolerance', 0), generic_changes=generic_changes(root, last.get('commit'),
-                                                                                         number),
+                     start_tests=last.get('start_tests'), probes=probes, probes_sha=hash_text(json.dumps(probes, sort_keys=True, ensure_ascii=False)),
+                     tolerance=data.get('tolerance', 0), generic_changes=own, foreign_changes=foreign,
                      checks=[], reverted=[], proposals=[], folder=str(folder),
                      file=str(folder / GENERALIZATION_FILE), start_at=now(), end=None)
         write_json(state['file'], state)
     review = round_folder(rdir, number) / ROUND_REVIEW
-    if not state['generic_changes']:
+    if 'foreign_changes' not in state:
+        # A check of an earlier version: its list holds the commits of each writer.
+        state['generic_changes'], state['foreign_changes'] = split_changes(state['generic_changes'], rdir)
+        write_json(state['file'], state)
+    if state['foreign_changes'] and not state.get('foreign_reported'):
+        append_review(review, 'Command round-check: generic commits without a record of the loop',
+                      f'Round {number}: no record of a builder change and no applied proposal names these commits: '
+                      f'{foreign_text(state)}. The command reverts none of them. File: `{state["file"]}`.')
+        state['foreign_reported'] = True
+        write_json(state['file'], state)
+    if not state['generic_changes'] and not state['foreign_changes']:
         return 0, finish_round_check(root, rdir, rounds, state, NO_GENERIC_CHANGE)
     if not state['probes']:
         append_review(review, 'Command round-check: no probe set',
@@ -5234,7 +5809,13 @@ def round_check(root, rdir, data):
                 revert_standing(root, rdir, state, check, count)
                 check['reverts_done'] = True
                 write_json(state['file'], state)
-            if check['check'] >= ROUND_CHECKS:
+            if check['check'] >= ROUND_CHECKS or not check['reverted']:
+                # Without a revert, a further check has the same input.
+                if state['foreign_changes'] and not any(not change['reverted'] for change in state['generic_changes']):
+                    append_review(review, f'Command round-check: check {check["check"]} failed with commits of others',
+                                  f'Round {number}: no change of the loop stands, and the check failed. A commit '
+                                  f'without a record of the loop can be the cause: {foreign_text(state)}. The command '
+                                  f'reverts none of them. File: `{state["file"]}`.')
                 return 0, finish_round_check(root, rdir, rounds, state, 'failed')
             check = None
         elif check is not None and check['status'] is not None:
@@ -5253,39 +5834,64 @@ def round_check(root, rdir, data):
         if waiting and not (Path(check['folder']) / END_WAIT_FILE).exists():
             return ROUND_CHECK_WAIT, dict(round=number, check=check['check'], waiting=waiting, builds=check['builds'],
                                           end_wait=str(Path(check['folder']) / END_WAIT_FILE))
-        check['probe_results'] = {probe['name']: probe_result(root, check, probe, state['tolerance'])
+        try:
+            scorer = round_scorer(root, state)
+            check['scorer_files'] = scorer_change(root, Path(state['folder']) / 'scorer', state['start'],
+                                                  check['sides']['after']['commit'])
+        except Exception as error:
+            append_review(review, 'Command round-check: no measure code of the round start',
+                          f'Round {number}, check {check["check"]}: {type(error).__name__}: {error}. The command '
+                          f'reverts no change. File: `{state["file"]}`.')
+            return 0, finish_round_check(root, rdir, rounds, state, UNAVAILABLE)
+        check['scorer_changed'] = bool(check['scorer_files'])
+        if check['scorer_changed']:
+            append_review(review, f'Command round-check: check {check["check"]}, the round touches the measure code',
+                          f'Round {number}: {scorer_text(check["scorer_files"])}. File: `{state["file"]}`.')
+        check['probe_results'] = {probe['name']: probe_result(root, check, probe, state['tolerance'], scorer)
                                   for probe in state['probes']}
         check['tests'] = round_test_counts(root, rdir, state, check)
         statuses = [result['status'] for result in check['probe_results'].values()]
         if 'failed' in statuses or check['tests']['worse']:
             check['status'] = 'failed'
-        elif 'passed' in statuses:
+        elif all(status == 'passed' for status in statuses) and check['tests']['available']:
             check['status'] = 'passed'
         else:
             check['status'] = UNAVAILABLE
-            append_review(review, f'Command round-check: check {check["check"]} unavailable',
-                          f'Round {number}: no probe set gave a compare result ('
-                          f'{"; ".join(f"{name}: {result["error"]}" for name, result in check["probe_results"].items())}'
-                          f'). The command reverts no change. File: `{state["file"]}`.')
+        check['without_result'] = [f'probe set {name}: {result["error"] or result_cause(result["compare"])}'
+                                   for name, result in check['probe_results'].items()
+                                   if result['status'] == UNAVAILABLE]
+        check['without_result'] += [f'tests, {error}' for error in check['tests']['errors']]
+        if check['without_result']:
+            append_review(review, f'Command round-check: check {check["check"]} {check["status"]}, parts without a '
+                          'result',
+                          f'Round {number}: {"; ".join(check["without_result"])}. Status of each probe set: '
+                          f'{", ".join(f"{name} {result["status"]}" for name, result in check["probe_results"].items())}'
+                          f'.{" The command reverts no change." if check["status"] == UNAVAILABLE else ""} File: '
+                          f'`{state["file"]}`.')
         check['end'] = now()
         write_json(state['file'], state)
 
 
 def main_round_check(argv, root):
-    """Command round-check: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR."""
+    """Command round-check: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR [--run-config FILE]."""
     parser = argparse.ArgumentParser(prog='improve.py round-check', description='Generalization check of a round '
                                      '(section "Benchmark knowledge base" of kb/IMPROVEMENT-LOOP.md).')
     parser.add_argument('--round-file', type=Path, required=True, metavar='FILE', help='round file')
     parser.add_argument('--out', type=Path, required=True, metavar='RDIR',
                         help='round folder under tmp/ or _local/ that Git ignores')
+    parser.add_argument('--run-config', type=Path, metavar='FILE', help='run configuration: the command reads its key '
+                        'time_limits; without the option the processes have no time limit')
     a = parser.parse_args(argv)
     try:
         rdir = out_dir(root, a.out)
         data = read_json(a.round_file, 'round file')
-        errors = check_round_file(data, root)
+        config = read_json(a.run_config, 'run configuration') if a.run_config else {}
+        errors = check_round_file(data, root) + (check_run_config(config) if a.run_config else [])
         if errors:
             raise Refusal(errors)
-        code, value = round_check(root, rdir, data)
+        report_running(rdir)
+        with child_context(folder=rdir, limits=config.get('time_limits') or {}, step='round-check'):
+            code, value = round_check(root, rdir, data)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
@@ -5313,6 +5919,8 @@ def main(argv=None, root=ROOT, steps=None, env=None):
     parser.add_argument('--out', type=Path, required=True, metavar='DIR',
                         help='output folder under tmp/ or _local/ that Git ignores')
     parser.add_argument('--apply-changes', action='store_true', help='set apply_changes to true for the run')
+    parser.add_argument(NO_SANDBOX, action='store_true',
+                        help='run the tests of a patch without the sandbox, with all rights of the user')
     a = parser.parse_args(argv)
     try:
         out = out_dir(root, a.out)
@@ -5352,7 +5960,9 @@ def main(argv=None, root=ROOT, steps=None, env=None):
     round_info = None if position is None else dict({key: position[key] for key in ('round', 'seed', 'position',
                                                                                     'positions')},
                                                     rdir=str(position['rdir']))
-    code = run(root, out, state, data['iterations'], config, steps, round_info)
+    report_running(out)
+    with child_context(sandbox=not a.no_sandbox):
+        code = run(root, out, state, data['iterations'], config, steps, round_info)
     if code == 0 and position is not None:
         finish_position(position, data['iterations'][0], out, state['first_iteration'])
     return code

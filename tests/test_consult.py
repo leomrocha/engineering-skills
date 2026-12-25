@@ -204,5 +204,28 @@ class ConsultTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
 
 
+class ManyObservationsTests(unittest.TestCase):
+    def test_each_of_many_observations_gives_its_conclusion_and_its_question(self):
+        db = base()
+        for size in (199, 200, 201, 1000):
+            with self.subTest(size=size):
+                pumps = {f'my:pump{number}' for number in range(size)}
+                result = consult.consult(db, [seen('o-' + pump, pump, 'rdf:type', 'ex:Outage') for pump in sorted(pumps)], AS_OF)
+                needs = [row for row in result['conclusions'] if row['triple'][1:] == ['ex:needs', 'ex:Mitigation']]
+                self.assertEqual(({row['triple'][0] for row in needs}, len(needs)), (pumps, size))
+                self.assertTrue(all(row['observations'] == ['o-' + row['triple'][0]] for row in needs))
+                self.assertEqual({row['missing'][0][0] for row in result['questions']}, pumps)
+                self.assertEqual({row['triple'][0] for row in result['checks']}, pumps)
+                self.assertEqual((len(result['questions']), result['questions_total'], len(result['checks'])), (size,) * 3)
+
+    def test_a_contradiction_at_the_end_of_201_observations_is_found(self):
+        rows = [seen(f'o{number}', f'my:pump{number}', 'rdf:type', 'ex:Outage') for number in range(199)]
+        rows += [seen(ident, 'my:shaft', 'ex:part', value, kind='literal', datatype='xsd:integer', evidence_id='log-' + value)
+                 for ident, value in (('o199', '7'), ('o200', '9'))]
+        conflict, = consult.consult(base(), rows, AS_OF)['contradictions']
+        self.assertEqual((conflict['subject'], {v['value']: v['observations'] for v in conflict['values']}),
+                         ('my:shaft', {'7': ['o199'], '9': ['o200']}))
+
+
 if __name__ == '__main__':
     unittest.main()

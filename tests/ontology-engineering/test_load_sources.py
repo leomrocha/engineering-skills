@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'kb'))
 
 import acquire  # noqa: E402
+import error_document  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import passages  # noqa: E402
@@ -202,6 +203,65 @@ class LoadSources(unittest.TestCase):
         self.assertEqual(result['rows'], first['rows'])
         self.assertEqual(self.title(), 'Changed')
 
+    def drop_metadata(self):
+        """The file and the source list state no title, publisher, edition and address of the source a."""
+        text = (self.sources / 'a.html').read_text()
+        (self.sources / 'a.html').write_text(text[:text.index('<head>')] + text[text.index('</head>') + 7:])
+        self.write_list(['a', 'b', 'c'])
+
+    def document_a(self):
+        return self.rows("SELECT d.issuer,d.title,e.revision,e.publication_type,e.url FROM source_document d JOIN "
+                         "document_edition e USING(document_id) WHERE d.document_id='doc:a'")
+
+    def test_a_value_that_the_input_does_not_state_replaces_no_stored_value(self):
+        self.run_all()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE document_edition SET publication_type='standard' WHERE edition_id='ed:a'")
+        before = self.document_a()
+        self.assertEqual(before, [('Org A', 'First', 'v1', 'standard', 'https://a.example/')])
+        self.drop_metadata()
+        for mode in ('update', 'load'):
+            with self.subTest(mode=mode):
+                result = self.run_all(mode=mode)
+                self.assertEqual(self.document_a(), before)
+                self.assertEqual(result['not_stated'], dict(title=['a'], publisher=['a'], edition=['a', 'c']))
+                self.assertEqual(result['kept'], dict(title={'a': 'First'}, publisher={'a': 'Org A'}, edition={'a': 'v1'},
+                                                      url={'a': 'https://a.example/'}))
+                self.assertIn('The input states no title for 1 sources, and the database keeps the stored value: a (First).',
+                              result['missing'])
+                self.assertIn('No input states the edition of 1 sources, and the column holds unknown: c.', result['missing'])
+
+    def test_update_writes_a_stated_value_beside_an_absent_one(self):
+        self.run_all()
+        self.drop_metadata()
+        entries = acquire.read_source_list(self.list)
+        acquire.write_source_list(self.list, [dict(e, title='Stated') if e['id'] == 'a' else e for e in entries])
+        result = self.run_all(mode='update')
+        self.assertEqual(self.document_a()[0][:2], ('Org A', 'Stated'))
+        self.assertEqual((result['not_stated'], sorted(result['kept'])),
+                         (dict(publisher=['a'], edition=['a', 'c']), ['edition', 'publisher', 'url']))
+
+    def test_update_keeps_a_title_that_equals_the_source_id_and_names_its_unknown_origin(self):
+        self.drop_metadata()
+        entries = acquire.read_source_list(self.list)
+        acquire.write_source_list(self.list, [dict(e, title='a') if e['id'] == 'a' else e for e in entries])
+        self.run_all()
+        self.assertEqual(self.title(), 'a')
+        acquire.write_source_list(self.list, entries)
+        result = self.run_all(mode='update')
+        self.assertEqual(self.title(), 'a')
+        self.assertEqual(result['kept'], dict(title={'a': 'a'}))
+        self.assertIn('The stored title of 1 sources equals the source ID: a.', result['missing'])
+        self.assertIn('The database does not record if a source stated this title.', result['missing'])
+        self.assertNotIn('No input states the title', result['missing'])
+
+    def test_update_without_a_domain_label_keeps_the_stored_label(self):
+        self.run_all(domain='building-physics', domain_label='Building physics')
+        self.run_all(('seed',), mode='update', domain='building-physics')
+        self.assertEqual(self.rows('SELECT label FROM kb_domain'), [('Building physics',)])
+        self.run_all(('seed',), mode='update', domain='building-physics', domain_label='Physics of buildings')
+        self.assertEqual(self.rows('SELECT label FROM kb_domain'), [('Physics of buildings',)])
+
     def domains(self):
         with sqlite3.connect(self.db) as db:
             return [r[0] for r in db.execute('SELECT domain_id FROM kb_domain ORDER BY 1')]
@@ -216,9 +276,9 @@ class LoadSources(unittest.TestCase):
 
     def test_an_error_in_load_leaves_no_row_of_seed(self):
         load_sources.write_spans(self.out)
-        (self.out / 'spans' / 'a.json.spans.json').write_text(json.dumps(dict(text_sha256='stale', spans=[])))
-        with self.assertRaisesRegex(ValueError, 'stale'):
-            self.run_all(('seed', 'load'))
+        with mock.patch.object(load_sources, 'source_texts', side_effect=ValueError('fixture stop')):
+            with self.assertRaisesRegex(ValueError, 'fixture stop'):
+                self.run_all(('seed', 'load'))
         self.assertEqual(self.domains(), [])
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM kb_namespace WHERE prefix=?', ('ex',)).fetchone()[0], 0)
@@ -228,16 +288,160 @@ class LoadSources(unittest.TestCase):
         self.run_all(('seed',))
         self.assertEqual(self.domains(), ['ontology-engineering'])
 
-    def test_a_passage_id_with_another_span_stops_the_load(self):
+    def rows(self, sql):
+        with sqlite3.connect(self.db) as db:
+            return db.execute(sql).fetchall()
+
+    def errors(self):
+        return [(e['source'], e['record'], e['reason']) for e in error_document.read(self.out) if e['step'] == 'load']
+
+    def edit(self, old, new, ids=('a', 'b', 'c')):
+        """Change the file of source a, and extract and cut the sources again."""
+        path = self.sources / 'a.html'
+        path.write_text(path.read_text().replace(old, new))
+        self.write_list(ids)
+        load_sources.write_spans(self.out)
+
+    A_ROWS = ("SELECT p.passage_id,p.span_sha256,e.revision FROM src_source_passage p JOIN document_section USING"
+              "(section_id) JOIN document_edition e USING(edition_id) WHERE edition_id='ed:a' ORDER BY 1")
+
+    def test_a_changed_source_stays_out_and_the_other_sources_load(self):
+        self.write_list(['a', 'b'])
         self.run_all()
-        record_path = self.out / 'spans' / 'a.json.spans.json'
-        record = json.loads(record_path.read_text())
-        record['spans'][1]['span_sha256'] = '0' * 64
-        record_path.write_text(json.dumps(record))
-        with self.assertRaisesRegex(ValueError, 'another text'):
-            self.run_all(('load',), mode='load')
-        with self.assertRaisesRegex(ValueError, 'another text'):
-            self.run_all(('load',), mode='update')
+        before = self.rows(self.A_ROWS)
+        self.edit('body one', 'body changed')
+        for mode in ('load', 'update'):
+            result = self.run_all(('load',), mode=mode)
+            [refused] = result['refused']
+            self.assertEqual(refused['source'], 'a')
+            for part in ('passage psg:a:0001', 'to another text', 'wrote no row of this source', 'a new source ID'):
+                self.assertIn(part, refused['reason'])
+            self.assertEqual(self.errors(), [('a', None, refused['reason'])])
+            self.assertEqual(self.documents(), ['doc:a', 'doc:b', 'doc:c'])
+            self.assertEqual(self.rows(self.A_ROWS), before)
+        self.edit('body changed', 'body one')
+        self.assertNotIn('refused', self.run_all(('load',), mode='load'))
+        self.assertEqual(self.errors(), [])
+
+    def test_a_stale_span_map_leaves_out_one_source(self):
+        load_sources.write_spans(self.out)
+        (self.out / 'spans' / 'a.json.spans.json').write_text(json.dumps(dict(text_sha256='stale', spans=[])))
+        (self.out / 'spans' / 'b.json.spans.json').unlink()
+        result = self.run_all(('seed', 'load'))
+        self.assertEqual([row['source'] for row in result['refused']], ['a', 'b'])
+        self.assertIn('stale', result['refused'][0]['reason'])
+        self.assertIn('FileNotFoundError', result['refused'][1]['reason'])
+        self.assertEqual(self.documents(), ['doc:c'])
+
+    def test_passages_of_another_file_do_not_enter_under_the_stored_edition(self):
+        self.run_all()
+        before = self.rows(self.A_ROWS)
+        digest = acquire.sha256_file(self.sources / 'a.html')
+        self.assertEqual(self.rows('SELECT edition_id,source_sha256 FROM src_edition_evidence ORDER BY 1')[0],
+                         ('ed:a', digest))
+        for edition in ('v1', 'v2'):
+            # The new section is the last one: each stored passage keeps its text.
+            self.edit('</body>', '<h2>New</h2><p>relief at 16 bar</p></body>')
+            self.edit('content="v1"', f'content="{edition}"')
+            result = self.run_all(('load',), mode='load')
+            [refused] = result['refused']
+            new = acquire.sha256_file(self.sources / 'a.html')
+            for part in (f'edition ed:a with revision v1 and file SHA-256 {digest}',
+                         f'revision {edition}, file SHA-256 {new}', 'of the source are absent from the database, for example psg:a:',
+                         'an edition of its own'):
+                self.assertIn(part, refused['reason'])
+            self.assertEqual(self.rows(self.A_ROWS), before)
+            self.assertEqual(self.errors(), [('a', None, refused['reason'])])
+
+    def test_another_file_with_fewer_passages_stays_out_in_each_mode(self):
+        self.edit('</body>', '<h2>Last</h2><p>relief at 16 bar</p></body>')
+        self.run_all()
+        before = self.rows(self.A_ROWS)
+        self.edit('<h2>Last</h2><p>relief at 16 bar</p>', '')
+        self.edit('content="v1"', 'content="v2"')
+        for mode in ('load', 'update'):
+            [refused] = self.run_all(('load',), mode=mode)['refused']
+            self.assertIn('revision v2, file SHA-256', refused['reason'])
+            self.assertIn('1 passages of the database are absent from the source', refused['reason'])
+            self.assertEqual(self.rows(self.A_ROWS), before)
+            self.assertEqual(self.errors(), [('a', None, refused['reason'])])
+
+    def test_another_file_with_equal_passages_gives_a_note_and_another_revision_stays_out(self):
+        self.run_all()
+        self.edit('</html>', '</html><!-- new bytes -->')
+        [note] = self.run_all(('load',), mode='update')['notes']
+        self.assertIn('are equal to the passages of edition ed:a', note['note'])
+        self.assertIn(acquire.sha256_file(self.sources / 'a.html'), note['note'])
+        self.edit('content="v1"', 'content="v2"')
+        [refused] = self.run_all(('load',), mode='update')['refused']
+        self.assertIn('the passages are equal', refused['reason'])
+        self.assertEqual({row[2] for row in self.rows(self.A_ROWS)}, {'v1'})
+
+    def test_another_text_of_the_same_file_names_the_reader(self):
+        self.run_all()
+        path = self.out / 'spans' / 'a.json.spans.json'
+        record = json.loads(path.read_text())
+        record['spans'][0]['span_sha256'] = 'f' * 64
+        path.write_text(json.dumps(record))
+        [refused] = self.run_all(('load',), mode='load')['refused']
+        self.assertIn('The file is the same file', refused['reason'])
+        self.assertNotIn('of another file', refused['reason'])
+        # Without a stored digest, the equality of the files is unknown.
+        with sqlite3.connect(self.db) as db:
+            db.execute('DELETE FROM src_edition_evidence')
+        [refused] = self.run_all(('load',), mode='load')['refused']
+        self.assertIn('It is unknown if the stored text comes from this file', refused['reason'])
+
+    def test_another_edition_label_of_one_file_keeps_the_source(self):
+        self.run_all()
+        acquire.write_source_list(self.list, [dict(id='a', path='sources/a.html', edition='First edition')])
+        extract.main(self.list, self.out)
+        self.assertNotIn('refused', self.run_all(('spans', 'load'), mode='load'))
+
+    def without_digest(self):
+        """A database of an earlier version: passages of the source and no file digest."""
+        self.run_all()
+        with sqlite3.connect(self.db) as db:
+            db.execute('DELETE FROM src_edition_evidence')
+
+    def test_new_passages_of_an_edition_without_a_stored_digest_load_and_the_text_names_the_unknown(self):
+        self.without_digest()
+        self.edit('</body>', '<h2>New</h2><p>relief at 16 bar</p></body>')
+        result = self.run_all(('load',), mode='load')
+        [note] = result['notes']
+        self.assertNotIn('refused', result)
+        self.assertIn('held 3 passages of this edition and no file SHA-256', note['note'])
+        self.assertIn('It is unknown', note['note'])
+        self.assertEqual(self.errors(), [('a', 'ed:a', note['note'])])
+        self.assertEqual(len(self.rows(self.A_ROWS)), 4)
+        [(stored,)] = self.rows("SELECT acquisition_json FROM src_edition_evidence WHERE edition_id='ed:a'")
+        self.assertEqual(json.loads(stored)['earlier_passages'], note['note'])
+        # The next load finds the digest and no unknown.
+        self.assertNotIn('notes', self.run_all(('load',), mode='load'))
+        self.assertEqual(self.errors(), [])
+
+    def test_another_stated_edition_without_a_stored_digest_stays_out(self):
+        self.without_digest()
+        self.edit('</body>', '<h2>New</h2><p>relief at 16 bar</p></body>')
+        self.edit('content="v1"', 'content="v2"')
+        [refused] = self.run_all(('load',), mode='load')['refused']
+        self.assertIn('revision v1 and file SHA-256 not recorded', refused['reason'])
+        self.assertEqual(len(self.rows(self.A_ROWS)), 3)
+
+    def test_equal_passages_of_an_edition_without_a_stored_digest_get_the_digest(self):
+        self.without_digest()
+        result = self.run_all(('load',), mode='load')
+        self.assertFalse({'notes', 'refused'} & result.keys())
+        self.assertEqual([row[0] for row in self.rows('SELECT edition_id FROM src_edition_evidence ORDER BY 1')],
+                         ['ed:a', 'ed:b'])
+
+    def test_a_source_without_a_title_gets_no_title_and_the_reply_names_it(self):
+        (self.sources / 'a.html').write_text('<html><body><h1>Part</h1><p>text</p></body></html>')
+        self.write_list(['a', 'b'])
+        result = self.run_all()
+        self.assertEqual(result['not_stated'], dict(title=['a'], publisher=['a'], edition=['a']))
+        self.assertEqual(self.rows("SELECT issuer,title FROM source_document WHERE document_id='doc:a'"),
+                         [('unknown', 'unknown')])
 
     def test_fails_without_db(self):
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'load_sources.py'),

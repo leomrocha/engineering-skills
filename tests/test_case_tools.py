@@ -131,10 +131,10 @@ class ServerTests(Folder):
         self.assertEqual(pump['stored'], dict(as_of=RUN, holds=True, agrees=True))
         self.assertEqual(blocked['why_not'][0]['reasons'][0]['kind'], 'exception_met')
 
-    def test_ended_statement_and_inactive_rules_are_no_evidence_by_default(self):
-        ended, grease, paint = self.results(*[('answer_goal', dict(triple=goal)) for goal in (
+    def test_ended_statement_and_inactive_rules_are_no_evidence_at_a_date(self):
+        ended, grease, paint = self.results(*[('answer_goal', dict(triple=goal, as_of=DAY)) for goal in (
             ['ex:pump', 'ex:mayRun', 'ex:Overspeed'], ['ex:pump', 'ex:needs', 'ex:Grease'], ['ex:pump', 'ex:needs', 'ex:Paint'])])
-        # The default is the current date, after the end of the certificate.
+        # The date stands after the end of the certificate.
         self.assertEqual((ended['status'], ended['stored']), ('does_not_hold', dict(as_of=RUN, holds=True, agrees=False)))
         reason, = ended['why_not'][0]['reasons']
         self.assertEqual([(r['triple'], r['valid_until']) for r in reason['ended']], [(['ex:pump', 'ex:certifiedBy', 'ex:cert'], '2026-09-01')])
@@ -142,12 +142,24 @@ class ServerTests(Folder):
                          [('kb:old-grease', 'active', '2026-01-01'), ('kb:candidate', 'withdrawn', None)])
         self.assertEqual([one['status'] for one in (grease, paint)], ['does_not_hold'] * 2)
 
+    def test_a_call_without_a_date_uses_each_record_and_names_its_dates(self):
+        goal, case, dated = self.results(('answer_goal', dict(triple=['ex:pump', 'ex:mayRun', 'ex:Overspeed'])),
+                                         ('consult_case', dict(observations=[seen('o1', 'my:unit', 'ex:certifiedBy', 'ex:cert')])),
+                                         ('answer_goal', dict(triple=['ex:pump', 'ex:mayRun', 'ex:Overspeed'], as_of=RUN)))
+        self.assertEqual((goal['status'], goal['as_of'], goal['ended']), ('holds', None, []))
+        self.assertEqual([(row['valid_from'], row['valid_until']) for row in goal['dated']], [('2026-01-01', '2026-09-01')])
+        for text in ('The question names no date.', '2026-09-01', 'validity for this question is unknown'):
+            self.assertIn(text, goal['note'])
+        self.assertEqual((case['as_of'], [row['triple'] for row in case['conclusions']]), (None, [['my:unit', 'ex:mayRun', 'ex:Overspeed']]))
+        self.assertIn('The question names no date.', case['note'])
+        self.assertEqual((dated['as_of'], dated['note']), (RUN, None))
+
     def test_an_earlier_date_names_what_ended_since(self):
         unit = seen('o1', 'my:unit', 'ex:certifiedBy', 'ex:cert')
         cover = record('ex:cert', 'ex:covers', 'ex:Overspeed', valid_until='2026-09-01')
         write(self.path, [*[row for row in FACTS if row['triple'][0] != 'ex:cert'], cover])
-        old, now, goal = self.results(('consult_case', dict(observations=[unit], as_of=RUN)), ('consult_case', dict(observations=[unit])),
-                                      ('answer_goal', dict(triple=cover['triple'])))
+        old, now, goal = self.results(('consult_case', dict(observations=[unit], as_of=RUN)), ('consult_case', dict(observations=[unit], as_of=DAY)),
+                                      ('answer_goal', dict(triple=cover['triple'], as_of=DAY)))
         may = ['my:unit', 'ex:mayRun', 'ex:Overspeed']
         self.assertEqual([r['triple'] for r in old['conclusions']], [may])
         self.assertEqual([(r['triple'], r['valid_until'], r['used_by']) for r in old['ended']], [(cover['triple'], '2026-09-01', [may])])
@@ -186,6 +198,7 @@ class PageTests(Folder):
         self.addCleanup(self.db.close)
 
     def call(self, name, today=DAY, **args):
+        args = dict(as_of=DAY) | args
         validate_arguments(name, args, CASE_TOOLS)
         return case_query(self.db, name, args, lambda: catalog_revision(self.db, {})[0], today)
 
@@ -301,7 +314,9 @@ class CatalogServerTests(Folder):
         self.assertEqual(tools, dict(rules=set(CASE_TOOLS), plain=set()))
         answer, case = (reply['structuredContent']['result'] for reply in (answer, case))
         self.assertEqual((answer['kb'], answer['result']['status'], answer['result']['page']['has_more']), ('rules', 'holds', True))
-        self.assertEqual([row['triple'] for row in case['result']['conclusions']], [['my:fan', 'ex:needs', 'ex:Balance']])
+        # The call names no date: the ended rule counts too, and dated gives its end.
+        self.assertEqual(sorted(row['triple'][2] for row in case['result']['conclusions']), ['ex:Balance', 'ex:Grease'])
+        self.assertIn(('kb:old-grease', '2026-01-01'), [(row.get('rule_id'), row['valid_until']) for row in case['result']['dated']])
         self.assertIn('does not support answer_goal', none['content'][0]['text'])
 
 

@@ -58,8 +58,8 @@ V volt - k M m μ n|C coulomb_or_degree_Celsius -|C coulomb m μ n p|F farad_or_
 Gy gray - m c μ|Sv sievert - m μ|L litre - m d c μ n|eV electronvolt - k M G m|bar bar - m|bit bit - k M G T
 b bit_or_base k M G T|B byte - k M G T P|Wh watt_hour - k M G T m|VA volt_ampere - k M|var var - k M|M molar m μ n p
 Ah ampere_hour - m k|rad radian - m|cal calorie - k|bps bit_per_second - k M G T|Bps byte_per_second - k M G T
-N·m newton_metre - k M m|min minute -|h hour -|d day -|t tonne -|dB decibel -|dBm decibel_milliwatt -|inch inch -|ft foot -
-yd yard -|lb pound -|oz ounce -|psi pound_per_square_inch -|rpm revolution_per_minute -|atm atmosphere -
+N·m newton_metre - k M m|N·mm newton_millimetre -|min minute -|h hour -|d day -|t tonne -|dB decibel -|dBm decibel_milliwatt -|inch inch -|ft foot -
+yd yard -|lb pound -|oz ounce -|psi pound_per_square_inch -|ksi kilopound_per_square_inch -|rpm revolution_per_minute -|atm atmosphere -
 mmHg millimetre_of_mercury -|ppm part_per_million -|ppb part_per_billion -|% percent -|‰ per_mille -|° degree -
 °C degree_Celsius -|°F degree_Fahrenheit -|KiB kibibyte -|MiB mebibyte -|GiB gibibyte -|TiB tebibyte -
 """
@@ -67,7 +67,7 @@ UNIT_NAMES = {(prefix.strip('-') + symbol): PREFIXES[prefix.strip('-')] + name.r
               for row in UNIT_ROWS.replace('\n', '|').strip('|').split('|')
               for symbol, name, *prefixes in [row.split()] for prefix in prefixes}
 # Other spellings of one symbol. The litre has two symbols, and the letter u stands for the micro sign.
-UNIT_ALIASES = {'degC': '°C', 'degF': '°F', 'Cel': '°C', 'inches': 'inch'}
+UNIT_ALIASES = {'degC': '°C', 'degF': '°F', 'Cel': '°C', 'inches': 'inch', 'N.m': 'N·m', 'kN.m': 'kN·m', 'N.mm': 'N·mm'}
 for _symbol in list(UNIT_NAMES):
     if _symbol.endswith('L'):
         UNIT_ALIASES[_symbol[:-1] + 'l'] = _symbol
@@ -80,9 +80,12 @@ UNIT_ALIASES.update({'u' + _name[1:]: UNIT_ALIASES.get(_name, _name) for _name i
 FOLDED_UNITS = {}
 for _name in [*UNIT_NAMES, *UNIT_ALIASES]:
     FOLDED_UNITS.setdefault(_name.casefold(), set()).add(UNIT_ALIASES.get(_name, _name))
+# One key for the spellings of a unit without its case: 'kohm' gives 'kω', and 'uf' gives 'μf'.
+FOLDED_ALIASES = {_name.casefold(): _symbol.casefold() for _name, _symbol in UNIT_ALIASES.items()
+                  if _name.casefold() != _symbol.casefold() and 'N·m' not in _symbol}
 
 # Scripts that write words without spaces. The unicode61 tokenizer keeps such a run as one token.
-UNSPACED = '\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff'
+UNSPACED = '\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff'
 UNSPACED_SCRIPT = re.compile(f'[{UNSPACED}]')
 # A letter or a digit before or after a quantity makes it a part of a word. Scripts without spaces are no such letter.
 BEFORE, AFTER = rf'(?<![^\W{UNSPACED}])', rf'(?![^\W{UNSPACED}])'
@@ -134,12 +137,27 @@ def unit_key(text):
     return ''.join(parts)
 
 
+@functools.lru_cache(maxsize=4096)
 def _fold(key):
-    return key.replace('N·m', 'Nm').casefold()
+    parts = re.split('([/·])', key.casefold().replace('n·m', 'nm'))
+    for number in range(0, len(parts), 2):
+        symbol, power = re.fullmatch(r'(.*?)(-?\d*)', parts[number], re.S).groups()
+        parts[number] = FOLDED_ALIASES.get(symbol, symbol) + power
+    return ''.join(parts)
 
 
 def _atoms(key):
     return [re.fullmatch(r'(.*?)(-?\d*)', part, re.S).groups() for part in re.split('[/·]', key.replace('N·m', 'Nm'))]
+
+
+SPELLINGS = {}
+for _name in [*UNIT_NAMES, *UNIT_ALIASES]:
+    SPELLINGS.setdefault(_fold(_name), set()).add(_name)
+
+
+def unit_spellings(key):
+    """For each symbol of a unit key: its spellings in every case and its power."""
+    return [(sorted(SPELLINGS.get(_fold(symbol), {symbol})), power) for symbol, power in _atoms(_fold(key))]
 
 
 def unit_name(key):
@@ -302,25 +320,6 @@ def explain(item, wanted, texts):
 
 def fragments(term):
     return list(dict.fromkeys(term.casefold().split()))
-
-
-def candidates(db, kind, term):
-    """Supplement the existing readers. Match all fragments, irrespective of order."""
-    parts = fragments(term)
-    if not parts or kind not in PROJECTIONS:
-        return
-    if kind == 'resource':
-        sql = 'SELECT resource_id,revision,title,goal,scope,source_text,detail FROM resource_fts'
-    else:
-        # Legacy SQL already searches each of these fields for a single literal.
-        if len(parts) == 1 and term.isascii():
-            return
-        table, fields, _ = PROJECTIONS[kind]
-        sql = f'SELECT {fields} FROM {table}'
-    for row in db.execute(sql):
-        text = ' '.join(str(x) for x in (row[0],*row[2:]) if x is not None).casefold()
-        if all(part in text for part in parts):
-            yield row[0], row[1]
 
 
 def rank(matches, term):

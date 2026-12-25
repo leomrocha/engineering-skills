@@ -1,6 +1,7 @@
 """Reconcile located review evidence for a rendered Markdown document. No writes."""
 
 import hashlib
+import math
 import re
 import time
 from pathlib import Path
@@ -303,14 +304,21 @@ def grouped(req):
     limits = {
         key: settings.get(key, default)
         for key, default in (
-            ("max_bytes", 8192),
-            ("max_rows", 12000),
-            ("max_sections", 128),
-            ("time_ms", 5000),
+            ("max_bytes", 100_000),
+            ("max_sections", 2_000),
+            ("time_ms", 60_000),
         )
     }
+    # A caller sets a limit to null to remove it.
+    limits = {key: math.inf if v is None else v for key, v in limits.items()}
+    # Each section within the byte limit stays within the default row limit.
+    rows_of = lambda size: (size + 1) * (len(req.get("rule_inventory", [])) + 4) + 8
+    limits["max_rows"] = settings.get("max_rows", rows_of(limits["max_bytes"]))
+    if limits["max_rows"] is None:
+        limits["max_rows"] = math.inf
     check.needed(
-        all(type(v) is int and v > 0 for v in limits.values()), "invalid_group_budget"
+        all(v == math.inf or type(v) is int and v > 0 for v in limits.values()),
+        "invalid_group_budget",
     )
     start_time = time.monotonic()
     text = req["text"]
@@ -338,15 +346,37 @@ def grouped(req):
             **details,
         )
 
+    def stopped(setting, needed=None, reason="group_budget_exhausted", **details):
+        """Name the limit that stopped the audit, the finished part and the total."""
+        text = f"the limit grouping.{setting} = {limits[setting]} stopped the audit"
+        if needed is not None:
+            text += f"; the document needs {needed}"
+        return incomplete(
+            reason,
+            total_sections=len(ranges),
+            setting=f"grouping.{setting}",
+            limit=limits[setting],
+            needed=needed,
+            explanation=text + "; a request sets another value, or null for no limit",
+            **details,
+        )
+
+    def late():
+        return (time.monotonic() - start_time) * 1000 > limits["time_ms"]
+
+    ranges = list(section_ranges(text))
     sections = []
     byte_offset = 0
     headings = set()
-    for lo, hi in section_ranges(text):
-        if (
-            len(sections) >= limits["max_sections"]
-            or (time.monotonic() - start_time) * 1000 > limits["time_ms"]
-        ):
-            return incomplete("group_budget_exhausted", processed=len(sections))
+    for lo, hi in ranges:
+        if len(sections) >= limits["max_sections"] or late():
+            partial = dict(
+                processed=len(sections),
+                sections=[dict(id=sid, start=a, end=b) for sid, _, _, a, b in sections],
+            )
+            if len(sections) >= limits["max_sections"]:
+                return stopped("max_sections", len(ranges), **partial)
+            return stopped("time_ms", **partial)
         body = text[lo:hi]
         length = len(body.encode())
         sid = "section-" + str(len(sections) + 1)
@@ -372,21 +402,16 @@ def grouped(req):
     for sid, lo, hi, byte_lo, byte_hi in sections:
         if target and sid != target:
             continue
-        if (
-            byte_hi - byte_lo > limits["max_bytes"]
-            or (time.monotonic() - start_time) * 1000 > limits["time_ms"]
-        ):
-            return incomplete(
-                "group_budget_exhausted", section=sid, processed=list(summaries)
-            )
+        done = dict(section=sid, processed=list(summaries))
+        if byte_hi - byte_lo > limits["max_bytes"]:
+            return stopped("max_bytes", byte_hi - byte_lo, **done)
+        if late():
+            return stopped("time_ms", **done)
         # Bound local work before constructing the word-by-rule matrix. The conservative
         # upper bound deliberately includes tokens and wording candidates per source byte.
-        if (hi - lo + 1) * (len(req.get("rule_inventory", [])) + 4) + 8 > limits[
-            "max_rows"
-        ]:
-            return incomplete(
-                "group_row_budget_exhausted", section=sid, processed=list(summaries)
-            )
+        rows = rows_of(hi - lo)
+        if rows > limits["max_rows"]:
+            return stopped("max_rows", rows, "group_row_budget_exhausted", **done)
         local = {
             **base,
             "text": text[lo:hi],
@@ -421,10 +446,8 @@ def grouped(req):
                 "global_layout_or_count_review_requires_flat_audit", section=sid
             )
         out = _audit(local)
-        if (time.monotonic() - start_time) * 1000 > limits["time_ms"]:
-            return incomplete(
-                "group_budget_exhausted", section=sid, processed=list(summaries)
-            )
+        if late():
+            return stopped("time_ms", **done)
         if target:
             return {
                 **out,

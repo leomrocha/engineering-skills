@@ -166,3 +166,5 @@ A run directory has the name `<UTC>-<revision>-<run-id>` below `_local/benchmark
 ### A renderer
 
 Write one module in `harness/benchmark/render/`. Define `RENDERERS = [MyRenderer()]` with instances of `harness.benchmark.renderer.Renderer`. `render(run)` receives a `Run` view of a saved directory and returns `{relative path: text or bytes}`. The runner writes the files. A renderer reads the run directory only: no clock, no network, no benchmark work. `run.json('metrics')`, `run.json('system')`, `run.cases`, `run.attempts`, `run.observations` and `run.failures` give the data. A renderer with a higher `order` replaces a page of a renderer with a lower one. The core has a text renderer with `order` 0, so a run always has its pages.
+
+The limits suite (version 2) counts numeric defaults in both direct dictionary lookups and calls to `count_limit` that wrap a lookup. A default alone does not establish a maximum.

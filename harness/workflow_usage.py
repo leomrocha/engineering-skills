@@ -132,7 +132,8 @@ def report(store, state, *, request_id=None, goal_id=None):
     for cohort in usage.get("cohorts", []):
         cohorts.append({key: cohort.get(key) for key in (
             "task", "billing", "rate_version", "attempts", "verified", "charge", "reserved",
-            "unknown", "pending", "elapsed_s", "send_handoffs", "confirmed_calls", "uncertain_sends")})
+            "unknown", "pending", "elapsed_s", "send_handoffs", "confirmed_calls", "uncertain_sends",
+            "incomplete_answers")})
     if diagnostics and diagnostics[0] == "incident capture is disabled":
         capture_active, capture_state = False, "disabled"
     elif any(item.startswith("incident log unavailable:") for item in diagnostics):
@@ -150,6 +151,10 @@ def report(store, state, *, request_id=None, goal_id=None):
         missing.append("submission events")
     if not route_rows:
         missing.append("route events")
+    if len(route_ms) != len(route_rows):
+        missing.append("route timing")
+    if len(response_bytes) != len(route_rows):
+        missing.append("route response size")
     if not usage.get("attempts"):
         missing.append("dispatch attempts")
     if diagnostics:
@@ -180,11 +185,14 @@ def report(store, state, *, request_id=None, goal_id=None):
         "interactions": {"count": len(interactions),
                          "categories": dict(categories),
                          "peak_severity": max((row["severity"] for row in interactions
-                                                if type(row.get("severity")) is int), default="UNKNOWN")},
+                                                if type(row.get("severity")) is int), default="UNKNOWN"),
+                         "signal_languages": list(incidents.SIGNAL_LANGUAGES)},
         "submissions": len(submissions),
         "routes": {"count": len(route_rows), "outcomes": dict(route_outcomes),
-                   "response_bytes": sum(response_bytes) if response_bytes else "UNKNOWN",
-                   "duration_ms": sum(route_ms) if route_ms else "UNKNOWN"},
+                   "response_bytes": _total(response_bytes, route_rows), "observed_bytes": _known(response_bytes),
+                   "sized": len(response_bytes),
+                   "duration_ms": _total(route_ms, route_rows), "observed_ms": _known(route_ms),
+                   "timed": len(route_ms)},
         "unlinked_host_events": len(unlinked_host),
         "dispatch_usage": {"cohorts": cohorts, "actual_tokens": _actual_tokens(attempt_rows.values()),
                            "token_coverage": _token_coverage(attempt_rows.values())},
@@ -212,6 +220,15 @@ def report(store, state, *, request_id=None, goal_id=None):
         "missing_coverage": missing,
         "conflicts": sorted(relevant_conflicts),
     }
+
+
+def _known(values):
+    return sum(values) if values else "UNKNOWN"
+
+
+def _total(values, rows):
+    """The sum when each row has a value. A partial sum is no total."""
+    return _known(values) if len(values) == len(rows) else "UNKNOWN"
 
 
 def _repeated_causes(operations, state, store):

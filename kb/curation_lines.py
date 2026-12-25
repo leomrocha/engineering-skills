@@ -9,21 +9,28 @@ A curator writes one line per finding. The fields stand between ' || ':
   F || page || subject || predicate || object
   R || page || condition || action
 
+- layout: a page that can be a table or two columns of text stands two times in the reading file, in the order of the
+  columns and with the rows of the page. A quote can come from both.
 - page: the page number or, for a source without pages, the ordinal of the passage.
 - term: the canonical form as the source prints it, singular. English term: only for a source in another language, or
   the ID of the stored entity when the term has several stored senses.
 - kind: class, concept or individual. An entity that exists keeps its stored kind.
 - quote: the exact words of the definition. 'first words ... last words' takes the whole span between them.
-  An empty quote gives a meaning without definition; it stays only when an F line links the term.
-- other forms: synonyms and abbreviations of the source, separated by ';'.
+  An empty quote gives a meaning without definition; it stays only when an F line links the term or a form of the line has
+  two capital letters or more and fewer than 9 characters. Two different definitions of a term give two meanings.
+- other forms: the other forms of the source, separated by ';'. 'GT = acronym' states the type of a form: synonym,
+  abbreviation, acronym, inflection, variant or misspelling. A form without a type becomes a synonym with a note.
 - subject and object: an English term or an entity ID such as se:DataController.
 - predicate: subclass, broader, part, requires, type or related.
 
 The script builds each ID, copies each quote from the page text, and links a term to the stored entity with the same label.
-A line that it cannot use goes to the problem list with its number, and all other lines stay.
+A line that it cannot use goes to the problem list with its number, and all other lines stay. An entry with the status
+`note` belongs to a line whose records stay: it names a second definition, another kind, a text that is no definition or a
+form without a type.
 """
 import argparse
 from collections import defaultdict
+import itertools
 import json
 from pathlib import Path
 import re
@@ -33,6 +40,7 @@ import unicodedata
 PREDICATES = {'subclass': 'rdfs:subClassOf', 'broader': 'skos:broader', 'part': 'dcterms:hasPart',
               'requires': 'dcterms:requires', 'type': 'rdf:type', 'related': 'dcterms:relation'}
 KINDS = ('class', 'concept', 'individual')
+OTHER_FORMS = 'synonym', 'abbreviation', 'acronym', 'inflection', 'variant', 'misspelling'
 FIELDS = {'M': 7, 'F': 5, 'R': 4}
 LONGEST_QUOTE = 700
 LONGEST_REST = 250       # characters that complete the last sentence of a quote
@@ -140,6 +148,8 @@ def packet(source_id, title, language, passages, entities):
         lines += [f'  {label}: {", ".join(ids)}' for label, ids in senses[:MOST_SENSES]]
     for row in passages:
         lines.append(f'=== {number(row)} ===\n' + join_lines(row['text']))
+        if row.get('layout_text'):
+            lines.append('Layout of the page (its columns can be the columns of one table):\n' + row['layout_text'])
     return '\n'.join(lines) + '\n'
 
 
@@ -182,7 +192,11 @@ def build(source_id, lines, passages, entities, language='und', valid_from=None)
     pages = {number(row): row for row in passages}
     key, own = source_key(source_id), {}
     data = dict(entities=[], meanings=[], forms=[], facts=[], rules=[])
-    problems, meanings, forms, facts, rules = [], {}, set(), set(), {}
+    problems, meanings, forms, facts, rules = [], defaultdict(list), set(), set(), {}
+    kinds, line_of, short = dict(entities.kinds), {}, set()     # line_of: meaning ID -> line number
+
+    def note(line, error, text):
+        problems.append(dict(line=line, status='note', error=error, text=text[:LONGEST_LINE]))
 
     def resolve(term, kind=None):
         """The ID of a term. A term without an entity gives a new entity when its line states a kind."""
@@ -235,30 +249,53 @@ def build(source_id, lines, passages, entities, language='und', valid_from=None)
                 entity = stored or resolve(english or term, kind)
                 if stored:
                     english = ''
-                definition = find_quote(quote, row['text']) if quote else ''
+                if kinds.setdefault(entity, kind) != kind:
+                    note(count, f'the line gives the kind {kind}, and {entity} has the kind {kinds[entity]}: the first kind stays',
+                         ' || '.join(cells))
+                definition = (find_quote(quote, row['text']) or row.get('layout_text')
+                              and find_quote(quote, row['layout_text']) or None) if quote else ''
                 if definition and (definition.endswith(',') or len(definition.split()) < 3 and language != 'ja'):
+                    note(count, 'the quote is no definition (fewer than 3 words or a comma at its end): the term stays without it',
+                         quote)
                     definition = ''
                 if definition is None:
-                    problems.append(dict(line=count, error='the quote is not on the page; stored without definition',
+                    problems.append(dict(line=count, error='the quote is not on the page: the term stays without a definition',
                                          text=quote[:200]))
                     definition = ''
                 for label in filter(None, (term, english)):
                     own.setdefault(fold(label), entity)
                 name = f'm-se-{slug(entity.split(":", 1)[1]) if not english and not slug(term) else slug(english or term)}-{key}'
-                known = meanings.get(entity)
+                same = [m for m in meanings[entity] if not definition or fold(m['definition']) in ('', fold(definition))]
+                known = same[0] if same else None
                 if known is None:
-                    meanings[entity] = known = dict(
+                    if meanings[entity]:
+                        first = meanings[entity][0]
+                        note(count, f"{entity} has another definition in line {line_of[first['meaning_id']]}: both definitions stay",
+                             f"{first['definition']} | {definition}")
+                    name = next(ident for ident in (name if n == 1 else f'{name}-{n}' for n in itertools.count(1))
+                                if ident not in line_of)
+                    known = dict(
                         meaning_id=name, entity_id=entity, domain_id='software-engineering', definition=definition,
                         definition_kind='textual', authority='domain_passage', passage_id=ident)
+                    line_of[name] = count
+                    meanings[entity].append(known)
                     data['meanings'].append(known)
                 elif definition and not known['definition']:
                     known.update(definition=definition, passage_id=ident)
                 written = [(term, language, 'canonical')]
                 if english and fold(english) != fold(term):
                     written.append((english, 'en', 'canonical'))
+                untyped = []
                 for form in filter(None, (part.strip() for part in (more[0] if more else '').split(';'))):
-                    short = len(form) < 9 and sum(c.isupper() for c in form) > 1
-                    written.append((form, language, 'acronym' if short else 'synonym'))
+                    stated = re.fullmatch(rf"(.*\S)\s*=\s*({'|'.join(OTHER_FORMS)})", form, re.I)
+                    form = stated[1] if stated else form
+                    if not stated:
+                        untyped.append(form)
+                    if len(form) < 9 and sum(c.isupper() for c in form) > 1:
+                        short.add(known['meaning_id'])
+                    written.append((form, language, stated[2].lower() if stated else 'synonym'))
+                if untyped:
+                    note(count, 'the line states no type of these forms: each one is stored as synonym', '; '.join(untyped))
                 for form, tongue, form_type in written:
                     if form_type == 'canonical' and (known['meaning_id'], tongue) in forms:
                         form_type = 'synonym'
@@ -288,11 +325,14 @@ def build(source_id, lines, passages, entities, language='und', valid_from=None)
                     **(dict(valid_from=valid_from) if valid_from else {})))
         except ValueError as error:
             problems.append(dict(line=count, error=str(error), text=' || '.join(cells)[:200]))
-    # A term without a definition stays only when a fact links it or the page gives its acronym.
+    # A term without a definition stays only when a fact links it or the page gives a short form with capital letters.
     linked = {term for fact in data['facts'] for term in (fact['triple'][0], fact['triple'][2])}
-    short = {f['meaning_id'] for f in data['forms'] if f['form_type'] == 'acronym'}
     loose = {m['meaning_id'] for m in data['meanings']
              if not m['definition'] and m['entity_id'] not in linked and m['meaning_id'] not in short}
+    for meaning in data['meanings']:
+        if meaning['meaning_id'] in loose:
+            problems.append(dict(line=line_of[meaning['meaning_id']], error='no definition, no fact and no short form with '
+                                 'capital letters: the term stays out of the records', text=meaning['entity_id']))
     data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in loose]
     data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in loose]
     used = linked | {m['entity_id'] for m in data['meanings']}
@@ -334,7 +374,8 @@ def main(argv=None):
         if args.done:
             (args.records / f'{source_id}.done').touch()
         print(json.dumps(dict(source_id=source_id, **{name: len(rows) for name, rows in data.items()},
-                              with_definition=sum(bool(m['definition']) for m in data['meanings']), problems=problems),
+                              with_definition=sum(bool(m['definition']) for m in data['meanings']),
+                              notes=sum(p.get('status') == 'note' for p in problems), problems=problems),
                          ensure_ascii=False))
     return 0
 

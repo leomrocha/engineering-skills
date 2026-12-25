@@ -318,10 +318,12 @@ class Catalogue(unittest.TestCase):
     def test_a_case_of_another_dimension_names_its_input_at_stage(self):
         spec = contract("shim", cases=[dict(input=dict(gap=amount(4, "s")), expected=dict(shim=2.0))])
         self.assertIn("input gap", self.cli("stage", data=spec, code=2)["reason"])
-        row = dict(name="gap/width", type="number", unit="mm")
-        reply = self.cli("stage", data=contract("shim", definition=dict(inputs=[row])), code=2)
-        # The launcher withholds a name with a slash. The position then names the input.
-        self.assertIn("definition.inputs[0]", reply["reason"])
+        # A reply names an input with a slash. It withholds a name in the form of an address, and the position then names the input.
+        for name, named in (("gap/width", "input gap/width: no value"), ("gap@width", "definition.inputs[0]")):
+            with self.subTest(name=name):
+                row = dict(name=name, type="number", unit="mm")
+                reply = self.cli("stage", data=contract("shim", definition=dict(inputs=[row])), code=2)
+                self.assertIn(named, reply["reason"])
 
     def test_resolution_of_the_active_procedure(self):
         self.ready("shim")
@@ -539,10 +541,10 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(self.activate("shim", third, first)["interface"]["current"], 2)
 
     def test_a_long_interface_message_passes_the_launcher(self):
-        stated = dict(outputs=[dict(name="a/b", type="number", unit="mm")], interface=dict(revision=100, supports=[100]))
+        stated = dict(outputs=[dict(name="a@b", type="number", unit="mm")], interface=dict(revision=100, supports=[100]))
         with self.assertRaises(ValueError) as caught:
             registry.interface_change(contract("shim", definition=stated), contract("shim", definition=dict(
-                stated, outputs=[dict(name="a/b", type="text")])))
+                stated, outputs=[dict(name="a@b", type="text")])))
         self.assertIn("definition.outputs[0] of the earlier revision", str(caught.exception))
         self.assertEqual(operations.safe_failure(caught.exception)["reason"], str(caught.exception))
 

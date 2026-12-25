@@ -2,9 +2,10 @@
 
 Work directory --work (the worker files and the state):
   pages/ID.jsonl             input: the passages of source ID, one JSON object per line: passage_id, section_id, ordinal,
-                             locator, text; optional page_number, sha256, in_discovery, page_kind, read_by, text_changed,
-                             method (the reader of the text), error, ocr_confidence, ocr_state, docling_sha256, text_state,
-                             word_share, missing_words, added_lines, unit_candidates (PAGE_FIELDS go into evidence_json)
+                             locator, text; optional page_number, sha256, page_kind, read_by, text_changed, method (the
+                             reader of the text; without it the record names no reader), layout_text (the text of a
+                             page before its reading order) and PAGE_FIELDS (they go into evidence_json). The loop asks
+                             the database for the stored pages: the key in_discovery has no effect
   records/ID.records.json    input: the ontology records of source ID (the form of `kb/ontology.py load`)
   records/ID.done            input: marker, the records file is complete
   records/ID.abbreviations.records.json  input: proposed forms of source ID (kb/abbreviations.py)
@@ -29,20 +30,23 @@ Work directory --work (the worker files and the state):
 --media DIR holds ID.media.jsonl: one media reference per line, in the form of kb/media_reference.py add_reference.
 --languages FILE holds a JSON list of {source_id, language}: detected languages of sources without a registered one.
 
-Order for one source: document, edition, section and evidence rows; passages; discovery rows of the pages with
-in_discovery false; then the records: check, merge of labels, load of each record in its own savepoint; then the media
+Order for one source: document, edition, section and evidence rows; passages; discovery rows of the pages that the
+database does not hold; then the records: check, merge of labels, load of each record in its own savepoint; then the media
 references, the items, the links and the proposed forms. The loop takes sources with finished records first, then the pages of the other sources, then media files.
 Each part goes in the order of the source IDs, so that equal files give equal rows: the first source ID keeps a record
 ID that two files share. This rule does not cover files that arrive during a run.
 A file loads again only when its digest changes: a corrected records file or a pages file with new scan text.
+A page with an equal text takes the changed fields of its line into evidence_json (count evidence_updated). A page in
+reading order keeps its layout text under previous_content. A page with page_layout table takes its layout text back.
 A corrected records file replaces its earlier records. The loop compares the file with checked/ID.accepted.json,
 checked/ID.earlier.json and checked/ID.loading.json. After the load of a corrected record, the earlier one ends:
   rule      another text for the rule: the corrected rule gets the next free version, and each earlier version of this source
             that the file lacks gets the status withdrawn and valid_until.
   fact      a new fact with the subject, the predicate and the passage of a fact that the file lacks, or the same fact with
             another passage: the support of the earlier passage ends (src_fact_passage, status withdrawn). The fact gets
-            valid_until when no other passage supports it. It stays current while the passage of another source or
-            another passage of this source states it, and the log names that passage (note). hist_record_withdrawal keeps
+            valid_until when no other passage supports it. It stays current while the dates of a passage of another
+            source or of another passage of this source hold the present day, and the log names that passage (note). The
+            log also names a passage that states the fact from a later day (note). hist_record_withdrawal keeps
             each changed row. A new fact from another passage can be a statement of its own: both facts stay, and the log
             names the earlier one (note). A later file that holds an ended fact makes it current again.
   meaning   another definition or passage for the same meaning and entity: the earlier row goes to hist_record_withdrawal,
@@ -107,8 +111,9 @@ MEDIA_BATCH = 50
 SHORT_TEXT = 30         # a stored page with fewer characters takes the text of a scan
 OPEN = ('waiting', 'refused')
 READINGS = {'agent': 'agent reading of the page image', 'ocr': 'optical character recognition of the page image'}
-PAGE_FIELDS = ('error', 'ocr_confidence', 'ocr_state', 'docling_sha256', 'text_state', 'word_share', 'missing_words',
-               'added_lines', 'unit_candidates')
+OCR_FIELDS = ('ocr_confidence', 'ocr_state', 'ocr_language', 'ocr_language_absent', 'ocr_text')
+PAGE_FIELDS = ('error', *OCR_FIELDS, 'docling_sha256', 'text_state', 'word_share', 'missing_words', 'added_lines',
+               'unit_candidates', 'page_layout', 'pdf_identity')
 CORRECTED = 'A corrected records file of the source replaced the record.'
 LIST_OF = {table: name for name, table in ontology.RECORD_LISTS.items() if table != 'src_review_gap'}
 
@@ -154,6 +159,23 @@ def is_reordered(line):
     return line.get('read_by') == page_columns.READING_ORDER
 
 
+def is_table(line):
+    """True for a page with a table that lost its rows in reading order and has its layout text again."""
+    return line.get('page_layout') == 'table' and not is_reordered(line) and not is_scan(line)
+
+
+def evidence_changes(old, line):
+    """The evidence of a stored page after the fields of a line with the equal text. An absent field changes nothing."""
+    new = {k: line[k] for k in ('page_kind', *PAGE_FIELDS) if line.get(k) is not None}
+    if 'page_reading' not in old and 'reading_sha256' not in old and not old.get('method') and line.get('method') and not is_scan(line):
+        new['method'] = line['method']      # an earlier line named no reader of this text
+    if 'page_reading' in old:       # the fields of an image reading belong to the reading
+        new['page_reading'] = {**old['page_reading'], **{k: new.pop(k) for k in PAGE_FIELDS if k in new}}
+    elif is_reordered(line) and line.get('layout_text'):
+        new.update(previous_content=line['layout_text'], layout_sha256=hashlib.sha256(line['layout_text'].encode()).hexdigest())
+    return {**old, **new}
+
+
 def is_scan(line):
     """True for a page whose text comes from its image. The text can replace a stored page without text."""
     return line.get('read_by') in READINGS or line.get('text_changed') is True
@@ -161,7 +183,6 @@ def is_scan(line):
 
 PARTS = ('records', 'pages', 'media', 'items', 'docling_items', 'links', 'entity_links', 'abbreviation_links', 'forms')
 LINK_BATCH = 1000
-CAN_CHANGE = "(length(content)<:n OR evidence_json LIKE '%\"reading_sha256\"%')"
 
 
 class Known(dict):
@@ -223,7 +244,7 @@ class Loop:
         self.db.execute('PRAGMA cache_size=-65536')
         try:
             as_of = passages.checks_as_of(passages.kb_checks(self.db_path))
-        except ValueError:
+        except ValueError:  # the file holds a value that is no date
             as_of = None
         if as_of:
             ontology.use_as_of(self.db, as_of)
@@ -232,6 +253,8 @@ class Loop:
                 discovery._install_schema(self.db)
             ontology.add_link_tables(self.db)
             public_only(self.db)
+            with self.db:
+                ontology.settle_present(self.db)
             self.read_lists()
             self.identify_receipts(unidentified)
             self.loader = ontology.RecordLoader(self.db, self.languages, lambda e: self.meanings_of.get(e, ()))
@@ -503,7 +526,7 @@ class Loop:
                 if not meta:
                     raise ValueError(f'source {source_id} is in no source list and has no discovery_source row')
                 ontology.insert(db, 'source_document', (document, meta.get('publisher') or load_sources.UNKNOWN,
-                                                        meta.get('title') or source_id))
+                                                        meta.get('title') or load_sources.UNKNOWN))
                 ontology.insert(db, 'document_edition', (edition, document, meta.get('edition') or load_sources.UNKNOWN,
                                                          'unclassified', meta.get('download_url') or meta.get('url') or ''))
             for section in section_ids:
@@ -519,9 +542,17 @@ class Loop:
                 write(db, 'src_edition_evidence', list(evidence.values()), columns=list(evidence))
         return edition
 
+    def source_kind(self, source_id):
+        """The kind of the source file from its source list entry, and the kind of the stored source without an entry."""
+        entry = self.sources.get(source_id)
+        if entry and (entry.get('path') or entry.get('media_type')):
+            return discovery._source_kind(entry.get('path') or '', entry.get('media_type'))
+        row = self.db.execute('SELECT source_kind FROM discovery_source WHERE source_id=? LIMIT 1', (source_id,)).fetchone()
+        return row[0] if row else ''
+
     def read_pages(self, source_id, path, log=False):
         """passage_id -> line of the pages file. log: write one error line for each wrong line of the file."""
-        pages = {}
+        pages, kind = {}, self.source_kind(source_id)
         with open(path, encoding='utf-8') as lines:
             for number, text in enumerate(lines, 1):
                 if not text.strip():
@@ -532,7 +563,7 @@ class Loop:
                     line.setdefault('section_id', 'sec:' + source_id)
                     if page is not None:
                         line.setdefault('ordinal', page)
-                        line.setdefault('locator', f'PDF physical page {page}')
+                        line.setdefault('locator', f"{'PDF physical page' if kind == 'pdf' else 'page'} {page}")
                         line.setdefault('passage_id', f'psg:{source_id}:page-{page:06d}')
                     line.setdefault('text', '')
                     if not (all(isinstance(line[k], str) for k in ('passage_id', 'section_id', 'locator', 'text'))
@@ -555,11 +586,15 @@ class Loop:
         return pages
 
     def load_pages(self, source_id, path):
-        counts = dict(sha256=digest(path), passages=0, passages_added=0, discovery_added=0, scans_added=0)
+        counts = dict(sha256=digest(path), passages=0, passages_added=0, discovery_added=0, scans_added=0,
+                      evidence_updated=0)
         pages = self.read_pages(source_id, path, log=True)
         if pages:
             edition = self.source_rows(source_id, sorted({line['section_id'] for line in pages.values()}))
-            counts['discovery_added'], counts['scans_added'] = self.load_discovery(source_id, edition, pages)
+            counts.update(self.load_discovery(source_id, edition, pages))
+            unnamed = sum(type(line.get('page_number')) is int and not line.get('method') and not is_scan(line)
+                          and not is_reordered(line) for line in pages.values())
+            counts.update(dict(pages_without_method=unnamed) if unnamed else {})
             counts.update(passages=len(pages), passages_added=self.load_passages(source_id, path, pages))
         return counts
 
@@ -576,7 +611,7 @@ class Loop:
             if ident in stored:
                 if stored[ident] == line['sha256']:
                     continue
-                if (is_scan(line) or is_reordered(line)) and self.is_page_text(source_id, line):
+                if (is_scan(line) or is_reordered(line) or is_table(line)) and self.is_page_text(source_id, line):
                     scans.append((ident, line['sha256']))
                 elif stored[ident]:
                     self.log_error(source_id, path, 'the stored passage has another text; the stored text stays',
@@ -607,20 +642,24 @@ class Loop:
         return not rows or (line['text'],) in rows
 
     def load_discovery(self, source_id, edition, pages):
-        """Write the discovery_record rows of the pages with in_discovery false, and the scan text of stored pages
-        without text. The triggers of discovery_record keep discovery_fts current. Return both counts."""
+        """Write the discovery_record rows of the pages that the database does not hold, the better text of stored pages
+        and the changed evidence of pages with an equal text. The triggers of discovery_record keep discovery_fts current.
+        Return the counts."""
         numbered = [line for line in pages.values() if type(line.get('page_number')) is int]
-        absent = [line for line in numbered if line.get('in_discovery') is False]
-        scans = [line for line in numbered if (is_scan(line) or is_reordered(line)) and line['text'].strip()]
-        if not absent and not scans:
-            return 0, 0
         db, entry = self.db, self.sources.get(source_id, {})
+        stored = {}         # page number -> {locator: (discovery ID, text, evidence)}
+        for number, locator, *row in db.execute(
+                'SELECT page_number,locator,discovery_id,content,evidence_json FROM discovery_record WHERE source_id=? AND '
+                'edition_id=? AND page_number IS NOT NULL', (source_id, edition)):
+            stored.setdefault(number, {})[locator] = row
         source = db.execute('SELECT source_sha256,source_kind,title,metadata_json FROM discovery_source WHERE source_id=? '
                             'AND edition_id=?', (source_id, edition)).fetchone()
-        if source is None:
+        kind = source[1] if source else self.source_kind(source_id)
+        absent = [line for line in numbered if line['page_number'] not in stored]
+        if source is None and absent:
             meta = {k: entry[k] for k in ('title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'language')
                     if entry.get(k) is not None}
-            source = (entry.get('sha256'), 'pdf', meta.get('title', ''), discovery._json(meta))
+            source = (entry.get('sha256'), kind, meta.get('title', ''), discovery._json(meta))
             if not source[0]:
                 raise ValueError(f'source {source_id}: the source list gives no sha256 for discovery_source')
             text_status = 'extracted_text' if any(line['text'].strip() for line in numbered) else 'no_native_text'
@@ -628,18 +667,13 @@ class Loop:
                 db.execute('INSERT INTO discovery_source(source_id,edition_id,source_sha256,source_kind,title,metadata_json,'
                            'discovery_status,text_status,ocr_status,evidence_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
                            (source_id, edition, *source, 'ready', text_status, 'pending', '{}', now()))
+        if source is None:
+            return dict(discovery_added=0, scans_added=0, evidence_updated=0)
         sha256, kind, title, metadata = source
         declared = str(json.loads(metadata).get('language') or entry.get('language') or '')
         # A language that code detected is a candidate, and no declaration of the source.
         candidate = '' if declared else self.languages.get(edition, '')
         status = 'declared' if declared else 'candidate' if candidate else 'undetermined'
-        # Three stored texts can change: a short one, an earlier reading of the page image, and the layout text of a page
-        # that now has its text in reading order. Other text of the PDF file stays.
-        change = '1' if any(map(is_reordered, scans)) else CAN_CHANGE
-        stored = {ident: (content, evidence) for ident, content, evidence in db.execute(
-            f'SELECT discovery_id,CASE WHEN {change} THEN content END,'
-            f'CASE WHEN {change} THEN evidence_json END FROM discovery_record '
-            'WHERE source_id=:s AND edition_id=:e', dict(n=4 * SHORT_TEXT, s=source_id, e=edition))}
         columns = ('discovery_id', 'source_id', 'edition_id', 'source_sha256', 'kind', 'source_kind', 'locator',
                    'page_number', 'language', 'language_candidate', 'language_declared', 'language_status', 'title',
                    'source_title', 'metadata_text', 'content', 'ngram_text', 'discovery_status', 'text_status',
@@ -649,43 +683,56 @@ class Loop:
             """text_status, ocr_status and the evidence of the text of a page."""
             evidence = {'physical_page': line['page_number'], 'page_kind': line.get('page_kind'), 'source_sha256': sha256,
                         **{k: line[k] for k in PAGE_FIELDS if line.get(k) is not None}}
+            if is_reordered(line) and line.get('layout_text'):
+                evidence.update(previous_content=line['layout_text'],
+                                layout_sha256=hashlib.sha256(line['layout_text'].encode()).hexdigest())
             if is_scan(line):
                 return 'ocr_candidate', 'complete', dict(evidence, reading_sha256=line['sha256'], method=READINGS.get(
                     line.get('read_by'), 'reading of the page image'))
             return ('native_text_candidate' if line['text'] else 'no_native_text'), 'pending', dict(
-                evidence, method='pdftotext' if is_reordered(line) else line.get('method') or 'pdftotext -layout',
+                evidence, method='pdftotext' if is_reordered(line) else line.get('method'),
                 page_count=len(numbered),
                 classification='text output presence only', native_extraction_sha256=line['sha256'])
 
-        rows, updates = [], []
+        rows, updates, same = [], [], []
         for line in absent:
-            locator = f"PDF physical page {line['page_number']}"
-            ident = discovery._stable_id(source_id, edition, locator)
-            if ident in stored:
-                continue
-            stored[ident] = (None, None)
+            locator = f"PDF physical page {line['page_number']}" if kind == 'pdf' else line['locator']
             text_status, ocr_status, evidence = result(line)
-            rows.append((ident, source_id, edition, sha256, 'discovery', kind, locator, line['page_number'], declared,
-                         candidate, declared, status, '', title, '', line['text'], discovery._ngram_text(line['text']),
-                         'ready', text_status, ocr_status, discovery._json(evidence), now()))
-        for line in scans:
-            ident = discovery._stable_id(source_id, edition, f"PDF physical page {line['page_number']}")
-            content, old = stored.get(ident, (None, None))
-            if content is None or content == line['text']:
+            rows.append((discovery._stable_id(source_id, edition, locator), source_id, edition, sha256, 'discovery', kind,
+                         locator, line['page_number'], declared, candidate, declared, status, '', title, '', line['text'],
+                         discovery._ngram_text(line['text']), 'ready', text_status, ocr_status, discovery._json(evidence), now()))
+        for line in numbered:
+            records = stored.get(line['page_number'], {})
+            record = records.get(f"PDF physical page {line['page_number']}") or (
+                next(iter(records.values())) if len(records) == 1 else None)
+            if record is None:
                 continue
-            old = json.loads(old)
-            if is_reordered(line):
-                if 'page_reading' in old or 'reading_sha256' in old:
-                    continue
+            ident, content, old = record
+            old = json.loads(old or '{}')
+            if content == line['text']:
+                evidence = evidence_changes(old, line)
+                if evidence != old:
+                    same.append((discovery._json(evidence), ident))
+                continue
+            if not line['text'].strip():
+                continue
+            reading = 'page_reading' in old or 'reading_sha256' in old
+            # Three stored texts can change: a short one, an earlier reading of the page image, and the text of a page
+            # that now has its reading order, or its layout text again. Other text of the PDF file stays.
+            if is_reordered(line) and not reading:
                 text_status, ocr_status, evidence = result(line)
-                updates.append((line['text'], discovery._ngram_text(line['text']), text_status, ocr_status,
-                                discovery._json(dict(evidence, layout_sha256=old.get(
-                                    'layout_sha256', hashlib.sha256(content.encode()).hexdigest()))), ident))
+                before = {} if 'previous_content' in evidence else {
+                    k: old[k] for k in ('previous_content', 'layout_sha256') if k in old} if 'layout_sha256' in old else dict(
+                    previous_content=content, layout_sha256=hashlib.sha256(content.encode()).hexdigest())
+                evidence.update(before)
+            elif is_table(line) and not reading and 'layout_sha256' in old:
+                text_status, ocr_status, evidence = result(line)
+                evidence['previous_content'] = content
+            elif is_scan(line) and (len(content.strip()) < SHORT_TEXT or 'reading_sha256' in old.get('page_reading', old)):
+                text_status, ocr_status, evidence = result(line)
+                evidence = dict(old, page_reading=evidence, previous_content=old.get('previous_content', content))
+            else:
                 continue
-            if len(content.strip()) >= SHORT_TEXT and 'reading_sha256' not in old.get('page_reading', old):
-                continue
-            text_status, ocr_status, evidence = result(line)
-            evidence = dict(old, page_reading=evidence, previous_content=old.get('previous_content', content))
             updates.append((line['text'], discovery._ngram_text(line['text']), text_status, ocr_status,
                             discovery._json(evidence), ident))
         sql = f"INSERT INTO discovery_record({','.join(columns)}) VALUES({','.join('?' * len(columns))})"
@@ -696,7 +743,11 @@ class Loop:
             with db:
                 db.executemany('UPDATE discovery_record SET content=?,ngram_text=?,text_status=?,ocr_status=?,'
                                'evidence_json=? WHERE discovery_id=?', updates[first:first + DISCOVERY_BATCH])
-        return len(rows), len(updates)
+        for first in range(0, len(same), DISCOVERY_BATCH):
+            with db:
+                db.executemany('UPDATE discovery_record SET evidence_json=? WHERE discovery_id=?',
+                               same[first:first + DISCOVERY_BATCH])
+        return dict(discovery_added=len(rows), scans_added=len(updates), evidence_updated=len(same))
 
     # Records
     def load_records(self, source_id, path):
@@ -981,12 +1032,10 @@ class Loop:
         return len({line[:2] for line in lines if line[2] == 'replaced'})
 
     def last_day(self):
-        """The date for valid_until: a record that ends on this date is not current at the as-of date of the database."""
-        today = datetime.now(timezone.utc).date().isoformat()
-        try:
-            return min(today, ontology.as_of_of(self.db))
-        except ValueError:
-            return today
+        """The day of the correction for valid_until: today, or the as-of date of the database when it is earlier, so that
+        the record is not current at that date."""
+        today = ontology.present_day()
+        return min(today, ontology.question_date(self.db) or today)
 
     def keep_history(self, table, row, day):
         text = json.dumps(row, sort_keys=True, ensure_ascii=False)
@@ -1045,13 +1094,16 @@ class Loop:
                                  ontology.fact_annotations(other))
 
         def rows():
-            return dict(kb_fact=self.stored_row('kb_fact', 'fact_id=?', (ident,)), **{
-                ontology.SUPPORT_TABLE: self.stored_row(ontology.SUPPORT_TABLE, 'fact_id=? AND passage_id=?', (ident, passage))})
+            # A passage can hold several statements of the fact, and each one has its row.
+            keys = [row[0] for row in self.db.execute(f'SELECT rowid FROM {ontology.SUPPORT_TABLE} WHERE fact_id=? AND passage_id=? '
+                                                      'ORDER BY rowid', (ident, passage))]
+            return {('kb_fact', None): self.stored_row('kb_fact', 'fact_id=?', (ident,)),
+                    **{(ontology.SUPPORT_TABLE, key): self.stored_row(ontology.SUPPORT_TABLE, 'rowid=?', (key,)) for key in keys}}
         earlier = rows()
         keeper = ontology.end_support(self.db, ident, passage, day)
-        for table, row in rows().items():
-            if earlier[table] and earlier[table] != row:
-                self.keep_history(table, earlier[table], day)
+        for place, row in rows().items():
+            if earlier.get(place) and earlier[place] != row:
+                self.keep_history(place[0], earlier[place], day)
         if keeper and fact_terms(corrected) == fact_terms(fact):
             yield 'replaced', 'the corrected passage takes the place of the earlier one'
         elif keeper:
@@ -1060,6 +1112,11 @@ class Loop:
             yield 'note', f'{source}: it stays with the passage {keeper}'
         else:
             yield 'replaced', f"the corrected fact {check_records.record_id('facts', corrected)} takes the place of this fact"
+            later = min(((s['valid_from'], s['passage_id']) for s in ontology.reasoning.fact_supports(self.db, ident)
+                         if s['status'] == 'active' and s['valid_from'] and s['valid_from'] > day
+                         and (s['valid_until'] is None or s['valid_until'] > s['valid_from'])), default=None)
+            if later:
+                yield 'note', f'the passage {later[1]} states this fact from {later[0]}'
             if ident in self.used_facts:
                 yield 'note', 'derived facts used the replaced fact: run kb/ontology.py reason again'
 
@@ -1175,10 +1232,10 @@ class Loop:
             ident = e['entity_id']
             if ('kb_entity', ident) in lost or ident in self.index.kinds:
                 continue
-            self.index.add(ident, e['kind'], e.get('iri'))
+            self.index.add(ident, e.get('kind'), e.get('iri'))
             new.add(ident)
             if e.get('status', 'active') == 'active':
-                lines.append(dict(entity_id=ident, iri=e.get('iri'), kind=e['kind'],
+                lines.append(dict(entity_id=ident, iri=e.get('iri'), kind=e.get('kind'),
                                   labels=[list(x) for x in sorted(labels.get(ident, ()))]))
         for d in data.get('domains', ()):
             if ('kb_domain', d['domain_id']) not in lost and d['domain_id'] not in self.domains:
@@ -1503,8 +1560,11 @@ class Loop:
                     self.run_part(part, source_id, key)
                     done[part] += 1
         stop.unlink(missing_ok=True)
+        unnamed = sum((state.get('pages') or {}).get('pages_without_method', 0) for state in self.state.values())
         return dict(files=dict(done), seconds=round(time.perf_counter() - clock, 3), sources=len(self.state),
-                    waiting_sources=len(self.waiting))
+                    waiting_sources=len(self.waiting), **(dict(missing=[
+                        f'{unnamed} pages name no reader of their text (key method). The evidence of their records names none. '
+                        'loaded/ID.json gives the count of each source.']) if unnamed else {}))
 
 
 def main(argv=None):

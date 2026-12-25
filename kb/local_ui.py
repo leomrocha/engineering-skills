@@ -98,7 +98,9 @@ class LocalOnly:
                     (b'cache-control', b'no-store'), (b'x-content-type-options', b'nosniff'),
                     (b'referrer-policy', b'no-referrer'),
                     (b'content-security-policy', b"default-src 'self'; object-src 'none'; "
-                     b"frame-ancestors 'none'; base-uri 'none'; form-action 'self'")])
+                     # The page shows a PDF of /media in a frame. No other response stands in a frame.
+                     b"frame-ancestors " + (b"'self'" if scope['path'] == '/media' else b"'none'") +
+                     b"; base-uri 'none'; form-action 'self'")])
             await send(message)
         await self.app(scope, receive, protected)
 
@@ -179,7 +181,7 @@ def application(port,media_root=None):
         return dict(id=key, reply=reply)
 
     async def call(origin, name, args, rpc_id=None, session=None):
-        cancel_event=Event() if name=='search_kbs' and 'page_size' in args else None
+        cancel_event=Event() if name=='search_kbs' else None
         task = asyncio.create_task(execute(origin, name, args, rpc_id, session, cancel_event))
         pending.add(task)
         task.add_done_callback(pending.discard)
@@ -248,7 +250,7 @@ def application(port,media_root=None):
         except (ValueError, UnicodeError):
             return PlainTextResponse('Invalid tool request', 400)
         name=body['name'];args=body.get('arguments',{})
-        if name=='search_kbs' and 'page_size' in args:
+        if name=='search_kbs':
             task=asyncio.create_task(call('Browser',name,args))
             while not task.done():
                 done,_=await asyncio.wait((task,),timeout=.05)

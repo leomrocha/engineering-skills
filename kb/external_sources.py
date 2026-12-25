@@ -16,12 +16,20 @@ def open_dataset(path):
     return opener(path, 'rb')
 
 
-def dbpedia_records(stream, term):
+class Stopped(Exception):
+    """The end of a read that a time limit or a cancellation asks for."""
+
+
+def dbpedia_records(stream, term, stopped=lambda: False):
+    """Return the matching triples, the count of read triples, and True for a complete read."""
     class Sink:
         def __init__(self):
-            self.rows = []
+            self.rows, self.units = [], 0
 
         def triple(self, subject, predicate, target):
+            if stopped():
+                raise Stopped
+            self.units += 1
             row = dict(subject=subject.n3(), predicate=predicate.n3(), object=target.n3())
             if any(term in value.casefold() for value in row.values()):
                 self.rows.append(row)
@@ -34,21 +42,27 @@ def dbpedia_records(stream, term):
         raise ValueError("local N-Triples reader needs RDFLib") from exc
     try:
         W3CNTriplesParser(sink).parse(stream)
+    except Stopped:
+        return sink.rows, sink.units, False
     except ParserError as exc:
         raise ValueError(str(exc)) from exc
-    return sink.rows
+    return sink.rows, sink.units, True
 
 
-def wikipedia_records(stream, term):
+def wikipedia_records(stream, term, stopped=lambda: False):
+    """Return the matching revisions, the count of read pages, and True for a complete read."""
     nodes = ET.iterparse(stream, events=('start', 'end'))
     _, root = next(nodes)
     namespace = root.tag.rpartition('}')[0] + '}'
     if not root.tag.startswith('{http://www.mediawiki.org/xml/export-') or not root.tag.endswith('}mediawiki'):
         raise ValueError('expected a versioned MediaWiki export')
-    rows = []
+    rows, units = [], 0
     for event, node in nodes:
         if event != 'end' or node.tag != namespace + 'page':
             continue
+        if stopped():
+            return rows, units, False
+        units += 1
         title = node.findtext(namespace + 'title') or ''
         for revision in node.findall(namespace + 'revision'):
             source = revision.find(namespace + 'text')
@@ -61,7 +75,7 @@ def wikipedia_records(stream, term):
                                  timestamp=revision.findtext(namespace + 'timestamp'),
                                  wikitext=content))
         root.remove(node)
-    return rows
+    return rows, units, True
 
 
 READERS = {'dbpedia': dbpedia_records, 'wikipedia': wikipedia_records}
@@ -83,7 +97,8 @@ def registered_sources(project, values):
     return results
 
 
-def query_edition(provider, item, term):
+def query_edition(provider, item, term, stopped=lambda: None):
+    """Read a local edition. stopped() gives the reason to end the read early, or None. The found rows stay."""
     source = dict(kb=provider, access='local', attempted=True, queried=False,
                   outbound_attempts=0, match_count=0, limits={})
     if item is None:
@@ -97,11 +112,13 @@ def query_edition(provider, item, term):
             raise ValueError('use a direct regular provider dataset file')
         with open_dataset(path) as stream:
             source['queried'] = True
-            rows = READERS[provider](stream, term.casefold())
+            rows, units, whole = READERS[provider](stream, term.casefold(), lambda: stopped() is not None)
     except (OSError, ValueError, ET.ParseError, EOFError, StopIteration) as exc:
         source.update(outcome='unavailable', reason=type(exc).__name__)
         return source, []
     source.update(outcome='complete_with_results' if rows else 'complete_no_match', match_count=len(rows))
+    if not whole:
+        source.update(outcome='incomplete', reason=stopped() or 'search deadline reached', read_units=units)
     return source, rows
 
 

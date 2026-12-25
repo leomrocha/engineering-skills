@@ -19,7 +19,8 @@ the input and in the target (--variant shifts the choice), so that a failing que
 held_out: HELD_OUT/KB_NAME/TARGET_NAME.sql (HELD_OUT: common.py) when this file exists. The command reads only its existence.
 The command writes LOOP_DIR/RUN/iteration.json and LOOP_DIR/RUN/run-config.json (a copy of RUN_CONFIG, common.py) and
 checks the iteration file with kb/improve.py check_iteration_file when this function exists.
-Output: one JSON line with ok, refusals, input_kinds, new_sources, target_kind, held_out."""
+Output: one JSON line with ok, refusals, input_kinds, new_sources, target_kind, held_out, refused_sources (the staged
+sources that promote_sources.py refused, with stage and error) and refused_text (the same as text)."""
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -28,7 +29,7 @@ import sqlite3
 import sys
 
 from common import HELD_OUT, RUN_CONFIG, ROOT, emit, read_json, read_jsonl, targets, write_json
-from promote_sources import promote
+from promote_sources import promote, refused_text
 
 sys.path.insert(0, str(ROOT / 'kb'))
 import gaps  # noqa: E402
@@ -50,9 +51,10 @@ kb = kbs[target['kb']]
 folder = ROOT / kb['kb']
 shift = max(0, a.variant - 1)
 
-new_sources = []
+new_sources, refused = [], []
 if a.add_sources > 0 and kb.get('staging'):
-    new_sources = promote(a.targets, kb['name'], a.add_sources, a.pages, domain=target['name'])['promoted']
+    promotion = promote(a.targets, kb['name'], a.add_sources, a.pages, domain=target['name'])
+    new_sources, refused = promotion['promoted'], promotion['refused']
 inputs = []
 if new_sources:
     inputs.append(dict(kind='sources', ids=new_sources))
@@ -115,5 +117,5 @@ except Exception as error:  # the check is a help: kb/improve.py checks the file
     refusals.append(f'check not run: {type(error).__name__}: {error}')
 emit(dict(ok=bool(inputs) and not [r for r in refusals if not r.startswith('check not run')], refusals=refusals,
           input_kinds=[i['kind'] for i in inputs], new_sources=len(new_sources), target_kind=target_entries[0]['kind'],
-          questions=len(questions),
+          questions=len(questions), refused_sources=refused, refused_text=refused_text(refused),
           held_out='held_out' in entry))

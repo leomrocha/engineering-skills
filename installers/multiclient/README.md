@@ -2,15 +2,15 @@
 
 [Engineering Skills](../../README.md) › [Setup and client controls](../../DOCUMENTATION.md#setup-and-client-controls)
 
-The Engineering Skills 0.5.24 controlled-language candidate 3 includes eight skills. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
+The `components` of [engineering-package.json](../../engineering-package.json) name the skills of a package. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
 
 ## Build the runtime
 
 From the repository root, build a packaged runtime in a separate directory. Keep the installation project, runtime build, and setup stage separate. The setup needs Python only. It needs no Node.js and no Skills CLI.
 
 ```sh
-uv run python scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip
-unzip -q /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip -d /path/to/engineering-skills-runtime
+uv run python scripts/package.py build /path/to/engineering-skills-VERSION.zip
+unzip -q /path/to/engineering-skills-VERSION.zip -d /path/to/engineering-skills-runtime
 ```
 
 The installer takes code from the runtime manifest. Engineering Writing is text-only. Engineering Format and Feature Tolerances use Python standard-library tools. Retrieval reads the designated checkout through the [project catalog](../../kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server). Keep project and private observations in separate files.
@@ -27,7 +27,7 @@ uv run python installers/multiclient/adapter/project_setup.py stage \
   --runtime /path/to/engineering-skills-runtime --skill engineering-discussion
 ```
 
-Omit `--skill` to install all eight skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime code digest. After approving the exact plan, use its ID:
+Omit `--skill` to install all skills of the package. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime code digest. After approving the exact plan, use its ID:
 
 ```sh
 uv run python installers/multiclient/adapter/project_setup.py apply \
@@ -38,7 +38,21 @@ Apply copies each selected skill folder from the project runtime into the skill 
 
 Add `--adopt-installed` to `stage` when the selected skills already exist in the skill directory of the client, for example from an earlier copy or a Skills CLI install. The plan lists adopted skill directories separately from new writes. Adoption requires skill files that are byte-identical to the runtime skill folders. Approval transfers those copies into project setup management and points their lock entries at the verified project runtime. Apply preserves the adopted files. Disable may remove unchanged adopted copies. A new `stage` and `apply` copies them again from the project runtime.
 
+The reply of `apply` and of `bind_runtime.py` has the key `data`. Its `message` names the knowledge bases that the project can read, the absent files, and the reason when `.engineering-skills/data.json` names no data checkout.
+
+The binding records one SHA-256 for each code file of the runtime in `code_sha256`. The project helper `.engineering-skills/run.py` compares them before each command. It runs the command and names each changed or absent file on standard error. It also names each file that the package does not hold, because a new Python file can take the place of another module. It reads no `__pycache__` folder. The reply of `scripts/package.py route` repeats this in `runtime_state`, `runtime_changed_files` and `runtime_message`. `runtime_state` is `MODIFIED` when a file differs, and `NOT_RECORDED` when an earlier installer wrote the binding without digests.
+
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
+
+## Recover an interrupted setup
+
+`apply` writes `.engineering-skills/setup-journal.json` before its first change and deletes it after its last one. When the process stops between them, a second `apply` with the same plan restores the earlier files and applies the plan again. The command `recover` restores the earlier files only:
+
+```sh
+uv run python installers/multiclient/adapter/project_setup.py recover --project /path/to/project
+```
+
+The commands `stage`, `stage-disable`, `apply-disable` and those of the upgrade adapter stop while the journal exists. Their message names the plan ID and the `recover` command. `recover` keeps text that a user added to the instruction file after the stop. It deletes a copied file of a skill folder or of the runtime only when the file holds the copied bytes. The key `kept` lists each other file with later edits, and each file in these folders that the setup did not write. A second `apply` keeps and names the same files. It then stops before its first write, because the folder exists.
 
 ## Install the project-owned Codex SessionStart hook
 
@@ -64,6 +78,8 @@ uv run python installers/multiclient/adapter/project_upgrade.py stage \
 uv run python installers/multiclient/adapter/project_upgrade.py apply \
   --stage-dir /path/to/update-stage --approval PLAN_ID
 ```
+
+An upgrade replaces the managed block of the instruction file and keeps the text before and after it. When the block itself differs from the installed bytes, the upgrade stops and names the file.
 
 Review `plan.json` before applying. It lists the before and after fingerprints for the managed paths and the old and new code versions. The preview runs the setup against a disposable set of managed project files. The apply operation stops if a reviewed file changed. Keep the stage directory for recovery and rollback.
 
@@ -99,7 +115,7 @@ uv run python installers/multiclient/adapter/project_setup.py apply-disable \
   --stage-dir /path/to/disable-stage --approval PLAN_ID
 ```
 
-Inspect the disable plan before applying. The adapter removes unchanged managed skill folders with Python, restores the prior instruction bytes, retains the runtime and the lockfile, and preserves owner-edited skill copies. A client with a shared project skill directory must be reviewed with the other client. Session-only behavior depends on the client. The setup adapter operates at project scope.
+Inspect the disable plan before applying. The adapter removes unchanged managed skill folders with Python, removes the managed block from the instruction file, keeps the text before and after it, retains the runtime and the lockfile, and preserves owner-edited skill copies. When the block is edited, repeated or absent, the adapter leaves the instruction file as it is, removes the other managed files and gives the reason in `instruction_kept`. A client with a shared project skill directory must be reviewed with the other client. Session-only behavior depends on the client. The setup adapter operates at project scope.
 
 Disable or roll back the SessionStart hook separately through the project hook controls or the `activate_local.py rollback` command before removing project setup. The hook status reports its owner, trust and recovery path.
 
@@ -113,4 +129,4 @@ uv run python -B -m unittest discover -s installers/multiclient/tests -v
 
 The fixtures exercise disposable projects. After integration, open a fresh opted-in project session with the selected client. Check a writing request with no data root, then enable the catalog and retrieve a cited record through each authorized alias. The file-layout checks cover the client targets in `adapter/clients.json`. A fresh session provides separate evidence for client discovery and tool use. They cover installation paths, reinstall after disable, project isolation, collisions, CRLF instruction preservation, update, rollback, and recovery. [Candidate design and manifest metadata](CANDIDATE.json) records the source version and pins.
 
-The installer metadata names the external candidate SHA-256 receipt alongside the archive. From the archive directory run `sha256sum -c engineering-skills-0.5.24-controlled-language-candidate.3.zip.sha256` before extracting. Earlier hashes are labeled in `CANDIDATE.json`.
+Each build writes a SHA-256 receipt beside the archive. From the archive directory run `sha256sum -c engineering-skills-VERSION.zip.sha256` before extracting. [CANDIDATE.json](CANDIDATE.json) names the archive and the receipt of the reviewed candidate. Earlier hashes are labeled in `CANDIDATE.json`.

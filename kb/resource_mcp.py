@@ -13,19 +13,25 @@ VERSION='2025-06-18'
 SCHEMAS={
     'discover':('Return the resource rows (ID, revision, kind, goal, scope, title, source statement, edition and locator) '
                 'that match a text, an ID, a kind, a subject, a source or an edition. Call it to find candidate methods. '
-                'Call select to compare candidates against a goal, a scope and facts; call get to read one resource.',
-                'term method kind goal scope publisher edition source subject snapshot history as_of',''),
+                'Call select to compare candidates against a goal, a scope and facts; call get to read one resource. '
+                'The first step takes the resources with all words of term. When none has them, the second step takes any '
+                'subject word, and match names the step of each row. When no resource has the given goal and scope, the rows '
+                'hold words of both texts. search gives the total of each step and the next call. '
+                'A total of 0 says nothing about the other record kinds: call search_kbs for them.',
+                'term method kind goal scope publisher edition source subject snapshot history as_of limit offset',''),
     'select':('Return each candidate resource for one kind, goal and scope with its evaluation against the supplied '
               'facts. Call it to choose a method for a stated goal. Call discover for candidates with no evaluation; '
-              'call evaluate for one known resource ID.',
-              'kind goal scope facts term method publisher edition source subject snapshot history as_of','kind goal scope'),
+              'call evaluate for one known resource ID. When no resource has this goal and scope, the rows have the match '
+              '"words of goal and scope", the outcome UNDETERMINED and no evaluation. search gives the total of each step.',
+              'kind goal scope facts term method publisher edition source subject snapshot history as_of limit offset','kind goal scope'),
     'get':('Return one encoded resource with its goal, scope, steps, checklist and source pins. Call it with a known '
            'resource ID. Call source for the indexed paraphrase and the locator of its source statement; call evaluate '
            'to test facts against it.',
            'id rev snapshot','id'),
     'evaluate':('Evaluate the typed conditions of one resource against the supplied facts in memory. Return the '
-                'outcome, each comparison, the missing facts and the next action. Call it with a known resource ID and '
-                'scope. Call select to compare several candidates.',
+                'outcome, each comparison, the missing facts, the validity and the dates of the resource and of each rule, '
+                'and the next action. A date changes no outcome. A withdrawn rule or source gives UNKNOWN in place of PASS, '
+                'and text names it. Call it with a known resource ID and scope. Call select to compare several candidates.',
                 'id rev snapshot scope facts as_of','id'),
     'source':('Return the indexed paraphrase, the exact locator and the publication URL of the source statement of one '
               'resource. Call it with a known resource ID. Call get for the steps and the checklist of the resource.',
@@ -34,23 +40,28 @@ SCHEMAS={
 
 # Tools of a knowledge base with rules (case_tables). The server of one resource file does not offer them.
 CASE_TOOLS = {
-    'answer_goal': ('Say why one statement holds, is contested or does not hold in the selected KB at one date, for the '
+    'answer_goal': ('Say why one statement holds, is contested or does not hold in the selected KB, for the '
                     'active assertions and the optional observations of one task. The call runs the rules again and never '
                     'reads a stored conclusion. why and facts give every derivation down to the assertions with rule and '
                     'passage. why_not gives for each rule the absent facts, the broken condition or the exception. ended '
                     'names a statement or a rule whose validity is over, and inactive_rules names a rule that did not run: '
-                    'neither is evidence. outside_dates gives the dates of the statement itself when it is not valid at '
-                    'the date. claims holds the values that disagree. Continue with page.next_offset and '
+                    'neither is evidence. Without as_of each stored record counts, dated lists the used records with a start or '
+                    'an end date, and note says that the question names no date. outside_dates gives the dates of the '
+                    'statement itself when it is not valid at the date. claims holds the values that disagree. Continue with page.next_offset and '
                     'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                     'decides. Call facts for the exact terms of a statement; call consult_case for all conclusions of a task.',
                     'triple observations as_of limit offset snapshot', 'triple'),
-    'consult_case': ('Apply the rules of the selected KB to the observations of one task at one date. Return the '
+    'consult_case': ('Apply the rules of the selected KB to the observations of one task. Return the '
                      'conclusions with rule, passage and observations, the checks, the questions that would complete a '
                      'rule, the contradictions, and the stored conclusions that no longer hold (withdrawn). ended names '
-                     'each statement or rule in use whose validity is over today, with the conclusions that use it '
-                     '(used_by): it is no current evidence. The call runs the rules again and never reads a stored '
-                     'conclusion. Continue with page.next_offset and '
-                     'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
+                     'each statement or rule in use whose validity is over today, for a call with as_of, with the conclusions '
+                     'that use it (used_by): it is no current evidence. Without as_of each stored record counts, dated lists the '
+                     'used records with a start or an end date, and note says that the question names no date. '
+                     'The call runs the rules again and never reads a stored '
+                     'conclusion. limited_by_exceptions names each conclusion that holds only on the days outside an exception, '
+                     'and unread_exception_dates each hand-written rule that reads an exception with dates as a fact of every day. '
+                     'A page holds a part of conclusions, questions and withdrawn; each other list is complete in every page. '
+                     'Continue with page.next_offset and page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                      'decides. Call answer_goal for the reasons of one statement.',
                      'observations as_of limit offset snapshot', 'observations'),
 }
@@ -60,6 +71,7 @@ CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for a
 
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
+               'reply_bytes': ('integer', int), 'time_limit': ('number', (int, float)),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
                'sources': ('array', list), 'aliases': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
@@ -89,19 +101,21 @@ ARGUMENTS = {
     'subject': 'Subject name, subject ID or subject alias. Example: "Software engineering".',
     'snapshot': 'Resource snapshot ID that pins each revision. Example: "building-thermal-01".',
     'history': 'false returns only the last revision of each resource. Example: false.',
-    'as_of': 'Date in the form YYYY-MM-DD for the validity check. Example: "2026-12-20".',
+    'as_of': 'Date in the form YYYY-MM-DD for the validity check. A call without a date gets no date, and the reply gives the '
+             'start and end dates of the records. Example: "2026-12-20".',
     'facts': 'Typed observations by field name; a value or an object with value and unit. '
              'Example: {"available": true, "width": {"value": 25, "unit": "mm"}}.',
     'id': 'Resource ID. Example: "R-SEH-CHANGE-IMPACT".',
     'rev': 'Resource revision. Example: 1.',
-    'limit': 'Maximum count of returned rows. Example: 20.',
+    'limit': 'Maximum count of returned rows; 0 gives each one. Example: 20.',
     'offset': 'Count of rows to skip before the first returned row. Example: 0.',
     'triple': 'Subject, predicate and object of one statement. Example: ["my:outage", "rdf:type", "se:Incident"].',
     'observations': 'Observations of the task. Example: [{"id": "o1", "triple": ["my:outage", "rdf:type", "se:Incident"], '
                     '"origin": "log", "evidence_id": "log-1"}].',
 }
 CASE_PAGE = {
-    'as_of': 'Date in the form YYYY-MM-DD. Default: the current date. Example: "2026-12-20".',
+    'as_of': 'Date in the form YYYY-MM-DD: only the records that are valid on it count. Without a date each record counts, and '
+             'dated gives the start and end dates. Example: "2026-12-20".',
     'limit': f'Count of rows of the long lists per page, from 1 with no upper limit. Default {CASE_LIMIT}. '
              'A limit of page.total gives every row in one page. Example: 5000.',
     'offset': 'Row offset of the page; take it from page.next_offset. Example: 1000.',
@@ -150,7 +164,7 @@ def validate_arguments(name, args, schemas):
         raise ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
     for key, value in args.items():
         expected = FIELD_TYPES.get(key, TEXT)[1]
-        if type(value) is not expected:
+        if type(value) not in (expected if isinstance(expected, tuple) else (expected,)):
             raise ValueError('invalid type for ' + key)
         if key in {'sources','aliases','kinds'} and any(type(item) is not str or not item.strip() for item in value):
             raise ValueError(key+' must contain nonempty strings')
@@ -159,8 +173,13 @@ def validate_arguments(name, args, schemas):
 
 
 def tool_result(data):
-    return dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
+    result=dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
                 structuredContent={'result':data},isError=False)
+    search=getattr(data,'search',None)
+    if search:      # a bare list of rows: its total, its steps and the next offset stand beside it
+        result['content'].append(dict(type='text',text=json.dumps({'search':search},ensure_ascii=False,allow_nan=False)))
+        result['structuredContent']['search']=search
+    return result
 
 
 def result_bytes(data):
@@ -193,14 +212,15 @@ def case_query(db, name, args, revision, today=None):
     """Answer one call of CASE_TOOLS for the file of the connection db. revision() gives the revision of this file.
 
     The rules need temporary tables, and the connection of the server refuses them. The function opens the file a second
-    time in the read-only mode of SQLite, which refuses each write to the file and permits temporary tables."""
+    time in the read-only mode of SQLite, which refuses each write to the file and permits temporary tables.
+    A call without a date has no date of the question. today is the date for the key ended of a call with one."""
     from catalog_search import _token
     from passages import valid_as_of
     import consult
     import explain
 
     today = today or date.today().isoformat()
-    day = valid_as_of(args.get('as_of', today))
+    day = valid_as_of(args['as_of']) if 'as_of' in args else None
     limit, offset = args.get('limit', CASE_LIMIT), args.get('offset', 0)
     if limit < 1 or offset < 0:
         raise ValueError('limit must be positive and offset must be nonnegative')
@@ -208,7 +228,7 @@ def case_query(db, name, args, revision, today=None):
     if before is None or not file:
         raise ValueError('database revision unavailable, repeat the call')
     request = {key: value for key, value in args.items() if key not in ('limit', 'offset', 'snapshot')}
-    snapshot = _token([name, dict(request, as_of=day), today, before])
+    snapshot = _token([name, dict(request, as_of=day), today if day else None, before])      # ended compares with today
     if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
         raise ValueError(f'missing or stale {name} snapshot, restart at offset 0 without snapshot')
     with closing(dbopen(file)) as own:

@@ -61,6 +61,17 @@ class PdfRecoveryRetryTest(unittest.TestCase):
             self.assertEqual(extract.check_output(window), [])
         return batch
 
+    def test_inspection_of_a_pending_retry_without_a_recorded_recovery_names_the_next_command(self):
+        batch = self.root / 'batches' / 'stopped'
+        load_sources.prepare_batch(self.register, 'recovery-fixture', batch, 'revision-1')
+        load_sources.write_spans(batch / 'out')
+        manifest = json.loads((batch / 'batch.json').read_text())
+        manifest.update(phase='prepared', status='prepared',
+                        pdf_recovery_retry=dict(status='pending', from_phase='prepared'))
+        (batch / 'batch.json').write_text(json.dumps(manifest))
+        state = load_sources.inspect_batch(batch)
+        self.assertEqual((state['pdf_recovery_errors'], state['next_action']), ([], 'retry-batch-pdf-recovery'))
+
     def write_recovery(self, recovery, window_names):
         items, not_found = [], []
         for side, window_name in zip(recovery['outputs'], window_names):

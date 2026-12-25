@@ -219,13 +219,13 @@ class TestSandbox(unittest.TestCase):
         return backend
 
     def test_real_run_reports_a_passing_and_a_failing_test(self):
-        self.host_runtime()
-        for body, code, summary in (
-                ('pass', 0, 'OK'), ('self.assertEqual(4 + 5, 9)', 0, 'OK'),
-                ('import rdflib', 0, 'OK'), ('self.fail("synthetic")', 1, 'FAILED (failures=1)'),
-                ('raise ValueError("fixture")', 1, 'FAILED (errors=1)'),
-                ('import missing_sandbox_fixture_module', 1, 'FAILED (errors=1)'),
-                ('self.skipTest("fixture")', 0, 'OK (skipped=1)')):
+        backend = self.host_runtime()
+        for body, code, summary, outcome in (
+                ('pass', 0, 'OK', 'passed'), ('self.assertEqual(4 + 5, 9)', 0, 'OK', 'passed'),
+                ('import rdflib', 0, 'OK', 'passed'), ('self.fail("synthetic")', 1, 'FAILED (failures=1)', 'failure'),
+                ('raise ValueError("fixture")', 1, 'FAILED (errors=1)', 'error'),
+                ('import missing_sandbox_fixture_module', 1, 'FAILED (errors=1)', 'error'),
+                ('self.skipTest("fixture")', 0, 'OK (skipped=1)', 'skipped')):
             with self.subTest(body=body):
                 (self.tree / 'tests/test_sample.py').write_text(
                     'import unittest\nclass Marker(unittest.TestCase):\n'
@@ -234,6 +234,9 @@ class TestSandbox(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertIn('Ran 1 test', result.stderr)
                 self.assertIn(summary, result.stderr)
+                self.assertEqual(result.outcomes, {self.test_id: outcome})
+                self.assertNotIn('outcomes-', result.stderr)
+                self.assertEqual(result.isolation, Path(backend).name)
 
     def test_real_run_denies_each_effect_outside_the_policy(self):
         backend = self.host_runtime()
@@ -365,6 +368,7 @@ class TestSandbox(unittest.TestCase):
                 mock.patch.object(Path, 'is_symlink', lambda path: str(path) == '/bin'), \
                 mock.patch.object(sandbox.os, 'readlink', return_value='usr/bin'), \
                 mock.patch.object(Path, 'is_dir', lambda path: os.path.isdir(path) or str(path).startswith(('/usr', '/lib'))), \
+                mock.patch.object(sandbox, 'outcome_token', return_value='fixed'), \
                 mock.patch.object(sandbox, 'invoke', return_value=done) as invoke:
             sandbox.run(self.tree, [self.test_id])
         start = [
@@ -383,9 +387,9 @@ class TestSandbox(unittest.TestCase):
         masks = result[len(head):result.index('--chdir')]
         self.assertEqual(sorted(tuple(masks[i:i+n]) for i, n in self.mask_slices(masks)),
                          [('--ro-bind', '/dev/null', '/trial/.env'), ('--tmpfs', '/trial/.git'), ('--tmpfs', '/trial/tmp')])
-        bootstrap = ("import sys, unittest; sys.path.extend(['/runtime/lib/site-packages', '/trial', '/trial/tests', "
-                     "'/trial/installers/multiclient/tests']); "
-                     "unittest.main(module=None, argv=['unittest', *sys.argv[1:]])")
+        bootstrap = ("import sys; sys.path.extend(['/runtime/lib/site-packages', '/trial', '/trial/tests', "
+                     "'/trial/installers/multiclient/tests']); token = 'fixed'\n"
+                     f"{sandbox.OUTCOME_RUNNER}{sandbox.NAMED_TESTS}")
         tail = ['--chdir', '/trial', '--remount-ro', '/', *interpreter]
         self.assertEqual(result, [*head, *masks, *tail, bootstrap, self.test_id])
         self.assertEqual(proof, [*head, *masks, *tail, 'pass'])
@@ -414,9 +418,38 @@ class TestSandbox(unittest.TestCase):
             self.assertEqual(paths, ['.gitignore', 'tests/test_snapshot.py'])
         self.assertTrue((repo/'kb/demo/ontology.sqlite3').is_file())
 
-    def test_real_case_runs_normally_outside_launcher(self):
+    def test_without_a_sandbox_no_test_runs_outside_the_launcher(self):
+        with mock.patch.object(sandbox, 'BWRAP', self.root / 'absent'), mock.patch.object(
+                sandbox, 'SEATBELT', self.root / 'absent'), mock.patch.dict(
+                os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='0'):
+            result = improve.run_tests(self.tree, [self.test_id], self.output)
+        self.assertEqual((result['sandbox_unavailable'], result['passed'], result['isolation']), (True, False, None))
+        self.assertIn('no test ran: the test sandbox is not available (missing executable', result['reason'])
+        self.assertIn('--no-sandbox', result['reason'])
+        self.assertFalse(self.marker.exists())
+
+    def test_the_option_without_a_sandbox_runs_the_test_and_names_it(self):
+        with mock.patch.dict(os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='0'), improve.child_context(sandbox=False):
+            result = improve.run_tests(self.tree, [self.test_id], self.output)
+        self.assertEqual((result['passed'], result['ran'], result['isolation']), (True, 1, 'none'))
+        self.assertTrue(self.marker.exists())
+
+    def test_outside_the_launcher_a_test_writes_no_file_of_the_user(self):
+        backend = self.host_runtime()
         with mock.patch.dict(os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='0'):
             result = improve.run_tests(self.tree, [self.test_id], self.output)
-        self.assertTrue(result['passed'])
-        self.assertEqual(result['ran'], 1)
-        self.assertTrue(self.marker.exists())
+        self.assertEqual((result['passed'], result['isolation']), (False, Path(backend).name))
+        self.assertFalse(self.marker.exists())
+
+    def test_time_limit_of_a_trial_keeps_the_output_and_names_the_limit(self):
+        self.host_runtime()
+        (self.tree / 'tests/test_sample.py').write_text(
+            'import sys, time, unittest\nclass Marker(unittest.TestCase):\n    def test_example(self):\n'
+            '        print("before the stop", file=sys.stderr, flush=True)\n        time.sleep(30)\n')
+        with improve.child_context(folder=self.root / 'loop', limits=dict(trial=3)):
+            result = improve.run_tests(self.tree, [self.test_id], self.output)
+        self.assertFalse(result['passed'])
+        self.assertIn('time limit of 3 seconds', result['reason'])
+        self.assertIn('before the stop', self.output.read_text())
+        self.assertNotIn('sandbox_unavailable', result)
+        self.assertFalse((self.root / 'loop' / improve.RUNNING_FILE).exists())

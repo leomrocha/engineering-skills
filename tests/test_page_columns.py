@@ -60,9 +60,13 @@ class PageColumns(unittest.TestCase):
         layout = subprocess.run(['pdftotext', '-layout', str(pdf), '-'], capture_output=True, text=True, check=True).stdout
         layout = layout.split('\f')[0]
         self.entries.append(dict(id=name, path=pdf.name))
+        more = dict(dict(source_sha256=self.digest(name)), **more)
         (self.pages / f'{name}.jsonl').write_text(json.dumps(dict(
             passage_id=f'psg:{name}:page-000001', page_number=1, text=layout,
             sha256=hashlib.sha256(layout.encode()).hexdigest(), **more)) + '\n')
+
+    def digest(self, name):
+        return hashlib.sha256((self.dir / f'{name}.pdf').read_bytes()).hexdigest()
 
     def run_all(self, **more):
         source_list = self.dir / 'sources.jsonl'
@@ -84,6 +88,8 @@ class PageColumns(unittest.TestCase):
         counts, errors = self.run_all()
         self.assertEqual((counts['mixed_pages'], counts['changed_pages'], errors), (1, 1, []))
         line = self.line('S')
+        self.assertIn('A bearing', line['layout_text'].splitlines()[0])
+        self.assertIn(line['page_layout'], ('prose', 'unclear'))
         self.assertIn('through the housing and the filter removes every particle', ' '.join(line['text'].split()))
         self.assertEqual(line['read_by'], page_columns.READING_ORDER)
         self.assertEqual(line['sha256'], hashlib.sha256(line['text'].encode()).hexdigest())
@@ -118,6 +124,72 @@ class PageColumns(unittest.TestCase):
         self.source('K9', [(60, LEFT + RIGHT)])
         counts, errors = self.run_all()
         self.assertEqual((counts['changed_pages'], errors), (1, [dict(source_id='K0', error='the PDF file is absent')]))
+
+
+    FAULTS = [f'The fault {n} shows a blocked outlet line' if row == 0 else 'and a warm housing of the pump unit'
+              for n in ('one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight') for row in (0, 1)]
+    ACTIONS = [f'Clean the outlet line of the {n} pump and' if row == 0 else 'test the unit before the next start'
+               for n in ('first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth') for row in (0, 1)]
+
+    def test_a_table_keeps_its_rows(self):
+        for number in range(page_columns.KNOWN_PAGES):
+            self.source(f'K{number}', [(60, self.FAULTS + self.ACTIONS)])
+        self.source('S', [(40, self.FAULTS), (320, self.ACTIONS)])
+        before = self.line('S')
+        counts, _ = self.run_all()
+        self.assertEqual((counts['table_pages'], counts['mixed_pages'], self.line('S')), (1, 0, before))
+
+    def test_again_gives_the_layout_of_the_pages_in_reading_order(self):
+        self.source('T', [(40, self.FAULTS), (320, self.ACTIONS)])
+        self.source('P', [(40, LEFT), (320, RIGHT)])
+        layout, prose = self.line('T'), self.line('P')
+        for name, line in (('T', layout), ('P', prose)):
+            text = ' '.join(line['text'].split())
+            (self.pages / f'{name}.jsonl').write_text(json.dumps(dict(
+                line, text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), method='pdftotext', read_by='reading_order')))
+        counts, errors = self.run_all(again=True)
+        self.assertEqual((counts['table_pages'], counts['layout_pages'], errors), (1, 1, []))
+        found = self.line('T')
+        self.assertEqual((found['text'].strip(), found['page_layout'], found['method']), (layout['text'].strip(), 'table', 'pdftotext -layout'))
+        self.assertEqual(found['sha256'], hashlib.sha256(found['text'].encode()).hexdigest())
+        self.assertNotIn('read_by', found)
+        found = self.line('P')
+        self.assertEqual((found['layout_text'].strip(), found['read_by']), (prose['text'].strip(), 'reading_order'))
+        self.assertNotEqual(found['page_layout'], 'table')
+
+    def test_a_page_without_a_digest_gets_a_result_with_a_mark(self):
+        self.known_text()
+        self.source('S', [(40, LEFT), (320, RIGHT)], source_sha256=None)
+        cause = 'the pages 1 have no confirmed PDF: the page file and the source list state no digest of the PDF'
+        counts, errors = self.run_all()
+        self.assertEqual((counts['changed_pages'], errors), (1, [dict(source_id='S', error=cause)]))
+        self.assertEqual((self.line('S')['read_by'], self.line('S')['pdf_identity']), ('reading_order', 'not confirmed'))
+        # A page with its digest gets the same text and no mark.
+        self.source('T', [(40, LEFT), (320, RIGHT)])
+        self.run_all()
+        self.assertEqual(self.line('T')['text'], self.line('S')['text'])
+        self.assertNotIn('pdf_identity', self.line('T'))
+
+    def test_a_page_of_another_pdf_keeps_its_text(self):
+        for again in (False, True):
+            for more, cause in ((dict(source_sha256='0' * 64), 'the pages 1 keep their text: the text comes from another PDF file'),):
+                with self.subTest(again=again, cause=cause):
+                    self.entries.clear()
+                    self.known_text()
+                    self.source('S', [(40, LEFT), (320, RIGHT)], **more, **(dict(read_by='reading_order') if again else {}))
+                    before = (self.pages / 'S.jsonl').read_bytes()
+                    counts, errors = self.run_all(again=again)
+                    self.assertEqual(errors, [dict(source_id='S', error=cause)])
+                    self.assertEqual((self.pages / 'S.jsonl').read_bytes(), before)
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/page_columns.py'), 'S', '--pages', str(self.pages),
+                                 '--source-list', str(self.dir / 'sources.jsonl')], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout)['missing'], errors)
+
+    def test_the_digest_of_the_source_list_confirms_a_line_without_one(self):
+        self.known_text()
+        self.source('S', [(40, LEFT), (320, RIGHT)], source_sha256=None)
+        self.entries[-1]['sha256'] = self.digest('S')
+        self.assertEqual((self.run_all()[0]['changed_pages'], self.line('S')['read_by']), (1, 'reading_order'))
 
 
 if __name__ == '__main__':

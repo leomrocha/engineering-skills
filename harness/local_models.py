@@ -1,8 +1,9 @@
-"""Settings of the optional local models, and the client of the one process that keeps them loaded.
+"""Settings of the optional local models, and the client of the processes that keep them loaded.
 
 Two options exist, and both are OFF until the operator turns them on: `classifier` (spaCy, question type and discipline
-of a request) and `vectors` (search by meaning). The settings belong to the user of the computer. The process starts on
-the first request of an option that is ON, answers on a Unix socket of the user, and ends after a time without requests.
+of a request) and `vectors` (search by meaning). The settings belong to the user of the computer. A project can name the
+vector model of its own knowledge base (harness/vector_models.py). Each option has its own process. It starts on the
+first request of an option that is ON, answers on a Unix socket of the user, and ends after a time without requests.
 A caller never waits for a model load: a request without an answer in time returns None, and the caller continues with
 the word rules or with the word search.
 """
@@ -19,22 +20,26 @@ import sys
 import tempfile
 import time
 
+from .vector_models import cache_folder, declared, missing_files, registry, resolve
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {'classifier': False, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
 OPTIONS = ('classifier', 'vectors')
-CODE = ('harness/local_models.py', 'kb/model_worker.py', 'kb/request_model.py', 'kb/embedding.py', 'kb/vector_index.py',
-        'kb/vector-models.json', 'kb/request-examples.jsonl')
+CLASSIFIER_FILES = ('kb/request_model.py', 'kb/request-examples.jsonl')
+CODE = ('harness/local_models.py', 'harness/vector_models.py', 'kb/model_worker.py', 'kb/embedding.py',
+        'kb/vector_index.py', *CLASSIFIER_FILES)
+# Package copies with one PROTOCOL and equal library versions share the vector process. Raise the number with each change
+# of a message, of the calculation of a vector or of the list CODE.
+PROTOCOL = 2
+LIBRARIES = {'classifier': ('spacy',), 'vectors': ('numpy', 'tokenizers', 'safetensors', 'torch', 'transformers')}
+# The socket of the versions before PROTOCOL 2.
+EARLIER_SOCKET = 'models.sock'
 MAX_REPLY = 64 * 1024 * 1024
 
 
 def settings_path():
     base = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config')
     return base / 'engineering-skills' / 'local-models.json'
-
-
-def cache_folder():
-    base = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-    return base / 'engineering-skills'
 
 
 def settings():
@@ -71,44 +76,85 @@ def change(**values):
     return result
 
 
-def registry():
-    return json.loads((ROOT / 'kb/vector-models.json').read_text(encoding='utf-8'))
-
-
-def vector_index_path(source):
-    """The cache file of the vectors of one knowledge base file."""
+def vector_index_path(source, key=None):
+    """The cache file of the vectors of one knowledge base file. A key sha256:<32> of a choice has its own file."""
     name = hashlib.sha256(str(Path(source).resolve()).encode()).hexdigest()[:24]
-    return cache_folder() / 'kb-vectors' / (name + '.sqlite3')
+    own = '-' + key.removeprefix('sha256:') if key and key.startswith('sha256:') else ''
+    return cache_folder() / 'kb-vectors' / (name + own + '.sqlite3')
 
 
-def vector_choice(value, source):
-    """Model, first size, second size or None, and vector file of a source, from the settings or the registry."""
-    models = registry()
-    model = value['model'] or models['default']
-    spec = models['models'].get(model)
-    if spec is None:
-        raise ValueError(f'unknown vector model {model}')
-    size = value['size'] or spec['size']
-    full_size = spec['full_size'] if value['full_size'] is None else value['full_size']
-    return model, size, full_size if full_size and full_size > size else None, vector_index_path(source)
+def user_model(value):
+    """The record of the model of the settings, or of the default of the registry, with its sizes."""
+    record = resolve(value['model'] or registry()['default'])
+    size = value['size'] or record['size']
+    full_size = record['full_size'] if value['full_size'] is None else value['full_size']
+    return dict(record, size=size, full_size=full_size if full_size and full_size > size else None)
+
+
+def vector_model(value, source):
+    """The record of the model of one knowledge base file, with index, the path of its vectors.
+
+    The choice of the project in kb.json comes first, then the settings of the user, then the default of the registry.
+    ValueError gives the fault of a choice. The caller reads the option `vectors` before this call."""
+    record = declared(source) or user_model(value)
+    return dict(record, model=record['label'], index=str(vector_index_path(source, record['key'])))
 
 
 def code_version():
-    """Digest of the code of the process. A process with an older digest ends and a new one starts."""
-    digest = hashlib.sha256(sys.executable.encode())
+    """Digest of the code of the process. A caller of the same package copy with another digest ends the process."""
+    digest = hashlib.sha256()
     for name in CODE:
         path = ROOT / name
         digest.update(name.encode() + b'\0' + (path.read_bytes() if path.is_file() else b''))
     return digest.hexdigest()
 
 
-def socket_path():
-    # A Unix socket path has at most 103 bytes on macOS. A long cache path gets a folder in the temporary directory.
+_VERSIONS = {}      # option -> the state of the folders of sys.path, and the versions
+
+
+def _folder_times():
+    result = []
+    for name in sys.path:
+        try:
+            result.append((name, os.stat(name or '.').st_mtime_ns))
+        except OSError:
+            result.append((name, None))
+    return result
+
+
+def environment(option):
+    """12 characters for the Python version and the library versions of an option, and for the files of the classifier."""
+    folders = _folder_times()
+    if _VERSIONS.get(option, (None,))[0] != folders:
+        from importlib import metadata      # most callers of this module need no process, and the import takes time
+
+        versions = ['.'.join(map(str, sys.version_info[:3]))]
+        for name in LIBRARIES[option]:
+            try:
+                versions.append(f'{name} {metadata.version(name)}')
+            except metadata.PackageNotFoundError:
+                versions.append(f'{name} absent')
+        _VERSIONS[option] = folders, versions
+    digest = hashlib.sha256(json.dumps(_VERSIONS[option][1]).encode())
+    if option == 'classifier':
+        for name in CLASSIFIER_FILES:
+            path = ROOT / name
+            digest.update(hashlib.sha256(path.read_bytes() if path.is_file() else b'').digest())
+    return digest.hexdigest()[:12]
+
+
+def socket_folder():
+    # A Unix socket path has at most 103 bytes on macOS, and a socket name has at most 30. A long cache path gets a
+    # folder in the temporary directory.
     folder = cache_folder() / 'worker'
-    if len(os.fsencode(folder)) > 85:
+    if len(os.fsencode(folder)) > 70:
         name = hashlib.sha256(os.fsencode(folder)).hexdigest()[:16]
         folder = Path('/tmp') / f'engineering-skills-{os.getuid()}-{name}'
-    return folder / 'models.sock'
+    return folder
+
+
+def socket_path(option):
+    return socket_folder() / f'{option}-{PROTOCOL}-{environment(option)}.sock'
 
 
 def private_folder(folder):
@@ -121,11 +167,11 @@ def private_folder(folder):
     return folder
 
 
-def start():
-    """Start the process, except when it runs or starts already. Return at once."""
-    path = socket_path()
+def start(option):
+    """Start the process of an option, except when it runs or starts already. Return at once."""
+    path = socket_path(option)
     folder = private_folder(path.parent)
-    with open(folder / 'start.lock', 'a') as lock:
+    with open(path.with_suffix('.lock'), 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -140,16 +186,15 @@ def start():
     return True
 
 
-def exchange(message, timeout):
-    """Send one message to the running process. Raise OSError without a process or without an answer in time."""
+def exchange(path, message, timeout):
+    """Send one message to the process of a socket. Raise OSError without a process or without an answer in time."""
     end = time.monotonic() + timeout
-    path = socket_path()
     if path.parent.is_symlink() or path.parent.stat().st_uid != os.getuid():
         raise PermissionError('the socket folder does not belong to the user')
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as link:
         link.settimeout(timeout)
         link.connect(str(path))
-        link.sendall(json.dumps(message, ensure_ascii=False).encode() + b'\n')
+        link.sendall(json.dumps(dict(message, root=str(ROOT)), ensure_ascii=False).encode() + b'\n')
         parts, size = [], 0
         while True:
             rest = end - time.monotonic()
@@ -169,31 +214,39 @@ def exchange(message, timeout):
     return json.loads(answer)
 
 
-def request(operation, timeout=0.5, wait=False, **fields):
+def request(operation, timeout=0.5, wait=False, *, option=None, loading=None, missing=False, **fields):
     """Return the answer of the process, or None without an answer in time. Start the process when none runs.
 
-    With wait, the call repeats until the end of timeout. A refused request raises ValueError with its reason.
+    With wait, the call repeats until the end of timeout. loading is a shorter time for the start of the process and for
+    a load: the call then waits for a calculation until timeout, and for a load until loading. A refused request raises
+    ValueError with its reason. The answer `missing` raises ValueError too, or returns with missing=True.
+    model is a record of vector_models.resolve or a name of the registry.
     """
-    end = time.monotonic() + timeout
+    begin = time.monotonic()
+    end, load_end = begin + timeout, begin + (timeout if loading is None else min(loading, timeout))
+    option = option or ('classifier' if operation == 'classify' else 'vectors')
+    if fields.get('model') is not None:
+        fields['model'] = resolve(fields['model'])
     message = dict(fields, operation=operation, version=code_version())
     while True:
         try:
-            answer = exchange(message, max(0.05, end - time.monotonic()))
-            if answer.get('state') not in ('other-version', 'loading'):
-                if answer.get('error'):
-                    raise ValueError(answer['error'])
+            answer = exchange(socket_path(option), message, max(0.05, end - time.monotonic()))
+            state = answer.get('state')
+            if state not in ('other-version', 'loading'):
+                if answer.get('error') or state == 'missing' and not missing:
+                    raise ValueError(answer.get('error') or answer['reason'])
                 return answer
-            if answer['state'] == 'other-version':
-                start()
+            if state == 'other-version':
+                start(option)
         except (FileNotFoundError, ConnectionError):
             try:
-                start()
+                start(option)
             except OSError:
                 return None
         except (OSError, json.JSONDecodeError):
             if not wait:
                 return None
-        if not wait or time.monotonic() >= end:
+        if not wait or time.monotonic() >= load_end:
             return None
         time.sleep(0.05)
 
@@ -204,46 +257,70 @@ def warm(sources):
     With both options OFF the call reads the settings only. An error of the catalog belongs to the calls that need it.
     """
     value = settings()
-    parts = [name for name in OPTIONS if value[name]]
-    if not parts:
+    if value['classifier']:
+        _warm('classifier')
+    if not value['vectors']:
         return
-    vectors = []
-    if value['vectors']:
-        try:
-            for source in sources():
-                model, size, full_size, path = vector_choice(value, source)
-                if path.is_file():
-                    vectors.append(dict(index=str(path), model=model, size=size, full_size=full_size))
-        except (OSError, ValueError, KeyError, TypeError):
-            pass            # the search itself gives the reason
+    searches = []
     try:
-        request('warm', 0.3, wait=True, parts=parts, searches=vectors)
+        paths = list(sources())
+    except (OSError, ValueError, KeyError, TypeError):
+        paths = []
+    for source in paths:
+        try:
+            record = vector_model(value, source)
+            if Path(record['index']).is_file() and not missing_files(record):
+                searches.append(dict(index=record['index'], model=record, size=record['size'], full_size=record['full_size']))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass            # the search itself gives the reason, and the other sources load
+    _warm('vectors', searches=searches)
+
+
+def _warm(option, timeout=0.3, **fields):
+    try:
+        request('warm', timeout, wait=True, option=option, parts=[option], **fields)
     except (OSError, ValueError):
         pass
 
 
-def stop():
-    """End the running process. Return True when a process answered."""
+def sockets(option=None):
+    """The sockets of an option, or of both, that the folder holds, and the socket of the earlier versions."""
+    folder = socket_folder()
     try:
-        exchange(dict(operation='stop'), 2)
-        return True
-    except (OSError, ValueError):
-        return False
+        info = folder.lstat()
+    except OSError:
+        return []
+    if folder.is_symlink() or info.st_uid != os.getuid():
+        return []
+    return [path for name in ((option,) if option else OPTIONS) for path in sorted(folder.glob(f'{name}-*.sock'))] + [
+        path for path in [folder / EARLIER_SOCKET] if path.exists()]
+
+
+def stop(option=None):
+    """End each process of an option, or of both, and a process of an earlier version. True when a process answered."""
+    answered = False
+    for path in sockets(option):
+        try:
+            exchange(path, dict(operation='stop'), 2)
+            answered = True
+        except (OSError, ValueError):
+            pass
+    return answered
 
 
 def status():
-    """Settings, installed parts and the state of the process. The call starts no process."""
+    """Settings, installed parts, the state of the vector process and of each process. The call starts no process."""
     from importlib.util import find_spec
 
-    value = settings()
-    try:
-        process = exchange(dict(operation='status', version=code_version()), 0.5)
-    except (OSError, ValueError):
-        process = dict(state='stopped')
+    def ask(path):
+        try:
+            return exchange(path, dict(operation='status', version=code_version()), 0.5)
+        except (OSError, ValueError):
+            return dict(state='stopped')
+    value, own = settings(), socket_path('vectors')
+    processes = {path.name: ask(path) for path in sockets()}
     return dict(settings=value, settings_file=str(settings_path()), spacy_installed=find_spec('spacy') is not None,
-                process=process)
-
-
+                process=processes.get(own.name, dict(state='stopped')), processes=processes)
 
 
 def classify(text, timeout=0.25):
@@ -260,9 +337,8 @@ def install(option, run=subprocess.run):
     """Install the libraries of an option with the pinned versions of uv.lock. ValueError gives the reason of a failure."""
     from importlib.util import find_spec
 
-    needed, extra = {'classifier': (('spacy',), ['--extra', 'nlp']),
-                     'vectors': (('numpy', 'tokenizers', 'safetensors', 'torch', 'transformers'), [])}[option]
-    absent = [name for name in needed if find_spec(name) is None]
+    extra = {'classifier': ['--extra', 'nlp'], 'vectors': []}[option]
+    absent = [name for name in LIBRARIES[option] if find_spec(name) is None]
     if not absent:
         return []
     if not (ROOT / 'uv.lock').is_file():
@@ -277,8 +353,10 @@ def install(option, run=subprocess.run):
 
 
 def get_model(name):
-    """Download the absent files of a vector model in a separate process, which compares each file with its digest."""
-    done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/vector_index.py'), 'get-model', name],
+    """Download the absent files of a vector model in a separate process, which compares each file with its digest.
+
+    name is a name of the registry or the path of a definition file."""
+    done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/vector_index.py'), 'get-model', str(name)],
                           capture_output=True, text=True, timeout=1800)
     if done.returncode:
         raise ValueError('the model download failed: ' + done.stderr.strip()[-500:])
@@ -290,19 +368,15 @@ def control(option, action, argument=None):
     if action == 'on':
         result['installed'] = install(option)
         if option == 'vectors':
-            value = settings()
-            model, size, full_size, _ = vector_choice(value, ROOT)
-            get_model(model)
-            change(vectors=True, model=model, size=size, full_size=full_size)
+            record = user_model(settings())
+            get_model(record['name'])
+            change(vectors=True, model=record['name'], size=record['size'], full_size=record['full_size'])
         else:
             change(classifier=True)
-        request('warm', 1.0, wait=True, parts=[option])
+        _warm(option, 1.0)
     elif action == 'off':
-        value = change(**{option: False})
-        # The process holds the models of both options. It ends, and the other option starts it again on its next call.
-        stop()
-        if any(value[name] for name in OPTIONS):
-            request('warm', 1.0, wait=True, parts=[name for name in OPTIONS if value[name]])
+        change(**{option: False})
+        stop(option)
     elif action == 'model':
         spec = registry()['models'].get(argument)
         if spec is None:

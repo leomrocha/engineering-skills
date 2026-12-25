@@ -335,6 +335,50 @@ class Phase1ReplayTests(unittest.TestCase):
         self.assertEqual(result["actual_result"]["request_id"], "test-writer")
         self.assertEqual(result["effects"], ["fixture.commit", "retry.same-id"])
 
+    def run_cli(self, cases, revision, state):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest, output = Path(directory) / "manifest.json", Path(directory) / "observed.jsonl"
+            manifest.write_text(json.dumps({"cases": cases, "expectations": [
+                expectations(case["case_id"], obligations=(["chat.no-route"] if case["adapter"] == "hook" else [], [], []))
+                for case in cases]}))
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(replay, "code_state", return_value=state), redirect_stdout(out), redirect_stderr(err):
+                code = replay.main(["--cases", str(manifest), "--output", str(output), "--revision", revision])
+            rows = [json.loads(line) for line in output.read_text().splitlines()]
+        return code, json.loads(out.getvalue()), rows, err.getvalue()
+
+    CHAT = {"case_id": "ordinary", "adapter": "hook", "input": {"prompt": "hello"}, "checks": [
+        {"category": "obligations", "id": "chat.no-route", "pointer": "", "equals": {}}]}
+    ABSENT = {"case_id": "absent", "adapter": "unknown", "prerequisite": "Owner manifest."}
+
+    def test_a_revision_that_the_checkout_does_not_confirm_is_marked_and_named(self):
+        head = "a" * 40
+        for revision, state, text in (
+                ("0" * 40, {"head": head, "dirty": False}, f"HEAD of the checkout is {head}"),
+                (head, {"head": head, "dirty": True}, "the work tree holds changes"),
+                (head, None, "this package has no Git checkout"),
+                (head, {"head": head, "dirty": False}, None)):
+            with self.subTest(text=text):
+                code, summary, rows, errors = self.run_cli([self.ABSENT, self.CHAT], revision, state)
+                self.assertEqual((summary["revision_verified"], summary["code_state"]), (text is None, state))
+                self.assertEqual({row["revision_verified"] for row in rows}, {text is None})
+                self.assertEqual({row["state"] for row in rows}, {"DONE", "UNKNOWN"})
+                self.assertEqual(code, 0)
+                if text:
+                    self.assertIn(text, errors)
+                else:
+                    self.assertEqual(errors, "")
+
+    def test_a_run_without_a_finished_case_gives_exit_code_3_and_names_what_is_missing(self):
+        code, summary, _, errors = self.run_cli([self.ABSENT], "0" * 40, None)
+        self.assertEqual((code, summary["UNKNOWN"], summary["DONE"]), (3, 1, 0))
+        self.assertIn("1 of 1 cases are UNKNOWN", errors)
+        self.assertIn("absent: Owner manifest.", errors)
+
+    def test_code_state_reads_head_of_this_checkout_only(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(replay, "ROOT", Path(directory).resolve()):
+            self.assertIsNone(replay.code_state())
+
     def test_cli_malformed_manifest_and_recovery_with_same_ids(self):
         good = {"case_id": "ordinary", "adapter": "hook", "input": {"prompt": "hello"}}
         independent = {"case_id": "independent", "adapter": "unknown", "prerequisite": "Owner manifest."}

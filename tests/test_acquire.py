@@ -382,6 +382,49 @@ class Unpack(unittest.TestCase):
         self.fetch(archive)
         self.assertEqual(self.listing.read_text(), before)
 
+    def test_a_change_of_the_source_list_during_the_download_stays(self):
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, [('checks.json', b'{}'), ('old.json', b'{}')])
+        self.fetch(archive)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as bundle:
+            bundle.writestr('checks.json', '{"a": 1}')
+        archive.unlink()
+        shutil.rmtree(self.work / 'bundle')
+
+        def download(url, save, **_):
+            # Another call changes the entries of the archive between the first read and the write of the source list.
+            entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+            acquire.upsert_entries(self.listing, [
+                dict(entries['A1'], extraction='extraction-a', language='fr'),
+                dict(entries['A1--checks.json'], extraction='extraction-b'),
+                dict(entries['A1--old.json'], id='A1--late.json', path='bundle/late.json', member='late.json')])
+            Path(save).write_bytes(data.getvalue())
+        with mock.patch.object(acquire, 'acquire', side_effect=download):
+            result = self.fetch(archive)
+        entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+        self.assertEqual((entries['A1'].get('extraction'), entries['A1'].get('language')), ('extraction-a', 'fr'))
+        self.assertEqual(entries['A1--checks.json'].get('extraction'), 'extraction-b')
+        self.assertEqual(entries['A1--checks.json']['sha256'], hashlib.sha256(b'{"a": 1}').hexdigest())
+        # The archive holds neither member: the reply names both, also the member that the other call added.
+        self.assertEqual(sorted(result['marked_members']), ['A1--late.json', 'A1--old.json'])
+        for name in result['marked_members']:
+            self.assertEqual((entries[name]['status'], entries[name]['reason']),
+                             (acquire.INVALID_SOURCE, 'member absent from the archive'))
+
+    def test_a_retrieval_of_another_kind_during_the_download_keeps_its_receipt(self):
+        path = self.work / 'a.txt'
+        receipt = dict(id='A', path='a.txt', download_url='svn://host/a', svn_revision=3, sha256='0' * 64)
+
+        def download(url, save, **_):
+            acquire.upsert_entry(self.listing, receipt)
+            Path(save).write_bytes(b'text')
+        with mock.patch.object(acquire, 'acquire', side_effect=download), \
+                self.assertRaisesRegex(ValueError, 'separate source ID'):
+            acquire.fetch('https://host/a.txt', path, self.listing, 'A')
+        [entry] = acquire.read_source_list(self.listing)
+        self.assertEqual((entry['svn_revision'], entry['sha256']), (3, '0' * 64))
+
     def test_unsafe_members_are_refused(self):
         archive = self.work / 'bundle.tar.gz'
         data = self.members['checks.json']
@@ -487,6 +530,175 @@ class Unpack(unittest.TestCase):
         result = self.fetch(archive)
         self.assertEqual(result['entry']['status'], acquire.INVALID_SOURCE)
         self.assertTrue(result['entry']['reason'].startswith('unpack failed: member a.txt'), result['entry']['reason'])
+
+    def test_parallel_registrations_keep_each_entry(self):
+        program = ('import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import acquire\n'
+                   'for n in range(10): acquire.upsert_entries(Path(sys.argv[2]), [dict(id=f"{sys.argv[3]}-{n}", path="a")])')
+        running = [subprocess.Popen([sys.executable, '-B', '-c', program, ROOT / 'kb', self.listing, str(number)])
+                   for number in range(6)]
+        self.assertEqual([process.wait() for process in running], [0] * 6)
+        self.assertEqual(len(acquire.read_source_list(self.listing)), 60)
+
+    def test_encoding_of_a_source_enters_the_entry_and_stays(self):
+        path = self.work / 'd.txt'
+        path.write_bytes('ł'.encode('iso8859-2'))
+        command = [sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', path, '--source-list',
+                   self.listing, '--id', 'd']
+        subprocess.run([*command, '--encoding', 'iso8859-2'], check=True, capture_output=True)
+        for content in ('ł', 'łł'):
+            path.write_bytes(content.encode('iso8859-2'))
+            subprocess.run(command, check=True, capture_output=True)
+            self.assertEqual(acquire.read_source_list(self.listing)[0]['encoding'], 'iso8859-2')
+        run = subprocess.run([*command, '--encoding', 'cp99'], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("encoding 'cp99': no text decoder has this name", run.stderr)
+        acquire.fetch(self.URL, path, self.listing, 'e')
+        self.assertNotIn('encoding', acquire.read_source_list(self.listing)[1])
+
+    def test_long_member_name_gives_an_id_that_names_a_file(self):
+        archive = self.work / 'long.zip'
+        names = ['d/' * 60 + 'é' * 60 + end for end in ('a.csv', 'b.csv')] + ['short.csv']
+        make_archive(archive, [(name, name.encode()) for name in names])
+        first = [e['id'] for e in self.member_entries(archive)]
+        self.assertEqual(len(set(first)), 3)
+        self.assertIn('A1--short.csv', first)
+        self.assertTrue(all(len(value.encode()) <= acquire.LONGEST_ID for value in first), first)
+        self.assertEqual([e['id'] for e in self.member_entries(archive)], first)
+
+    def member_entries(self, archive):
+        acquire.fetch(self.URL, archive, self.listing, 'A1')
+        return [e for e in acquire.read_source_list(self.listing) if e.get('member')]
+
+    def test_two_members_with_one_id_get_two_entries_and_keep_them_in_each_order(self):
+        for number, names in enumerate((['a/b.json', 'a--b.json'], ['a--b.json', 'a/b.json'], ['A/b.json', 'a--b.json'])):
+            with self.subTest(names=names):
+                archive = self.work / f'pair{number}.zip'
+                listing = self.work / f'pair{number}.jsonl'
+                make_archive(archive, [(name, name.encode()) for name in names])
+                acquire.fetch(self.URL, archive, listing, 'A1')
+                first = {e['member']: (e['id'], e['path']) for e in acquire.read_source_list(listing) if e.get('member')}
+                self.assertEqual({m: p for m, (_, p) in first.items()}, {n: f'pair{number}/{n}' for n in names})
+                self.assertEqual(len({i.casefold() for i, _ in first.values()}), 2)
+                self.assertEqual(first[names[0]][0], acquire.member_id('A1', names[0]))
+                archive.unlink()
+                make_archive(archive, [(name, name.encode()) for name in reversed(names)])
+                self.assertEqual(acquire.fetch(self.URL, archive, listing, 'A1')['refused'], [])
+                self.assertEqual(first, {e['member']: (e['id'], e['path'])
+                                         for e in acquire.read_source_list(listing) if e.get('member')})
+
+    def test_damaged_member_keeps_the_other_members_and_the_reply_names_it(self):
+        for name, method in (('stored.zip', zipfile.ZIP_STORED), ('deflated.zip', zipfile.ZIP_DEFLATED)):
+            with self.subTest(name=name):
+                archive, listing = self.work / name, self.work / (name + '.jsonl')
+                with zipfile.ZipFile(archive, 'w', method) as bundle:
+                    for member in ('a.csv', 'b.csv', 'c.csv'):
+                        bundle.writestr(member, f'{member} text ' * 40)
+                data = bytearray(archive.read_bytes())
+                info = zipfile.ZipFile(archive).getinfo('b.csv')
+                start = info.header_offset + 30 + len(info.filename)
+                data[start:start + 4] = b'\xff\xff\xff\xff'
+                archive.write_bytes(bytes(data))
+                run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', archive,
+                                      '--source-list', listing, '--id', 'A1'], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                entries = {e['id']: e for e in acquire.read_source_list(listing)}
+                self.assertEqual({k: e.get('status') for k, e in entries.items()},
+                                 {'A1': None, 'A1--a.csv': None, 'A1--b.csv': acquire.INVALID_SOURCE, 'A1--c.csv': None})
+                self.assertTrue(entries['A1--b.csv']['reason'].startswith('unpack failed: member b.csv: '))
+                self.assertIsNone(entries['A1--b.csv']['sha256'])
+                [gap] = entries['A1']['unpack_gaps']
+                self.assertIn('member b.csv', gap)
+                self.assertIn('The member gave no file', gap)
+                self.assertIn(gap, [json.loads(line).get('gap') for line in run.stderr.splitlines()])
+                # A readable archive takes the marks and the gaps away.
+                archive.unlink()
+                with zipfile.ZipFile(archive, 'w') as bundle:
+                    for member in ('a.csv', 'b.csv', 'c.csv'):
+                        bundle.writestr(member, f'{member} text ' * 40)
+                acquire.fetch(self.URL, archive, listing, 'A1')
+                entries = acquire.read_source_list(listing)
+                self.assertEqual([(e.get('status'), e.get('unpack_gaps')) for e in entries], [(None, None)] * 4)
+
+    def test_archive_that_ends_too_early_gives_the_members_before_the_end(self):
+        archive = self.work / 'cut.tgz'
+        data = [(f'{name}.bin', b''.join(hashlib.sha256(bytes([n, i % 256, i // 256])).digest() for i in range(9000)))
+                for n, name in enumerate('abc')]
+        make_archive(archive, data)
+        archive.write_bytes(archive.read_bytes()[:int(archive.stat().st_size * 0.8)])
+        result = self.fetch(archive)
+        entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+        self.assertIsNone(entries['A1'].get('status'))
+        self.assertEqual([entries[i].get('status') for i in ('A1--a.bin', 'A1--b.bin')], [None, None])
+        self.assertTrue(any('c.bin' in gap for gap in entries['A1']['unpack_gaps']), entries['A1']['unpack_gaps'])
+        self.assertEqual(result['entry']['unpack_gaps'], entries['A1']['unpack_gaps'])
+
+    def test_unpack_stops_a_member_at_the_limit_names_it_and_a_later_call_writes_it(self):
+        archive = self.work / 'big.zip'
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr('a.txt', b'small')
+            bundle.writestr('big.bin', bytes(2_000_000))
+            bundle.writestr('z.txt', b'small too')
+        run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', archive,
+                              '--source-list', self.listing, '--id', 'A1', '--max-unpacked-bytes', '1000'],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        [refused] = json.loads(run.stdout)['refused']
+        self.assertEqual(refused['member'], 'big.bin')
+        for text in ('limit of 1000 bytes', '2000000 bytes', 'wrote 5 bytes', '--max-unpacked-bytes'):
+            self.assertIn(text, refused['reason'])
+        self.assertFalse((self.work / 'big' / 'big.bin').exists())
+        self.assertEqual([e['id'] for e in acquire.read_source_list(self.listing)], ['A1', 'A1--a.txt', 'A1--z.txt'])
+        self.assertEqual(sorted(p.name for p in (self.work / 'big').iterdir()), ['a.txt', 'z.txt'])
+        result = acquire.fetch(self.URL, archive, self.listing, 'A1', max_unpacked_bytes=0)
+        self.assertEqual([(m['id'], m['written']) for m in result['members']],
+                         [('A1--a.txt', False), ('A1--big.bin', True), ('A1--z.txt', False)])
+        self.assertNotIn('unpack_gaps', result['entry'])
+
+    def test_unpack_without_a_limit_keeps_the_reserve_of_the_disk(self):
+        archive = self.work / 'big.zip'
+        make_archive(archive, [('a.txt', b'small'), ('big.bin', bytes(5000))])
+        usage = mock.Mock(free=acquire.FREE_RESERVE + 1000)
+        with mock.patch.object(acquire.shutil, 'disk_usage', return_value=usage):
+            result = self.fetch(archive)
+            self.assertIn(f'the {acquire.FREE_RESERVE} bytes that stay free', result['refused'][0]['reason'])
+            self.assertEqual([m['id'] for m in result['members']], ['A1--a.txt'])
+            result = acquire.fetch(self.URL, archive, self.listing, 'A1', max_unpacked_bytes=0)
+        self.assertEqual([m['id'] for m in result['members']], ['A1--a.txt', 'A1--big.bin'])
+
+    def test_a_false_size_in_the_archive_does_not_pass_the_limit(self):
+        limit = acquire._UnpackLimit(self.work, 10)
+        with self.assertRaises(acquire._OverLimit):
+            acquire.write_member(io.BytesIO(bytes(200_000)), self.work / 'x', limit=limit)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_existing_file_keeps_the_address_and_the_edition_of_its_bytes(self):
+        path = self.work / 'd.csv'
+        path.write_text('a\n1\n')
+        acquire.fetch('https://one.example/d.csv', path, self.listing, 'd', edition='1', title='T1')
+        for _ in range(2):
+            run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', 'https://two.example/d.csv', '--path',
+                                  path, '--source-list', self.listing, '--id', 'd', '--edition', '2', '--licence', 'CC0',
+                                  '--title', 'T2'],
+                                 capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            [entry] = acquire.read_source_list(self.listing)
+            self.assertEqual((entry['download_url'], entry['url'], entry['edition'], entry['licence'],
+                              entry['title']), ('https://one.example/d.csv', 'https://one.example/d.csv', '1', None, 'T1'))
+            self.assertEqual(entry['other_addresses'],
+                             [dict(download_url='https://two.example/d.csv', edition='2', licence='CC0', title='T2',
+                                   observed=False)])
+            [notice] = [json.loads(line)['notice'] for line in run.stderr.splitlines()]
+            for text in ('come from https://one.example/d.csv (edition 1)', 'did not read https://two.example/d.csv',
+                         "title 'T2' (entry: T1)", "licence 'CC0' (entry: not stated)"):
+                self.assertIn(text, notice)
+        # Without an edition the notice names the absent value. Changed bytes take the given address.
+        result = acquire.fetch('https://three.example/d.csv', path, self.listing, 'd')
+        self.assertIn('https://three.example/d.csv (edition not stated)', result['notice'])
+        path.write_text('a\n2\n')
+        result = acquire.fetch('https://two.example/d.csv', path, self.listing, 'd', edition='2')
+        self.assertEqual((result['entry']['download_url'], result['entry']['edition']), ('https://two.example/d.csv', '2'))
+        self.assertNotIn('notice', result)
+        self.assertEqual([a['download_url'] for a in result['entry']['other_addresses']], ['https://three.example/d.csv'])
 
     def test_changed_archive_marks_old_member_entries(self):
         archive = self.work / 'bundle.tgz'

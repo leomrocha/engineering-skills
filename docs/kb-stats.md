@@ -22,7 +22,7 @@ From a checkout: `uv run --offline --no-sync python -B scripts/eng_sk.py kb-stat
 - `--path FILE` observes a store outside the catalog. The command registers nothing.
 - `--compare A B` reads two saved inventories and opens no store. `A` and `B` are result folders, `statistics.json` files, or folder names under the default output folder.
 - `--output DIR` names the parent of the result folder. The default is `_local/benchmarks/kb-stats` in the current folder. `--no-save` writes no file. `--json` prints the complete result, and progress goes to the error stream.
-- `--project DIR`, `--config FILE` and `--data-root DIR` name the scope. `--as-of DATE` sets the date of the validity counts. Without a date, exact mode reports `no_date_in_question` for validity counts and continues all independent counts. The observation time records when the command ran.
+- `--project DIR`, `--config FILE` and `--data-root DIR` name the scope. `--as-of DATE` sets the date of the validity counts `facts_by_validity` and `stale_facts`. Without it, the command takes no date: `as_of` is null, these two counts are `unavailable` with the reason `no_date_in_question`, and the summary says this. `facts_with_start_date`, `facts_with_end_date` and `facts_without_dates` count the recorded dates in exact mode, with a date and without one.
 - `--seconds N` is a time budget for each store. A count without a result has the reason `budget`. To continue, observe that store again with `--db` and a larger budget or none.
 - `--digest` reads each store twice more and compares its SHA-256.
 

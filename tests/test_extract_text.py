@@ -1,6 +1,7 @@
 """Tests of the .txt reader of kb/extract.py (text_document) and of the default folder of the Docling extractions
 (kb_extractions): $PWD/_local/sources/NAME without the key extractions of kb.json and without --extractions."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,78 @@ class TextDocumentTest(unittest.TestCase):
         manifest = extract.main(listing, out)
         self.assertEqual((manifest["extracted"], manifest["kept"]), (["T1"], []))
         self.assertEqual(docling.read_bytes(), original)
+
+
+class TextEncodingTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.out = self.tmp / "out"
+
+    def read(self, data, **entry):
+        """(texts, gaps, printed text) of a source notes.txt with the bytes data."""
+        (self.tmp / "notes.txt").write_bytes(data)
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id="t", path="notes.txt", **entry)])
+        manifest = extract.main(listing, self.out)
+        document = json.loads((self.out / "docling" / "t.json").read_text(encoding="utf-8"))
+        return ([item["text"] for item in document["texts"]], manifest["files"][0].get("source_gaps", []),
+                "\n".join(extract.report_lines(manifest)))
+
+    def test_file_without_a_stated_encoding_keeps_the_signs_and_names_the_open_point(self):
+        texts, gaps, printed = self.read("Bore 20 µm ± 5 °C\n".encode("cp1252"))
+        self.assertEqual(texts, ["Bore 20 µm ± 5 °C"])
+        self.assertIn("the source list states no encoding (bytes: 3, lines: 1)", gaps[0])
+        self.assertIn("a unit sign, a tolerance sign", gaps[0])
+        self.assertIn("source t, content: " + gaps[0], printed)
+
+    def test_stated_encoding_gives_no_gap(self):
+        self.assertEqual(self.read("Bore 20 µm ± 5 °C\n".encode("cp1252"), encoding="windows-1252")[:2],
+                         (["Bore 20 µm ± 5 °C"], []))
+        self.assertEqual(self.read("Длина 5\n".encode("iso8859-5"), encoding="iso8859-5")[:2], (["Длина 5"], []))
+
+    def test_unknown_encoding_name_gives_a_gap_and_the_text(self):
+        texts, gaps, _ = self.read(b"Plain text\n", encoding="no-such-code")
+        self.assertEqual(texts, ["Plain text"])
+        self.assertIn("'no-such-code'", gaps[0])
+
+    def test_encoding_name_without_a_text_decoder_gives_a_gap_and_the_text(self):
+        source = Path(tempfile.mkdtemp()) / "a.txt"
+        self.addCleanup(shutil.rmtree, source.parent)
+        source.write_text("bore 20", encoding="utf-8")
+        for name in ("undefined", "hex", "cp99"):
+            with self.subTest(name=name):
+                encoding, _, gaps = extract.text_encoding(source, name)
+                self.assertEqual((encoding, len(gaps)), ("utf-8-sig", 1))
+                self.assertIn(f"the encoding {name!r}, and no decoder of this name reads text", gaps[0])
+
+    def test_one_wrong_byte_changes_no_other_sign(self):
+        texts, gaps, _ = self.read("20 µm ± 5 °C\n".encode() + b"caf\xe9\n")
+        self.assertEqual(texts, ["20 µm ± 5 °C\ncafé"])
+        self.assertIn("(bytes: 1, lines: 2)", gaps[0])
+        self.assertIn("read other signs as UTF-8 (lines: 1)", gaps[0])
+
+    def test_byte_without_a_sign_gives_the_replacement_sign_and_a_gap(self):
+        texts, gaps, _ = self.read(b"a \x81 b\n")
+        self.assertEqual((texts, len(gaps)), (["a \ufffd b"], 1))
+        texts, gaps, _ = self.read(b"a \x81 b\n", encoding="windows-1252")
+        self.assertEqual(texts, ["a \ufffd b"])
+        self.assertIn("the original characters are unknown (lines: 1)", gaps[0])
+
+    def test_replacement_sign_of_the_source_gives_no_gap(self):
+        self.assertEqual(self.read("a \ufffd b\n".encode())[:2], (["a \ufffd b"], []))
+
+    def test_text_document_of_an_earlier_reader_stays_when_its_text_is_equal(self):
+        for data, action in ((b"Plain text\n", "kept"), ("5 °C\n".encode("cp1252"), "extracted")):
+            with self.subTest(action=action):
+                self.read(data)
+                manifest = extract.read_manifest(self.out)
+                del manifest["files"][0]["reader"]
+                extract.write_json(self.out / "manifest.json", manifest, 2)
+                again = extract.main(self.tmp / "sources.jsonl", self.out)
+                self.assertEqual(again[action], ["t"])
+                self.assertIn("reader", again["files"][0])
 
 
 class DefaultExtractionsFolderTest(unittest.TestCase):

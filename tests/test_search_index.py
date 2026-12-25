@@ -322,8 +322,8 @@ class SearchIndexTests(unittest.TestCase):
         databases={'fixture':self.db}
         before=self.db.execute('SELECT count(*) FROM kb_fact').fetchone()[0]
 
-        with self.assertRaisesRegex(ValueError,'require page_size'):
-            search_kbs(databases,catalog,{'term':'','annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        plain=search_kbs(databases,catalog,{'term':'','annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        self.assertEqual([row['id'] for row in plain['matches']],['fact-filter'])
         filtered=search_kbs(databases,catalog,{'term':'','page_size':10,
             'annotation_filters':{'verification_status':'verified'}},dispatch,records)
         self.assertEqual([row['id'] for row in filtered['matches']],['fact-filter'])
@@ -505,8 +505,16 @@ class SearchIndexTests(unittest.TestCase):
         rows,_=search(self.db,'fixture',{'term':'','page_size':10,
             'annotation_filters':{'quantity_name':'width','unit':'MM','minimum':25,'maximum':40}})
         self.assertEqual(rows,[])
+        # F-JA records neither unresolved nor verification_status, so the filter gives it for no value.
+        for value,expected in ((False,[]),(True,['F-1'])):
+            rows,_=search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'unresolved':value}})
+            self.assertEqual([row['id'] for row in rows],expected)
+        with sqlite3.connect(self.db_path) as writer:
+            writer.execute("UPDATE kb_fact SET annotations=? WHERE fact_id='F-JA'",
+                           (json.dumps({'schema_version':1,'verification_status':'verified'}),))
+        build_index(self.db_path)
         rows,_=search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'unresolved':False}})
-        self.assertIn('F-JA',[row['id'] for row in rows])
+        self.assertEqual([row['id'] for row in rows],['F-JA'])
         from search_index import _cache_path
         index=sqlite3.connect(_cache_path(self.db_path))
         plan=index.execute("EXPLAIN QUERY PLAN SELECT m.rowid FROM search_meta m WHERE m.kind='fact' "
@@ -543,7 +551,7 @@ class SearchIndexTests(unittest.TestCase):
             index.execute("UPDATE search_state SET value='5' WHERE key='version'")
         rebuilt=build_index(self.db_path)
         self.assertEqual(rebuilt['status'],'ready')
-        self.assertEqual(rebuilt['changed_documents'],1)
+        self.assertEqual(rebuilt['changed_documents'],2)        # the two facts with annotations
         rows,state=search(self.db,'fixture',{'term':'','page_size':10,
             'annotation_filters':{'quantity_name':'width','unit':'mm','minimum':25,'maximum':40}})
         self.assertEqual(state['index'],'ready',state)

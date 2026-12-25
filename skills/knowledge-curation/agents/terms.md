@@ -39,27 +39,27 @@ The coordinator gives you the values of `next.inputs` and the marker path:
 
 ## Commands
 
-Run each command from the repository root:
+`RUN` is the start of each command: the value of the input `command`. When the step gives no input `command`, `RUN` is `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is then `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the value of the input `runtime` (in a bound project, a path that starts in the project folder), else the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`.
 
-- `uv run python -B kb/passages.py COMMAND ...`
-- `uv run python -B kb/ontology.py --db DB COMMAND ...`
+- `RUN kb/passages.py COMMAND ...`
+- `RUN kb/ontology.py --db DB COMMAND ...`
 
 Do steps 1 to 3 for each entry of the document list, in the order of the list. Each document gets a term run: steps 1 and 2 on its `TEXT`. An entry with `text` `null` gets one `open_work` entry instead (section "Content not found").
 
 
 1. **Term list**
 
-Run `kb/passages.py terms TEXT --format FORMAT --db DB --language LANGUAGE > OUT/work/terms/ID.terms.json`.
+Run `RUN kb/passages.py terms TEXT --format FORMAT --db DB --language LANGUAGE > OUT/work/terms/ID.terms.json`.
 
 
 2. **Candidates**
 
-Run `kb/passages.py terms TEXT --format FORMAT --db DB --language LANGUAGE --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
+Run `RUN kb/passages.py terms TEXT --format FORMAT --db DB --language LANGUAGE --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `RUN kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
 
 
 3. **Occurrences**
 
-Run `kb/passages.py find TEXT --format FORMAT --db DB --map MAP --domain DOMAIN --language LANGUAGE --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
+Run `RUN kb/passages.py find TEXT --format FORMAT --db DB --map MAP --domain DOMAIN --language LANGUAGE --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
 
 
 4. **Triage**
@@ -105,7 +105,7 @@ Stop when `closure` lists no `untriaged_candidate` and no `triage_rule_unchecked
 
 ## Producer
 
-Write your model ID into the key `producer` of the marker file. The records of the database hold no producer field.
+Write the ID of the model that did the work into the key `producer` of the marker file. The records of the database hold no producer field.
 
 ## Exclusions
 
@@ -136,7 +136,7 @@ Marker file at the end of the step:
 
 ```json
 {"step": "terms", "producer": "MODEL_ID", "finished_on": "2026-12-10",
- "commands": ["uv run python -B kb/passages.py terms OUT/docling/OC-S026.json --format docling --db DB --language en > OUT/work/terms/OC-S026.terms.json"],
+ "commands": ["RUN kb/passages.py terms OUT/docling/OC-S026.json --format docling --db DB --language en > OUT/work/terms/OC-S026.terms.json"],
  "files": ["OUT/work/terms/OC-S026.terms.json", "OUT/work/terms/OC-S026.candidates.json", "RULES"],
  "counts": {"tmp_build_term_candidate": 412, "tmp_build_form_decision": 365},
  "open_work": []}

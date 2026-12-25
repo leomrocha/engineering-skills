@@ -735,7 +735,7 @@ def owner_sees_the_choice_before_the_confirmation():
     """The preview names the choice, the recommendation, the reasons and the option that is not chosen."""
     from harness.decisions import choice_preview
     text = ' '.join(choice_preview(dict(question=QUESTION, option_id='direct', reasons=['It is simple.'])))
-    return all(word in text for word in ('Your choice: direct', 'Recommendation: queue', 'It is simple.', 'Not chosen: queue'))
+    return all(word in text for word in ('Choice: direct', 'Recommendation: queue', 'It is simple.', 'Not chosen: queue'))
 
 
 @case('record')
@@ -835,29 +835,31 @@ def run():
     return rows
 
 
-def main():
+def main(argv=None):
+    """Exit code 1 when a case fails, or when a case of the earlier file is lost or removed. Else 0."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--json', type=Path)
     parser.add_argument('--compare', type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     rows = run()
     for group in dict.fromkeys(row['group'] for row in rows):
         members = [row for row in rows if row['group'] == group]
         print(f"{group}: {sum(row['passed'] for row in members)} of {len(members)}")
     print(f"total: {sum(row['passed'] for row in rows)} of {len(rows)}")
-    lost = []
+    failed = [row for row in rows if not row['passed']]
+    for row in failed:
+        print('failed:', row['name'], '-', row['error'] or 'wrong result')
+    lost, removed = [], []
     if args.compare:
         before = {row['name']: row['passed'] for row in json.loads(args.compare.read_text())}
-        lost = [row['name'] for row in rows if before.get(row['name']) and not row['passed']]
+        lost = [row['name'] for row in failed if before.get(row['name'])]
+        removed = [name for name in before if name not in {row['name'] for row in rows}]
         print('gained:', ', '.join(row['name'] for row in rows if row['passed'] and not before.get(row['name'])) or 'none')
         print('lost:', ', '.join(lost) or 'none')
-    else:
-        for row in rows:
-            if not row['passed']:
-                print('failed:', row['name'], '-', row['error'] or 'wrong result')
+        print('removed:', ', '.join(removed) or 'none')
     if args.json:
         args.json.write_text(json.dumps(rows, indent=1) + '\n')
-    return bool(lost)
+    return int(bool(failed or lost or removed))
 
 
 if __name__ == '__main__':

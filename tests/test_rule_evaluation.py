@@ -187,7 +187,7 @@ class GoalTests(unittest.TestCase):
         rows = [('ex:a', 'ex:part', f'ex:p{i:03}') for i in range(260)] + [('ex:p259', 'ex:material', 'ex:Steel')]
         steel = rule('steel', [['?x', 'ex:part', '?p'], ['?p', 'ex:material', 'ex:Steel']], ['?x', 'ex:has', 'ex:Steel'])
         db = kb(rows, [steel])
-        db.execute(reasoning.ACTIVE_FACT % (f"'{AS_OF}'", f"'{AS_OF}'"))
+        reasoning.open_facts(db, AS_OF, derived='1=1')
         missing, premises, bound = reasoning.smallest_gap(db, json.loads(json.dumps(steel['body'])), {'?x': 'ex:a'})
         self.assertEqual((missing, len(premises), bound['?p']), ([], 2, 'ex:p259'))
 

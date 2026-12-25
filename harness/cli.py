@@ -71,10 +71,12 @@ def system_status(store, state):
             {"rule": item["rule"],
              "source": "system policy" if item["source"] == "/etc/engineering-skills/policy.json"
              else "project policy" if Path(item["source"]).name == "policy.json"
-             else "project or ancestor instructions"}
+             else "project or ancestor instructions",
+             "path": source_path(store, item["source"]),
+             **{key: item[key] for key in ("state", "text") if key in item}}
             for item in effective["restrictions"]
         ],
-        handlers={"terminal": "ACTIVE", "prompt_hook": hook["mode"],
+        handlers={"terminal": "ACTIVE", "prompt_hook": prompt_hook_state(hook),
                   "skills": skills, "skill_registry": skill_registry,
                   "skill_registry_errors": registry_errors, "mcp": mcp, "hook": hook, "session_hook": session_hook},
         disabled={**{key: [item_id for item_id, item in state[key].items() if item.get("enabled") is False]
@@ -87,6 +89,18 @@ def system_status(store, state):
         service_observations=service_observations,
         conflict_notices=conflicts,
     )
+
+
+def source_path(store, name):
+    """The path of a rule source: relative inside the project, absolute outside it."""
+    path = Path(name)
+    return path.relative_to(store.project).as_posix() if path.is_relative_to(store.project) else str(path)
+
+
+def prompt_hook_state(hook):
+    """The mode of a registered prompt hook. A configured mode without a known registration routes no prompt."""
+    return {"attached": hook["mode"], "detached": "not registered"}.get(
+        hook["registration"], f"UNKNOWN (configured: {hook['mode']})")
 
 
 def apply_command(store, state, command, record):
@@ -180,12 +194,15 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         if outcome is None and status == "OK":
             status = "RESTRICTED" if requested != effective else "RECORDED"
     elif command.handler == "policy" and "policy" in value:
-        key = "location" if action in {"host", "local"} else family
-        requested = action if key == "location" else action == "on"
+        key = "location" if action in {"host", "local", "any"} else family
         effective = value["policy"][key]
+        # A stop asks for no change of the permission.
+        requested = action if key == "location" else effective if action == "stop" else action == "on"
+        limited = key == "location" and not (set(value["policy"]["locations"]) >= {"local", "host", "lan", "external"}
+                                             if action == "any" else action in value["policy"]["locations"])
         restriction = {"harness": "require_harness", "llm": "deny_llm", "vpn": "require_vpn"}.get(family)
-        if requested != effective or (key == "location" and action not in value["policy"]["locations"]):
-            if key == "location" and action not in value["policy"]["locations"]:
+        if requested != effective or limited:
+            if limited:
                 effective = "restricted"
             if outcome is None:
                 status = "RESTRICTED"
@@ -197,8 +214,7 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         requested = command.argument or action == "on"
         effective = value["settings"].get(action if command.argument else family)
     elif command.handler == "registry":
-        requested = action == "enable"
-        effective = requested
+        requested, effective = ("remove", "removed") if action == "remove" else (action == "enable",) * 2
     elif family == "refresh":
         requested = "refresh availability"
         effective = "refreshed"
@@ -358,7 +374,7 @@ def menu(store):
                 scope = status["scope"] if "session" in catalogue.FAMILIES[command.family]["scopes"] else "project"
                 print(f'Preview for {status["project"]}, {scope} scope: {line}')
                 key = (components.preference_key(command) if command.handler == "component"
-                       else "location" if command.action in {"host", "local"} else command.family)
+                       else "location" if command.action in {"host", "local", "any"} else command.family)
                 sessions = (components.affected_sessions(store, state, command.family, key)
                             if command.handler in {"policy", "component"} else [])
                 if sessions:
@@ -426,7 +442,7 @@ def render_report(store, payload):
         report_request = payload.get("report_request")
         require(type(readback) is dict and readback.get("status") == "completed",
                 "report delivery requires a completed readback")
-        operation_id = text(readback.get("operation_id"))
+        operation_id = text(readback.get("operation_id"), strict=True)
         require("operation_id" not in payload or payload["operation_id"] == operation_id,
                 "report delivery readback operation ID differs")
         require(type(report_request) is dict and report_request.get("request_id") == operation_id,
@@ -485,8 +501,10 @@ def prompt_hook(store, event):
         try:
             context = event.get("task_context")
             selected = operations.classify_prompt(prompt, context)
-            if selected is None:
-                return operations.prompt_route(store, prompt, context, _selection=None)
+            similar = catalogue.similar_control(prompt)
+            if selected is None or similar:
+                reply = operations.prompt_route(store, prompt, context, _selection=selected)
+                return operations.add_context(store, reply, similar) if similar else reply
             state = store.snapshot()
             if not components.effective(store, state, "hook", components.HOOK):
                 return {}
@@ -614,7 +632,7 @@ def invoke(store, args):
         job = operations.prepare(store, args.operation, data)
         if action == "execute":
             if job.get("request_id") and job.get("status") in {
-                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED"}:
+                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED", "CLAIMED"}:
                 return operations.continue_goal(store, job["request_id"], prepared_reply=job)
             if job["status"] == "AVAILABLE":
                 handlers = {
@@ -667,11 +685,31 @@ def invoke(store, args):
         require(not (args.since or args.reference) or args.detail == "task", "use --detail task")
         return operations.job_action(store, action, args.request_id, detail=args.detail,
                                      since=args.since, reference=args.reference)
+    if action == "recover":
+        return operations.job_action(store, action, args.request_id, force=getattr(args, "force", False))
     return operations.job_action(store, action, args.request_id)
 
 
+def slash_arguments(argv):
+    """Read the form `eng_sk /eng_sk_status` from each start point, as the installed program does."""
+    start = 2 if argv[:1] == ["--session"] else 0
+    head, rest = argv[:start], argv[start:]
+    if not rest or not rest[0].startswith("/eng_sk_"):
+        return argv
+    return [*head, "plan", *rest[1:]] if rest[0] == "/eng_sk_plan" else [*head, "control", " ".join(rest)]
+
+
+def exit_code(action, value):
+    """Return 1 for a request without a usable result, and for a status of such a request."""
+    status = value.get("status")
+    if action == "recover" and status == "INTERRUPTED":
+        return 0  # The command reached its goal.
+    return int(operations.lacks_result(value) or value.get("claim_state") == "ENDED"
+               or status == "CANCELLED" and action in {"execute", "resume", "dispatch"})
+
+
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else list(argv)
+    argv = slash_arguments(sys.argv[1:] if argv is None else list(argv))
     if argv[:1] == ["benchmark"]:
         from .benchmark.commands import main as benchmark
 
@@ -745,7 +783,7 @@ def main(argv=None):
         commands.add_parser(action).add_argument("operation")
     status = commands.add_parser("status")
     status.add_argument("request_id")
-    status.add_argument("--detail", choices=("task",))
+    status.add_argument("--detail", choices=("task", "decisions", "record"))
     view = status.add_mutually_exclusive_group()
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
@@ -759,7 +797,10 @@ def main(argv=None):
                         help="number of references of one page, or all. The default is %(default)s")
     recall.add_argument("--after", help="cursor of the previous page")
     for action in ("resume", "recover", "cancel"):
-        commands.add_parser(action).add_argument("request_id")
+        cmd = commands.add_parser(action)
+        cmd.add_argument("request_id")
+        if action == "recover":
+            cmd.add_argument("--force", action="store_true", help="end the claim of a process that still runs")
     args = parser.parse_args(argv)
     try:
         store = Store(session=args.session)
@@ -790,12 +831,7 @@ def main(argv=None):
         print(json.dumps(value, ensure_ascii=False, allow_nan=False))
         if args.action == "evaluate":
             return 0 if value["applicable"] else 1
-        return (
-            1
-            if value.get("status")
-            in ("FAILED", "BLOCKED", "UNKNOWN", "HELD", "QUARANTINED")
-            else 0
-        )
+        return exit_code(args.action, value)
     except (
         ValueError,
         KeyError,

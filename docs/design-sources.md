@@ -19,7 +19,7 @@ These readings explain the comparison. The project evidence for recall comes fro
 
 **Engineering roles.** The profile catalogue cites BMAD as a design reference for role-based profiles. Engineering Skills gives each role a discipline question and selects a procedure for the task. [Profile catalogue](https://github.com/leomrocha/engineering-skills/blob/master/profiles/README.md) · [BMAD documentation](https://docs.bmad-method.org/)
 
-**Verification.** The NASA Systems Engineering Handbook supplies the source for the verification preparation example. The example identifies the checklist revision and the approval record the reviewer needs. [NASA handbook](https://www.nasa.gov/reference/systems-engineering-handbook/) · [Project checklist example](memory-and-knowledge.html#find-and-apply-a-knowledge-base-checklist)
+**Verification.** The NASA Systems Engineering Handbook supplies the source for the verification preparation example. The example identifies the checklist revision and the approval record the reviewer needs. [NASA handbook](https://www.nasa.gov/reference/systems-engineering-handbook/) · [Project checklist example](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html#find-and-apply-a-knowledge-base-checklist)
 
 **Knowledge retrieval.** The project documents its use of SQLite full-text indexing for resource search. Its search research records the components it evaluated and the scope of its checks. [SQLite FTS5 documentation](https://www.sqlite.org/fts5.html) · [Project search research](https://github.com/leomrocha/engineering-skills/blob/master/docs/kb-search-research.md)
 

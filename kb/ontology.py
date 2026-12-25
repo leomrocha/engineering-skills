@@ -98,9 +98,8 @@ As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of 
 The KB folder is the folder of --db. --checks FILE gives another file of the KB folder. The code reads the generic
 file kb/checks.json first; a key of the KB file replaces the same key of the generic file.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
-whose validity dates hold the as-of date. reason, closure, structure, sql-checks, cq, definition-coverage and
-export-owl stop without an as-of date.
-Another command reads a current view only with an as-of date.
+whose validity dates hold the as-of date. Without an as-of date each record counts, also a record with an end date, and the
+output of reason, closure, structure, sql-checks, cq, definition-coverage, export-owl and gate names the records with dates.
 A database that stores views other than ontology.sql (a layer before the last init): a command that reads the
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
@@ -120,7 +119,7 @@ of the key 'review' of structure get the names 'review.NAME'.
 """
 import argparse
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -130,8 +129,8 @@ import sys
 
 import passages
 import paths
-from passages import check_options, checks_as_of, spans as cut_spans, valid_as_of
-from relational import identity, insert as insert_legacy
+from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
+from relational import allow_empty_kinds, identity, insert as insert_legacy
 import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
@@ -160,10 +159,14 @@ MODES = ('init', 'load', 'update', 'overwrite', 'read')
 
 class OntologyConnection(sqlite3.Connection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
-    that a load skipped because a row with the same key exists. archive_copy: the path of the archive copy that
+    that a load skipped because a row with the same key exists. closed_statements: the stored statements with an end that
+    a record without an end repeated. skipped_dates: the records whose dates a stored statement did not take, with both
+    dates. archive_copy: the path of the archive copy that
     mode 'overwrite' wrote, else None."""
     write_mode = None
     skipped = None
+    closed_statements = None
+    skipped_dates = None
     archive_copy = None
 
 
@@ -287,25 +290,78 @@ def decision_key(record):
     return (record.get('document_id') or '', normalize(record['written_form']), record['language'], record['written_form'])
 
 
-NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of the checks.json of the KB folder (the folder of --db; option --checks gives another file)')
-
-
 def use_as_of(db, as_of):
     """Register the SQL function as_of_date() of the connection: it returns as_of (YYYY-MM-DD). The current views
-    of ontology.sql (current_entity, current_fact, current_meaning) and every view that reads them call it."""
-    valid_as_of(as_of)
+    of ontology.sql (current_entity, current_fact, current_meaning) and every view that reads them call it.
+    as_of None: a question without a date. Each record then counts, the ended ones too."""
+    if as_of is not None:
+        valid_as_of(as_of)
     db.create_function('as_of_date', 0, lambda: as_of, deterministic=True)
     return as_of
 
 
-def as_of_of(db):
-    """The as-of date of the connection (use_as_of). ValueError when the connection has none."""
+def question_date(db):
+    """The as-of date of the connection, or None for a question without a date. A connection without use_as_of gets None."""
     try:
         return db.execute('SELECT as_of_date()').fetchone()[0]
     except sqlite3.OperationalError as error:
         if 'as_of_date' in str(error):
-            raise ValueError(NO_AS_OF) from error
+            return use_as_of(db, None)
         raise
+
+
+def stated_as_of():
+    """The key as_of of the checks of this process (passages.read_checks), or None without this key."""
+    path, checks = passages.read_checks()
+    return passages.checks_option(path, checks, 'as_of') if checks and 'as_of' in checks else None
+
+
+def dated_records(db):
+    """The entities, meanings and active assertions with a start or an end date: table, ID, valid_from, valid_until, passage."""
+    return db.execute("""SELECT 'kb_entity',entity_id,valid_from,valid_until,NULL FROM current_entity WHERE valid_from IS NOT NULL OR valid_until IS NOT NULL
+        UNION ALL SELECT 'kb_meaning',meaning_id,valid_from,valid_until,passage_id FROM current_meaning WHERE valid_from IS NOT NULL OR valid_until IS NOT NULL
+        UNION ALL SELECT 'kb_fact',fact_id,valid_from,valid_until,passage_id FROM current_assertion WHERE valid_from IS NOT NULL OR valid_until IS NOT NULL
+        ORDER BY 1,2""").fetchall()
+
+
+def undated_fields(db):
+    """The fields of the result of a check without a date: note, and dated with each dated record that counts. Else nothing."""
+    return dict(note=NO_DATE, dated=_items(dated_records(db))) if question_date(db) is None else {}
+
+
+def derived_note(db):
+    """What a read of the current views says about the stored conclusions of the last run, or None when nothing differs.
+
+    count: the stored conclusions that the views leave out at the date of the connection, because the run has another
+    date. state: the stored conclusions against the present assertions and rules (reasoning.changed_since_run)."""
+    as_of, run = question_date(db), reasoning.last_run(db)
+    if run is None:
+        return dict(count=0, as_of=as_of, reason='no reasoning run is stored, so no derived fact exists')
+    count = db.execute('SELECT (SELECT count(*) FROM kb_fact_trace)-(SELECT count(*) FROM current_conclusion)').fetchone()[0]
+    change = reasoning.changed_since_run(db)
+    if not count and change['state'] != 'stale' and (as_of == run['as_of'] or run['as_of'] is None):
+        return None
+    note = dict(count=count, run_as_of=run['as_of'], as_of=as_of, state=change['state'])
+    if count:
+        note['reason'] = 'the stored conclusions belong to the date of the run, and the views give none of them for another date'
+    if change['state'] == 'stale':
+        note.update(changes=change['reasons'], changed_facts=len(change['facts']))
+    return note
+
+
+def absent_candidate_values(data):
+    """The candidates of a load without a method or without a count of occurrences: document, term and the absent keys."""
+    rows = [dict(document_id=c['document_id'], term=c.get('term') or c.get('normalized'), absent=[name for name, keys in (
+        ('method', ('method',)), ('count', ('count', 'occurrences'))) if all(c.get(key) is None for key in keys)])
+        for c in _records(data, 'candidates') if isinstance(c, dict)]
+    return [row for row in rows if row['absent']]
+
+
+def unreadable_dates(data):
+    """The records of a load with a date that is no calendar date YYYY-MM-DD: list, record, field and text."""
+    return [dict(list=field, record=record.get(OWN_KEYS.get(field)) or record.get('rule_id') or record.get('triple'), field=name, text=record[name])
+            for field in ('entities', 'meanings', 'facts', 'rules') for record in _records(data, field) if isinstance(record, dict)
+            for name in ('valid_from', 'valid_until') if record.get(name) is not None and reasoning.readable(record[name]) is None]
 
 
 def has_layer(db):
@@ -359,9 +415,20 @@ def has_support_table(db):
 
 
 def add_support_table(db):
-    """Create src_fact_passage in a layer of an earlier version. An open transaction of the caller stays open."""
-    if not has_support_table(db):
-        _add_tables(db, (SUPPORT_TABLE,))
+    """Create src_fact_passage in a layer of an earlier version, or give it the key with support_key. An open transaction
+    of the caller stays open."""
+    keys = [row[1] for row in db.execute(f'PRAGMA main.table_info({SUPPORT_TABLE})') if row[5]]
+    if 'support_key' in keys:
+        return
+    rows, names = [], ''
+    if keys:
+        columns = [row[1] for row in db.execute(f'PRAGMA main.table_info({SUPPORT_TABLE})')]
+        names = ','.join(columns)
+        rows = db.execute(f'SELECT {names} FROM main.{SUPPORT_TABLE} ORDER BY rowid').fetchall()
+        db.execute(f'DROP TABLE main.{SUPPORT_TABLE}')
+    _add_tables(db, (SUPPORT_TABLE,))
+    if rows:
+        db.executemany(f"INSERT INTO main.{SUPPORT_TABLE}({names}) VALUES({','.join('?' * len(columns))})", rows)
 
 
 def decision_key_is_old(db):
@@ -385,6 +452,21 @@ def upgrade_extractions(db, script):
         if column not in present:
             definition = next(line for line in lines if line.split(' ', 1)[0] == column)
             db.execute(f'ALTER TABLE src_extraction_record ADD COLUMN {definition}')
+
+
+def upgrade_candidates(db, script):
+    """Give tmp_build_term_candidate of an earlier version the nullable columns method and occurrences. Each row stays."""
+    row = db.execute("SELECT sql FROM main.sqlite_schema WHERE name='tmp_build_term_candidate'").fetchone()
+    if row is None or not re.search(r'occurrences\s+INTEGER\s+NOT\s+NULL', row[0]):
+        return
+    db.commit()
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute(_table_sql(script, 'tmp_build_term_candidate', 'candidate_upgrade'))
+        moved = all_columns(db, 'tmp_build_term_candidate')
+        write(db, 'candidate_upgrade', select=f'SELECT {",".join(moved)} FROM tmp_build_term_candidate', columns=moved, times=(None, None))
+        db.execute('DROP TABLE tmp_build_term_candidate')
+        db.execute('ALTER TABLE candidate_upgrade RENAME TO tmp_build_term_candidate')
 
 
 LANGUAGE_VALUE_COLUMNS = {'kb_meaning': ('definitions', 'examples'), 'kb_fact': ('annotations',)}
@@ -985,6 +1067,11 @@ def upgrade(db, sources=None):
        retag_definitions then gives each item of the tag und of definitions and examples the tag of steps b and c
        of DefinitionLanguages. A repeated run writes nothing.
     7. tmp_build_form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
+    8. source_statement.statement_kind, kb_entity.kind and kb_meaning.definition_kind take null (relational.allow_empty_kinds,
+       which create runs).
+    9. kb_reasoning_run.fact_digest (null on each existing row), and tmp_build_term_candidate takes a null method and a null
+       count of occurrences (upgrade_candidates).
+    create then gives each rule pin of the resource layer its record in kb_inference_rule (pinned_rule_records).
     """
     script = (ROOT / 'ontology.sql').read_text()
     if not has_layer(db):
@@ -1023,6 +1110,8 @@ def upgrade(db, sources=None):
         finally:
             db.execute('PRAGMA foreign_keys=ON')
     upgrade_extractions(db, script)
+    upgrade_candidates(db, script)
+    reasoning.add_run_columns(db)
     upgrade_json_columns(db, script)
     fill_definitions(db, sources)
     fill_definition_languages(db, sources)
@@ -1156,13 +1245,51 @@ def create(db, sources=None):
             migrate_rdf_property_kind(db)
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
     add_time_columns(db)
+    allow_empty_kinds(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
         for prefix, iri in NAMESPACES.items():
             insert(db, 'kb_namespace', (prefix, iri))
+        pinned_rule_records(db)
         marks.apply(db)
     return upgraded
+
+
+def _case_rule(db, rule_id, version, conclusion, cited, stored=None):
+    """Write the record of a case rule of the statement layer with its passage. stored: the values condition, action, status,
+    valid_from and valid_until of an earlier record of the rule."""
+    if stored is None:
+        premises = [p for p, in db.execute('SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',
+                                           (rule_id, version))]
+        stored = 'All premises pass: ' + ', '.join(premises) + '.', 'Conclude ' + conclusion + '.', 'active', None, None
+    condition, action, *validity = stored
+    insert(db, 'kb_inference_rule', (rule_id, version, 'case', 0, 0, condition, action, conclusion, None, None, 'psg:' + cited, *validity))
+
+
+def _statement_passage(db, ordinal, statement_id, section_id, locator, text):
+    insert(db, 'src_source_passage', ('psg:' + statement_id, section_id, statement_id, ordinal, locator, text, None))
+
+
+def pinned_rule_records(db):
+    """Give each rule pin of the resource layer (resource_rule) without a record in kb_inference_rule its record and the
+    passage of the cited statement. The status, the dates and the texts come from the table inference_rule of an earlier
+    layer, when it holds the rule. The function adds rows only. Return the added [rule ID, version]. The caller holds the
+    transaction."""
+    pins = unrecorded_pins(db)
+    earlier = pins and db.execute("SELECT 1 FROM main.sqlite_schema WHERE name='inference_rule'").fetchone()
+    for rule_id, version in pins:
+        conclusion, cited = db.execute('SELECT conclusion_predicate,cited_statement_id FROM rule_version WHERE rule_id=? AND version=?',
+                                       (rule_id, version)).fetchone()
+        stored = earlier and db.execute("SELECT condition,action,status,valid_from,valid_until FROM inference_rule WHERE rule_id=? "
+                                        "AND version=? AND kind='case'", (rule_id, version)).fetchone()
+        if not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', ('psg:' + cited,)).fetchone():
+            _statement_passage(db, *db.execute(
+                """SELECT (SELECT count(*) FROM source_statement o WHERE o.section_id=t.section_id AND o.statement_id<t.statement_id),
+                   t.statement_id,t.section_id,s.locator,t.statement_text FROM source_statement t JOIN document_section s USING(section_id)
+                   WHERE t.statement_id=?""", (cited,)).fetchone())
+        _case_rule(db, rule_id, version, conclusion, cited, stored or None)
+    return pins
 
 
 def _form_type(label, used_canonical):
@@ -1187,7 +1314,7 @@ def migrate(db, sources=None):
                 'SELECT t.statement_id,t.section_id,s.locator,t.statement_text FROM source_statement t '
                 'JOIN document_section s USING(section_id) ORDER BY t.section_id,t.statement_id').fetchall():
             ordinal = sections.setdefault(section_id, [])
-            insert(db, 'src_source_passage', ('psg:' + statement_id, section_id, statement_id, len(ordinal), locator, text, None))
+            _statement_passage(db, len(ordinal), statement_id, section_id, locator, text)
             ordinal.append(statement_id)
         for subject_id, name, parent in db.execute('SELECT subject_id,name,parent_subject_id FROM subject ORDER BY subject_id').fetchall():
             insert(db, 'kb_domain', (subject_id, name, parent, subject_id))
@@ -1215,10 +1342,8 @@ def migrate(db, sources=None):
         retag_definitions(db, sources, ['mng:' + statement_id for statement_id, _, _ in defined])
         for rule_id, version, conclusion, cited in db.execute(
                 'SELECT rule_id,version,conclusion_predicate,cited_statement_id FROM rule_version ORDER BY rule_id,version').fetchall():
-            premises = [p for p, in db.execute('SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',
-                                               (rule_id, version))]
-            insert(db, 'kb_inference_rule', (rule_id, version, 'case', 0, 0, 'All premises pass: ' + ', '.join(premises) + '.',
-                                          'Conclude ' + conclusion + '.', conclusion, None, None, 'psg:' + cited, 'active', None, None))
+            if not db.execute('SELECT 1 FROM kb_inference_rule WHERE rule_id=? AND version=?', (rule_id, version)).fetchone():
+                _case_rule(db, rule_id, version, conclusion, cited)
         marks.apply(db)
     after = counts(db)
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)}, counts=after)
@@ -1230,10 +1355,10 @@ def migrate(db, sources=None):
 # Table: (key columns, columns that load can set when they are null).
 FILLABLE = {'src_source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'src_entity_occurrence': (('occurrence_id',), ('meaning_id',)),
-            'kb_meaning': (('meaning_id',), ('valid_until',)),
-            'kb_entity': (('entity_id',), ('replaced_by', 'valid_until')),
+            'kb_meaning': (('meaning_id',), ('definition_kind', 'valid_until')),
+            'kb_entity': (('entity_id',), ('kind', 'replaced_by', 'valid_until')),
             'kb_fact': (('fact_id',), ('valid_until', 'annotations')),
-            SUPPORT_TABLE: (('fact_id', 'passage_id'), ('valid_until', 'annotations')),
+            SUPPORT_TABLE: (('fact_id', 'passage_id', 'support_key'), ('valid_until', 'annotations')),
             'kb_inference_rule': (('rule_id', 'version'), ('valid_until',))}
 # JSON columns of language-tagged values that take new values of an existing row (merge_language_values): column ->
 # True when the column holds one value for each language.
@@ -1314,8 +1439,8 @@ def merge_meaning_values(db, record):
 def insert_or_fill(db, table, values, defaults=(), counted=None):
     """Insert a row. For an existing key, set the fillable columns that are null.
 
-    Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, valid_until and annotations of a fact and of a row of src_fact_passage, and
+    Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, definition_kind and
+    valid_until of a meaning, kind, replaced_by and valid_until of an entity, valid_until and annotations of a fact and of a row of src_fact_passage, and
     kb_inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only. The columns of MERGEABLE (meaning.definitions and examples) take the new
     language values of the call after the stored values (merge_language_values); the stored values stay. A new
@@ -1366,36 +1491,52 @@ def _drop_trace(db, fact_id):
     itself, and a reader takes an assertion with a trace as inactive. The next run of reason writes a proof again."""
     row = db.execute('SELECT u.as_of,f.valid_from,f.valid_until FROM kb_fact_trace t JOIN kb_fact f USING(fact_id) '
                      'LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id WHERE t.fact_id=?', (fact_id,)).fetchone()
-    if row and (row[0] is None or (row[1] is None or row[1] <= row[0]) and (row[2] is None or row[2] > row[0])):
+    if row and (not row[0] or _holds(dict(valid_from=row[1], valid_until=row[2]), row[0])):
         for table in ('kb_fact_premise', 'kb_fact_trace'):
             write(db, table, delete=True, where='fact_id=?', params=(fact_id,))
 
 
-def _joined_dates(supports):
-    """(valid_from, valid_until) of the last interval of the supports, after the join of the intervals that overlap
-    or touch. None is an open end."""
-    last = None
-    for start, end in sorted(((s['valid_from'], s['valid_until']) for s in supports), key=lambda i: (i[0] is not None, i[0] or '')):
-        if last is None or last[1] is not None and start is not None and start > last[1]:
-            last = [start, end]
-        elif last[1] is not None:
-            last[1] = None if end is None else max(last[1], end)
-    return tuple(last)
+def present_day():
+    """The present UTC date as YYYY-MM-DD."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _holds(support, day):
+    """True when the dates of a support hold day."""
+    start, end = reasoning.readable(support['valid_from']), reasoning.readable(support['valid_until'])
+    return (start is None or start <= day) and (end is None or end > day)
+
+
+def _joined_dates(supports, day):
+    """(valid_from, valid_until) of one interval of the supports, after the join of the intervals that overlap or touch:
+    the interval that holds day, else the next one after day, else the last one. None is an open end."""
+    if len(supports) == 1:
+        return supports[0]['valid_from'], supports[0]['valid_until']
+    joined = []
+    for start, end in sorted(((reasoning.readable(s['valid_from']), reasoning.readable(s['valid_until'])) for s in supports), key=lambda i: (i[0] is not None, i[0] or '')):
+        if not joined or joined[-1][1] is not None and start is not None and start > joined[-1][1]:
+            joined.append([start, end])
+        elif joined[-1][1] is not None:
+            joined[-1][1] = None if end is None else max(joined[-1][1], end)
+    return tuple(next((i for i in joined if i[1] is None or i[1] > day), joined[-1]))
 
 
 def settle_fact(db, fact_id, times=None):
     """Write the passage, the dates and the annotations of an asserted fact from its supports, when a value differs.
 
-    The dates are those of the last interval of the active supports (_joined_dates). The passage stays when its support
-    reaches the end of that interval. Else the first support that reaches it gives the passage and the annotations.
+    The dates are those of the interval of the active supports that holds the present day, else of the next one, else of
+    the last one (_joined_dates). A support that holds the present day gives the passage and the annotations, and one
+    that also reaches the end of the interval comes first. Without a support that holds the present day, a support that
+    reaches the end gives them. Of equal supports the present passage stays.
     Without an active support the fact keeps its passage and gets the last valid_until. times: see row_write.write."""
     supports = reasoning.fact_supports(db, fact_id)
     if not supports:
         return
     active = [s for s in supports if s['status'] == 'active']
     if active:
-        start, end = _joined_dates(active)
-        keeper = next(s for s in active if s['valid_until'] == end)
+        day = present_day()
+        start, end = _joined_dates(active, day)
+        keeper = min(active, key=lambda s: (not _holds(s, day), s['valid_until'] != end))
     else:
         keeper = supports[0]
         start, end = keeper['valid_from'], max((s['valid_until'] for s in supports if s['valid_until']), default=None)
@@ -1407,10 +1548,59 @@ def settle_fact(db, fact_id, times=None):
             _drop_trace(db, fact_id)
 
 
+def settle_present(db):
+    """Settle each fact with an active support that holds the present day while the support of its passage in kb_fact
+    does not: the present day passed the end of one interval, or an earlier version wrote a later interval."""
+    if not has_support_table(db):
+        return
+    holds = "{0}.status='active' AND ({0}.valid_from IS NULL OR {0}.valid_from<=:day) AND ({0}.valid_until IS NULL OR {0}.valid_until>:day)"
+    for fact, in db.execute(f"""SELECT DISTINCT f.fact_id FROM {SUPPORT_TABLE} s JOIN kb_fact f USING(fact_id)
+            WHERE f.origin='asserted' AND {holds.format('s')} AND NOT EXISTS(SELECT 1 FROM {SUPPORT_TABLE} p
+              WHERE p.fact_id=f.fact_id AND p.passage_id=f.passage_id AND {holds.format('p')})""",
+                            dict(day=present_day())).fetchall():
+        settle_fact(db, fact)
+
+
 def _support_row(db, fact_id, passage_id):
-    """The row (status, valid_until, annotations) of src_fact_passage, or None."""
-    return db.execute(f'SELECT status,valid_until,annotations FROM {SUPPORT_TABLE} WHERE fact_id=? AND passage_id=?',
-                      (fact_id, passage_id)).fetchone() if has_support_table(db) else None
+    """The row (status, valid_until, annotations) of the first statement of a passage in src_fact_passage, or None."""
+    return db.execute(f'SELECT status,valid_until,annotations FROM {SUPPORT_TABLE} WHERE fact_id=? AND passage_id=? '
+                      'ORDER BY rowid', (fact_id, passage_id)).fetchone() if has_support_table(db) else None
+
+
+def held_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, exact=False, renewed=True):
+    """The stored statement of a passage that a record repeats, or None: the record is then a further statement.
+
+    A statement with another declared applicability is a further one. One with equal dates or an equal start is the stored
+    one. Another one is the stored one when the intervals share a day; a withdrawn statement takes each record. exact: only
+    a statement with equal dates and equal applicability is the stored one. renewed: a record with an end is a further
+    statement when it holds a day that no active statement of the passage holds. A record without an end names no such day."""
+    applies, found, days = reasoning.applicability(annotations), [], []
+    start, end = reasoning.readable(valid_from), reasoning.readable(valid_until)
+    for held in reasoning.fact_supports(db, fact_id):
+        if held['passage_id'] != passage_id:
+            continue
+        other = reasoning.applicability(held['annotations'])
+        if exact:
+            if (held['valid_from'], held['valid_until'], other) == (valid_from, valid_until, applies):
+                return held
+            continue
+        if applies and other and applies != other:
+            continue
+        first, last = reasoning.readable(held['valid_from']), reasoning.readable(held['valid_until'])
+        if held['status'] == 'active':
+            days.append((first, last))
+        if held['valid_from'] == valid_from:
+            found.append((0 if held['valid_until'] == valid_until else 1, held))
+        elif held['status'] == 'withdrawn' or (first is None or end is None or first < end) and (
+                last is None or start is None or start < last):
+            found.append((2, held))
+    held = min(found, key=lambda row: row[0])[1] if found else None
+    if held and renewed and end and all(row['status'] == 'active' for _, row in found) and all(
+            text is None or reasoning.readable(text) for text in (valid_from, held['valid_from'], held['valid_until'])):
+        # An absent start is no statement on the days before the stored start.
+        if reasoning.without((((start or reasoning.readable(held['valid_from'])), end),), days):
+            return None
+    return held
 
 
 def keep_first_support(db, fact_id):
@@ -1422,53 +1612,65 @@ def keep_first_support(db, fact_id):
     if row is None:
         raise ValueError(f'{fact_id} is no stored asserted fact')
     if _support_row(db, fact_id, row[0]) is None:
-        write(db, SUPPORT_TABLE, (fact_id, row[0], 'active', *row[1:4]), times=row[4:])
+        write(db, SUPPORT_TABLE, (fact_id, row[0], 'active', *row[1:4], ''), times=row[4:])
 
 
-def change_support(db, fact_id, passage_id, changes, times=None):
-    """Write column values of one support, then settle_fact. The only passage of a fact keeps its values in kb_fact."""
+def change_support(db, fact_id, passage_id, changes, times=None, support_key=None):
+    """Write column values of one statement of a passage, then settle_fact. The only passage of a fact keeps its values in
+    kb_fact. support_key None: the first statement of reasoning.fact_supports."""
     if _support_row(db, fact_id, passage_id) is not None:
-        write(db, SUPPORT_TABLE, changes=changes, where='fact_id=? AND passage_id=?', params=(fact_id, passage_id), times=times)
+        if support_key is None:
+            support_key = next(s['support_key'] for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id)
+        add_support_table(db)
+        write(db, SUPPORT_TABLE, changes=changes, where='fact_id=? AND passage_id=? AND support_key=?',
+              params=(fact_id, passage_id, support_key), times=times)
         settle_fact(db, fact_id, times)
     elif not write(db, 'kb_fact', changes=changes, where="fact_id=? AND passage_id=? AND origin='asserted'",
                    params=(fact_id, passage_id), times=times).rowcount:
         raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
 
 
-def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, status='active', times=None):
-    """Store a passage that states an asserted fact, then settle_fact. annotations: JSON text or None. Return True when
-    the call wrote a row.
+def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, status='active', times=None,
+                exact=False):
+    """Store a statement of a passage for an asserted fact, then settle_fact. annotations: JSON text or None. Return True
+    when the call wrote a row.
 
-    A support that the database holds keeps its values: an active one takes valid_until and annotations when they are
-    null, and a withdrawn one takes nothing. The first call for a fact also writes the row of the passage in kb_fact."""
-    held = next((s for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id), None)
+    A statement that the database holds (held_support) keeps its values: an active one takes valid_until and annotations
+    when they are null, and a withdrawn one takes nothing. The first call for a fact also writes the row of the passage
+    in kb_fact."""
+    held = held_support(db, fact_id, passage_id, valid_from, valid_until, annotations, exact)
     if held:
         changes = {name: value for name, value in (('valid_until', valid_until), ('annotations', annotations))
                    if held['status'] == 'active' and held[name] is None and value is not None}
         if changes:
-            change_support(db, fact_id, passage_id, changes, times)
+            change_support(db, fact_id, passage_id, changes, times, held['support_key'])
         return bool(changes)
     keep_first_support(db, fact_id)
-    write(db, SUPPORT_TABLE, (fact_id, passage_id, status, valid_from, valid_until, annotations), times=times)
+    first = _support_row(db, fact_id, passage_id) is None
+    write(db, SUPPORT_TABLE, (fact_id, passage_id, status, valid_from, valid_until, annotations, '' if first else identity(
+        'sup', fact_id, passage_id, valid_from or '', valid_until or '', annotations or '', status)), times=times)
     settle_fact(db, fact_id, times)
     return True
 
 
 def end_support(db, fact_id, passage_id, day, status='withdrawn'):
-    """End one support of a fact on day, then settle_fact. status withdrawn: the passage does not state the fact.
-    status active: the source gives the end. Return the passage that keeps the fact current after day, or None."""
-    held = next((s for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id), None)
-    if held is None:
+    """End each statement of a passage for a fact on day, then settle_fact. status withdrawn: the passage does not state
+    the fact. status active: the source gives the end. Return the passage in kb_fact when the dates of the fact hold day,
+    or None."""
+    held = [s for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id]
+    if not held:
         raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
-    until = min(day, held['valid_until'] or day)
     if status == 'withdrawn':
         keep_first_support(db, fact_id)
-        change_support(db, fact_id, passage_id, dict(status=status, valid_until=until))
-    else:
-        change_support(db, fact_id, passage_id, dict(valid_until=until))
+    for support in held:
+        until = min(day, support['valid_until'] or day)
+        changes = dict(valid_until=until) if status == 'active' else dict(status=status, valid_until=until)
+        if any(support[name] != value for name, value in changes.items()):
+            change_support(db, fact_id, passage_id, changes, support_key=support['support_key'])
     supports = reasoning.fact_supports(db, fact_id)
-    ends = db.execute('SELECT valid_until FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()[0]
-    return supports[0]['passage_id'] if supports[0]['status'] == 'active' and (ends is None or ends > day) else None
+    dates = db.execute('SELECT valid_from,valid_until FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()
+    return supports[0]['passage_id'] if supports[0]['status'] == 'active' and _holds(
+        dict(zip(('valid_from', 'valid_until'), dates)), day) else None
 
 
 def state_fact(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None):
@@ -1501,7 +1703,27 @@ def _load_fact(db, fact_id, terms, record):
         elif mode == 'load':
             _skip(db, 'kb_fact')
         return
-    held = _support_row(db, fact_id, passage)
+    repeated = held_support(db, fact_id, passage, *dates, renewed=mode != 'update')
+    if repeated is None and mode != 'update' or repeated is None and not any(
+            s['passage_id'] == passage for s in reasoning.fact_supports(db, fact_id)):
+        add_support(db, fact_id, passage, *dates, status=status or 'active')
+        if mode == 'update' and not withdrawn:
+            write(db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(fact_id,))
+            settle_fact(db, fact_id)
+        return
+    if repeated and repeated['status'] == 'active' and status != 'withdrawn' and repeated['valid_until'] and dates[1] is None \
+            and mode != 'update' and getattr(db, 'closed_statements', None) is not None:
+        db.closed_statements.append(dict(fact_id=fact_id, passage_id=passage, valid_from=repeated['valid_from'],
+                                         valid_until=repeated['valid_until']))
+    other = repeated and mode != 'update' and (dates[1] or repeated['valid_until'] is None) and [name for name, date in (('valid_from', dates[0]), ('valid_until', dates[1]))
+                                               if date is not None and repeated[name] != date and (name, repeated[name]) != ('valid_until', None)]
+    if other and getattr(db, 'skipped_dates', None) is not None:
+        db.skipped_dates.append(dict(
+            fact_id=fact_id, passage_id=passage, status=repeated['status'],
+            stored=dict(valid_from=repeated['valid_from'], valid_until=repeated['valid_until']),
+            record=dict(valid_from=dates[0], valid_until=dates[1])))
+    key = repeated['support_key'] if repeated else ''
+    held = _support_row(db, fact_id, passage) and (repeated['status'] if repeated else 'active',)
     if held is None and passage == stored[1]:
         if not withdrawn:
             return insert_or_fill(db, 'kb_fact', row)
@@ -1509,14 +1731,12 @@ def _load_fact(db, fact_id, terms, record):
             return _skip(db, 'kb_fact')
         keep_first_support(db, fact_id)
         held = _support_row(db, fact_id, passage)
-    if held and status not in (None, held[0]) and mode == 'load':
+    if status not in (None, held[0]) and mode == 'load':
         return _skip(db, 'kb_fact')
-    if held is None:
-        add_support(db, fact_id, passage, *dates, status=status or 'active')
-    else:
-        # A record without a status keeps the stored one, so a repeated load reopens no withdrawn support.
-        insert_or_fill(db, SUPPORT_TABLE, (fact_id, passage, status or held[0], *dates),
-                       () if status else ('status',), counted='kb_fact')
+    add_support_table(db)
+    # A record without a status keeps the stored one, so a repeated load reopens no withdrawn support.
+    insert_or_fill(db, SUPPORT_TABLE, (fact_id, passage, status or held[0], *dates, key),
+                   () if status else ('status',), counted='kb_fact')
     if mode == 'update' and passage != stored[1] and _support_row(db, fact_id, passage)[0] == 'active':
         write(db, 'kb_fact', changes=dict(passage_id=passage), where='fact_id=?', params=(fact_id,))
     settle_fact(db, fact_id)
@@ -1603,6 +1823,24 @@ NO_TRIAGE_RULES = ('load takes no list triage_rules: write the triage rules into
                    'the database and run triage')
 
 
+ABSENT_KINDS = ('No record states the kind of these records, so the column stays empty. An entity without a kind has no type in the '
+                'OWL export, and no check of a class or of a property reads it.')
+
+
+def absent_kinds(db, records):
+    """The key absent_kinds of the reply of a load, or nothing: the stored entities without a kind and the stored meanings
+    without a definition_kind among the accepted records, a list of (list field, record)."""
+    found = {}
+    for field, table, key, column in (('entities', 'kb_entity', 'entity_id', 'kind'),
+                                      ('meanings', 'kb_meaning', 'meaning_id', 'definition_kind')):
+        ids = json.dumps([record[key] for name, record in records if name == field])
+        rows = [r[0] for r in db.execute(f'SELECT {key} FROM {table} WHERE {key} IN (SELECT value FROM json_each(?)) '
+                                         f'AND {column} IS NULL ORDER BY 1', (ids,))]
+        if rows:
+            found[f'{table}.{column}'] = rows
+    return dict(absent_kinds=dict(note=ABSENT_KINDS, **found)) if found else {}
+
+
 def _records(data, field):
     """The records of one list of a load file. namespaces is an object: each pair (prefix, IRI) counts as a record."""
     records = data.get(field, ())
@@ -1640,16 +1878,16 @@ def _load_record(db, field, record, correction_index):
         insert(db, 'kb_domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
     elif field == 'entities':
         e = record
-        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'),
+        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e.get('kind'), e.get('status', 'active'),
                                          e.get('replaced_by'), e.get('valid_from'), e.get('valid_until')),
-                       _absent(e, status='status'))
+                       _absent(e, status='status', kind='kind'))
     elif field == 'meanings':
         m = record
         stored = db.execute('SELECT definition,definitions,examples FROM kb_meaning WHERE meaning_id=?',
                             (m['meaning_id'],)).fetchone()
         text, definitions, examples = meaning_definitions(m, stored)
         insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], text,
-                                          m.get('definition_kind', 'textual'), m['authority'], m.get('passage_id'),
+                                          m.get('definition_kind'), m['authority'], m.get('passage_id'),
                                           m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
                                           m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'), None,
                                           definitions, examples),
@@ -1727,8 +1965,8 @@ def _load_record(db, field, record, correction_index):
         c = record
         text = normalize(c.get('term') or c['normalized'])
         write(db, 'tmp_build_term_candidate',
-              (c['document_id'], text, c.get('language', UNDETERMINED), c.get('method', 'statistical'),
-               c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')), conflict='REPLACE')
+              (c['document_id'], text, c.get('language', UNDETERMINED), c.get('method'),
+               c.get('count', c.get('occurrences')), c.get('passage_id'), c.get('noise')), conflict='REPLACE')
     else:
         raise ValueError(f'load takes no list {field}')
 
@@ -1759,11 +1997,12 @@ def load(db, data, sources=None):
         sources = folder_source_languages(db)
     create(db, sources)
     if isinstance(db, OntologyConnection):
-        db.skipped = {}
+        db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
     before = counts(db)
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
+        settle_present(db)
         correction_index = _literal_correction_index(db) if data.get('facts') else {}
         for field in RECORD_LISTS:
             if field == 'decisions' and 'triage_rules' in data:
@@ -1777,6 +2016,11 @@ def load(db, data, sources=None):
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
     if isinstance(db, OntologyConnection) and db.write_mode is not None:
         result['skipped'] = dict(db.skipped)
+        if db.closed_statements:
+            result['closed_statements'] = list(db.closed_statements)
+        if db.skipped_dates:
+            result['skipped_dates'] = list(db.skipped_dates)
+    result.update(absent_kinds(db, [(field, record) for field in ('entities', 'meanings') for record in data.get(field) or ()]))
     return result
 
 
@@ -1955,7 +2199,7 @@ class RecordLoader:
             raise ValueError('the load file holds no JSON object')
         db = self.db
         if isinstance(db, OntologyConnection):
-            db.skipped = {}
+            db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
         items, left = [], []
         for field in RECORD_LISTS:
             records = data.get(field) or ()
@@ -1998,8 +2242,10 @@ class RecordLoader:
             lines = self._lines(left, source_id, file)
         if error_log is not None and lines:
             append_lines(error_log, lines)
+        dates = {name: rows for name in ('closed_statements', 'skipped_dates') if (rows := getattr(db, name, None))}
         return dict(loaded=loaded, stored=stored, refused=[x for x in lines if not x['waiting']],
-                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks)
+                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks, **dates,
+                    **absent_kinds(db, accepted))
 
     def _lines(self, left, source_id, file):
         refused = {record[OWN_KEYS[field]] for field, record, _ in left if field in OWN_KEYS
@@ -2071,6 +2317,8 @@ def append_lines(path, lines):
 
 def load_per_record(db, data, error_log, source_id=None, file=None, sources=None):
     """Command load --per-record (RecordLoader). Return the counts and the path of the error log."""
+    with db:
+        settle_present(db)
     result = RecordLoader(db, sources).load(data, error_log, source_id, file)
     return dict(loaded=result['loaded'], stored=result['stored'], refused=len(result['refused']),
                 waiting=len(result['waiting']), error_log=str(error_log))
@@ -2104,7 +2352,7 @@ def correct_asserted_literal(db, record):
         raise ValueError('correct-literal requires a writable database connection')
     if db.execute('PRAGMA query_only').fetchone()[0]:
         raise ValueError('correct-literal requires a writable database connection')
-    as_of = as_of_of(db)
+    as_of = question_date(db)
     if db.in_transaction:
         raise ValueError('correct-literal requires a connection without an open transaction')
     db.execute('BEGIN IMMEDIATE')
@@ -2159,7 +2407,7 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
         kept = {'kept_fact_id': record['fact_id']} if 'active' in supports.values() else {}
         return dict(result, status='already_corrected', fact_id=moved, **kept)
     if not db.execute('SELECT 1 FROM current_fact WHERE fact_id=?', (record['fact_id'],)).fetchone():
-        raise ValueError(f"fact {record['fact_id']}: fact is not current at {as_of}")
+        raise ValueError(f"fact {record['fact_id']}: fact is not current{f' at {as_of}' if as_of else ''}")
     if before['origin'] != 'asserted' or before['object_kind'] != 'literal':
         raise ValueError(f"fact {record['fact_id']}: correction requires a current asserted literal")
     if supports.get(record['passage_id']) != 'active':
@@ -2227,11 +2475,11 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
           json.dumps(event, sort_keys=True, ensure_ascii=False, separators=(',', ':')), record['reason'],
           date.today().isoformat()))
     if 'corrected_fact_id' in event:
-        held, = db.execute(f'SELECT valid_from,valid_until,annotations FROM {SUPPORT_TABLE} WHERE fact_id=? AND passage_id=?',
-                           (record['fact_id'], record['passage_id'])).fetchall() or [(
-                               before['valid_from'], before['valid_until'], before['annotations'])]
-        _support_literal(db, result['fact_id'], target, record['passage_id'], held)
-        end_support(db, record['fact_id'], record['passage_id'], min(as_of, date.today().isoformat()))
+        for held in reasoning.fact_supports(db, record['fact_id']):
+            if held['passage_id'] == record['passage_id'] and held['status'] == 'active':
+                _support_literal(db, result['fact_id'], target, record['passage_id'],
+                                 (held['valid_from'], held['valid_until'], held['annotations']))
+        end_support(db, record['fact_id'], record['passage_id'], min(as_of or present_day(), present_day()))
         return dict(result, status='corrected')
     cursor = write(db, 'kb_fact', changes={'object': record['after']},
                    where='fact_id=? AND object=? AND passage_id=? AND origin=\'asserted\' AND object_kind=\'literal\'',
@@ -2434,11 +2682,12 @@ def lint_pattern(pattern):
 def rule_warnings(db, as_of=None):
     """Lint the latest active version of each KB pattern rule (see lint_pattern). Default as_of: the as-of date of
     the connection (use_as_of)."""
-    as_of = as_of or as_of_of(db)
-    rows = db.execute("""SELECT rule_id,version,body_pattern FROM kb_inference_rule r WHERE kind='kb' AND status='active'
-        AND body_pattern IS NOT NULL AND (valid_until IS NULL OR valid_until>?)
+    as_of = as_of or question_date(db)
+    ended = reasoning.valid_at(as_of, 'e.') if as_of else '1'
+    rows = db.execute(f"""SELECT rule_id,version,body_pattern FROM kb_inference_rule r WHERE kind='kb' AND status='active'
+        AND body_pattern IS NOT NULL AND EXISTS(SELECT 1 FROM (SELECT NULL AS valid_from,r.valid_until AS valid_until) e WHERE {ended})
         AND version=(SELECT max(version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id AND v.status='active')
-        ORDER BY rule_id""", (as_of,)).fetchall()
+        ORDER BY rule_id""").fetchall()
     out = []
     for rule_id, version, pattern in rows:
         for warning in lint_pattern(json.loads(pattern)):
@@ -2688,6 +2937,13 @@ def competency(db, path):
     return results
 
 
+def _temp_supports(db):
+    """Give a database without src_fact_passage an empty temporary table of this name: the views of ontology.sql read it."""
+    if not has_support_table(db) and not db.execute('SELECT 1 FROM temp.sqlite_schema WHERE name=?', (SUPPORT_TABLE,)).fetchone():
+        sql = _table_sql((ROOT / 'ontology.sql').read_text(), SUPPORT_TABLE).replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMP TABLE', 1)
+        db.execute(re.sub(r' REFERENCES \w+', '', sql))
+
+
 def _temp_view(db, name):
     """Create a view of ontology.sql as a temporary view on a layer that predates it, with the views it reads.
     False if it does not apply (a table or column of the view is missing)."""
@@ -2697,6 +2953,7 @@ def _temp_view(db, name):
     start = script.find(f'CREATE VIEW IF NOT EXISTS {name} AS')
     if start < 0:
         return False
+    _temp_supports(db)
     sql = script[start:script.index(';', start)].replace('CREATE VIEW IF NOT EXISTS', 'CREATE TEMP VIEW', 1)
     for _ in range(5):
         try:
@@ -2735,6 +2992,7 @@ def schema_views(db):
     missing = [n for n, _ in views if n not in stored]
     if not stale and not missing:
         return None
+    _temp_supports(db)
     replaced = set(stale) | set(missing)
     while True:
         readers = {n for n, sql in views if n not in replaced and any(
@@ -2761,7 +3019,7 @@ def schema_views(db):
 
 
 # Structure sets that list open work. They never change a status and never fail the gate.
-OPEN_WORK = ('class_without_superclass',)
+OPEN_WORK = ('class_without_superclass', 'open_list', 'unread_list', 'unchecked_restriction', 'invalid_date', 'pinned_rule_without_record')
 
 
 def _report(db, checks, done, open_):
@@ -2828,7 +3086,7 @@ def closure(db, rules=()):
     shared_reason: each reason text that 20 or more form decisions other than rule decisions share, with the count
     of these decisions.
     """
-    as_of_of(db)
+    question_date(db)
     views = schema_views(db)
     out = _report(db, {
         'unresolved_occurrence': 'SELECT occurrence_id,passage_id,form_id FROM unresolved_occurrence ORDER BY 1',
@@ -2902,7 +3160,7 @@ def definition_list_coverage(db, items):
     normalized string of its term. An entity with valid_until on or before the as-of date gives no entity to an item.
     Key without_entity: each item without an entity, as given. Status COVERED when the list is empty, else PARTIAL.
     """
-    as_of_of(db)
+    question_date(db)
     without = []
     for number, item in enumerate(items, 1):
         if not isinstance(item, dict) or not item.get('item_id'):
@@ -3090,6 +3348,22 @@ def classes_outside(db, roots):
                                         list(roots) * 2)]
 
 
+def rule_dates(db):
+    """The rules with a date that is no calendar date: rule ID, version, field and stored text."""
+    return [dict(rule_id=rule_id, version=version, field=field, text=text) for rule_id, version, *dates in db.execute(
+        "SELECT rule_id,version,valid_from,valid_until FROM kb_inference_rule WHERE status='active' ORDER BY 1,2")
+        for field, text in zip(('valid_from', 'valid_until'), dates) if text is not None and reasoning.readable(text) is None]
+
+
+def unrecorded_pins(db):
+    """The rule pins of the resource layer (resource_rule) without a record in kb_inference_rule: [rule ID, version]."""
+    if not db.execute("SELECT 1 FROM main.sqlite_schema WHERE name='resource_rule'").fetchone():
+        return []
+    return [list(row) for row in db.execute(
+        """SELECT DISTINCT p.rule_id,p.rule_version FROM resource_rule p WHERE NOT EXISTS(SELECT 1 FROM kb_inference_rule r
+           WHERE r.rule_id=p.rule_id AND r.version=p.rule_version) ORDER BY 1,2""")]
+
+
 def structure(db, declarations=(), upper=()):
     """Structure check: hierarchy, relations, domains and ranges, property axioms, types from domain or range
     only, rule versions and filters, OWL 2 RL rules of the code, and active inconsistencies (kb:violates).
@@ -3109,7 +3383,7 @@ def structure(db, declarations=(), upper=()):
     database with views other than ontology.sql, the check reads the views of ontology.sql (schema_views) and the key
     'schema_views' reports them; the key does not change the status.
     """
-    as_of_of(db)
+    question_date(db)
     views = schema_views(db)
     checks = {
         'class_without_superclass': 'SELECT entity_id FROM class_without_superclass ORDER BY 1',
@@ -3146,11 +3420,17 @@ def structure(db, declarations=(), upper=()):
     out['rule_filter_warning'] = dict(count=len(warnings), items=warnings)
     stale = owl2rl_stale(db)
     out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale])
+    active = reasoning.active_records(db, question_date(db))
+    for name, rows in (('open_list', active['open_lists']), ('unread_list', active['unread_lists']),
+                       ('unchecked_restriction', active['unchecked_restrictions']),
+                       ('invalid_date', active['invalid_dates'] + rule_dates(db)), ('pinned_rule_without_record', unrecorded_pins(db))):
+        out[name] = dict(count=len(rows), items=rows)
     circular = reasoning.ungrounded(db)
     out['ungrounded_proof'] = dict(count=len(circular), items=[[fid] for fid in circular])
     checks_only = {k: v for k, v in out.items() if k != 'status' and k not in OPEN_WORK}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
     out['review'] = review_lists(db)
+    out.update(undated_fields(db))
     if views:
         out['schema_views'] = views
     return out
@@ -3359,7 +3639,7 @@ def export_turtle(db, include_derived=False):
     meaning gets skos:definition and skos:example. An entity with several meanings gets one kb:hasMeaning node per
     meaning, with skos:definition, skos:example and kb:inDomain. The definitions and the examples come from the JSON
     columns of kb_meaning (definition_values), one literal per value, with its language tag; the tag 'und' gives a
-    literal without a tag. A meaning without definition gets the definition "".
+    literal without a tag. A meaning without definition gets the definition "". An entity without a kind gets no type.
     """
     from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
 
@@ -3381,7 +3661,7 @@ def export_turtle(db, include_derived=False):
         # Explicit OWL declarations, when present, are exported by the fact loop.
         if kind in ('object_property', 'datatype_property', 'annotation_property') and expand(entity) in generic_properties:
             continue
-        if kind == 'individual' and expand(entity) in shacl_instances:
+        if kind is None or kind == 'individual' and expand(entity) in shacl_instances:
             continue
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
@@ -3497,7 +3777,7 @@ SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
                      'owl2rl_stale', 'ungrounded_proof')
 GATE_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, re.error)
-CQ_LEVEL = re.compile(r'^\|\s*(CQ-[\w-]+)\s*\|\s*(L\d)\s*\|', re.M)
+CQ_LEVEL = re.compile(r'^\|\s*(\w[\w.:-]*)\s*\|\s*(L\d)\s*\|', re.M)
 
 
 def checks_path(checks_file, value):
@@ -3532,32 +3812,39 @@ def structure_sets(result, names):
 
 def cq_levels(path):
     """Level of each competency question of a questions file: question ID to L1 or L2, from each table row
-    '| ID | LEVEL |'."""
+    '| ID | LEVEL |'. An ID starts with a letter, a digit or _, and holds these characters, '.', ':' and '-'."""
     return dict(CQ_LEVEL.findall(Path(path).read_text()))
 
 
-def cq_expect_levels(path):
-    """Level of each competency question of an expectation file (a JSON list of entries with the keys id and
-    level): question ID to L1 or L2. An entry without the key level gives no level."""
+def cq_expect_entries(path):
+    """The entries of an expectation file (a JSON list) with the key id: question ID to the entry."""
     entries = json.loads(Path(path).read_text())
     if not isinstance(entries, list):
         raise ValueError(f'{path}: the expectation file is no JSON list')
-    return {entry['id']: entry['level'] for entry in entries
-            if isinstance(entry, dict) and entry.get('id') and entry.get('level') in ('L1', 'L2')}
+    return {entry['id']: entry for entry in entries if isinstance(entry, dict) and entry.get('id')}
+
+
+def cq_expect_levels(path):
+    """Level of each competency question of an expectation file (cq_expect_entries, key level): question ID to L1 or L2.
+    An entry without the key level gives no level."""
+    return {ident: entry['level'] for ident, entry in cq_expect_entries(path).items() if entry.get('level') in ('L1', 'L2')}
 
 
 def gate_oops(db, checks):
     """oops for the gate: each check of kind oops of the checks (the pitfalls of the OOPS! catalogue that an SQL
     query detects). Result: for each pitfall ID, the rows of its query (count, items), its title and the check ID;
-    status PASS when each query returns no row, else FAIL; not_detectable: the pitfall IDs of the key
-    oops_not_detectable."""
+    status PASS when each query returns no row, else FAIL, and UNDETERMINED with a reason when the checks hold no check of
+    kind oops; not_detectable: the pitfall IDs of the key oops_not_detectable."""
     out = {}
     for check in checks.get('checks', []):
         if check.get('kind') != 'oops':
             continue
         out[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
                                      title=check.get('title'))
-    out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+    if out:
+        out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+    else:
+        out.update(status='UNDETERMINED', reason='The checks hold no check of kind oops, so no pitfall check ran.')
     out['not_detectable'] = list(checks.get('oops_not_detectable', []))
     return out
 
@@ -3587,20 +3874,27 @@ def gate_sql(db, checks, group):
 def gate_cq(db, checks_file, keys, level, inputs):
     """cq for the gate: the blocks of the SQL file of the parameter --cq-file whose question has the level, by the
     questions file of the key cq.questions, and by the key level of the expectation file of the parameter --cq-expect
-    (cq_expect_levels; a level of the expectation file replaces the level of the questions file). Status PASS when each block of the level has the status PASS, else FAIL. A
-    block without an expectation counts as status NONE. The parameter --cq-expect names the expectation file; cq of
+    (cq_expect_levels; a level of the expectation file replaces the level of the questions file). Status PASS when each block of
+    the level has the status PASS, UNDETERMINED when the SQL file holds no block of the level, else FAIL. A block without an
+    expectation counts as status NONE.
+    no_level: each block without a level, with its status. without_block: each question of the level, or without a level,
+    that has no block. accepted_absence: each question without a block whose entry of the expectation file gives a reason
+    in the key accepted_absence, with the reason. information is INCOMPLETE when no_level or without_block holds a row, and
+    reason then names each of them. The parameter --cq-expect names the expectation file; cq of
     this code reads the expectations from the '-- expect:' lines of the SQL file, and gate reports the path only."""
     if not inputs.get('cq_file'):
         raise ValueError('no competency question file: give --cq-file')
     if 'questions' not in keys:
         raise ValueError(f'{checks_file}: no key cq.questions')
     sql_file, questions = Path(inputs['cq_file']), checks_path(checks_file, keys['questions'])
-    levels = cq_levels(questions)
+    levels, entries = cq_levels(questions), {}
     if inputs.get('cq_expect') is not None:
+        entries = cq_expect_entries(inputs['cq_expect'])
         levels.update(cq_expect_levels(inputs['cq_expect']))
-    by_status, not_passed, no_level, blocks = {}, [], [], 0
+    by_status, not_passed, no_level, blocks, seen = {}, [], [], 0, set()
     for result in competency(db, sql_file):
         status = result.get('status', 'NONE')
+        seen.add(result['id'])
         if result['id'] not in levels:
             no_level.append([result['id'], status])
             continue
@@ -3610,10 +3904,24 @@ def gate_cq(db, checks_file, keys, level, inputs):
         by_status[status] = by_status.get(status, 0) + 1
         if status != 'PASS':
             not_passed.append([result['id'], status])
-    out = dict(status='PASS' if not not_passed else 'FAIL', level=level, blocks=blocks, by_status=by_status,
-               not_passed=dict(count=len(not_passed), items=not_passed),
-               no_level=dict(count=len(no_level), items=no_level), file=str(sql_file), questions=str(questions),
+    unread = sorted(q for q in levels.keys() | entries.keys() if q not in seen and levels.get(q, level) == level)
+    absence = [[q, entries[q]['accepted_absence']] for q in unread if entries.get(q, {}).get('accepted_absence')]
+    without_block = [[q] for q in unread if not entries.get(q, {}).get('accepted_absence')]
+    out = dict(status='FAIL' if not_passed else 'PASS' if blocks else 'UNDETERMINED', level=level, blocks=blocks,
+               by_status=by_status, not_passed=dict(count=len(not_passed), items=not_passed),
+               no_level=dict(count=len(no_level), items=no_level),
+               without_block=dict(count=len(without_block), items=without_block),
+               accepted_absence=dict(count=len(absence), items=absence), file=str(sql_file), questions=str(questions),
                expect=None)
+    reasons = [] if blocks else [f'The SQL file holds no block of the level {level}, so no question of this level was checked.']
+    if no_level or without_block:
+        out['information'] = 'INCOMPLETE'
+        for text, rows in (('Blocks without a level', no_level), ('Questions without a block', without_block)):
+            if rows:
+                reasons.append(f"{text} ({len(rows)}): {', '.join(row[0] for row in rows)}.")
+        reasons.append('The status does not cover them.')
+    if reasons:
+        out['reason'] = ' '.join(reasons)
     if inputs.get('cq_expect') is not None:
         out['expect'] = str(Path(inputs['cq_expect']))
         out['note'] = 'cq reads the expectations of the -- expect: lines of the SQL file, not the file of cq.expect'
@@ -3646,7 +3954,7 @@ def gate_passages(db, checks_file, inputs, check, as_of, min_words, min_share):
     that the map names (passages.definition_scope). Result: the sums of definitions, checked and skipped over the
     documents, the records of each document (the denominators, and documents: the document IDs of the database),
     the findings and the skipped definitions with the document ID. Status PARTIAL when one document is PARTIAL or
-    gives an error, else ALL_CHECKED."""
+    gives an error, UNDETERMINED with a reason when the index names no document, else ALL_CHECKED."""
     if not inputs.get('maps_index') or not isinstance(inputs.get('map_roots'), dict):
         raise ValueError('no map index: give --maps-index and --map-root NAME=FOLDER')
     keys = dict(roots=inputs['map_roots'])
@@ -3677,7 +3985,8 @@ def gate_passages(db, checks_file, inputs, check, as_of, min_words, min_share):
         findings += [dict(record, document=document) for record in result['findings']]
         skipped += [dict(record, document=document) for record in result['skipped_definitions']]
     partial = any(d['status'] != 'ALL_CHECKED' for d in documents.values())
-    return dict(status='PARTIAL' if partial else 'ALL_CHECKED', **sums,
+    empty = {} if documents else dict(reason='The map index names no document, so no definition was checked.')
+    return dict(status='PARTIAL' if partial else 'ALL_CHECKED' if documents else 'UNDETERMINED', **empty, **sums,
                 errors=sum(d['status'] == 'ERROR' for d in documents.values()), documents=documents,
                 findings=dict(count=len(findings), items=findings),
                 skipped_definitions=dict(count=len(skipped), items=skipped), map_index=str(index_path))
@@ -3693,6 +4002,7 @@ def reasoning_record(db, as_of):
     run = dict(zip(('run_id', 'as_of', 'rule_digest', 'rounds', 'derived', 'inconsistencies'), row))
     run['derived_by_rule'] = dict(db.execute('SELECT rule_id,count(*) FROM kb_fact_trace WHERE run_id=? GROUP BY rule_id '
                                              'ORDER BY 2 DESC,1', (run['run_id'],)).fetchall())
+    run['as_of'] = run['as_of'] or None
     run['as_of_equal'] = run['as_of'] == as_of
     run['runs'] = db.execute('SELECT count(*) FROM kb_reasoning_run').fetchone()[0]
     return run
@@ -3748,7 +4058,7 @@ def gate(db_path, folder, inputs=None):
     if not kb_file.exists():
         raise ValueError(f'gate needs checks.json: {kb_file} is absent')
     checks_file, checks = passages.read_checks(kb_file)
-    as_of = passages.checks_option(checks_file, checks, 'as_of')
+    as_of = passages.checks_option(checks_file, checks, 'as_of') if 'as_of' in checks else None
     values = {name: passages.checks_option(checks_file, checks, name)
               for name in ('declaration', 'upper', 'min_words', 'min_share')}
     generic_file = passages.CHECKS_FILE if passages.CHECKS_FILE.exists() else None
@@ -3777,6 +4087,7 @@ def gate(db_path, folder, inputs=None):
         db.backup(source)
         for connection in (db, source):
             use_as_of(connection, as_of)
+            schema_views(connection)
         with source:
             reasoning.clear_derived(source)
         run = lambda section, name, func: _gate_run(section, name, func, folder, as_of)  # noqa: E731
@@ -3814,7 +4125,9 @@ def gate(db_path, folder, inputs=None):
             out['source'][group] = run('source', group, lambda group=group: gate_sql(source, checks, group))
         out['oops'] = run('oops', 'pitfalls', lambda: gate_oops(source, checks))
         out['open_work'] = run('open_work', 'structure', lambda: {
-            name: structure(source, values['declaration'], values['upper'])[name] for name in OPEN_WORK})
+            name: value for name, value in structure(source, values['declaration'], values['upper']).items() if name in OPEN_WORK})
+        if as_of is None:
+            out['dated'] = run('gate', 'dated', lambda: undated_fields(db))
 
         def owl_record():
             turtle = folder / 'gate.ttl'
@@ -3829,7 +4142,8 @@ def gate(db_path, folder, inputs=None):
             structure=run('derived', 'structure', lambda: structure_sets(
                 structure(db, values['declaration'], values['upper']), DERIVED_STRUCTURE)),
             check_owl=run('derived', 'check_owl', owl_record),
-            cq=run('derived', 'cq', lambda: gate_cq(db, checks_file, _checks_key(checks_file, checks, 'cq'), 'L2', inputs)),
+            cq=run('derived', 'cq', lambda: dict(gate_cq(db, checks_file, _checks_key(checks_file, checks, 'cq'), 'L2', inputs),
+                                                 derived_facts=derived_note(db))),
             violates=db.execute('SELECT count(*) FROM kb_fact WHERE predicate=?', (reasoning.VIOLATION,)).fetchone()[0])
     (folder / 'gate.json').write_text(paths.dumps(out, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
     return out
@@ -3850,7 +4164,8 @@ def command_parser():
     mode.add_argument('--overwrite', action='store_true', help='init and load: archive the file, then create it again')
     parser.add_argument('--archive', type=Path, help='folder of the archive copy that --overwrite writes')
     parser.add_argument('--as-of', help='as-of date YYYY-MM-DD of the current views and of reason; default: key as_of '
-                                        'of the checks.json of the KB folder')
+                                        'of the checks.json of the KB folder. Without both, the command names each used '
+                                        'record with a start or an end date')
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('init')
     load_file = sub.add_parser('load')
@@ -4012,17 +4327,13 @@ def main():
         raise ValueError('--wal applies only to a write command')
     options = values = None
     if a.action in check_parsers:
-        given = dict(as_of=a.as_of)
+        given = dict(as_of=a.as_of) if a.as_of or stated_as_of() else {}
         if a.action == 'structure':
             given.update(declaration=a.declaration or None, upper=a.upper or None)
         values, options = check_options(given)
-        as_of = values['as_of']
+        as_of = values.setdefault('as_of', None)
     else:
-        as_of = a.as_of or checks_as_of()
-    if as_of is None and a.action in ('reason', 'closure', 'structure', 'sql-checks', 'cq', 'definition-coverage',
-                                      'correct-literal',
-                                      'export-owl'):
-        raise ValueError(NO_AS_OF)
+        as_of = a.as_of or stated_as_of()
     if a.overwrite and a.action not in ('init', 'load'):
         raise ValueError('--overwrite applies to init and load only')
     if a.action == 'correct-literal' and a.update:
@@ -4111,17 +4422,17 @@ def case_command(a, db, as_of):
 
 def _run(a, db, data, as_of, writes, values):
     """Run the command a.action of main on the connection db and return the result. data: the parsed input file of
-    load and withdraw."""
+    load and withdraw. Notes about the read records go to stderr as one JSON object."""
+    notes = {}
     with db:
-        if as_of is not None:
-            use_as_of(db, as_of)
+        use_as_of(db, as_of)
         public_only(db)
         if not writes and not has_layer(db):
             raise ValueError('no ontology layer; run init first')
-        if not writes and as_of is not None and a.action not in ('closure', 'structure'):
+        if not writes and a.action not in ('closure', 'structure'):
             views = schema_views(db)
             if views:
-                print(json.dumps(dict(schema_views=views), sort_keys=True), file=sys.stderr)
+                notes['schema_views'] = views
         if a.action == 'init':
             result = migrate(db)
         elif a.action == 'load':
@@ -4133,6 +4444,8 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'correct-literal':
             result = correct_asserted_literal(db, data)
         elif a.action == 'reason':
+            with db:
+                settle_present(db)
             result = reasoning.reason(db, as_of, leave_out_unstratified=True)
         elif a.action == 'explain':
             result = explain_command(a, db)
@@ -4141,7 +4454,11 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'compare-choices':
             result = reasoning.compare_choices(db, a.fact_id)
         elif a.action == 'missing-premises':
-            result = reasoning.missing_premises(db, a.triple, as_of)
+            dated = None if as_of else []
+            result = reasoning.missing_premises(db, a.triple, as_of, dated=dated)
+            if as_of is None:
+                import consult
+                notes.update(as_of=None, note=consult.date_note(None, dated), dated=dated)
         elif a.action in ('answer', 'what-if', 'what-changes'):
             result = case_command(a, db, as_of)
         elif a.action == 'query':
@@ -4191,8 +4508,30 @@ def _run(a, db, data, as_of, writes, values):
             with a.file.open('x') as out:
                 out.write(export_turtle(db, a.derived))
             result = dict(written=str(a.file))
+            untyped = [r[0] for r in db.execute('SELECT entity_id FROM kb_entity WHERE kind IS NULL ORDER BY 1')]
+            if untyped:
+                result['absent_kinds'] = dict(note=ABSENT_KINDS, **{'kb_entity.kind': untyped})
         else:
             raise ValueError(f'unknown command {a.action}')
+        if a.action in ('query', 'cq'):
+            note = derived_note(db)
+            if note:
+                notes['derived_facts'] = note
+        if as_of is None and a.action in ('query', 'cq', 'export-owl'):
+            counts_ = {}
+            for table, *_ in dated_records(db):
+                counts_[table] = counts_.get(table, 0) + 1
+            notes.update(as_of=None, note=NO_DATE, dated=counts_)
+        elif as_of is None and a.action in ('closure', 'sql-checks', 'definition-coverage'):
+            result.update(undated_fields(db))
+        if a.action == 'load':
+            for name, rows in (('invalid_dates', unreadable_dates(data)), ('absent_values', absent_candidate_values(data))):
+                if rows:
+                    result[name] = rows
+        if a.action in ('load', 'withdraw', 'correct-literal', 'load-owl2rl'):
+            result.update(reasoning.run_note(db))
+    if notes:
+        print(json.dumps(notes, sort_keys=True, ensure_ascii=False), file=sys.stderr)
     return result
 
 

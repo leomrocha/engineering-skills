@@ -13,13 +13,22 @@ answer        status holds, contested or does_not_hold.
               unknown_terms  the terms of the goal that no entity record, no active fact and no assertion outside its
                         validity dates holds.
               why_not   for each rule that can conclude the goal, the reasons that it gives no conclusion:
-                        missing_fact, condition (a stored value breaks a condition), exception_met (a fact blocks the
+                        missing_fact, condition (a stored value breaks a condition), unread_value (a rule reads the value
+                        as a number, and it is none), exception_met (a fact blocks the
                         rule) and rule_left_out (the rule did not run). ended of a missing_fact reason lists the
                         assertions outside their validity dates that match the absent fact, or a fact that a rule needs
                         to conclude it, and that meet the conditions on its value. Such an assertion is no evidence at
                         the date as_of.
-              ended     the assertions and the rules of the shown derivations whose valid_until is not after today. The
-                        goal then holds at the date as_of, and these rows give no evidence today.
+              dated     the assertions and the rules of the shown derivations with a start or an end date. validity
+                        compares the dates with as_of. ended holds the rows whose valid_until is not after today, for a
+                        question with a date.
+              as_of     null for a question without a date. Each assertion and each rule then counts, the ended ones too,
+                        and note says it. A premise pair whose dates do not meet gives no derivation (periods_apart).
+                        limited_by_exceptions names the conclusions that hold only outside the days of an exception.
+              conditions  of a derivation: the declared conditions of the assertions below it, for each key the different
+                        values. conditions_state MIXED: one condition has two values there.
+              supports  of a fact: each statement of it, when several exist, with its dates and its validity (harness/flags.py). Each one
+                        that holds at as_of counts as a document.
               inactive_rules  the pattern rules that can conclude the goal and that did not run because of their status,
                         dates or version. They give no conclusion and no reason.
               stored    the state of the goal in the last stored run: as_of, holds, and agrees with this answer. The
@@ -47,6 +56,7 @@ import time
 import consult
 import lineage
 import reasoning
+import units
 from reasoning import SAME, VIOLATION, _is_var, unify
 
 ANY = 'case:any-'  # an invented entity that stands for a free variable in a trial
@@ -145,6 +155,16 @@ class _Texts:
             row['passage_id'], *dates = self.case.db.execute(
                 'SELECT passage_id,valid_from,valid_until FROM active_fact WHERE fact_id=?', (fid,)).fetchone()
             row.update({key: value for key, value in zip(('valid_from', 'valid_until'), dates) if value})
+            supports = [s for s in reasoning.fact_supports(self.case.db, fid) if s['status'] == 'active']
+            if len(supports) > 1:
+                row['supports'] = [dict({key: value for key, value in s.items() if value is not None and key not in ('annotations', 'support_key')},
+                                        validity=consult.validity(s, self.case.as_of)['validity'],
+                                        **(dict(applicability=reasoning.applicability(s['annotations'])) if reasoning.applicability(s['annotations']) else {}))
+                                   for s in supports]
+        note = self.case.db.execute('SELECT annotations FROM active_fact WHERE fact_id=?', (fid,)).fetchone()
+        found, _ = reasoning.conditions_of_facts(note or ())
+        if found:
+            row['applicability'] = {key: values[0] if len(values) == 1 else values for key, values in found.items()}
         if fid in self.case.own:
             row['observations'] = sorted(item['id'] for item in self.case.own[fid])
             row['observed'] = [dict(id=item['id'], origin=item.get('origin'), evidence_id=item.get('evidence_id'))
@@ -238,7 +258,8 @@ def why(case, goal):
         rows = []
         for premises, rule_id, version in _sound(proofs, height, case, fid):
             row = dict(texts.rule(rule_id, version), premises=premises, height=1 + max((height[p] for p in premises), default=0),
-                       assumptions=sorted(set().union(*(support.get(p, set()) for p in premises)) & case.assumed))
+                       assumptions=sorted(set().union(*(support.get(p, set()) for p in premises)) & case.assumed),
+                       **reasoning.conditions_below(case.db, case.below(premises)))
             pattern = texts.pattern(rule_id, version)
             if pattern and pattern.get('negated'):
                 bound = texts.values(pattern, premises)
@@ -250,7 +271,8 @@ def why(case, goal):
     claims = _claims(case, texts, shown)
     disputed = {value['fact_id'] for row in claims for value in row['values']}
     contested = disputed and not any(root in heights(case, proofs, disputed)[0] and root not in disputed for root in roots)
-    passages = {row.get('passage_id') for fact in shown.values() for row in (fact, *fact['derivations'])}
+    passages = {row.get('passage_id') for fact in shown.values() for row in (fact, *fact['derivations'], *(
+        s for s in fact.get('supports', ()) if s['validity'] not in ('EXPIRED', 'NOT_YET_VALID')))}
     documents = _documents(case.db, passages)
     return dict(status='contested' if contested else 'holds', fact_ids=roots,
                 why=[dict(row, fact_id=fid) for fid in roots for row in shown[fid]['derivations']],
@@ -287,11 +309,14 @@ def _matches(case, pattern, bound):
 
 
 def _outside_dates(case):
-    """{predicate: rows} of the assertions outside their validity dates that no rule derives again at the date of the case."""
+    """{predicate: rows} of the assertions outside their validity dates that no rule derives again at the date of the case.
+    A question without a date has none."""
     found = {}
+    if case.as_of is None:
+        return found
     for row in case.db.execute(
-            """SELECT fact_id,subject,predicate,object,object_kind,datatype,valid_from,valid_until,passage_id FROM main.kb_fact
-               WHERE origin='asserted' AND (valid_from>:d OR valid_until<=:d) ORDER BY fact_id""", dict(d=case.as_of)):
+            f"""SELECT fact_id,subject,predicate,object,object_kind,datatype,valid_from,valid_until,passage_id FROM main.kb_fact
+               WHERE origin='asserted' AND NOT {reasoning.valid_at(case.as_of)} ORDER BY fact_id"""):
         if row[0] not in case.run.known:
             found.setdefault(row[2], []).append(tuple(row))
     return found
@@ -344,11 +369,18 @@ def _ended(case, outside, needed):
 
 
 def _missing(case, row, triple, outside, patterns, ways):
-    """The reason for one missing pattern: a stored value that breaks a condition, or no fact."""
+    """The reason for one missing pattern: a value that breaks a condition, a value that is no number, or no fact."""
     limits = [limit for limit in row.get('conditions', ()) if triple[2] in (limit[0], limit[2])]
     if limits and not any(map(_is_var, triple[:2])):
-        found = [dict(fact_id=fid, value=value) for fid, value in case.db.execute(
-            'SELECT fact_id,object FROM active_fact WHERE subject=? AND predicate=? ORDER BY fact_id', triple[:2])]
+        rows = case.db.execute('SELECT fact_id,object,object_kind,datatype FROM active_fact WHERE subject=? AND predicate=? '
+                               'ORDER BY fact_id', triple[:2]).fetchall()
+        numbers = any(limit[1] not in ('=', '<>') for limit in limits)
+        unread = {fid for fid, value, kind, datatype in rows if numbers and kind == 'literal' and (
+            datatype not in reasoning.NUMERIC or units.quantity(value) is None)}
+        found = [dict(fact_id=fid, value=value) for fid, value, *_ in rows if fid not in unread]
+        if unread and not found:
+            return dict(kind='unread_value', triple=triple[:3], limit=limits, found=[
+                dict(fact_id=fid, value=value, datatype=datatype) for fid, value, _, datatype in rows if fid in unread])
         if found:
             return dict(kind='condition', triple=triple[:3], found=found, limit=limits)
     return dict(kind='missing_fact', triple=triple[:3], **(dict(limit=limits) if limits else {}),
@@ -438,26 +470,39 @@ def _inactive_rules(case, goal):
 
 def _stored(case, goal, holds):
     """The state of the goal in the last stored run: an assertion of its date, or a fact with a trace."""
-    day = consult.stored_run(case.db)
-    if day is None:
+    run = reasoning.last_run(case.db)
+    if run is None:
         return None
+    day, interval = run['as_of'], ''
+    if reasoning.has_supports(case.db) and day:
+        interval = ("OR EXISTS(SELECT 1 FROM main.src_fact_passage s WHERE s.fact_id=f.fact_id AND s.status='active' AND "
+                    f"{reasoning.valid_at(day, 's.')})")
     before = case.db.execute(
-        """SELECT 1 FROM main.kb_fact f WHERE subject=? AND predicate=? AND object=? AND (origin='derived'
-           OR (valid_from IS NULL OR valid_from<=?) AND (valid_until IS NULL OR valid_until>?)
-           OR EXISTS(SELECT 1 FROM main.kb_fact_trace t WHERE t.fact_id=f.fact_id)) LIMIT 1""", (*goal, day, day)).fetchone() is not None
+        f"""SELECT 1 FROM main.kb_fact f WHERE subject=? AND predicate=? AND object=? AND (origin='derived'
+           OR {reasoning.valid_at(day, 'f.')} {interval}
+           OR EXISTS(SELECT 1 FROM main.kb_fact_trace t WHERE t.fact_id=f.fact_id)) LIMIT 1""", goal).fetchone() is not None
     return dict(as_of=day, holds=before, agrees=before == holds)
 
 
 def answer(case, goal, today=None):
-    """One answer for one goal (module text). today is the date for the key ended, by default the current date."""
+    """One answer for one goal (module text). today is the date for the key ended of a question with a date, by default the
+    current date. It is no date of the question."""
     goal, today = _goal(goal), today or date.today().isoformat()
     holds = bool(goal_facts(case, goal))
     part = why(case, goal) if holds else why_not(case, goal)
     facts = part.get('facts', {})
     rules = {(row['rule_id'], row['version']) for fact in facts.values() for row in fact['derivations']}
+    limited = reasoning.limited_by_exceptions(case.db, case.run, facts)
+    unread = [row for row in reasoning.unread_exception_dates(case.db, case.run)
+              if next(rule[5] for rule in case.every if (rule[0], rule[1]) == (row['rule_id'], row['version'])) in (None, goal[1])]
+    dated = case.dated_rows(set(facts) | case.below(fact['fact_id'] for row in limited for fact in row['exceptions']), rules)
+    apart = [row for row in reasoning.periods_apart(case.db, case.run) if row['triple'] == goal] if case.run.apart else []
+    used = set(facts).union(*(row['premises'] for row in part.get('why_not', ())))
     result = dict(dict(goal=goal, as_of=case.as_of, why=[], why_not=[], facts={}, claims=[], outside_dates=[], source_documents=0,
                        original_documents=0, search_incomplete=False, final_decision='owner'), **part,
-                  ended=consult.ended_rows(case, facts, rules, today), inactive_rules=_inactive_rules(case, goal),
+                  dated=dated, ended=consult.ended_on(dated, today) if case.as_of is not None else [], periods_apart=apart, limited_by_exceptions=limited,
+                  unread_exception_dates=unread, invalid_dates=[row for row in reasoning.invalid_dates(case.db) if row['fact_id'] in used],
+                  note=consult.date_note(case.as_of, dated, apart, limited, unread), inactive_rules=_inactive_rules(case, goal),
                   stored=_stored(case, goal, holds))
     return dict(result, sources=_publications(case.db, _passages_of(result)))
 
@@ -486,6 +531,11 @@ def as_text(result):
     for fid in result.get('fact_ids', ()):
         show(fid, 1, 0)
         lines += [f"  other derivation: {row['rule_id']}" for row in result['facts'][fid]['derivations'][1:]]
+        for row in result['facts'][fid]['derivations']:
+            if row.get('conditions'):
+                state = ', different values of one condition' if row.get('conditions_state') else ''
+                lines.append(f"  conditions of {row['rule_id']}: " + '; '.join(
+                    f"{key} {' | '.join(map(str, values))}" for key, values in row['conditions'].items()) + state)
     for row in result['why_not']:
         lines.append(f"  {row['rule_id']}: " + '; '.join(
             reason['kind'] + ' ' + (' '.join(reason['triple']) if 'triple' in reason else json.dumps(
@@ -494,6 +544,10 @@ def as_text(result):
                   for reason in row['reasons'] for old in reason.get('ended', ())]
     lines += [f"  outside its dates: {' '.join(old['triple'])} [{old['passage_id']}] {old['valid_from']} to {old['valid_until']}"
               for old in result.get('outside_dates', ())]
+    if result.get('note'):
+        lines.append('  ' + result['note'])
+    for row in result.get('invalid_dates', ()):
+        lines.append(f"  no calendar date: {row['field']} {row['text']} of {' '.join(row['triple'])}")
     for row in result.get('ended', ()):
         name = ' '.join(row['triple']) if 'triple' in row else f"{row['rule_id']} version {row['version']}"
         lines.append(f"  ended on {row['valid_until']}: {name}")

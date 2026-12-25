@@ -20,6 +20,10 @@ GUIDANCE = (
     "The local control handler makes zero model requests. A skill attachment or free-text planning "
     "request can start a chat turn. Chat model use is UNKNOWN without measurement."
 )
+LAUNCHER = (
+    "A bound project without the program `eng_sk` has the same command in this form: "
+    '`uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/eng_sk.py /eng_sk_status`.'
+)
 
 
 def yaml_string(value):
@@ -33,7 +37,7 @@ def render_skill(family, catalogue=None):
     description = "Terminal: 0 model requests. " + entry["menu_choices"]
     instructions = [
         "---", f"name: {name}", f"description: {yaml_string(description)}", "---", "",
-        f"# {name}", "", GUIDANCE, "",
+        f"# {name}", "", GUIDANCE, "", LAUNCHER, "",
     ]
     if family == "status":
         instructions.append(

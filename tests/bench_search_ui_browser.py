@@ -75,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
         elif name=='search_kbs':
             if args.get('term')=='slow':sleep(.35)
             if args.get('term')=='error':return self.send_json({'error':'fixture search failure'},503)
+            if args.get('snapshot') and args.get('term')=='changed':
+                return self.send_json({'id':'fixture-call','reply':{'isError':True,'content':[{'type':'text',
+                  'text':'search snapshot mismatch or unavailable, restart at offset 0 without snapshot'}]}})
             if args.get('annotation_filters'):
                 fact={'fact_id':'fact-ui-01','title':'Beam width','subject':'beam:17','predicate':'has:width','object':'30',
                   'object_kind':'literal','origin':'asserted','passage_id':'passage:ui-01',
@@ -105,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
             data={'requested':['fixture'],'selected':['fixture'],'sources':[{'kb':'fixture','outcome':'complete_with_results',
                 'match_count':len(matches),'index':'ready','lexical':{'index':'ready'},'semantic':{'index':'ready'}}],
                 'matches':matches,'linked':[],'links':[],'outcome':'complete',
-                'page':{'offset':args.get('offset',0),'page_size':args.get('page_size',2),
+                'page':{'snapshot':'snapshot-1','total':3,'offset':args.get('offset',0),'page_size':args.get('page_size',2),
                   'has_more':args.get('kinds')!=['discovery'] and args.get('offset',0)<2,
                   'next_offset':2 if args.get('kinds')!=['discovery'] and args.get('offset',0)<2 else None}}
         elif name=='discovery_record':
@@ -152,6 +155,7 @@ const first=await ev("({heading:document.querySelector('#context h2')?.textConte
 const calls=await json(`http://127.0.0.1:${port}/calls`),autocompleteCalls=calls.filter(x=>x.name==='search_autocomplete').length,searchCall=calls.findLast(x=>x.name==='search_kbs');
 await ev("[...document.querySelectorAll('#results button')].find(b=>b.textContent==='Next results').click()");
 for(let i=0;i<200;i++){if(await ev("document.querySelector('#results .result-document')!==null"))break;await wait(30)}
+const nextCall=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='search_kbs').args,pageText=await ev("document.querySelector('#results .search-pagination').textContent");
 const next=await ev("({pdf:!!document.querySelector('#results .result-document'),title:document.querySelector('#results .search-result-open strong')?.textContent,offset:Number(document.querySelector('#results .search-pagination')?.textContent.match(/Results (\\d+)/)?.[1])})");
 await ev("document.querySelector('#results .search-pagination button').click()");
 for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textContent==='bridge scan'"))break;await wait(25)}
@@ -159,10 +163,18 @@ const restored=await ev("document.querySelector('#results .search-back-history')
 await ev("document.querySelector('#results .search-result .graph-launch')?.click()");
 for(let i=0;i<120;i++){if((await json(`http://127.0.0.1:${port}/calls`)).some(x=>x.name==='graph_neighbors'))break;await wait(25)}
 const graphCalls=(await json(`http://127.0.0.1:${port}/calls`)).filter(x=>x.name==='graph_neighbors').length;
-const beforeUnavailable=(await json(`http://127.0.0.1:${port}/calls`)).filter(x=>x.name==='search_kbs').length;
-await ev("(()=>{for(const mode of ['semantic','hybrid']){document.querySelector('#term').value=mode+' topic';document.querySelector('#search-mode').value=mode;document.querySelector('#search').requestSubmit()}})()");
-const unavailable=await ev("({notice:document.querySelector('#notice').textContent,disabled:[...document.querySelector('#search-mode').options].filter(x=>['semantic','hybrid'].includes(x.value)).every(x=>x.disabled)})");
-const afterUnavailable=(await json(`http://127.0.0.1:${port}/calls`)).filter(x=>x.name==='search_kbs').length;
+const vectorModes=[];for(const mode of ['semantic','hybrid']){
+ await ev(`(()=>{document.querySelector('#term').value='${mode} topic';document.querySelector('#search-mode').value='${mode}';document.querySelector('#search').requestSubmit()})()`);
+ for(let i=0;i<200;i++){if(await ev(`document.querySelector('#context h2')?.textContent==='${mode} topic'`))break;await wait(25)}
+ vectorModes.push((await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='search_kbs').args.mode)}
+await ev("(()=>{document.querySelector('#search-mode').value='auto';document.querySelector('#term').value='changed';document.querySelector('#search').requestSubmit()})()");
+for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textContent==='changed'"))break;await wait(25)}
+await ev("[...document.querySelectorAll('#results button')].find(b=>b.textContent==='Next results').click()");
+for(let i=0;i<200;i++){if(await ev("document.querySelector('#notice button')?.textContent==='Restart search'"))break;await wait(25)}
+const changed=await ev("({notice:document.querySelector('#notice').textContent,oldResults:document.querySelectorAll('#results .search-result').length})");
+await ev("document.querySelector('#notice button').click()");
+for(let i=0;i<200;i++){if(await ev("document.querySelector('#notice').textContent===''"))break;await wait(25)}
+const restarted=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='search_kbs').args;
 await ev("(()=>{document.querySelector('#search-mode').value='auto';document.querySelector('#term').value='slow';document.querySelector('#search').requestSubmit();setTimeout(()=>{document.querySelector('#term').value='fast';document.querySelector('#search').requestSubmit()},20)})()");
 for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textContent==='fast'"))break;await wait(25)}
 await wait(450);const stale=await ev("document.querySelector('#context h2')?.textContent");
@@ -184,7 +196,7 @@ const annotationSearch=await ev("({card:document.querySelector('#results .search
 const annotationCall=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='search_kbs'&&x.args.annotation_filters);
 await send('Page.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await wait(100);
 const mobile=await ev("({viewport:innerWidth,document:document.documentElement.scrollWidth,search:document.querySelector('#search').getBoundingClientRect().width,controls:[...document.querySelectorAll('#search input,#search select,#search button')].every(x=>x.getBoundingClientRect().width>0)})");
-console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,aborted,discoverySearch,discoveryCall,discoveryRead,annotationSearch,annotationCall,mobile,external_requests:external.length}));ws.close();
+console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,vectorModes,changed,restarted,nextCall,pageText,stale,recovery,aborted,discoverySearch,discoveryCall,discoveryRead,annotationSearch,annotationCall,mobile,external_requests:external.length}));ws.close();
 """
 
 
@@ -207,12 +219,15 @@ def main():
             result=json.loads(output.stdout.strip().splitlines()[-1])
             assert result['autocomplete']['count']==2 and result['autocomplete']['expanded']=='true',result
             assert result['autocompleteCalls']==1 and {'exact','phrase','prefix','substring','wildcard','typo'}.issubset({x['value'] for x in result['autocomplete']['modes']}) and result['autocomplete']['providerOptions']==3,result
-            assert all(x['disabled'] for x in result['autocomplete']['modes'] if x['value'] in {'semantic','hybrid'}) and 'no fixed local encoder' in result['autocomplete']['availability'],result
+            assert not any(x['disabled'] for x in result['autocomplete']['modes']) and 'names the reason' in result['autocomplete']['availability'],result
             args=result['searchCall']['args']
             assert args['mode']=='auto' and args['page_size']==10 and args['kinds']==['media'] and args['subject']=='Bridge' and args['language']=='en' and args['media_types']==['image'] and args['sources']==['fixture'],args
             assert result['first']['highlight'].casefold()=='bridge' and result['first']['preview']==8 and result['first']['explanation'] and not result['first']['hybridScore'] and result['first']['semanticState'] and result['first']['graphButton'] and result['first']['recent']>0,result
             assert result['next']['pdf'] and result['next']['title']=='Drawing PDF',result
-            assert result['graphCalls']>0 and result['unavailable']['disabled'] and 'unavailable' in result['unavailable']['notice'] and result['beforeUnavailable']==result['afterUnavailable'] and result['stale']=='fast',result
+            assert result['nextCall']['snapshot']=='snapshot-1' and result['nextCall']['offset']==2 and ' of 3' in result['pageText'],result
+            assert 'The knowledge base changed after the first page.' in result['changed']['notice'] and result['changed']['oldResults']>0,result
+            assert result['restarted']['term']=='changed' and result['restarted']['offset']==0 and 'snapshot' not in result['restarted'],result
+            assert result['graphCalls']>0 and result['vectorModes']==['semantic','hybrid'] and result['stale']=='fast',result
             assert {'name':'search_kbs','term':'slow'} in result['aborted'],result
             assert result['recovery']['retry']=='Retry search' and result['recovery']['oldResults']>0,result
             assert result['discoverySearch']=={'card':True,'label':True},result

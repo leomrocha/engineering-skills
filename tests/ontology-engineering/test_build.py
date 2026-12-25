@@ -1,10 +1,12 @@
 """Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, with one PDF, and with
 one SQLite database file."""
 import contextlib
+import io
 from contextlib import closing
 from datetime import date
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -123,7 +125,7 @@ class BuildTest(unittest.TestCase):
             digest = acquire.sha256_file(self.out / 'docling' / f'{source}.json')
             self.assertEqual(records[f'ed:{source}'], ('kb/passages.py', 'cut --format docling', digest,
                                                        index[source]['span_count'], today))
-        copy = self.out / 'terms-input' / 'c.rdf'
+        [copy] = (self.out / 'terms-input').glob('c.*.rdf')
         spans = len(passages.spans(copy, 'rdf')[1])
         self.assertGreater(spans, 0)
         self.assertEqual(records['ed:c'], ('kb/passages.py', 'cut --format rdf', acquire.sha256_file(copy), spans,
@@ -209,7 +211,7 @@ class BuildTest(unittest.TestCase):
         acquire.write_source_list(self.listing, entries)
         state = self.build()
         source = self.tmp / 'src' / 'e.rdf'
-        self.assertFalse((self.out / 'terms-input' / 'e.rdf').exists())
+        self.assertEqual(list((self.out / 'terms-input').glob('e.*')), [])
         self.assertEqual(len(passages.spans(source, 'rdf')[1]), 2)
         self.assertEqual(self.extraction_records()['ed:e'], ('kb/passages.py', 'cut --format rdf',
                                                              acquire.sha256_file(source), 2, date.today().isoformat()))
@@ -220,11 +222,34 @@ class BuildTest(unittest.TestCase):
 
     def test_verify_extraction_keeps_the_rdf_xml_copy_of_a_turtle_edition(self):
         self.build()
-        copy = self.out / 'terms-input' / 'c.rdf'
+        [copy] = (self.out / 'terms-input').glob('c.*.rdf')
         digest = acquire.sha256_file(copy)
         build.verify_extractions(self.db, self.out, self.listing, '2026-01-04')
         self.assertEqual(acquire.sha256_file(copy), digest)
         self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
+
+    def test_a_changed_rdf_source_passes_the_check_and_gets_a_new_import(self):
+        (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
+        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [
+            dict(id='e', path='src/e.rdf', language='en')])
+        self.build()
+        before = self.extraction_records()
+        (self.tmp / 'src' / 'c.ttl').write_text(TURTLE + 'ex:Added a owl:Class ; rdfs:label "Added part" .\n', encoding='utf-8')
+        xml = RDF_XML.replace('</rdf:RDF>', '<rdf:Description rdf:about="http://e.example/New"><rdf:type rdf:resource='
+                              '"http://www.w3.org/2002/07/owl#Class"/></rdf:Description></rdf:RDF>')
+        self.assertNotEqual(xml, RDF_XML)
+        (self.tmp / 'src' / 'e.rdf').write_text(xml, encoding='utf-8')
+        state = build.build(self.db, self.listing, self.out, 3, rerun='extract')
+        editions = state['records']['verify-extraction']['editions']
+        for edition in ('ed:c', 'ed:e'):
+            self.assertEqual(editions[edition].get('earlier_text_sha256'), before[edition][2], editions[edition])
+            self.assertTrue(editions[edition]['verified'])
+            self.assertNotEqual(self.extraction_records()[edition][2], before[edition][2])
+        self.assertNotIn('earlier_text_sha256', editions['ed:a'])
+        self.assertEqual(sorted(state['records']['import']['files']), ['c', 'e'])
+        self.assertEqual([line for line in error_document.read(self.out) if line['step'] == 'verify-extraction'], [])
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_lexical_form WHERE written_form='Added part'").fetchone(), (1,))
 
     def test_verify_extraction_logs_an_unreadable_structured_file(self):
         self.build()
@@ -261,7 +286,9 @@ class BuildTest(unittest.TestCase):
                 docling = self.out / 'docling' / 'a.json'
                 docling.write_bytes(docling.read_bytes() + b' ')
             return result
-        with mock.patch.object(build, 'run_step', side_effect=change_after_load), mock.patch('sys.stdout'):
+        # A library that the step imports needs a text stream at sys.stdout.
+        with mock.patch.object(build, 'run_step', side_effect=change_after_load), \
+                contextlib.redirect_stdout(io.StringIO()):
             build.main(['--db', str(self.db), '--source-list', str(self.listing), '--out', str(self.out),
                         '--max-ocr-agents', '3'])
         state = json.loads((self.out / 'build-state.json').read_text())
@@ -273,6 +300,21 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((documents['a']['text'], documents['a']['map']), (None, None))
         self.assertTrue(documents['a']['reason'].startswith('error document: step verify-extraction: ed:a: '))
         self.assertEqual(documents['b']['format'], 'docling')
+
+    def test_a_source_that_step_load_refuses_gets_no_later_work_and_the_state_names_it(self):
+        self.build()
+        path = self.tmp / 'src' / 'b.md'
+        path.write_text(path.read_text().replace('Body text.', 'Other text.'), encoding='utf-8')
+        state = build.build(self.db, self.listing, self.out, 3, rerun='extract')
+        [refused] = state['records']['load']['refused']
+        self.assertEqual(refused['source'], 'b')
+        self.assertIn('to another text', refused['reason'])
+        self.assertEqual(state['records']['verify-extraction']['failed_files'],
+                         {'ed:b': f"step load: {refused['reason']}"})
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        self.assertIsNone(documents['b']['text'])
+        self.assertEqual(documents['a']['format'], 'docling')
+        self.assertEqual([e['step'] for e in error_document.read(self.out) if e['source'] == 'b'], ['load'])
 
     def test_second_run_repeats_no_finished_step(self):
         self.build()
@@ -491,17 +533,26 @@ class BuildTest(unittest.TestCase):
                          {'coverage.document_without_extraction': [['doc:a', 'ed:a2', 2]],
                           'structure.rule_filter_warning': [['rule:r', 1, 'w2']]})
 
-    def test_check_without_the_key_as_of_stops_and_keeps_the_marker(self):
+    def test_checks_without_the_key_as_of_run_without_a_date_and_name_the_dated_records(self):
         self.build()
         self.write_marker('terms', [])
-        (self.tmp / 'checks.json').write_text(json.dumps({'declaration': []}))
-        with self.assertRaisesRegex(ValueError, 'no key as_of'):
-            self.build()
-        (self.tmp / 'checks.json').unlink()
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            self.build()
-        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
-        self.assertFalse((self.out / 'agent-checks').exists())
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='x:Old', kind='class', valid_until='2020-01-01')]))
+        for content in ({'declaration': []}, None):
+            with self.subTest(content=content):
+                (self.tmp / 'checks.json').unlink(missing_ok=True)
+                if content is not None:
+                    (self.tmp / 'checks.json').write_text(json.dumps(content))
+                checked = build.check_lists(self.db, 'checks')
+                self.assertIsNone(checked['as_of'])
+                self.assertIn('No date was given.', checked['note'])
+                self.assertIn('x:Old', [row[1] for row in checked['dated']['items']])
+                # The list of dated records is no open item of the step.
+                self.assertFalse([name for name in checked['lists'] if name.endswith('.dated')])
+        self.build()
+        result = json.loads((self.out / 'agent-checks' / 'terms.1.json').read_text())
+        self.assertEqual((result['as_of'], result['dated']['count']), (None, 1))
+        self.assertIn('No date was given.', result['note'])
 
     def complete_build(self):
         """Run the build and write a marker that covers each check row for each agent step with a marker file."""
@@ -555,16 +606,33 @@ class BuildTest(unittest.TestCase):
         again = build.run_step('load-owl2rl', self.db, self.listing, self.out, None)
         self.assertEqual((again['statements'], again['added']), (0, []))
 
-    def test_reasoning_steps_without_the_key_as_of_fail(self):
+    def test_the_error_document_names_the_open_records_of_an_rdf_import_without_a_date(self):
+        run = build.run_program
+
+        def program(script, *arguments):
+            output = run(script, *arguments)
+            if script != 'rdfimport.py':
+                return output
+            return json.dumps(dict(json.loads(output), left_open=dict(meanings=['m:1'], facts=['f:1'], reason='No date.')))
+        with mock.patch.object(build, 'run_program', side_effect=program):
+            self.build()
+        self.assertIn(('c', 'sec:c', 'No date. f:1, m:1'),
+                      [(line['source'], line['record'], line['reason']) for line in error_document.read(self.out)])
+
+    def test_reasoning_steps_without_the_key_as_of_store_no_date(self):
         self.build()
-        (self.tmp / 'checks.json').write_text(json.dumps({'declaration': []}))
-        for step in build.REASONING_STEPS:
-            with self.subTest(step=step), self.assertRaisesRegex(ValueError, 'no key as_of'):
-                build.run_step(step, self.db, self.listing, self.out, None)
-        (self.tmp / 'checks.json').unlink()
-        for step in build.REASONING_STEPS:
-            with self.subTest(step=step), self.assertRaisesRegex(ValueError, 'no as-of date'):
-                build.run_step(step, self.db, self.listing, self.out, None)
+        for content in ({'declaration': []}, None):
+            (self.tmp / 'checks.json').unlink(missing_ok=True)
+            if content is not None:
+                (self.tmp / 'checks.json').write_text(json.dumps(content))
+            with self.subTest(content=content):
+                rules, run = (build.run_step(step, self.db, self.listing, self.out, None) for step in ('load-owl2rl', 'reason'))
+                self.assertEqual((rules['as_of'], run['as_of']), (None, None))
+                self.assertIn('No date was given.', run['note'])
+                with closing(ontology.open_db(self.db, 'read')) as db:
+                    self.assertEqual(db.execute('SELECT DISTINCT as_of FROM kb_reasoning_run').fetchall(), [('',)])
+                    self.assertEqual(db.execute('SELECT count(*) FROM kb_inference_rule WHERE valid_from IS NOT NULL')
+                                     .fetchone(), (0,))
 
     def add_decisions(self, kb_rules=False):
         """Four form decisions of doc:a: one rule decision (http) and three other decisions (head, pump, valve). The
@@ -697,7 +765,8 @@ class BuildTest(unittest.TestCase):
         entries = [entry for number in (1, 2)
                    for entry in json.loads((folder / f'batch-{number}.out.json').read_text())['open_work']]
         self.assertEqual(entries, [{'check': 'decision_without_review', 'item': ['doc:a', form, 'en', form],
-                                    'reason': build.NO_SOURCE_REASON, 'passages': []}
+                                    'reason': build.NO_SOURCE_REASON + '. The document doc:a has no text file in this '
+                                              'build. The reason of the decision stays unchecked.', 'passages': []}
                                    for form in ('head', 'pump', 'valve')])
         self.assertEqual(build.NO_SOURCE_REASON, 'the decision names no document file: no source text to read')
         self.assertEqual([c['remaining_counts'] for c in state['step_checks']['decision-review']],
@@ -719,7 +788,8 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(entry['item'], ['doc:a', 'valve', 'en', 'valve'])
         # No text file of doc:a holds valve: sources is empty, and the entry names the missing location.
         self.assertEqual(batch['decisions'][0]['sources'], [])
-        self.assertEqual(entry['reason'], build.NO_LOCATION_REASON)
+        self.assertEqual(entry['reason'], build.NO_LOCATION_REASON + '. The search read the text file of doc:a. The '
+                         'reason of the decision stays unchecked.')
 
     def test_form_locations_search_the_document_or_every_text_file(self):
         self.build()
@@ -730,11 +800,139 @@ class BuildTest(unittest.TestCase):
         head, body, absent, missing = build.form_locations(
             texts, [('doc:b', 'head'), ('', 'more text'), ('doc:a', 'pump'), ('doc:x', 'pump')])
         # The text file of doc:b holds the word head. The source of doc:a holds head only as an HTML tag.
-        self.assertEqual([entry['document_id'] for entry in head], ['doc:b'])
-        self.assertEqual([(entry['document_id'], entry['format']) for entry in body], [('doc:b', 'docling')])
-        self.assertTrue(body[0]['span_keys'])
-        self.assertEqual(absent, [])
+        self.assertEqual([entry['document_id'] for entry in head['sources']], ['doc:b'])
+        self.assertEqual([(entry['document_id'], entry['format']) for entry in body['sources']], [('doc:b', 'docling')])
+        self.assertTrue(body['sources'][0]['span_keys'])
+        self.assertEqual(absent, dict(documents_total=0, sources=[]))
         self.assertIsNone(missing)
+
+    def text_folder(self, texts):
+        """A build folder with one DoclingDocument file for each entry (id -> list of (heading, text))."""
+        out = self.tmp / 'texts'
+        (out / 'docling').mkdir(parents=True, exist_ok=True)
+        files = []
+        for name, sections in texts.items():
+            items = [part for number, (heading, text) in enumerate(sections) for part in (
+                dict(self_ref=f'#/texts/{2 * number}', label='section_header', text=heading, orig=heading, level=1, prov=[]),
+                dict(self_ref=f'#/texts/{2 * number + 1}', label='text', text=text, orig=text, prov=[]))]
+            for item in items:
+                item.update(parent={'$ref': '#/body'}, children=[], content_layer='body')
+            document = dict(schema_name='DoclingDocument', version='1.9.0', name=name, groups=[], tables=[], pictures=[],
+                            texts=items, body=dict(self_ref='#/body', children=[{'$ref': i['self_ref']} for i in items]))
+            (out / 'docling' / f'{name}.json').write_text(json.dumps(document, ensure_ascii=False), encoding='utf-8')
+            files.append(dict(id=name, file=f'{name}.md', docling=f'docling/{name}.json', **{'class': 'docling'}))
+        (out / 'manifest.json').write_text(json.dumps(dict(files=files)))
+        return out
+
+    def test_a_written_form_of_any_script_gets_its_location(self):
+        out = self.text_folder({
+            'ru': [('Арматура', 'Другой текст.'), ('Насос', 'Предохранительный  клапан открыт.')],
+            'el': [('Α', 'Η ΒΑΛΒΊΔΑ ασφαλείας ανοίγει.')], 'ja': [('弁', 'この安全弁は開く。')],
+            'th': [('ก', 'เปิดวาล์วนิรภัยแล้ว')], 'zh': [('阀', '打开安全阀门。')],
+            'fr': [('Vitesse', 'La VÉLOCITÉ est ± 5 m/s, sans vélocités.')]})
+        texts = build.review_texts(out)
+        for document, form in (('ru', 'предохранительный клапан'), ('el', 'βαλβίδα'), ('ja', '安全弁'), ('th', 'วาล์ว'),
+                               ('zh', '安全阀'), ('fr', 'vélocité'), ('fr', '±')):
+            for wanted in ('doc:' + document, ''):
+                with self.subTest(form, document=wanted):
+                    [found] = build.form_locations(texts, [(wanted, form)])
+                    [source] = found['sources']
+                    self.assertEqual((source['document_id'], source['occurrences'], found['documents_total']),
+                                     ('doc:' + document, 1, 1))
+        # The span key names the section that holds the form.
+        [found] = build.form_locations(texts, [('', 'предохранительный клапан')])
+        self.assertEqual(found['sources'][0]['span_keys'], ['#/texts/2'])
+        # A part of a word with word spaces, and another word of the same script, give no location.
+        for form in ('клапа', 'locit', '全開', 'задвижка'):
+            self.assertEqual(build.form_locations(texts, [('', form)])[0]['documents_total'], 0, form)
+
+    def test_location_lists_hold_fifty_files_and_name_the_total_and_the_rest(self):
+        out = self.text_folder({f'd{n:02d}': [(f'H{k}', 'The safety valve opens.') for k in range(120 if n == 0 else 1)]
+                                for n in range(60)})
+        texts = build.review_texts(out)
+        [found] = build.form_locations(texts, [('', 'safety valve')])
+        self.assertEqual((len(found['sources']), found['documents_total']), (50, 60))
+        first = found['sources'][0]
+        self.assertEqual((len(first['span_keys']), first['spans_total'], first['occurrences']), (100, 120, 120))
+        [every] = build.form_locations(texts, [('', 'safety valve')], 0, 0)
+        self.assertEqual((len(every['sources']), len(every['sources'][0]['span_keys'])), (60, 120))
+
+        def command(*options):
+            done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'build.py'), 'locations', '--out', str(out),
+                                   '--form=safety valve', *options], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return json.loads(done.stdout)
+        short = command()
+        self.assertEqual(len(short['sources']), 50)
+        self.assertIn('Text files with the written form: 60. This reply lists 50. Listed files with more spans than their '
+                      'list: 1. The option --locations 0 gives', short['text'])
+        full = command('--locations', '0')
+        self.assertEqual((len(full['sources']), full['text']),
+                         (60, 'Text files with the written form: 60. This reply lists 60.'))
+        one = command('--document', 'doc:d07', '--characters', '4')
+        self.assertEqual(one['sources'][0]['texts'], [dict(span_key='#/texts/0', text='The safety valve ope')])
+        self.assertEqual(command('--locations', '2')['documents_total'], 60)
+
+    def test_a_decision_with_a_short_list_holds_the_command_for_the_rest(self):
+        self.build()
+        self.add_decisions()
+        self.write_marker('terms')
+        out = self.text_folder({'x': [('A', 'pump')], 'y': [('B', 'pump')], 'z': [('C', 'pump')]})
+        rows = [('', 'pump', 'en', 'pump', 'not_a_term', 'r'), ('doc:x', 'pump', 'en', 'pump', 'not_a_term', 'r'),
+                ('', 'absent', 'en', 'absent', 'not_a_term', 'r'), ('doc:c', 'pump', 'en', 'pump', 'not_a_term', 'r')]
+        manifest = json.loads((out / 'manifest.json').read_text())
+        manifest['files'].append(dict(id='c', file='c.ttl', docling=None, **{'class': 'structured'}))
+        (out / 'manifest.json').write_text(json.dumps(manifest))
+        [batch] = build.review_batches(out, self.db, 1, rows, limits=(2, 2))
+        every, one, absent, missing = json.loads(Path(batch['input']).read_text())['decisions']
+        self.assertEqual((len(every['sources']), every['documents_total']), (2, 3))
+        self.assertTrue(every['more'].endswith(f"kb/build.py locations --out {out} --form=pump --locations 0"), every['more'])
+        self.assertNotIn('more', one)
+        # The text names what the search read, the source without a text file and the open part.
+        self.assertEqual(absent['reason_without_text'], build.NO_LOCATION_REASON + '. Text files that the search read: 3. '
+                         'Sources without a text file, which the search did not read: 1 (c). The reason of the decision '
+                         'stays unchecked.')
+        self.assertIn('The document doc:c has no text file in this build.', missing['reason_without_text'])
+        self.assertIsNone(missing['sources'])
+
+    def test_the_command_locations_names_an_empty_form_and_a_document_without_text(self):
+        out = self.text_folder({'a': [('Pump', 'A pump.')]})
+        for form in ('', '  '):
+            for document in ('', 'doc:a', 'doc:zz'):
+                with self.subTest(form=form, document=document):
+                    reply = build.locations(out, form, document)
+                    self.assertEqual((reply['documents_total'], reply['text']),
+                                     (0, 'The written form is empty, so the search looked for no text.'))
+        self.assertEqual(build.locations(out, 'pump', 'doc:zz')['text'],
+                         'The document doc:zz has no text file in this build.')
+        self.assertNotIn('decision', build.locations(out, 'valve')['text'])
+        self.assertEqual(build.no_text_reason('doc:zz', 'pump', None, {}, []),
+                         build.NO_SOURCE_REASON + '. The document doc:zz has no text file in this build. '
+                         'The reason of the decision stays unchecked.')
+
+    def test_the_option_locations_stays_in_the_state(self):
+        self.build()
+        self.add_decisions()
+        self.write_marker('terms')
+        with mock.patch.object(build, 'review_step', return_value=[]) as step:
+            for given, expected in ((None, (50, 100)), (0, (0, 0)), (None, (0, 0)), (7, (7, 7))):
+                with self.assertRaises(IndexError):
+                    build.build(self.db, self.listing, self.out, 3, locations=given)
+                self.assertEqual(step.call_args.args[-1], expected)
+        with self.assertRaisesRegex(ValueError, '--locations must be 0 or more'):
+            build.build(self.db, self.listing, self.out, 3, locations=-1)
+
+    def test_each_stop_says_how_a_step_agent_runs_a_command(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop('ENGINEERING_SKILLS_BINDING', None)
+            inputs = self.build()['next']['inputs']
+            self.assertEqual((inputs['command'], inputs['runtime']), ('uv run python -B', str(ROOT)))
+            project = self.tmp / 'a project'
+            os.environ['ENGINEERING_SKILLS_BINDING'] = str(project / '.engineering-skills' / 'binding.json')
+            inputs = self.build()['next']['inputs']
+        self.assertEqual(shlex.split(inputs['command']),
+                         ['uv', 'run', 'python', '-B', str(project / '.engineering-skills' / 'run.py')])
+        self.assertEqual((project / inputs['runtime'] / inputs['prompt']).resolve(), (ROOT / inputs['prompt']).resolve())
 
     def test_review_entry_without_reason_or_passages_covers_no_decision(self):
         self.build()
@@ -1107,8 +1305,24 @@ class BuildTest(unittest.TestCase):
                          ('structured', None, None, None, build.IMPORT_REASON))
         self.assertIn(dict(edition_id='ed:s', file='s.sqlite3', reason=build.ROW_FILE_REASON, **{'class': 'structured'}),
                       state['records']['verify-extraction']['without_text'])
-        self.assertEqual(state['records']['extract'], {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'],
-                                                       'kept': []})
+        record = state['records']['extract']
+        self.assertEqual({key: record[key] for key in ('database_gaps', 'extracted', 'kept')},
+                         {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'], 'kept': []})
+        self.assertIn('no publisher in the file or in the source list', record['report'][-1])
+
+    def test_extract_record_reports_an_open_point_of_a_source_and_another_row_file_gives_another_import(self):
+        folder = self.tmp / 'reader'
+        folder.mkdir()
+        (folder / 'r.csv').write_bytes(b'code,d\nA,20 \xb5m\n')
+        listing = folder / 'sources.jsonl'
+        acquire.write_source_list(listing, [dict(id='r', path='r.csv', publisher='Org')])
+        record = build.run_step('extract', self.db, listing, folder / 'out', 'd', extractions=folder / 'x')
+        self.assertEqual(len(record['report']), 1)
+        self.assertIn('source r, content: the file holds bytes that are no UTF-8', record['report'][0])
+        entry = extract.read_manifest(folder / 'out')['files'][0]
+        digest = build.import_digest(entry, 'map', folder)
+        self.assertEqual(digest, f"{entry['source_sha256']} rows {entry['rows_sha256']}")
+        self.assertNotEqual(build.import_digest(dict(entry, rows_sha256='0' * 64), 'map', folder), digest)
 
     def test_build_stores_every_row_across_the_former_limit_in_the_row_file(self):
         rows = 10001
@@ -1206,6 +1420,21 @@ class GateStepTest(unittest.TestCase):
             (self.out / 'agent-done' / f'{step}.json').write_text(json.dumps({'step': step, 'open_work': []}))
             state = build.build(self.db, self.listing, self.out, 1, **(gate_options if number == 0 else {}))
         return state
+
+    def test_a_build_without_a_checks_file_completes_and_names_the_absent_values(self):
+        (self.tmp / 'checks.json').unlink()
+        state = self.finish_agent_steps()
+        self.assertEqual((state['status'], state['finished'][-1]), ('complete', 'gate'))
+        record = state['records']['gate']
+        self.assertIn(f"The file {self.tmp.resolve() / 'checks.json'} is absent.", record['note'])
+        self.assertIn('Keys that no checks file states: as_of, cq, declaration, upper.', record['note'])
+        self.assertEqual(record['status']['source.closure'], 'CLOSED')
+        gate = json.loads((self.out / 'gate.json').read_text())
+        self.assertIsNone(gate['checks']['as_of'])
+        self.assertEqual(gate['checks']['options']['status'], 'NONSTANDARD')
+        self.assertFalse((self.tmp / 'checks.json').exists())
+        (self.tmp / 'checks.json').write_text('{}')
+        self.assertNotIn('note', build.run_gate(self.db, self.out))
 
     def test_gate_is_the_last_step_of_the_build(self):
         expect = self.tmp / 'cq-expect.json'

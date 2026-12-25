@@ -7,8 +7,9 @@ Contents pages, index pages, blank pages and pages without text stay out. When t
 pages with the best score stay. ``dropped_pages`` lists each page that stays out, by reason.
 
 ``text`` of a selected page is a reading copy: it has no repeated header or footer, it has short gaps, and it has the
-left column before the right column on a page with two columns (``columns`` 2). ``sha256`` is the digest of the complete
-page text in the pages file.
+left column before the right column on a page with two columns (``columns`` 2). A table with two text columns keeps its
+rows. ``layout_text`` is present on a page that can be a table or two columns: it is the reading copy with the rows of
+the layout. ``sha256`` is the digest of the complete page text in the pages file.
 
 ``queue`` packs the selected sources into ``OUT/NNNN.json`` files. A file is a JSON list of source IDs. An order file
 gives the subjects: a JSON list of ``{"name", "rank", "pattern"}``. The first pattern found in
@@ -30,7 +31,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pdf_pages  # noqa: E402
 
-LIMIT = 60_000
+LIMIT = 600_000
 EDGE = 3            # lines at the top and at the bottom of a page that can hold a header or a footer
 TERMS = 40          # terms of a source that count as its own terms
 
@@ -87,7 +88,11 @@ def shape(line):
 
 
 def clean_pages(rows):
-    """Return ``[(row, text, columns)]`` with the reading copy of each body page."""
+    """Return ``[(row, text, columns, layout)]`` with the reading copy of each body page. ``layout`` is the copy with the
+    rows of the layout for a page of the state ``unclear`` (kb/pdf_pages.py aligned_rows), else an empty text."""
+    def tidy(text):
+        text = re.sub(r'[ \t]{3,}', '   ', '\n'.join(line.strip() for line in text.split('\n')))
+        return re.sub(r'\n{3,}', '\n\n', text).strip()
     split, edges = [], Counter()
     for row in rows:
         if row.get('page_kind', 'body') != 'body':
@@ -102,9 +107,10 @@ def clean_pages(rows):
     for row, lines, edge in split:
         kept = [line for number, line in enumerate(lines)
                 if number not in edge or shape(line) not in repeated and not PAGE_NUMBER.match(line.strip())]
-        text, columns = pdf_pages.reading_text('\n'.join(kept))
-        text = re.sub(r'[ \t]{3,}', '   ', '\n'.join(line.strip() for line in text.split('\n')))
-        result.append((row, re.sub(r'\n{3,}', '\n\n', text).strip(), columns))
+        text, columns, state = pdf_pages.reading_text('\n'.join(kept))
+        # A page that kb/page_columns.py put in reading order holds its layout text in its line.
+        layout = '\n'.join(kept) if state == 'unclear' else row.get('page_layout') == 'unclear' and row.get('layout_text') or ''
+        result.append((row, tidy(text), columns, tidy(layout)))
     return result
 
 
@@ -114,7 +120,7 @@ def words(text):
 
 def source_words(path):
     """Return the different words of a source."""
-    return {word for _, text, _ in clean_pages(read_jsonl(path)) for word in words(text)}
+    return {word for _, text, *_ in clean_pages(read_jsonl(path)) for word in words(text)}
 
 
 def score_pages(pages, language, frequency, sources):
@@ -123,14 +129,14 @@ def score_pages(pages, language, frequency, sources):
     base = (language or PATTERNS_WITHOUT_LANGUAGE).split('-')[0].lower()
     definition = DEFINITIONS.get(base) and re.compile(DEFINITIONS[base], re.I)
     requirement = REQUIREMENTS.get(base) and re.compile(REQUIREMENTS[base], re.I)
-    counts = [Counter(words(text)) for _, text, _ in pages]
+    counts = [Counter(words(text)) for _, text, *_ in pages]
     total = sum(counts, Counter())
     weight = {word: count * math.log((sources + 1) / (frequency.get(word, 0) + 1)) for word, count in total.items() if count > 2}
     terms = dict(sorted(weight.items(), key=lambda item: (-item[1], item[0]))[:TERMS])
     density = [sum(min(count[word], 3) * terms[word] for word in count.keys() & terms.keys()) for count in counts]
     top = max(density, default=0) or 1
     result, glossary, carried = [], False, False
-    for (_, text, _), own in zip(pages, density):
+    for (_, text, *_), own in zip(pages, density):
         lines = [line.strip() for line in text.split('\n') if line.strip()]
         flat = ' '.join(lines)
         score, reasons = 0.0, []
@@ -176,29 +182,33 @@ def select(rows, language='', frequency=None, sources=1, limit=LIMIT):
     scored = score_pages(pages, language, frequency or {}, sources)
     chosen, size, dropped['no_mark'], dropped['limit'] = {}, 0, [], []
     for number in sorted(range(len(pages)), key=lambda index: (-scored[index][0], index)):
-        (row, text, columns), (score, reasons) = pages[number], scored[number]
+        (row, text, columns, layout), (score, reasons) = pages[number], scored[number]
         if not reasons or not text:
             dropped['no_mark'].append(row['page_number'])
-        elif size + len(text) > limit and (chosen or not limit):
+        elif limit is not None and size + len(text) + len(layout) > limit and (chosen or not limit):
             dropped['limit'].append(row['page_number'])
         else:
             passage = {**row, 'text': text[:limit], 'columns': columns, 'score': score, 'reasons': reasons}
-            if len(text) > limit:
+            passage.pop('layout_text', None)
+            if layout:
+                passage['layout_text'] = layout[:limit]
+            if limit is not None and len(text) > limit:
                 passage['truncated'] = True
             chosen[number] = passage
-            size += len(passage['text'])
+            size += len(passage['text']) + len(passage.get('layout_text', ''))
     return [chosen[number] for number in sorted(chosen)], {name: sorted(pages) for name, pages in dropped.items() if pages}
 
 
 def select_source(source, pages, out, frequency, sources, limit):
     rows = read_jsonl(Path(pages) / f"{source['id']}.jsonl")
     passages, dropped = select(rows, source['language'], frequency, sources, limit)
-    size = sum(len(passage['text']) for passage in passages)
+    size = sum(len(passage['text']) + len(passage.get('layout_text', '')) for passage in passages)
     pdf_pages.write_atomic(Path(out) / f"{source['id']}.json", json.dumps(
         {'source_id': source['id'], 'title': source.get('title', ''), 'language': source['language'], 'pages': len(rows),
          'limit': limit, 'selected_characters': size, 'dropped_pages': dropped, 'passages': passages},
         ensure_ascii=False, indent=1) + '\n')
-    return source['id'], size, len(passages), len(rows), len(dropped.get('limit', []))
+    return (source['id'], size, len(passages), len(rows), len(dropped.get('limit', [])),
+            sum('layout_text' in passage for passage in passages))
 
 
 def pack(sizes, ranks, most_sources=8, most_characters=300_000):
@@ -239,7 +249,8 @@ def run_select(args):
     print(json.dumps({'sources': len(chosen), 'skipped_duplicates': len(skip), 'failed': failed, 'limit': args.limit,
                       'sources_with_text': sum(size > 0 for _, size, *_ in results),
                       'selected_characters': sum(row[1] for row in results), 'selected_pages': sum(row[2] for row in results),
-                      'pages': sum(row[3] for row in results), 'pages_cut_by_limit': sum(row[4] for row in results)}))
+                      'pages': sum(row[3] for row in results), 'pages_cut_by_limit': sum(row[4] for row in results),
+                      'pages_table_or_columns_unclear': sum(row[5] for row in results)}))
     return 1 if failed else 0
 
 
@@ -279,7 +290,8 @@ def main(argv=None):
     command.add_argument('--out', type=Path, required=True, help='folder for the SOURCE_ID.json selection files')
     command.add_argument('--languages', type=Path, help='output of detect_languages.py')
     command.add_argument('--duplicates', type=Path, help='output of find_duplicates.py; the skipped sources stay out')
-    command.add_argument('--limit', type=int, default=LIMIT, help='most characters per source')
+    command.add_argument('--limit', type=lambda value: None if value == 'all' else int(value), default=LIMIT,
+                         help='most characters per source, or all')
     command.add_argument('--all-kinds', action='store_true', help='also select from the sources that are no PDF')
     command.add_argument('--log', type=Path, help='default: logs/select-passages.jsonl beside OUT')
     command.add_argument('--jobs', type=int, default=os.cpu_count())

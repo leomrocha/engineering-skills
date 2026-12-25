@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from . import components, policy, registry
+from .planning import prerequisite_order
 from .state import digest, require, text, unique_object
 
 
@@ -77,24 +78,9 @@ def identifiers(values, label, *, nonempty=False):
 
 def dependency_order(entries):
     """Return prerequisite-first IDs. Shared prerequisites are checked once."""
-    order, visited, pending = [], set(), set()
-
-    def visit(ident):
-        require(ident in entries, f"unknown capability dependency: {ident}")
-        require(ident not in pending, f"capability dependency cycle at {ident}")
-        if ident in visited:
-            return
-        pending.add(ident)
-        for dependency in entries[ident]["prerequisites"]:
-            require(dependency in entries, f"{ident}: unknown capability dependency {dependency}")
-            visit(dependency)
-        pending.remove(ident)
-        visited.add(ident)
-        order.append(ident)
-
-    for ident in entries:
-        visit(ident)
-    return order
+    return list(prerequisite_order(
+        entries, entries, lambda dependency, ident: f"{ident}: unknown capability dependency {dependency}",
+        lambda ident: f"capability dependency cycle at {ident}"))
 
 
 def load(document=None, *, package=None):
@@ -306,7 +292,7 @@ def select(candidates, *, stage=None, owner=None, modeling=False):
 def evidence_pin(pin):
     require(type(pin) is dict and set(pin) <= {"id", "revision", "sha256"} and "id" in pin,
             "invalid evidence pin")
-    text(pin["id"])
+    text(pin["id"], strict=True)
     revision = pin.get("revision")
     checksum = pin.get("sha256")
     require(revision is None or type(revision) is int or (type(revision) is str and revision.strip()),

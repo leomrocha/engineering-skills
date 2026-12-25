@@ -108,7 +108,8 @@ with the same normalized span text have the same digest, so `ontology.py compare
 
 As-of date of quote-check, support and find: a meaning is current when the as-of date is inside the validity dates
 (valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of the checks.json of the KB folder (the folder of --db; option --checks gives another file). --as-of DATE gives another
-date. The command stops when table kb_meaning of DB has a validity column and no date is given.
+date. Without a date each meaning counts, also a meaning with an end date. The output then holds note, a sentence that says so, and
+dated, the meanings and entities of the output with a start or an end date (undated_fields).
 
 Options from checks.json: terms, quote-check and support read their option values from the generic file kb/checks.json,
 then from the checks.json of the KB folder (the folder of --db; option --checks gives another file). A key of the KB file
@@ -119,7 +120,7 @@ support.min_share (support --min-words, --min-share). A file without the key of 
 Each of the three commands prints the record 'options': status, checks_file, values (the values of the run) and
 nonstandard (each value of the run that differs from the value of checks.json, with both values). status is
 NONSTANDARD when one value differs, when no checks file exists, or when the checks hold no as_of for a command that
-reads as_of, else STANDARD. terms without --db reads the generic file and the file of --checks. quote-check and support print the record under the key 'options' of the output. terms prints it as
+reads as_of, else STANDARD. A checks file without the key as_of stops no command. terms without --db reads the generic file and the file of --checks. quote-check and support print the record under the key 'options' of the output. terms prints it as
 one JSON line on stderr, because its output is a list or a load file.
 
 A command with --db opens the file read-only with ontology.open_db.
@@ -814,10 +815,10 @@ def valid_as_of(value):
 
 
 def checks_as_of(kb=None):
-    """The key as_of of the checks of read_checks(kb). None when no checks file exists, or when the KB file is absent
-    and the generic file holds no key as_of. ValueError when the KB file exists and the checks hold no key as_of."""
+    """The key as_of of the checks of read_checks(kb). None when no checks file exists, or when the checks hold no key
+    as_of. ValueError when the value is no date."""
     path, checks = read_checks(kb)
-    if checks is None or not _has_as_of(path, checks):
+    if checks is None or 'as_of' not in checks:
         return None
     return checks_option(path, checks, 'as_of')
 
@@ -849,12 +850,6 @@ def read_checks(kb=None):
         if file is not None and file.exists():
             path, checks = file, {**(checks or {}), **_read_object(file)}
     return path, checks
-
-
-def _has_as_of(path, checks):
-    """False when the checks hold no key as_of and path is the generic file: the run has no KB file. The key as_of
-    belongs to the KB file."""
-    return 'as_of' in checks or path != CHECKS_FILE
 
 
 def _option_value(name, value, where):
@@ -898,14 +893,14 @@ def check_options(given):
     gives no value. Result: (values, record). values: option name -> the value of the run: the value of the command
     line, else the value of the checks (checks_option), else the value of OPTION_DEFAULTS (as_of: None).
     record: status (NONSTANDARD when no checks file exists, when the checks give no as_of for an option as_of of the
-    run (_has_as_of), or when one value of the run differs from the value of the checks, else STANDARD), checks_file
+    run, or when one value of the run differs from the value of the checks, else STANDARD), checks_file
     (the KB file when it exists, else the generic file, else None), values, and nonstandard (option name -> value of
     the run and value of the checks, for each value that differs). Two lists are equal when they hold the same
     members."""
     path, checks = read_checks()
     values, differ, absent = {}, {}, checks is None
     for name, value in given.items():
-        known = checks is not None and (name != 'as_of' or _has_as_of(path, checks))
+        known = checks is not None and (name != 'as_of' or 'as_of' in checks)
         standard = checks_option(path, checks, name) if known else OPTION_DEFAULTS.get(name)
         values[name] = standard if value is None else _option_value(name, value, 'option ')
         if known and values[name] != standard:
@@ -928,13 +923,11 @@ def _dated(db, table, alias, as_of):
 def current_filter(db, as_of):
     """SQL condition and parameters for the meanings (alias m) that are current at the as-of date, as view
     current_meaning of ontology.sql: the date is inside the validity dates of the meaning and of its entity. A table
-    without validity columns gives no condition. ValueError when table kb_meaning has a validity column and as_of is
-    None."""
+    without validity columns gives no condition. as_of None, a question without a date, gives no condition: each meaning
+    counts, the ended ones too (undated_fields)."""
     meaning_columns = [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')]
-    if not {'valid_from', 'valid_until'} & set(meaning_columns):
+    if as_of is None or not {'valid_from', 'valid_until'} & set(meaning_columns):
         return '', ()
-    if as_of is None:
-        raise ValueError('no as-of date: give --as-of DATE or the key as_of of the checks.json of the KB folder (option --checks gives another file)')
     valid_as_of(as_of)
     conditions, dates = _dated(db, 'kb_meaning', 'm', as_of)
     entity, entity_dates = _dated(db, 'kb_entity', 'e', as_of)
@@ -942,6 +935,27 @@ def current_filter(db, as_of):
         conditions.append('EXISTS(SELECT 1 FROM kb_entity e WHERE e.entity_id=m.entity_id AND ' + ' AND '.join(entity) + ')')
         dates += entity_dates
     return ' AND '.join(conditions), tuple(dates)
+
+
+NO_DATE = ('No date was given. Each record counts, also a record with an end date, so the validity of the records in dated is '
+           'unknown for this question.')
+
+
+def undated_fields(db, as_of, meanings):
+    """The fields of the output of a check without a date: note, and dated with the meanings of the output (IDs) and their
+    entities that have a start or an end date, as [table, ID, valid_from, valid_until]. Nothing for a check with a date."""
+    if as_of is not None:
+        return {}
+    rows, ids = [], json.dumps(sorted(set(meanings)))
+    chosen = 'meaning_id IN (SELECT value FROM json_each(?))'
+    columns = {table: [row[1] for row in db.execute(f'PRAGMA table_info({table})')] for table in ('kb_entity', 'kb_meaning')}
+    for table, key, condition in (('kb_entity', 'entity_id', f'entity_id IN (SELECT entity_id FROM kb_meaning WHERE {chosen})'),
+                                  ('kb_meaning', 'meaning_id', chosen)):
+        dates = [name if name in columns[table] else 'NULL' for name in ('valid_from', 'valid_until')]
+        if dates != ['NULL', 'NULL'] and (table == 'kb_meaning' or 'entity_id' in columns['kb_meaning']):
+            rows += db.execute(f"SELECT '{table}',{key},{','.join(dates)} FROM {table} WHERE {condition} AND "
+                               f"coalesce({','.join(dates)}) IS NOT NULL ORDER BY 2", (ids,)).fetchall()
+    return dict(note=NO_DATE, dated=dict(count=len(rows), items=[list(row) for row in rows]))
 
 
 SKIP_CAUSES = ('no_map_entry', 'no_digest')
@@ -1012,6 +1026,10 @@ def _definitions(db, mapping, items, as_of, document, need_text):
     return documents, by_passage, meanings, skipped
 
 
+def _read_meanings(meanings, skipped):
+    return [ident for rows in meanings.values() for ident, _ in rows] + [row['meaning_id'] for row in skipped]
+
+
 def _check_result(documents, meanings, skipped, findings):
     """Result of quote_check and support: the counts, the status and the records."""
     checked = sum(len(v) for v in meanings.values())
@@ -1031,7 +1049,7 @@ def quote_check(path, db, mapping, fmt=None, heading=None, as_of=None, document=
     Result: status, documents, definitions (the count of definitions of the documents of definition_scope), checked,
     skipped, skipped_by_cause (no_map_entry, no_digest), findings_count, findings (one record per definition that
     is not found) and skipped_definitions (one record per skipped definition, with its cause). Status PARTIAL when
-    skipped is above 0, else ALL_CHECKED.
+    skipped is above 0, else ALL_CHECKED. Without a date: also the keys of undated_fields.
     """
     text, items = spans(path, fmt, heading)
     documents, by_passage, meanings, skipped = _definitions(db, mapping, items, as_of, document, True)
@@ -1041,7 +1059,8 @@ def quote_check(path, db, mapping, fmt=None, heading=None, as_of=None, document=
         for meaning, definition in rows:
             if not any(normalize(definition) in span for _, span in texts):
                 out.append(dict(meaning_id=meaning, passage_id=passage, key=texts[0][0], spans=len(texts)))
-    return _check_result(documents, meanings, skipped, sorted(out, key=lambda r: r['meaning_id']))
+    return dict(_check_result(documents, meanings, skipped, sorted(out, key=lambda r: r['meaning_id'])),
+                **undated_fields(db, as_of, _read_meanings(meanings, skipped)))
 
 
 CONTENT_STOP = frozenset("""a an and any are as at be been but by can do does each either for from has have if in into
@@ -1096,7 +1115,8 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
             if words < min_words or listing or (forms and not found) or share < min_share:
                 out.append(dict(meaning_id=meaning, passage_id=passage, key=item['key'], words=words, form_found=found,
                                 listing=listing, content_share=share))
-    return _check_result(documents, meanings, skipped, out)
+    return dict(_check_result(documents, meanings, skipped, out),
+                **undated_fields(db, as_of, _read_meanings(meanings, skipped)))
 
 
 def inspect(path, fmt=None, heading=None):
@@ -1203,7 +1223,8 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     resolutions: written form -> meaning ID; the meaning of that form in this source.
     review: leave meaning_id absent and give candidate_meaning_ids for contextual review.
     The Python API keeps automatic resolution for existing callers. The CLI defaults to review.
-    as_of: only the meanings that are current at this date count (current_filter).
+    as_of: only the meanings that are current at this date count (current_filter). Without a date each meaning counts, and
+    the keys of undated_fields name the found meanings with dates.
     A span without a passage in mapping gets no occurrence: the key unmapped_spans lists each such span that holds a
     match (key, locator, the written forms found), so the caller can give the span a passage or record open work.
     """
@@ -1260,7 +1281,8 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
                     if meaning:
                         record['meaning_id'] = meaning
                 out.append(record)
-    return dict(occurrences=out, unmapped_spans=unmapped)
+    used = [ident for row in out for ident in row.get('candidate_meaning_ids', ()) or [row.get('meaning_id')] if ident]
+    return dict(occurrences=out, unmapped_spans=unmapped, **undated_fields(db, as_of, used))
 
 
 # Options of each check command of this module that checks.json holds.

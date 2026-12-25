@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 from uuid import uuid4
 
@@ -29,6 +30,44 @@ def insert(db, table, values):
     write(db,table,values,columns=columns)
 
 
+# Table and its column of a kind that no source needs to state: an absent kind is null.
+KIND_COLUMNS = {'source_statement': 'statement_kind', 'kb_entity': 'kind', 'kb_meaning': 'definition_kind'}
+
+
+def allow_empty_kinds(db):
+    """Let the columns of KIND_COLUMNS of a database of an earlier version hold null, with no default value. The step changes
+    the declaration of the column only (https://www.sqlite.org/lang_altertable.html, section 8): each row, index and view
+    stays. An open transaction of the caller stays open. Return the changed columns as TABLE.COLUMN."""
+    changes = []
+    for table, column in KIND_COLUMNS.items():
+        row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
+        sql, found = re.subn(rf"\b({column}\s+TEXT)\s+NOT\s+NULL(\s+DEFAULT\s+'\w+')?", r'\1', row[0] if row else '', count=1)
+        if found:
+            changes.append((sql, table))
+    if not changes:
+        return []
+    own = not db.in_transaction
+    if own:
+        db.execute('BEGIN IMMEDIATE')
+    try:
+        version = db.execute('PRAGMA main.schema_version').fetchone()[0]
+        db.execute('PRAGMA writable_schema=ON')
+        db.executemany("UPDATE main.sqlite_schema SET sql=? WHERE type='table' AND name=?", changes)
+        db.execute(f'PRAGMA main.schema_version={version + 1}')
+        db.execute('PRAGMA writable_schema=RESET')
+        if any(row[3] for _, table in changes for row in db.execute(f'PRAGMA main.table_info({table})')
+               if row[1] == KIND_COLUMNS[table]):
+            raise ValueError('the declaration of a kind column did not change')
+        if own:
+            db.execute('COMMIT')
+    except BaseException:
+        if own and db.in_transaction:
+            db.execute('ROLLBACK')
+        db.execute('PRAGMA writable_schema=RESET')
+        raise
+    return [f'{table}.{KIND_COLUMNS[table]}' for _, table in changes]
+
+
 def rebuild_index(db):
     """Refresh the derived index inside the caller's write transaction."""
     db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS statement_fts USING fts5(
@@ -39,10 +78,16 @@ def rebuild_index(db):
 
 
 def build(db,seed):
+    """Write the seed. related_primary and supersedes of a statement hold one statement ID or a list of IDs.
+
+    A new statement without statement_kind in the seed and in KINDS gets a null kind. A stored statement keeps its kind.
+    Result: inserted, and for these statements the key statement_kind_not_stated with their IDs and the key note."""
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='evidence'").fetchone():
         raise ValueError('migrate version 0.3 into a new destination')
     db.executescript((ROOT/'schema.sql').read_text())
     add_time_columns(db)
+    allow_empty_kinds(db)
+    stored=dict(db.execute('SELECT statement_id,statement_kind FROM source_statement'))
     count=lambda: db.execute('SELECT (SELECT count(*) FROM source_statement)+(SELECT count(*) FROM rule_version)').fetchone()[0]
     before=count()
     with db:
@@ -53,13 +98,14 @@ def build(db,seed):
             insert(db,'source_document',(doc,r['issuer'],r['title']))
             insert(db,'document_edition',(ed,doc,r['revision'],r['type'],r['url']))
             insert(db,'document_section',(sec,ed,r['locator']))
-            insert(db,'source_statement',(r['id'],sec,r.get('statement_kind',KINDS.get(r['id'],'scope_description')),r['claim'],r['scope'],r['limits'],r['status'],r['acquisition'],r.get('behavior')))
+            insert(db,'source_statement',(r['id'],sec,r.get('statement_kind',KINDS.get(r['id'],stored.get(r['id']))),r['claim'],r['scope'],r['limits'],r['status'],r['acquisition'],r.get('behavior')))
             if 'receipt' in r:
                 insert(db,'acquisition_receipt',(ed,*(r['receipt'][k] for k in ('url','sha256','bytes','content_type','retrieved'))))
         for r in seed['evidence']:
             for relation in ('related_primary','supersedes'):
-                if relation in r:
-                    insert(db,'statement_relationship',(r['id'],relation,r[relation],r['scope']))
+                objects=r.get(relation,[])
+                for item in [objects] if isinstance(objects,str) else objects:
+                    insert(db,'statement_relationship',(r['id'],relation,item,r['scope']))
         for table in ('subject','subject_alias','statement_subject','edition_timing','edition_successor','statement_discipline'):
             for row in seed.get(table,[]):
                 insert(db,table,tuple(row))
@@ -73,7 +119,16 @@ def build(db,seed):
             for i,predicate in enumerate(r['inputs']):
                 insert(db,'rule_premise',(r['id'],r['version'],i,predicate))
         rebuild_index(db)
-    return {'inserted':count()-before}
+    result={'inserted':count()-before}
+    unknown=[r['id'] for r in seed['evidence'] if 'statement_kind' not in r and r['id'] not in KINDS]
+    if unknown:
+        result.update(statement_kind_not_stated=unknown,note=(
+            f"The seed states no statement_kind for {', '.join(unknown)}. The kind of these statements is unknown. The "
+            'column source_statement.statement_kind is empty for a new statement, so a search for one kind does not give it.'))
+        held=[f'{ident} ({stored[ident]})' for ident in unknown if stored.get(ident)]
+        if held:
+            result['note']+=f" The database holds a kind of an earlier version for {', '.join(held)}, and the seed does not state it."
+    return result
 
 
 def records(db,table):
@@ -92,7 +147,14 @@ def records(db,table):
         pin=db.execute('SELECT url,sha256,bytes,content_type,retrieved FROM acquisition_receipt WHERE edition_id=?',(row[13],)).fetchone()
         if pin:
             r['receipt']=dict(zip(('url','sha256','bytes','content_type','retrieved'),pin))
-        r.update(db.execute('SELECT predicate,object_id FROM statement_relationship WHERE subject_id=?',(r['id'],)))
+        relations={}
+        for predicate,item in db.execute('SELECT predicate,object_id FROM statement_relationship WHERE subject_id=? '
+                                         'ORDER BY predicate,object_id',(r['id'],)):
+            relations.setdefault(predicate,[]).append(item)
+        # The key of each predicate holds the first object. relations holds every object, when a predicate has several.
+        r.update({predicate:items[0] for predicate,items in relations.items()})
+        if any(len(items)>1 for items in relations.values()):
+            r['relations']=relations
         rows.append(r)
     return rows
 

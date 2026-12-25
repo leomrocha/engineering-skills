@@ -36,6 +36,29 @@ WORD = re.compile(r"[^\W_]+(?:[-’'][^\W_]+)*", re.UNICODE)
 NUMBER = re.compile(
     r"(?<!\w)[+−-]?\d+(?:[.,]\d+)?(?:\s*(?:°[CF]|%|[A-Za-zµμ]+(?:/[A-Za-z]+)?))?"
 )
+NEGATIONS = (
+    "not never unless without no none neither nor nobody nothing nowhere cannot "
+    "non ne pas jamais aucun aucune sans ni personne rien nul nulle"
+).split()
+NEGATION = re.compile(
+    r"\b(?:" + "|".join(NEGATIONS) + r"|\w+n['’]t|n(?=['’]\w))\b", re.I
+)
+# The French "un" and "une" are also articles, so they are no number words here.
+NUMBER_WORDS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million "
+    "billion dozen half twice double triple "
+    "zéro deux trois quatre cinq sept huit neuf dix onze douze treize quatorze quinze seize vingt vingts trente "
+    "quarante cinquante soixante cent cents mille milliard demi"
+).split()
+NUMBER_WORD = re.compile(r"\b(?:" + "|".join(NUMBER_WORDS) + r")\b", re.I)
+GUARDS = {
+    "negation": [*NEGATIONS, "n't", "n'"],
+    "quantity": ["digits with the word or the unit after them", "each word that holds a digit, for example M8",
+                 *NUMBER_WORDS],
+    "limit": "meaning beyond these forms: not checked",
+}
+DIGIT_WORD = re.compile(r"\w*\d\w*")
 OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 PREFIX = re.compile(r"^(\s*)(#{1,6}\s+|[-+*]\s+|\d+[.)]\s+|>\s+)")
 # Match a dollar pair only when it encloses non-space content. A closing
@@ -50,6 +73,74 @@ TOKEN = re.compile(
     r"\\[\\`*{}\[\]()#+.!_|>~-]|`+|\[[^\]\n]+\]\([^()\n]+\)|“[^”\n]*”|\"[^\"\n]*\""
 )
 HEADER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+
+
+def negations(text):
+    """The negation words in order. A short form with n't and "cannot" count as "not"."""
+    words = [m.group().lower().replace("’", "'") for m in NEGATION.finditer(text)]
+    return ["not" if w == "cannot" or w.endswith("n't") else "ne" if w == "n" else w for w in words]
+
+
+def quantities(text):
+    """The digits with their unit, each other word with a digit and the number words, in the order of the text."""
+    found = list(NUMBER.finditer(text))
+    covered = {i for m in found for i in range(*m.span())}
+    found += [m for m in DIGIT_WORD.finditer(text) if not covered.issuperset(range(*m.span()))]
+    found += NUMBER_WORD.finditer(text)
+    return [m.group().lower() if m.re is NUMBER_WORD else m.group()
+            for m in sorted(found, key=lambda m: m.start())]
+
+
+def strings(value):
+    """Each text and each number of a JSON value, as text."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            yield from strings(item)
+    elif value is not None and not isinstance(value, bool):
+        yield str(value)
+
+
+def plain_quantity(text):
+    return re.sub(r"\s+", "", text).replace(",", ".").replace("−", "-").lstrip("+")
+
+
+def quantity_anchors(request, regions):
+    """List each quantity of the draft that no evidence text and no request text holds."""
+    drafts = []
+    for region, text in regions:
+        drafts += [(region, m) for m in NUMBER.finditer(text)]
+
+    def result(execution, finding, applicability, reason, region="document", *span):
+        return verdict("project.quantity_anchor", region, execution, finding, applicability, reason, *span)
+
+    left_out = "; no comparison of digits in code, in a quotation, in protected text or in a word such as M8"
+    if not drafts:
+        return [result("ran", "none_within_checked_scope", "inapplicable",
+                       "the compared text holds no quantity in digits" + left_out)]
+    if not request.get("evidence"):
+        return [result("did_not_run", "review_required", "undetermined",
+                       "the request holds no evidence, so no comparison ran for these quantities of the draft: "
+                       + ", ".join(dict.fromkeys(m.group() for _, m in drafts)) + left_out)]
+    known = {
+        plain_quantity(m.group())
+        for text in strings([request[k] for k in ("evidence", "original_request", "amendments") if k in request])
+        for m in NUMBER.finditer(text)
+    }
+    missing = []
+    for region, m in drafts:
+        quantity = plain_quantity(m.group())
+        # A source can hold the number and its unit in separate fields.
+        if quantity not in known and re.match(r"[+-]?\d+(?:\.\d+)?", quantity)[0] not in known:
+            missing.append(result(
+                "ran", "review_required", "applicable",
+                f"the draft states {m.group()}, and no evidence text and no request text holds it; "
+                "text comparison, a match proves no meaning" + left_out, region["id"],
+                region["mapping"][m.start()][0], region["mapping"][m.end() - 1][1]))
+    return missing or [result("ran", "none_within_checked_scope", "applicable",
+                              "an evidence text or a request text holds each compared quantity; "
+                              "text comparison, a match proves no meaning" + left_out)]
 
 
 def inventory(request):
@@ -493,42 +584,42 @@ def assess(request, inv):
                     "raw Markdown spacing around numbered bold-title items",
                 )
             )
-    for reg in inv["regions"]:
-        text = "".join(
-            " " if lock else ch for ch, lock in zip(reg["rendered"], reg["immutable"])
-        )
-        for rule, pattern in (
-            ("project.enumeration", r"\b\w+\s*,\s*\w+\s*,?\s+(?:and|or)\s+\w+"),
+    unlocked = [
+        (reg, "".join(" " if lock else ch for ch, lock in zip(reg["rendered"], reg["immutable"])))
+        for reg in inv["regions"]
+    ]
+    for reg, text in unlocked:
+        for rule, forms, pattern in (
+            (
+                "project.enumeration",
+                "three single words in a list with a comma and with and/or",
+                r"\b\w+\s*,\s*\w+\s*,?\s+(?:and|or)\s+\w+",
+            ),
             (
                 "project.wording",
+                "handle(s), thing(s), stuff, better, superior, obviously, excellent, efficient, was <word>ed",
                 r"\b(?:handles?|things?|stuff|better|superior|obviously|excellent|efficient|was\s+\w+ed)\b",
             ),
         ):
+            searched = f"searched forms: {forms}; no other form is checked"
             matches = list(re.finditer(pattern, text, re.I))
-            if not matches:
-                checks.append(
-                    verdict(
-                        rule,
-                        reg["id"],
-                        "ran",
-                        "none_within_checked_scope",
-                        "applicable",
-                        "pattern scan",
-                    )
+            found = [
+                verdict(
+                    rule,
+                    reg["id"],
+                    "ran",
+                    "review_required",
+                    "applicable",
+                    f"judge in sentence context; {searched}",
+                    reg["mapping"][m.start()][0],
+                    reg["mapping"][m.end() - 1][1],
                 )
-            for m in matches:
-                checks.append(
-                    verdict(
-                        rule,
-                        reg["id"],
-                        "ran",
-                        "review_required",
-                        "applicable",
-                        "judge in sentence context",
-                        reg["mapping"][m.start()][0],
-                        reg["mapping"][m.end() - 1][1],
-                    )
-                )
+                for m in matches
+            ] or [
+                verdict(rule, reg["id"], "ran", "none_within_checked_scope", "applicable", searched)
+            ]
+            checks += [{**row, "pattern": pattern} for row in found]
+    checks += quantity_anchors(request, unlocked)
     cols = request.get("columns")
     if cols is not None:
         heads = {}
@@ -762,6 +853,12 @@ class Revision:
         self.closed = False
 
     def revise(self, request_id, owner, candidate, confirmation):
+        answer = self._revise(request_id, owner, candidate, confirmation)
+        if answer["status"] in ("verified_revision", "rejected", "unresolved"):
+            answer["guards"] = GUARDS
+        return answer
+
+    def _revise(self, request_id, owner, candidate, confirmation):
         if (request_id, owner) != self.key:
             return {"status": "return_to_owner"}
         if self.closed or not self.remaining:
@@ -780,18 +877,12 @@ class Revision:
             return {"status": "rejected", "reason": "read_only_scope"}
         # Reject changes to measured literals and declared invariants independently of reviewer votes.
         invariant = self.request.get("invariants", [])
-        if NUMBER.findall(old) != NUMBER.findall(candidate) or any(
+        if quantities(old) != quantities(candidate) or any(
             not v or not old.count(v) or candidate.count(v) != old.count(v)
             for v in invariant
         ):
             return {"status": "rejected", "reason": "fact_or_quantity_changed"}
-        if [
-            m.group().lower()
-            for m in re.finditer(r"\b(?:not|never|unless|without)\b", old, re.I)
-        ] != [
-            m.group().lower()
-            for m in re.finditer(r"\b(?:not|never|unless|without)\b", candidate, re.I)
-        ]:
+        if negations(old) != negations(candidate):
             return {"status": "rejected", "reason": "negation_changed"}
         markers = self.request.get("ordered_actions", [])
         if any(old.count(v) != 1 or candidate.count(v) != 1 for v in markers) or sorted(

@@ -1,8 +1,9 @@
 """Keep the optional local models loaded, and answer requests on a Unix socket of the user.
 
-harness/local_models.py starts this program and sends it one JSON line for each request. The program loads a model at
-the first request that needs it and keeps it. It ends after IDLE_SECONDS without a request, or when a caller with other
-code connects.
+harness/local_models.py starts this program, one process for each option, and sends it one JSON line for each request.
+The program loads a model at the first request that needs it and keeps it. It ends after IDLE_SECONDS without a request,
+when a caller of the same package copy has other code, or when its program file or its interpreter is absent. A caller of
+another package copy gets answers. At the socket of the earlier versions the program loads nothing and ends.
 """
 from __future__ import annotations
 
@@ -22,6 +23,9 @@ from harness import local_models
 
 IDLE_SECONDS = 8 * 3600
 MAX_REQUEST = 1 << 20
+# Seconds until a part that did not load gets another attempt.
+RETRY_SECONDS = 30
+EARLIER_CALLER = 'this server started before an update of its code. Start the session again to use the vector search.'
 
 
 class Parts:
@@ -30,14 +34,18 @@ class Parts:
     def __init__(self):
         self.lock = threading.Lock()
         self.values, self.threads, self.errors, self.seconds = {}, {}, {}, {}
+        self.failed = {}        # name -> the time of the last failed load
 
     def get(self, name, make):
-        """Return the value, or None during its load. A failed load raises ValueError for this and later requests."""
+        """Return the value, or None during its load. A failed load raises ValueError until RETRY_SECONDS passed."""
         with self.lock:
             if name in self.values:
                 return self.values[name]
             if name in self.errors:
-                raise ValueError(self.errors[name])
+                if time.monotonic() - self.failed[name] < RETRY_SECONDS:
+                    raise ValueError(self.errors[name])
+                del self.errors[name], self.failed[name]
+                self.threads.pop(name, None)
             if name not in self.threads:
                 self.threads[name] = threading.Thread(target=self.load, args=(name, make), daemon=True)
                 self.threads[name].start()
@@ -50,7 +58,9 @@ class Parts:
         except Exception as error:
             traceback.print_exc()
             with self.lock:
-                self.errors[name] = f'{type(error).__name__}: {error}'
+                self.failed[name] = time.monotonic()
+                self.errors[name] = (f'{type(error).__name__}: {error}. The interpreter is {sys.executable}. '
+                                     f'The process tries again after {RETRY_SECONDS} seconds')
             return
         with self.lock:
             self.values[name] = value
@@ -67,6 +77,10 @@ class Worker:
         self.lock = threading.Lock()
         self.import_lock = threading.Lock()
 
+    def present(self):
+        """The program file and the interpreter exist. An upgrade or a deletion of a package copy removes them."""
+        return Path(__file__).is_file() and Path(sys.executable).is_file()
+
     def classifier(self):
         def make():
             import request_model
@@ -74,7 +88,7 @@ class Worker:
                 return request_model.load(local_models.cache_folder() / 'models')
         return self.parts.get('classifier', make)
 
-    def index(self, message):
+    def searcher(self):
         def make():
             with self.import_lock:
                 import vector_index
@@ -82,11 +96,16 @@ class Worker:
         return self.parts.get('vectors', make)
 
     def warm_search(self, row):
-        """Load the vectors of one source and its encoder."""
+        """Load the vectors of one source, both sizes, and its encoder. A changed file ends the wait."""
         try:
-            while (searcher := self.index(row)) is None:
-                time.sleep(0.05)
-            searcher.search(self.parts, row['index'], row['model'], int(row['size']), 'first query', limit=1)
+            info = os.stat(row['index'])
+            while (now := os.stat(row['index'])).st_mtime_ns == info.st_mtime_ns and now.st_ino == info.st_ino:
+                searcher = self.searcher()
+                if searcher is not None and searcher.search(
+                        self.parts, row['index'], row['model'], int(row['size']), 'first query', limit=1,
+                        full_size=row.get('full_size')) is not None:
+                    return
+                time.sleep(0.05 if searcher is None else 0.5)
         except (ValueError, OSError):
             pass            # the search itself gives the reason
 
@@ -97,7 +116,7 @@ class Worker:
                         seconds=round(time.time() - self.started), same_code=message.get('version') == self.version)
         if operation == 'warm':
             for name in message.get('parts', []):
-                {'classifier': self.classifier, 'vectors': lambda: self.index({})}[name]()
+                {'classifier': self.classifier, 'vectors': self.searcher}[name]()
             for row in message.get('searches', []):
                 threading.Thread(target=self.warm_search, args=(row,), daemon=True).start()
             return dict(state='ready')
@@ -107,24 +126,17 @@ class Worker:
                 return dict(state='loading')
             return dict(state='ready', **model(str(message['text'])))
         if operation == 'search':
-            searcher = self.index(message)
+            searcher = self.searcher()
             result = None if searcher is None else searcher.search(
                 self.parts, message['index'], message['model'], int(message['size']), str(message['text']),
                 kinds=message.get('kinds'), limit=message.get('limit'), full_size=message.get('full_size'),
                 numbers=message.get('numbers', False))
-            return dict(state='loading') if result is None else dict(state='ready', **result)
+            return dict(state='loading') if result is None else {'state': 'ready', **result}
         if operation == 'encode':
-            model, key = str(message['model']), str(message['key'])
-
-            def make():
-                with self.import_lock:
-                    import embedding
-                return embedding.load(model, 'cpu')
-            encoder = self.parts.get('encoder|' + key, make)
-            if encoder is None:
-                return dict(state='loading')
-            with self.lock:
-                return dict(state='ready', vectors=encoder.texts([str(text) for text in message['texts']], 'query').tolist())
+            searcher = self.searcher()
+            vectors = None if searcher is None else searcher.encode(
+                self.parts, message['model'], [str(text) for text in message['texts']])
+            return dict(state='loading') if vectors is None else dict(state='ready', vectors=vectors.tolist())
         raise ValueError(f'unknown operation {operation}')
 
 
@@ -141,9 +153,15 @@ class Handler(socketserver.StreamRequestHandler):
             if not line.endswith(b'\n'):
                 return
             message = json.loads(line)
-            if message.get('operation') == 'stop':
+            operation = message.get('operation')
+            own = message.get('root') == str(local_models.ROOT)
+            if operation == 'stop':
                 answer, end = dict(state='stopped'), True
-            elif message.get('operation') != 'status' and message.get('version') != worker.version:
+            elif operation == 'status':
+                answer = worker.answer(message)
+            elif Path(self.server.server_address).name == local_models.EARLIER_SOCKET:
+                answer, end = dict(error=EARLIER_CALLER), True
+            elif own and message.get('version') != worker.version or not worker.present():
                 answer, end = dict(state='other-version'), True
             else:
                 answer = worker.answer(message)

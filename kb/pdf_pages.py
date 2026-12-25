@@ -46,6 +46,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import discovery  # noqa: E402
@@ -64,12 +65,17 @@ CONTENTS_TITLE = re.compile(
     r'liste des (figures|tableaux)|inhalt(sverzeichnis)?|(abbildungs|tabellen)verzeichnis|[íi]ndice( general| geral)?|'
     r'tabla de contenidos?|contenidos?|sommario|indice generale|sum[áa]rio|lista de (figuras|tablas|tabelas))\s*$', re.I)
 INDEX_TITLE = re.compile(
-    r'^\s*((subject |general |author |alphabetical )?index|(stichwort|sach)(verzeichnis|register)|sachregister|'
-    r'index alphab[ée]tique|[íi]ndice (alfab[ée]tico|anal[íi]tico|remissivo|onom[áa]stico)|indice analitico)\s*$', re.I)
+    r'^\s*(\d{1,4}[\s|■•]+)?((subject |general |main |author |alphabetical )?index|索引|(stichwort|sach)(verzeichnis|register)|sachregister|'
+    r'index alphab[ée]tique|[íi]ndice (alfab[ée]tico|anal[íi]tico|remissivo|onom[áa]stico)|indice analitico)([\s|■•]+\d{1,4})?\s*$', re.I)
 CONTENTS_LINE = re.compile(r'(\.{3}|(\. ){3}|…|\s{3})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
 LEADER_LINE = re.compile(r'(\.{4}|(\. ){4}|…{2})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
 INDEX_LINE = re.compile(r'[^\d\s,][,\s]\s*\d{1,4}([-–]\d{1,4})?(\s*,\s*\d{1,4}([-–]\d{1,4})?)*$')
+PAGE_NUMBERS = re.compile(r'[,\s]\s*\d{1,4}([-–]\d{1,4})?(\s*,\s*\d{1,4}([-–]\d{1,4})?)*$')
+ORDER_SHARE, OTHER_NUMBERS, DIFFERENT_WORDS = .6, .3, .3      # measured on 163 stored index pages without a title
 COLUMN_GAP = re.compile(r'(?:^|(?<=\S)) {2,}(?=\S)')
+TABLE_SHARE, PROSE_SHARE, ENTRIES = .7, .3, 4      # measured on 470 stored pages with two columns
+BULLETS = '•–*▪'
+RUNNING_TEXT = re.compile(r'[^\W\d_]{2,}[.;:?!] +[^\W\d_]|[^\W\d_]{2,}[-‐]$')
 LINE_END = 60       # characters at the end of a line that the line patterns read; long gaps stay cheap
 
 
@@ -97,6 +103,28 @@ def is_pdf(row):
     return row['file'].lower().endswith('.pdf')
 
 
+def is_index_list(text):
+    """True for the entries of an index without a title. The rows of a table (`M10 steel 120`) also end with a number.
+
+    The entries of an index have different words, few of them hold a number before the page numbers, and their first letters
+    follow the alphabet down each column. A subentry breaks the order, so ORDER_SHARE is far below 1.
+    """
+    lines = text.expandtabs(8).split('\n')
+    middle, columns, other, words = .4 * max(map(len, lines)), ([], []), 0, []
+    for line in lines:
+        for entry in re.finditer(r'\S+(?:\s{1,2}\S+)*', line):
+            if len(entry[0]) < 70 and INDEX_LINE.search(entry[0][-LINE_END:]):
+                name = PAGE_NUMBERS.sub('', entry[0])
+                other += any(map(str.isdigit, name))
+                folded = ''.join(c for c in unicodedata.normalize('NFKD', name.casefold()) if c.isalpha())
+                if folded:
+                    words.append(folded)
+                    columns[entry.start() > middle].append(folded[0])
+    pairs = [pair for column in columns for pair in zip(column, column[1:])]
+    return bool(pairs) and (sum(a <= b for a, b in pairs) >= ORDER_SHARE * len(pairs) and other <= OTHER_NUMBERS * len(words)
+                            and len(set(words)) >= DIFFERENT_WORDS * len(words))
+
+
 def classify_text(text, page=1, total=1):
     """Return the kind of a page from its text. The caller handles pages with almost no text."""
     lines = [line for line in text.splitlines() if line.strip()]
@@ -111,27 +139,59 @@ def classify_text(text, page=1, total=1):
         return 'contents'
     entries = [part for line in lines for part in re.split(r'\s{3,}', line.strip()) if part]
     indexed = sum(len(entry) < 70 and bool(INDEX_LINE.search(entry[-LINE_END:])) for entry in entries) / len(entries)
-    if any(map(INDEX_TITLE.search, head)) and indexed >= .3 or page > total * .7 and indexed >= .6 and len(entries) > 20:
+    if any(map(INDEX_TITLE.search, head)) and indexed >= .3 or (
+            page > total * .7 and indexed >= .6 and len(entries) > 20 and is_index_list(text)):
         return 'index'
     return 'body'
 
 
+def aligned_rows(pairs):
+    """Return ``(state, share)`` for the lines of two columns, given as (left text, right text).
+
+    A side starts an entry when its text starts with a capital letter, a digit or a bullet mark, or after a line that is
+    empty on both sides. ``share`` is the number of lines where both sides start an entry, divided by the number of lines
+    where one side or both sides start one.
+      table    both columns hold the cells of the same rows: a share of TABLE_SHARE or more and ENTRIES common starts.
+      prose    two independent columns: a share below PROSE_SHARE or fewer than ENTRIES common starts, a script with capital
+               letters, and running text on both sides (a sentence that ends inside a line, or a hyphen at a line end).
+      unclear  each other page.
+    """
+    both = one = cased = 0
+    running, before = [0, 0], ('', '')
+    for pair in pairs:
+        if any(pair):
+            after_gap = before is not None and not any(before)
+            starts = [bool(side) and (after_gap or side[0].isupper() or side[0].isdigit() or side[0] in BULLETS) for side in pair]
+            both += all(starts)
+            one += any(starts)
+            cased += all(side and (side[0].isdigit() or side[0].lower() != side[0].upper()) for side in pair)
+            running = [count + bool(side and RUNNING_TEXT.search(side)) for count, side in zip(running, pair)]
+        before = pair
+    share = both / one if one else 0.0
+    if share >= TABLE_SHARE and both >= ENTRIES:
+        return 'table', share
+    prose = (share < PROSE_SHARE or both < ENTRIES) and 2 * cased >= sum(map(all, pairs)) and min(running) >= 2
+    return 'prose' if prose else 'unclear', share
+
+
 def reading_text(text):
-    """Return ``(text, columns)`` with the left column before the right column on a page with two text columns.
+    """Return ``(text, columns, state)`` with the left column before the right column on a page with two text columns.
 
     ``pdftotext -layout`` writes both columns on one line, so a sentence of one column has parts of the other column
-    between its lines. The function returns every other page without a change and ``columns`` 1.
+    between its lines. The state is the one of ``aligned_rows``. A table keeps its rows: the function returns its text
+    without a change and ``columns`` 1. The state ``unclear`` says that the reader needs the text of the layout too. Each
+    page without two columns returns without a change, with ``columns`` 1 and an empty state.
     """
     lines = [line.rstrip() for line in text.expandtabs(8).split('\n')]
     width = max(map(len, lines), default=0)
     used = [line for line in lines if len(line) > width * .3]
     if width < 60 or len(used) < 12:
-        return text, 1
+        return text, 1, ''
     starts = Counter()
     for line in used:
         starts.update({gap.end() for gap in COLUMN_GAP.finditer(line) if .35 * width <= gap.end() <= .65 * width})
     if not starts:
-        return text, 1
+        return text, 1, ''
     start = max(starts, key=lambda column: sum(starts[column + step] for step in (-1, 0, 1)))
 
     def split(line):
@@ -143,7 +203,11 @@ def reading_text(text):
     pairs = [pair for pair in map(split, used) if pair and pair[0].strip()]
     if len(pairs) < .5 * len(used) or min(
             sum(len(' '.join(pair[side].split())) for pair in pairs) / len(pairs) for side in (0, 1)) < start * .5:
-        return text, 1
+        return text, 1, ''
+    rows = [split(line) or ((line, '') if len(line) <= start else None) for line in lines]
+    state = aligned_rows([tuple(side.strip() for side in row) for row in rows if row])[0]
+    if state == 'table':
+        return text, 1, state
     result, left, right = [], [], []
 
     def flush():
@@ -162,7 +226,7 @@ def reading_text(text):
             flush()
             result.append(line)
     flush()
-    return '\n'.join(result), 2
+    return '\n'.join(result), 2, state
 
 
 def shows_picture(document, page_number):
@@ -348,6 +412,24 @@ def docling_lines(row, converted, digest, total):
     return lines, record, document_items.pdf_texts(row['file'], total)
 
 
+def renew_index_kinds(lines, path, total):
+    """Classify the kept pages of the kind index again. Return the count of the pages that get another kind. The kinds of
+    an image reading stay. A page of a conversion needs its layout text, which the function reads from the PDF file."""
+    import document_items
+    layout, changed = None, 0
+    for line in lines:
+        if line.get('page_kind') != 'index' or line.get('ocr_state') or line.get('read_by') not in (None, 'reading_order'):
+            continue
+        kind = classify_text(line.get('layout_text') or line['text'], line['page_number'], total)
+        if kind != 'index' and line.get('method') == 'docling':
+            layout = document_items.pdf_texts(path, total) if layout is None else layout
+            kind = classify_text(layout.get(line['page_number']) or line['text'], line['page_number'], total)
+        if kind != 'index':
+            line['page_kind'] = kind
+            changed += 1
+    return changed
+
+
 def build_source(row, database, out, force=False, converted=None):
     """Write the page file of one source. Return its counts and its log lines. converted: the output folder of
     kb/docling_convert.py (default: OUT/converted). The function reads a finished conversion and starts none; the key
@@ -356,18 +438,22 @@ def build_source(row, database, out, force=False, converted=None):
     from document_items import NO_TEXT_STATES
     converted = Path(converted or Path(out) / 'converted')
     source_id, target = row['id'], Path(out) / 'pages' / f"{row['id']}.jsonl"
-    result = {'source_id': source_id, 'pages': 0, 'added': 0, 'incomplete': 0, 'skipped': False, 'failed': False, 'log': []}
+    result = {'source_id': source_id, 'pages': 0, 'added': 0, 'incomplete': 0, 'kinds_changed': 0,
+              'skipped': False, 'failed': False, 'log': []}
 
     def log(page, stage, error, action):
         result['log'].append({'time': utc_now(), 'script': 'pdf_pages.py', 'source_id': source_id, 'page_number': page,
                               'stage': stage, 'error': f'{type(error).__name__}: {error}'[:500], 'action': action})
     try:
         digest, kept, meta, total, stored, missing = read_state(row, database, target, force)
+        renewed = result['kinds_changed'] = renew_index_kinds((kept or {}).values(), row['file'], total)
         if kept is not None and len(kept) == total:
+            if renewed:
+                write_atomic(target, ''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in kept.values()))
             if not meta or meta.get('pages_sha256') != discovery._digest(target):
                 write_meta(target, source_id, digest, total, (meta or {}).get('tools', {}),
                            (meta or {}).get('options', {'method': 'unknown'}))
-            return {**result, 'skipped': True}
+            return {**result, 'skipped': not renewed}
         with pypdfium2.PdfDocument(row['file']) as document:
             if kept is None:
                 earlier = target.parent / 'earlier' / f'{source_id}.{discovery._digest(target)[:12]}.jsonl'
@@ -463,7 +549,7 @@ def main(argv=None):
     languages = {row['source_id']: row.get('language') for row in
                  (json.loads(args.languages.read_text(encoding='utf-8')) if args.languages else [])}
     counts = dict(sources=len(rows), written=0, skipped=0, failed=0, pages=0, pages_added=0, pages_incomplete=0,
-                  log_lines=0)
+                  kinds_changed=0, log_lines=0)
     with ProcessPoolExecutor(args.jobs) as pool, log.open('a', encoding='utf-8') as stream:
         runs, errors = convert_sources(rows, args.database, args.out, converted, args.force, pool, languages, args.workers,
                                        args.device)
@@ -479,6 +565,7 @@ def main(argv=None):
             counts['log_lines'] += len(result['log'])
             counts['pages'] += result['pages']
             counts['pages_added'] += result['added']
+            counts['kinds_changed'] += result['kinds_changed']
             counts['pages_incomplete'] += result['incomplete']
             counts['skipped' if result['skipped'] else 'failed' if result['failed'] else 'written'] += 1
     if args.scan_pages:

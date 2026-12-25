@@ -51,7 +51,7 @@ When the client has not installed `engineering-controlled-language` and cannot r
 5. Preserve every in-scope detail when revising format. Keep the existing order and identifiers where they carry meaning.
 6. Use **Why** for the reason an action is needed. State the decision, requirement or problem that makes it necessary.
 7. Put a label line before each list. The label names the content of the list.
-8. Explain an item with sentences of your own, with no copy of the file text: what exists, what changes, what follows, and one example. Quote only the line under discussion from a file that the reader has. For a change of a text or a format, show the line before and after the change.
+8. Explain an item with new sentences, with no copy of the file text: what exists, what changes, what follows, and one example. Quote only the line under discussion from a file that the reader has. For a change of a text or a format, show the line before and after the change.
 9. Keep the format of the last reply that the project owner accepted. On a request to resend, resend the complete text.
 
 ## Write a plan or proposal

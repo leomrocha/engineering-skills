@@ -299,6 +299,21 @@ def second_text(path, page):
         return ''
 
 
+def image_type(name, media_type):
+    """(media type for the document, note or None) of an image format. The document library accepts a closed list of media
+    types. A format outside it gets `application/octet-stream`, the type of a file without a known type, and a note."""
+    from docling_core.types.doc.document import DocumentOrigin
+    from pydantic import ValidationError
+    try:
+        if media_type:
+            DocumentOrigin(mimetype=media_type, binary_hash=0, filename=name or 'image')
+            return media_type, None
+    except ValidationError:
+        pass
+    return 'application/octet-stream', (f'image format {name or "unknown"}: media type {media_type or "unknown"}; '
+                                        'the document holds application/octet-stream')
+
+
 def join_ranges(documents, name, origin, sizes):
     """One document from the documents of the page ranges, with an entry for each page of the source."""
     from docling_core.types.doc import DoclingDocument, Size
@@ -458,7 +473,8 @@ def convert_file(path, source_id, out, language=None, registered=None, device='a
             from PIL import Image
             with Image.open(path) as image:
                 sizes = {n: image.size for n in range(1, getattr(image, 'n_frames', 1) + 1)}
-                mimetype = Image.MIME.get(image.format, 'image/png')
+                mimetype, note = image_type(image.format, Image.MIME.get(image.format))
+                notes += [note] if note else []
             scans = set(sizes)
         if not sizes:
             raise ConversionError('the source holds no page')
@@ -493,6 +509,7 @@ def convert_file(path, source_id, out, language=None, registered=None, device='a
         tools['tesseract'] = content['tesseract']
     record = dict(source_id=source_id, key=key, tools=tools, docling_sha256=hashlib.sha256(text.encode()).hexdigest(),
                   lines_sha256=hashlib.sha256(rows.encode()).hexdigest() if rows else None, **content, device=device,
+                  ocr_language_absent=absent,
                   status='partial' if failed else 'complete', failed_pages=failed, notes=notes, pages=pages,
                   time=now(), seconds=round(time.monotonic() - started, 2), load_seconds=load_seconds)
     write_atomic(out / 'docling' / f'{source_id}.run.json', json.dumps(record, ensure_ascii=False, indent=1) + '\n')

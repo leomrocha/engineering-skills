@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Review-gated project setup that copies the selected skill folders with Python for each client."""
 from __future__ import annotations
-import argparse, datetime, fcntl, hashlib, json, logging, os, re, shutil, sys
+import argparse, base64, contextlib, datetime, fcntl, hashlib, json, logging, os, re, shutil, sys
 from pathlib import Path
 
-from bind_runtime import read_manifest, stage_runtime, tree_hash, digest_files, sha_file
+from bind_runtime import (read_manifest, stage_runtime, tree_hash, digest_files, sha_file, code_digests,
+                          data_root_state)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -16,6 +17,7 @@ MARKER_SUFFIX = ' -->'
 # LOCK_VERSION: the format version of the lockfile skills-lock.json. The format of the Skills CLI 1.10.0 has the
 # same version, so a lockfile of that CLI stays readable.
 LOCK_VERSION = 2
+JOURNAL = Path('.engineering-skills/setup-journal.json')
 
 def log_info(message: str) -> None:
     log = logging.getLogger('engineering-skills.setup')
@@ -77,9 +79,33 @@ def merged_instruction(old: bytes, client: str) -> tuple[bytes, bytes]:
     suffix += block + newline
     return old + suffix, suffix
 
+def managed_slice(data: bytes, client: str, entry: dict) -> tuple[bytes, bytes]:
+    """Return the text before and after the installed instruction block. Text around the block can change."""
+    begin, end = (text.encode() for text in marker(client))
+    if data.count(begin) != 1 or data.count(end) != 1 or data.index(begin) > data.index(end):
+        raise ValueError(f'the file holds {data.count(begin)} start lines and {data.count(end)} end lines of the managed block')
+    start, stop = data.index(begin), data.index(end) + len(end)
+    before, after = data[:start], data[stop:]
+    # The registry holds one digest of the block with the empty lines that the setup wrote around it.
+    for newline in (b'\n', b'\r\n'):
+        for padding in (b'', newline, newline * 2):
+            installed = padding + data[start:stop] + newline
+            if (len(installed) != entry['managed_instruction_suffix_bytes']
+                    or sha_bytes(installed) != entry['managed_instruction_suffix_sha256']):
+                continue
+            after = after.removeprefix(newline)
+            rest = before.removesuffix(padding)
+            if not (after and rest) or rest.endswith(b'\n'):
+                before = rest
+            return before, after
+    raise ValueError('the text of the managed block differs from the installed bytes')
+
+def temporary(path: Path) -> Path:
+    return path.with_name(path.name + '.engineering-skills.tmp')
+
 def atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + '.engineering-skills.tmp')
+    tmp = temporary(path)
     if tmp.exists() or tmp.is_symlink():
         raise ValueError(f'temporary write collision: {tmp}')
     tmp.write_bytes(data)
@@ -143,6 +169,10 @@ def add_command_skill_options(parser):
                         help='omit project command skills for a separate client layout')
 
 
+def installing(path: Path) -> Path:
+    return path.with_name(path.name + '.installing')
+
+
 def copy_skills(runtime: Path, project: Path, skills_rel: Path, selected: list[str]) -> None:
     """Copy each selected skill folder of the runtime into the skill directory of the client."""
     for name in selected:
@@ -151,7 +181,9 @@ def copy_skills(runtime: Path, project: Path, skills_rel: Path, selected: list[s
         if dest.exists() or dest.is_symlink():
             raise ValueError(f'skill collision; no copy made: {dest}')
         dest.parent.mkdir(parents=True, exist_ok=True)
-        copy_tree_checked(runtime / 'skills' / name, dest)
+        # The complete folder gets its name in one step, so a stop leaves no file with a part of its bytes there.
+        copy_tree_checked(runtime / 'skills' / name, installing(dest))
+        os.replace(installing(dest), dest)
 
 
 def lock_entry(runtime: Path, runtime_rel: Path, name: str) -> dict:
@@ -171,11 +203,92 @@ def read_skill_lock(path: Path) -> dict:
     return data
 
 
-def write_lock_entries(path: Path, entries: dict) -> None:
-    """Write the lockfile entries of the installed skills. The other entries of the lockfile stay unchanged."""
-    lock = read_skill_lock(path) if path.is_file() else {'version': LOCK_VERSION, 'skills': {}}
-    lock['skills'].update(entries)
-    atomic_write(path, (json.dumps(lock, indent=2) + '\n').encode())
+def json_bytes(value) -> bytes:
+    return (json.dumps(value, indent=2) + '\n').encode()
+
+
+def interrupted_setup(project: Path) -> dict | None:
+    """Return the journal of a setup that stopped before its end, or None."""
+    ensure_no_symlink_ancestors(project, JOURNAL)
+    path = project / JOURNAL
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def refuse_interrupted_setup(project: Path) -> None:
+    journal = interrupted_setup(project)
+    if journal:
+        raise ValueError(f"the setup with plan ID {journal['plan_id']} stopped before its end. "
+                         f'{HERE / "project_setup.py"} recover --project {project} restores the earlier files; '
+                         f"apply with the same plan ID restores them and applies the plan again")
+
+
+def file_digests(folder: Path) -> dict:
+    return {path.relative_to(folder).as_posix(): sha_file(path) for path in sorted(folder.rglob('*')) if path.is_file()}
+
+
+def remove_copy(project: Path, name: str, recorded: dict | None) -> list[dict]:
+    """Delete each file of a copied folder that holds the copied bytes. Return each other file: it stays."""
+    folder, kept = project / checked_relative(name), []
+    ensure_no_symlink_ancestors(project, Path(name))
+    if not folder.exists():
+        return kept
+    for path in sorted([folder, *folder.rglob('*')], reverse=True):  # The content of a folder comes before the folder.
+        if path.is_dir() and not path.is_symlink():
+            with contextlib.suppress(OSError):
+                path.rmdir()  # A folder with other files stays.
+            continue
+        digest = (recorded or {}).get(path.relative_to(folder).as_posix())
+        if digest and path.is_file() and not path.is_symlink() and sha_file(path) == digest:
+            path.unlink()
+            continue
+        reason = ('the file changed after the stop of the setup' if digest else
+                  'no record of the copied bytes exists' if recorded is None else 'the setup did not write this file')
+        kept.append({'path': path.relative_to(project).as_posix(), 'reason': reason + '; it stays as it is'})
+    return kept[::-1]
+
+
+def roll_back(project: Path, journal: dict) -> list[dict]:
+    """Restore the state before a setup from its journal. Return each file that holds later edits."""
+    kept = []
+    copied = journal.get('copied')
+    if copied is None:  # The journal of an earlier adapter names the folders only. The stage holds the same files.
+        staged = Path(journal['stage_dir']) / 'runtime'
+        sources = {name: staged / 'skills' / Path(name).name for name in journal['skills']}
+        if journal['runtime']:
+            sources[journal['runtime']] = staged
+        copied = {name: file_digests(folder) if folder.is_dir() else None for name, folder in sources.items()}
+    for name, recorded in copied.items():
+        kept += remove_copy(project, name, recorded)
+        shutil.rmtree(installing(project / name), ignore_errors=True)
+    for name, row in journal['files'].items():
+        rel = checked_relative(name)
+        ensure_no_symlink_ancestors(project, rel)
+        path = project / rel
+        temporary(path).unlink(missing_ok=True)
+        old = None if row['before'] is None else base64.b64decode(row['before'])
+        now = path.read_bytes() if path.is_file() else None
+        if now == old:
+            continue
+        if now is not None and sha_bytes(now) != row['after_sha256']:
+            try:
+                # The user edited the instruction file after the stop: only the block goes away.
+                before, after = managed_slice(now, journal['client'], journal['instruction'])
+            except ValueError:
+                before = after = None
+            if name != journal['instruction_file'] or before is None:
+                kept.append({'path': name, 'reason': 'the file changed after the stop of the setup; it stays as it is'})
+                continue
+            old = before + after or None
+        if old is None:
+            path.unlink(missing_ok=True)
+        else:
+            atomic_write(path, old)
+    temporary(Path(journal['stage_dir']) / 'plan.json').unlink(missing_ok=True)
+    (project / JOURNAL).unlink()
+    for name in journal['folders']:
+        with contextlib.suppress(OSError):
+            (project / checked_relative(name)).rmdir()  # A folder with other files stays.
+    return kept
 
 
 def verify_compact_runtime(runtime, manifest=None):
@@ -248,7 +361,7 @@ def plan_stage(args) -> None:
         raise ValueError('registry path is not a regular file')
     registry = json.loads(reg_path.read_text()) if registry_hash else {'schema': 1, 'clients': {}}
     if args.client in registry.get('clients', {}):
-        raise ValueError('client already registered; use the reviewed update workflow')
+        raise ValueError(f'client already registered: {args.client}. {HERE / "project_upgrade.py"} stage prepares the update of an installed project')
     shared_target = [name for name, item in registry.get('clients', {}).items()
                      if item.get('skills_dir') == client['skills_dir']]
     if shared_target:
@@ -357,6 +470,7 @@ def apply_stage(args) -> None:
     helper_rel = Path('.engineering-skills/run.py')
     for rel in (instruction_rel, skills_rel, Path(plan['runtime_relative']), registry_rel, binding_rel, helper_rel, Path('skills-lock.json')):
         ensure_no_symlink_ancestors(project, rel)
+    temporary(project / JOURNAL).unlink(missing_ok=True)
     instruction = project / instruction_rel
     got_instr = sha_file(instruction) if instruction.is_file() else None
     if got_instr != plan['existing_instruction_sha256']:
@@ -384,8 +498,9 @@ def apply_stage(args) -> None:
             other_skill_dirs = {checked_relative(c['skills_dir']) for c in MAP['clients'].values()} - {skills_rel}
             if any((project / directory / name).exists() for directory in other_skill_dirs):
                 raise ValueError(f'adopted skill now shares a lock entry with another client: {name}')
-        elif dest.exists():
-            raise ValueError(f'skill path changed since plan; no writes made: {dest}')
+        elif dest.exists() or installing(dest).exists():
+            present = dest if dest.exists() else installing(dest)
+            raise ValueError(f'skill path changed since plan; no writes made: {present}')
     if runtime.exists() and tree_hash(runtime) != plan['runtime_tree_sha256']:
         raise ValueError('versioned runtime path collision; no writes made')
     binding_path, helper_path = project / binding_rel, project / helper_rel
@@ -397,81 +512,133 @@ def apply_stage(args) -> None:
             raise ValueError(f'managed file changed since plan: {path}')
     if (stage / 'run.py').is_symlink() or sha_file(stage / 'run.py') != plan['staged_helper_sha256']:
         raise ValueError('staged runtime helper changed')
-    old_files = {}
-    for path in (instruction, reg, binding_path, helper_path, lock):
-        old_files[path] = path.read_bytes() if path.is_file() else None
+    # Each new file content is known before the first write, so the journal can name it.
+    instruction_before = instruction.read_bytes() if instruction.is_file() else b''
+    instruction_data, instruction_suffix = merged_instruction(instruction_before, plan['client'])
+    entries = {name: lock_entry(source, Path(plan['runtime_relative']), name) for name in new_skills}
+    lock_data['skills'].update(entries | plan['adopted_lock_entries'])
+    binding = json.loads(binding_path.read_text()) if binding_path.exists() else {
+        'package_version': plan['package_version'], 'runtime_path': plan['runtime_relative'],
+        'code_binding_version': 1, 'installed_at': utc_now(), 'scope': 'project', 'clients': []
+    }
+    if binding.get('package_version') != plan['package_version']:
+        raise ValueError('existing binding changed during apply')
+    registry = json.loads(reg.read_text()) if reg.exists() else {'schema': 1, 'clients': {}}
+    managed = {'managed_instruction_suffix_bytes': len(instruction_suffix),
+               'managed_instruction_suffix_sha256': sha_bytes(instruction_suffix)}
+    registry['clients'][plan['client']] = {
+        'label': plan['client_label'],
+        'skills_dir': plan['skills_dir'], 'instruction_file': plan['instruction_file'],
+        'selected_skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
+        'package_version': plan['package_version'],
+        'runtime_tree_sha256': plan['runtime_tree_sha256'],
+        'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
+        'prior_instruction_bytes': len(instruction_before),
+        'prior_instruction_sha256': plan['existing_instruction_sha256'],
+        **managed
+    }
+    binding['runtime_helper_sha256'] = plan['staged_helper_sha256']
+    _, files = read_manifest(source)
+    binding['code_sha256'] = code_digests(source, files)
+    binding['clients'] = sorted(registry['clients'])
+    binding['selected_skills'] = sorted({s for item in registry['clients'].values() for s in item['selected_skills']})
+    # A project installed with another runtime helper gets the current runtime helper.
+    helper_replaced = helper_path.is_file() and sha_file(helper_path) != plan['staged_helper_sha256']
+    writes = {instruction: instruction_data, lock: json_bytes(lock_data), reg: json_bytes(registry),
+              binding_path: json_bytes(binding), helper_path: (stage / 'run.py').read_bytes()}
     created_runtime = not runtime.exists()
-    if created_runtime:
-        runtime.parent.mkdir(parents=True, exist_ok=True)
-        temp = runtime.with_name(runtime.name + '.installing')
-        if temp.exists() or temp.is_symlink():
-            raise ValueError(f'runtime temporary collision: {temp}')
-        copy_tree_checked(source, temp)
-        os.replace(temp, runtime)
+    skill_paths = [skills_rel / name for name in new_skills]
+    folders = {parent for rel in [runtime.relative_to(project), *skill_paths, *(p.relative_to(project) for p in writes)]
+               for parent in rel.parents if not (project / parent).exists()}
+    journal = {
+        'plan_id': plan['plan_id'], 'client': plan['client'], 'stage_dir': str(stage),
+        'instruction_file': plan['instruction_file'], 'instruction': managed,
+        'files': {path.relative_to(project).as_posix(): {
+            'before': base64.b64encode(path.read_bytes()).decode() if path.is_file() else None,
+            'after_sha256': sha_bytes(data)} for path, data in writes.items()},
+        'skills': [rel.as_posix() for rel in skill_paths],
+        'copied': {rel.as_posix(): file_digests(source / 'skills' / rel.name) for rel in skill_paths}
+                  | ({plan['runtime_relative']: file_digests(source)} if created_runtime else {}),
+        'runtime': plan['runtime_relative'] if created_runtime else None,
+        'folders': [rel.as_posix() for rel in sorted(folders, key=lambda rel: len(rel.parts), reverse=True)]}
+    atomic_write(project / JOURNAL, json_bytes(journal))
     try:
-        instruction_before = instruction.read_bytes() if instruction.is_file() else b''
-        instruction_data, instruction_suffix = merged_instruction(instruction_before, plan['client'])
-        atomic_write(instruction, instruction_data)
+        if created_runtime:
+            runtime.parent.mkdir(parents=True, exist_ok=True)
+            temp = installing(runtime)
+            if temp.is_symlink() or temp.is_file():
+                raise ValueError(f'runtime temporary collision: {temp}')
+            if temp.exists():
+                shutil.rmtree(temp)  # A setup without a journal stopped during its copy.
+            copy_tree_checked(source, temp)
+            os.replace(temp, runtime)
         copy_skills(runtime, project, skills_rel, new_skills)
-        entries = {name: lock_entry(runtime, Path(plan['runtime_relative']), name) for name in new_skills}
-        entries.update(plan['adopted_lock_entries'])
-        write_lock_entries(lock, entries)
         for name in plan['selected_skills']:
             dest = project / skills_rel / name
             if not dest.is_dir() or dest.is_symlink() or tree_hash(dest) != tree_hash(runtime / 'skills' / name):
                 raise RuntimeError(f'installed skill failed exact tree verification: {dest}')
-        installed_at = utc_now()
-        binding = json.loads(binding_path.read_text()) if binding_path.exists() else {
-            'package_version': plan['package_version'], 'runtime_path': plan['runtime_relative'],
-            'code_binding_version': 1, 'installed_at': installed_at, 'scope': 'project', 'clients': []
-        }
-        if binding.get('package_version') != plan['package_version']:
-            raise RuntimeError('existing binding changed during apply')
-        registry = json.loads(reg.read_text()) if reg.exists() else {'schema': 1, 'clients': {}}
-        registry['clients'][plan['client']] = {
-            'label': plan['client_label'],
-            'skills_dir': plan['skills_dir'], 'instruction_file': plan['instruction_file'],
-            'selected_skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
-            'package_version': plan['package_version'],
-            'runtime_tree_sha256': plan['runtime_tree_sha256'],
-            'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
-            'prior_instruction_bytes': len(instruction_before),
-            'prior_instruction_sha256': plan['existing_instruction_sha256'],
-            'managed_instruction_suffix_bytes': len(instruction_suffix),
-            'managed_instruction_suffix_sha256': sha_bytes(instruction_suffix)
-        }
-        binding['runtime_helper_sha256'] = plan['staged_helper_sha256']
-        binding['clients'] = sorted(registry['clients'])
-        binding['selected_skills'] = sorted({s for item in registry['clients'].values() for s in item['selected_skills']})
-        atomic_write(reg, (json.dumps(registry, indent=2) + '\n').encode())
-        atomic_write(binding_path, (json.dumps(binding, indent=2) + '\n').encode())
-        if not helper_path.exists():
-            atomic_write(helper_path, (stage / 'run.py').read_bytes())
-        elif sha_file(helper_path) != plan['staged_helper_sha256']:
-            # A project installed with another runtime helper gets the current runtime helper.
-            atomic_write(helper_path, (stage / 'run.py').read_bytes())
-            log_info('runtime helper replaced with the current version')
+        for path, data in writes.items():
+            if not path.is_file() or path.read_bytes() != data:
+                atomic_write(path, data)
         plan['status'] = 'APPLIED'
         plan['installed_paths'] = plan['planned_paths']
         plan['managed_skill_paths'] = [str(skills_rel / name) for name in plan['selected_skills']]
-        atomic_write(plan_path, (json.dumps(plan, indent=2) + '\n').encode())
-        print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
-                          'command_skill_conflicts': plan.get('command_skill_conflicts', []),
-                          'instruction': plan['instruction_file'], 'activation': plan['activation_note']}, indent=2))
+        atomic_write(plan_path, json_bytes(plan))
+        (project / JOURNAL).unlink()
     except Exception:
         # Remove only newly created package copies; restore every pre-existing managed file byte-for-byte.
-        for name in new_skills:
-            dest = project / skills_rel / name
-            if dest.exists() and not dest.is_symlink():
-                shutil.rmtree(dest, ignore_errors=True)
-        for path, old in old_files.items():
-            if old is None:
-                path.unlink(missing_ok=True)
-            else:
-                atomic_write(path, old)
-        if created_runtime:
-            shutil.rmtree(runtime, ignore_errors=True)
+        report_kept(roll_back(project, journal))
         raise
+    if helper_replaced:
+        log_info('runtime helper replaced with the current version')
+    report_applied(project, plan)
+
+def report_applied(project: Path, plan: dict) -> None:
+    data = data_root_state(project, project / plan['runtime_relative'])
+    print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
+                      'command_skill_conflicts': plan.get('command_skill_conflicts', []),
+                      'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data}, indent=2))
+    log_info(data['message'])
+
+def apply_or_resume(args) -> None:
+    """Apply a plan. After a stop in the middle of the same plan, restore the earlier files first."""
+    plan = json.loads((Path(args.stage_dir) / 'plan.json').read_text())
+    project = Path(plan['project'])
+    journal = interrupted_setup(project)
+    if journal and journal['plan_id'] != plan.get('plan_id'):
+        refuse_interrupted_setup(project)
+    if journal and args.approval != journal['plan_id']:
+        raise ValueError('approval token does not match staged plan')
+    if journal and plan['status'] == 'APPLIED':
+        # The stop came after the last managed write.
+        (project / JOURNAL).unlink()
+        report_applied(project, plan)
+        return
+    if journal:
+        report_recovery(project, journal, roll_back(project, journal))
+    apply_stage(args)
+
+def report_kept(kept: list[dict]) -> None:
+    for row in kept:
+        log_info(f"{row['path']}: {row['reason']}")
+
+def report_recovery(project: Path, journal: dict, kept: list[dict]) -> None:
+    log_info(f"the setup with plan ID {journal['plan_id']} had stopped; the earlier files of {project} are back")
+    report_kept(kept)
+
+def recover(args) -> None:
+    project = Path(args.project).resolve()
+    journal = interrupted_setup(project)
+    if not journal:
+        temporary(project / JOURNAL).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            (project / JOURNAL).parent.rmdir()  # A stop before the first managed write leaves an empty folder.
+        print(json.dumps({'status': 'UNCHANGED', 'project': str(project), 'message': 'No interrupted setup exists in this project.'}, indent=2))
+        return
+    kept = roll_back(project, journal)
+    print(json.dumps({'status': 'ROLLED_BACK', 'project': str(project), 'plan_id': journal['plan_id'],
+                      'client': journal['client'], 'kept': kept}, indent=2))
+    report_recovery(project, journal, kept)
 
 def preview_disable(args) -> None:
     project, stage = Path(args.project).resolve(), Path(args.stage_dir).resolve()
@@ -510,28 +677,16 @@ def preview_disable(args) -> None:
     ensure_no_symlink_ancestors(project, inst_rel)
     if inst_path.exists() and not inst_path.is_file():
         raise ValueError('instruction path is not a regular file')
-    if not inst_path.is_file():
-        raise ValueError('managed instruction file is missing; no disable plan created')
-    current_instruction = inst_path.read_bytes()
-    newline = line_ending(current_instruction)
-    block = block_bytes(args.client, newline).decode('utf-8')
-    prior_len = entry.get('prior_instruction_bytes')
     suffix_len = entry.get('managed_instruction_suffix_bytes')
-    if not isinstance(prior_len, int) or not isinstance(suffix_len, int):
+    if not isinstance(suffix_len, int):
         raise ValueError('registry lacks byte-preserving instruction metadata; no disable plan created')
-    prior_prefix, managed_suffix = current_instruction[:prior_len], current_instruction[prior_len:]
-    if len(managed_suffix) != suffix_len or sha_bytes(managed_suffix) != entry.get('managed_instruction_suffix_sha256'):
-        raise ValueError('managed instruction block or surrounding bytes changed; no disable plan created')
-    if entry.get('prior_instruction_present'):
-        if sha_bytes(prior_prefix) != entry.get('prior_instruction_sha256'):
-            raise ValueError('owner instruction prefix changed; no disable plan created')
-    elif prior_len != 0:
-        raise ValueError('registry instruction metadata is inconsistent; no disable plan created')
-    text = current_instruction.decode('utf-8')
-    block_hash = sha_bytes(block.encode())
-    instruction_remove = text.count(block) == 1 and text.count(marker(args.client)[0]) == 1 and text.count(marker(args.client)[1]) == 1
-    if not instruction_remove:
-        raise ValueError('managed instruction block is ambiguous or edited; no disable plan created')
+    instruction_kept = None
+    try:
+        if not inst_path.is_file():
+            raise ValueError('the file is absent')
+        managed_slice(inst_path.read_bytes(), args.client, entry)
+    except ValueError as error:
+        instruction_kept = f'{inst_rel}: {error}. The disable leaves this file as it is and removes the other managed files.'
     if stage.exists():
         raise ValueError('disable staging directory already exists')
     stage.mkdir(parents=True)
@@ -542,19 +697,19 @@ def preview_disable(args) -> None:
         'registry_sha256': sha_file(registry_path), 'instruction_sha256': sha_file(inst_path) if inst_path.is_file() else None,
         'binding_sha256': sha_file(project/'.engineering-skills/binding.json'),
         'lock_sha256': sha_file(project/'skills-lock.json') if (project/'skills-lock.json').is_file() else None,
-        'instruction_block_sha256': block_hash if instruction_remove else None,
+        'instruction_kept': instruction_kept,
         'prior_instruction_present': entry.get('prior_instruction_present'),
-        'prior_instruction_bytes': prior_len,
-        'prior_instruction_sha256': entry.get('prior_instruction_sha256'),
         'managed_instruction_suffix_bytes': suffix_len,
         'managed_instruction_suffix_sha256': entry.get('managed_instruction_suffix_sha256'),
         'removable_skills': removable,
         'runtime_path': runtime_rel.as_posix(), 'scope': 'project',
-        'planned_remove_paths': [str((Path(entry['skills_dir'])/row['name'])) for row in removable] + ([inst_rel.as_posix()] if instruction_remove else []),
+        'planned_remove_paths': [str((Path(entry['skills_dir'])/row['name'])) for row in removable] + ([] if instruction_kept else [inst_rel.as_posix()]),
         'runtime_retained': True}
     plan['plan_id'] = sha_bytes(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode())[:24]
     atomic_write(stage/'plan.json', (json.dumps(plan, indent=2)+'\n').encode())
     print(json.dumps(plan, indent=2))
+    if instruction_kept:
+        log_info(instruction_kept)
 
 def apply_disable(args) -> None:
     stage=Path(args.stage_dir).resolve(); plan_path=stage/'plan.json'; plan=json.loads(plan_path.read_text())
@@ -600,25 +755,20 @@ def apply_disable(args) -> None:
     old_lock=lock_path.read_bytes() if lock_path.is_file() else None
     old_registry=reg_path.read_bytes(); old_instruction=instruction.read_bytes() if instruction.is_file() else None
     old_binding=binding_path.read_bytes()
-    prefix_bytes=plan['prior_instruction_bytes']
-    if old_instruction is None or len(old_instruction[prefix_bytes:]) != plan['managed_instruction_suffix_bytes'] or sha_bytes(old_instruction[prefix_bytes:]) != plan['managed_instruction_suffix_sha256']:
-        raise ValueError('managed instruction bytes changed since preview')
-    if plan['prior_instruction_present'] and sha_bytes(old_instruction[:prefix_bytes]) != plan['prior_instruction_sha256']:
-        raise ValueError('owner instruction bytes changed since preview')
+    new_instruction=old_instruction
+    # A plan of an earlier adapter has no key instruction_kept: that adapter staged only an unchanged block.
+    if not plan.get('instruction_kept'):
+        before,after=managed_slice(old_instruction or b'',plan['client'],plan)
+        new_instruction=before+after
+        if not new_instruction and not plan['prior_instruction_present']:
+            new_instruction=None
     try:
         for row in plan['removable_skills']:
             shutil.rmtree(skills_dir/row['name'])
         # The lockfile keeps the entries of the removed skills. Each entry names the
         # retained runtime folder, so a new setup can copy the same skill folder again.
-        if plan['instruction_block_sha256']:
-            content=instruction.read_bytes(); block=block_bytes(plan['client'], line_ending(content))
-            decoded=content.decode('utf-8')
-            if decoded.count(block.decode('utf-8')) != 1 or decoded.count(marker(plan['client'])[0]) != 1 or decoded.count(marker(plan['client'])[1]) != 1 or sha_bytes(block) != plan['instruction_block_sha256']:
-                raise RuntimeError('instruction block differs from reviewed bytes')
-            if plan['prior_instruction_present']:
-                atomic_write(instruction, content[:prefix_bytes])
-            else:
-                instruction.unlink()
+        if new_instruction is None: instruction.unlink(missing_ok=True)
+        elif new_instruction != old_instruction: atomic_write(instruction,new_instruction)
         reg=json.loads(reg_path.read_text());reg['clients'].pop(plan['client'])
         atomic_write(reg_path,(json.dumps(reg,indent=2)+'\n').encode())
         binding=json.loads(binding_path.read_text())
@@ -626,7 +776,7 @@ def apply_disable(args) -> None:
         binding['selected_skills']=sorted({s for item in reg['clients'].values() for s in item['selected_skills']})
         atomic_write(binding_path,(json.dumps(binding,indent=2)+'\n').encode())
         plan['status']='DISABLED'; atomic_write(plan_path,(json.dumps(plan,indent=2)+'\n').encode())
-        print(json.dumps({'status':'DISABLED','client':plan['client'],'runtime_retained':True,'preserved':plan['preserve']},indent=2))
+        print(json.dumps({'status':'DISABLED','client':plan['client'],'runtime_retained':True,'preserved':plan['preserve'],'instruction_kept':plan.get('instruction_kept')},indent=2))
     except Exception:
         if old_lock is None: lock_path.unlink(missing_ok=True)
         else: atomic_write(lock_path,old_lock)
@@ -656,14 +806,14 @@ def apply_disable(args) -> None:
 def main() -> int:
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
     p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p)
-    p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_stage)
+    p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_or_resume)
     p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
     p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_disable)
+    p=sub.add_parser('recover',help='Restore the files of a project after a setup that stopped before its end');p.add_argument('--project',required=True);p.set_defaults(fn=recover)
     args=parser.parse_args()
     try:
-        if args.cmd in ('apply', 'apply-disable'):
-            plan = json.loads((Path(args.stage_dir) / 'plan.json').read_text())
-            project = Path(plan['project'])
+        if args.cmd in ('apply', 'apply-disable', 'recover'):
+            project = Path(args.project).resolve() if args.cmd == 'recover' else Path(json.loads((Path(args.stage_dir) / 'plan.json').read_text())['project'])
             descriptor = os.open(project, os.O_RDONLY)
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -671,10 +821,13 @@ def main() -> int:
                 ensure_no_symlink_ancestors(project, journal)
                 if (project / journal).exists():
                     raise ValueError('recover the interrupted project update first')
+                if args.cmd == 'apply-disable':
+                    refuse_interrupted_setup(project)
                 args.fn(args)
             finally:
                 os.close(descriptor)
         else:
+            refuse_interrupted_setup(Path(args.project).resolve())
             args.fn(args)
     except Exception as e: print(f'project setup failed: {e}',file=sys.stderr); return 2
     return 0

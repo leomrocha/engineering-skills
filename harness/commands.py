@@ -126,8 +126,8 @@ def recognized_family(line):
     return None
 
 
-def malformed_natural_family(line):
-    """Recognize reserved orders without treating ordinary read-alias prose as a control."""
+def reserved_order(line):
+    """Return the family of a reserved order that starts the line, the words after it and the words of the family."""
     upper = line.upper()
     for form, family, route in FORMS:
         if form.startswith("ENGINEERING "):
@@ -138,8 +138,29 @@ def malformed_natural_family(line):
         else:
             continue
         if upper == reserved or upper.startswith(reserved + " "):
-            return family["id"]
+            words = {form.rsplit(" ", 1)[1] for form, other, _ in FORMS
+                     if other["id"] == family["id"] and form.startswith(reserved + " ")}
+            return family["id"], line[len(reserved):].split(), words, line.startswith(reserved)
     return None
+
+
+def malformed_natural_family(line):
+    """Recognize a mistyped control: one line with the order in upper case, or with one word near a word of the control."""
+    found = None if "\n" in line.strip() else reserved_order(line)
+    if found is None:
+        return None
+    family, rest, words, exact = found
+    near = len(rest) == 1 and get_close_matches(rest[0].upper(), words, n=1)
+    return family if exact or not rest or near else None
+
+
+def similar_control(line):
+    """Name the family whose control a text resembles: the order and one other word. The text is no control."""
+    found = reserved_order(line)
+    if found is None or len(found[1]) != 1 or malformed_natural_family(line):
+        return None
+    return (f"This text starts like a control of the family {found[0]} and is no control. "
+            f"{slash('help')} {found[0]} lists the controls of this family.")
 
 
 def examples(name, *, catalogue=None):

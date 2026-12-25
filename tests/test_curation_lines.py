@@ -29,7 +29,7 @@ class Build(unittest.TestCase):
     def test_records_of_each_line_type(self):
         data, problems = self.build(
             'F || 3 || gear train || part || gears',
-            'M || 3 || gear train || || class || A gear train is ... to another. || GT; gearing',
+            'M || 3 || gear train || || class || A gear train is ... to another. || GT = acronym; gearing = synonym',
             'R || 4 || A design has a gear train. || The designer should check the backlash.')
         self.assertEqual(problems, [])
         self.assertEqual(data['entities'], [dict(entity_id='se:GearTrain', kind='class', status='active')])
@@ -79,11 +79,41 @@ class Build(unittest.TestCase):
                          '\u201cGear\u201d means a wheel with teeth.')
 
     def test_term_without_definition_and_link_stays_out(self):
-        data, problems = self.build('M || 4 || shaft || || class || || axle')
-        self.assertEqual((data['entities'], data['meanings'], data['forms'], problems), ([], [], [], []))
+        data, problems = self.build('M || 4 || shaft || || class || || axle = synonym')
+        self.assertEqual((data['entities'], data['meanings'], data['forms']), ([], [], []))
+        self.assertEqual([(p['line'], p['text']) for p in problems], [(1, 'se:Shaft')])
+        self.assertIn('the term stays out of the records', problems[0]['error'])
+
+    def test_two_definitions_and_two_kinds_of_one_term_stay_visible(self):
+        pages = [dict(PAGES[0], text='The safe load is a load of 10 kN. A hook is a steel part.'),
+                 dict(PAGES[1], text='The safe load is a load of 16 kN.')]
+        data, problems = cl.build(S, [
+            'M || 3 || safe load || || class || a load of 10 kN ||', 'M || 4 || safe load || || concept || a load of 16 kN ||',
+            'M || 3 || safe load || || class || A load of 10 kN ||', 'M || 3 || hook || || class || steel part ||',
+            'F || 3 || hook || part || safe load', 'M || 3 || relief valve || || class || ||'], pages, known())
+        self.assertEqual([(m['entity_id'], m['definition'], m['passage_id']) for m in data['meanings']],
+                         [('se:SafeLoad', 'a load of 10 kN', PAGES[0]['passage_id']),
+                          ('se:SafeLoad', 'a load of 16 kN', PAGES[1]['passage_id']), ('se:Hook', '', PAGES[0]['passage_id'])])
+        self.assertEqual(len({m['meaning_id'] for m in data['meanings']}), 3)
+        self.assertEqual([(f['meaning_id'], f['written_form']) for f in data['forms'] if f['written_form'] == 'safe load'],
+                         [(m['meaning_id'], 'safe load') for m in data['meanings'][:2]])
+        self.assertEqual([(p['line'], p.get('status')) for p in problems], [(2, 'note'), (2, 'note'), (4, 'note'), (6, None)])
+        text = ' '.join(p['error'] + ' ' + p['text'] for p in problems)
+        for part in ('the kind concept, and se:SafeLoad has the kind class', 'another definition in line 1: both definitions stay',
+                     'a load of 10 kN | a load of 16 kN', 'the quote is no definition', 'steel part', 'se:ReliefValve'):
+            self.assertIn(part, text)
+        accepted, waiting, rejected = check_records.check(data, {p['passage_id']: p for p in pages}, known().kinds, S)
+        self.assertEqual((len(accepted['meanings']), list(waiting), list(rejected)), (3, [], []))
+
+    def test_a_form_without_a_type_gets_a_note_and_no_guess(self):
+        data, problems = self.build('M || 3 || gear train || || class || A gear train is ... to another. || RelPlan; rollout plan; GTR = Abbreviation')
+        self.assertEqual([(f['written_form'], f['form_type']) for f in data['forms'][1:]],
+                         [('RelPlan', 'synonym'), ('rollout plan', 'synonym'), ('GTR', 'abbreviation')])
+        self.assertEqual([(p['status'], p['text']) for p in problems], [('note', 'RelPlan; rollout plan')])
+        self.assertIn('states no type of these forms', problems[0]['error'])
 
     def test_term_with_an_acronym_stays_without_definition(self):
-        data, problems = self.build('M || 4 || shaft drive unit || || class || || SDU')
+        data, problems = self.build('M || 4 || shaft drive unit || || class || || SDU = acronym')
         self.assertEqual([(m['entity_id'], m['definition']) for m in data['meanings']], [('se:ShaftDriveUnit', '')])
         self.assertEqual([(f['written_form'], f['form_type']) for f in data['forms']],
                          [('shaft drive unit', 'canonical'), ('SDU', 'acronym')])
@@ -96,6 +126,12 @@ class Build(unittest.TestCase):
         self.assertEqual(data['meanings'][0]['entity_id'], 'se:DataController')
         self.assertEqual([f['written_form'] for f in data['forms']], ['controller'])
         self.assertEqual(data['facts'][0]['triple'][0], 'se:DataController')
+
+    def test_a_quote_of_a_table_row_comes_from_the_layout(self):
+        row = dict(PAGES[0], text='a blocked outlet\nclean the outlet line', layout_text='a blocked outlet   clean the outlet line')
+        self.assertIn('Layout of the page', cl.packet(S, 'T', 'en', [row], known()))
+        data, problems = cl.build(S, ['M || 3 || outlet || || class || blocked outlet clean the outlet || '], [row], known())
+        self.assertEqual((data['meanings'][0]['definition'], problems), ('blocked outlet clean the outlet', []))
 
     def test_packet_names_terms_with_several_senses(self):
         text = cl.packet(S, 'Gears', 'en', PAGES, known())
