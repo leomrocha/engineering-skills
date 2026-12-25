@@ -157,10 +157,22 @@ class PageColumns(unittest.TestCase):
         self.assertEqual((found['layout_text'].strip(), found['read_by']), (prose['text'].strip(), 'reading_order'))
         self.assertNotEqual(found['page_layout'], 'table')
 
-    def test_a_page_of_another_pdf_or_without_a_digest_keeps_its_text(self):
+    def test_a_page_without_a_digest_gets_a_result_with_a_mark(self):
+        self.known_text()
+        self.source('S', [(40, LEFT), (320, RIGHT)], source_sha256=None)
+        cause = 'the pages 1 have no confirmed PDF: the page file and the source list state no digest of the PDF'
+        counts, errors = self.run_all()
+        self.assertEqual((counts['changed_pages'], errors), (1, [dict(source_id='S', error=cause)]))
+        self.assertEqual((self.line('S')['read_by'], self.line('S')['pdf_identity']), ('reading_order', 'not confirmed'))
+        # A page with its digest gets the same text and no mark.
+        self.source('T', [(40, LEFT), (320, RIGHT)])
+        self.run_all()
+        self.assertEqual(self.line('T')['text'], self.line('S')['text'])
+        self.assertNotIn('pdf_identity', self.line('T'))
+
+    def test_a_page_of_another_pdf_keeps_its_text(self):
         for again in (False, True):
-            for more, cause in ((dict(source_sha256='0' * 64), 'the pages 1 keep their text: the text comes from another PDF file'),
-                                (dict(source_sha256=None), 'the pages 1 keep their text: the page file and the source list state no digest of the PDF')):
+            for more, cause in ((dict(source_sha256='0' * 64), 'the pages 1 keep their text: the text comes from another PDF file'),):
                 with self.subTest(again=again, cause=cause):
                     self.entries.clear()
                     self.known_text()

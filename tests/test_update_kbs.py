@@ -111,6 +111,54 @@ class RowWriteTests(unittest.TestCase):
         self.assertEqual((ontology.rows_digest(self.db), resource_store.distribution_digest(self.db)), first)
 
 
+class PackageTimeTests(unittest.TestCase):
+    """Package one has rows of January. The user installs it in March. Package two adds a row of February."""
+    MARCH = '2026-03-01T00:00:00Z'
+    FEBRUARY = '2026-02-01T00:00:00.000000Z'
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.user, self.package = self.dir / 'user.sqlite3', self.dir / 'package.sqlite3'
+        rows = {'D-one': (BEFORE, BEFORE), 'D-deleted': (BEFORE, BEFORE), 'D-february': (self.FEBRUARY,) * 2}
+        for path, names in ((self.user, ['D-one']), (self.package, rows)):
+            with ontology.open_db(path, 'init') as db:
+                for table in row_write.time_tables(db):       # the rows of init have the time of the package
+                    db.execute(f'UPDATE {table} SET _created_at=?,_last_updated_at=?', (BEFORE, BEFORE))
+                for name in names:
+                    document(db, name, 'title', rows[name])
+            db.close()
+
+    def test_a_row_between_the_package_and_the_install_enters(self):
+        for given, source in ((None, 'derived'), (BEFORE, 'given')):
+            with self.subTest(source):
+                output = self.dir / f'{source}.sqlite3'
+                result = update_kbs.update(self.user, self.package, self.MARCH, output, now=NOW, package_time=given)
+                self.assertEqual(set(titles(output)), {'D-one', 'D-february'})
+                self.assertEqual((result['package_time'], result['package_time_source'], result['next_package_time']),
+                                 (BEFORE, source, self.FEBRUARY))
+                self.assertEqual(result['deleted_by_user'], [dict(table='source_document', key={'document_id': 'D-deleted'})])
+
+    def test_a_second_update_after_an_own_row(self):
+        first = update_kbs.update(self.user, self.package, self.MARCH, now='2026-03-10T00:00:00Z')
+        with closing(sqlite3.connect(self.user)) as db, db:
+            document(db, 'D-own', 'own', ('2026-03-05T00:00:00.000000Z',) * 2)
+        with closing(sqlite3.connect(self.package)) as db, db:
+            document(db, 'D-late', 'late', ('2026-03-04T00:00:00.000000Z',) * 2)
+        result = update_kbs.update(self.user, self.package, first['next_installed_at'], now=NOW, package_time=first['next_package_time'])
+        self.assertEqual(set(titles(self.user)), {'D-one', 'D-february', 'D-own', 'D-late'})
+        self.assertEqual([row['key']['document_id'] for row in result['deleted_by_user']], ['D-deleted'])
+
+    def test_command_prints_the_keys_and_their_total(self):
+        def run(*more):
+            return json.loads(subprocess.run([sys.executable, '-B', UPDATE_KBS, '--db', str(self.user), '--package-db',
+                                              str(self.package), '--installed-at', self.MARCH, *more], capture_output=True, text=True, check=True).stdout)
+        for number, (count, shown) in enumerate((('0', 0), ('1', 1), ('all', 1))):
+            result = run('--deleted', count, '--output', str(self.dir / f'o{number}.sqlite3'))
+            self.assertEqual((len(result['deleted_by_user']), result['deleted_by_user_total']), (shown, 1))
+
+
 class UpdateKbsTests(unittest.TestCase):
     """One user database and one package database with an install at INSTALLED_AT.
 
@@ -182,7 +230,7 @@ class UpdateKbsTests(unittest.TestCase):
             db.execute("DELETE FROM source_document WHERE document_id='D-new'")
         second = self.dir / 'second.sqlite3'
         again = update_kbs.update(self.output, self.package, result['next_installed_at'], second,
-                                  now='2026-09-01T00:00:00Z')
+                                  now='2026-09-01T00:00:00Z', package_time=result['next_package_time'])
         merged = titles(second)
         self.assertNotIn('D-new', merged)
         self.assertEqual(merged['D-user'], 'user change')

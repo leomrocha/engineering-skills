@@ -15,8 +15,10 @@ takes the new text, its sha256, "method": "pdftotext" and "read_by": "reading_or
 `layout_text` and the state of its columns in `page_layout` (`prose` or `unclear`). kb/ingest_loop.py then replaces the
 stored page text. --again reads the layout of each page with "read_by": "reading_order" from the PDF and changes no other
 page: a table takes its layout text back with `page_layout` `table`, and each other page gets `layout_text` and `page_layout`.
-A page changes only when the digest of the PDF equals `source_sha256` of its line, or `sha256` of the source list for a line
-without the key. The printed key `missing` names each source and page that the command could not read. --dry writes no pages
+A page stays when `source_sha256` of its line, or `sha256` of the source list for a line without the key, is the digest of
+another PDF. A page without any recorded digest gets its result with `pdf_identity` `not confirmed`: the equal words are the
+only sign that the text comes from this PDF. The printed key `missing` names each of these pages, and each source and page
+that the command could not read. --dry writes no pages
 file. --log appends one JSON line for each of these sources. IDs select sources; the default is every pages file.
 """
 import argparse
@@ -76,26 +78,31 @@ def digest_of(path):
         return hashlib.file_digest(file, 'sha256').hexdigest()
 
 
+NOT_CONFIRMED = 'not confirmed'
+
+
 def confirmed_lines(lines, registered, digest):
-    """Return (the numbers of the lines whose text comes from the PDF with this digest, cause for the other lines or None)."""
+    """Return (the numbers of the lines that no digest assigns to another PDF, the numbers among them without a digest, text on
+    the other PDF and the absent digests or None)."""
     known = [line.get('source_sha256') or registered for line in lines]
     causes = []
-    for cause, open_lines in (
-            ('the text comes from another PDF file', [n for n, value in enumerate(known) if value and value != digest]),
-            ('the page file and the source list state no digest of the PDF', [n for n, value in enumerate(known) if not value])):
+    for effect, cause, open_lines in (
+            ('keep their text', 'the text comes from another PDF file', [n for n, value in enumerate(known) if value and value != digest]),
+            ('have no confirmed PDF', 'the page file and the source list state no digest of the PDF', [n for n, value in enumerate(known) if not value])):
         if open_lines:
             pages = ', '.join(str(lines[n].get('page_number')) for n in open_lines)
-            causes.append(f'the pages {pages} keep their text: {cause}')
-    return {n for n, value in enumerate(known) if value == digest}, '; '.join(causes) or None
+            causes.append(f'the pages {pages} {effect}: {cause}')
+    absent = {n for n, value in enumerate(known) if not value}
+    return {n for n, value in enumerate(known) if value == digest} | absent, absent, '; '.join(causes) or None
 
 
 def compare_source(job):
-    """Return (source ID, {line number: (new text, state of the columns)} of the mixed pages, word pairs of the other pages,
+    """Return (source ID, {line number: (new text, state of the columns, True without a digest)} of the mixed pages, word pairs of the other pages,
     count of the tables among the mixed pages, error)."""
     source, pages, pdf, registered = job
     counts, tables = Counter(), 0
     lines, digest = read_lines(pages), digest_of(pdf)
-    confirmed, cause = confirmed_lines(lines, registered, digest)
+    confirmed, absent, cause = confirmed_lines(lines, registered, digest)
     result = subprocess.run(['pdftotext', '-enc', 'UTF-8', str(pdf), '-'], capture_output=True)
     if result.returncode:
         return source, {}, counts, 0, result.stderr.decode(errors='replace').strip()[:300] or 'pdftotext failed'
@@ -113,7 +120,7 @@ def compare_source(job):
         if is_mixed(text, ordered[page - 1]):
             state = pdf_pages.reading_text(text)[2]
             if state != 'table':
-                mixed[number] = ordered[page - 1].strip('\n'), state or 'unclear'
+                mixed[number] = ordered[page - 1].strip('\n'), state or 'unclear', number in absent
                 continue
             tables += 1
         counts.update(set(pairs(text)))
@@ -135,8 +142,9 @@ def layout_again(job):
     if not wanted:
         return source, 0, 0, None
     digest = digest_of(pdf)
-    confirmed, _ = confirmed_lines(lines, registered, digest)
-    _, cause = confirmed_lines(list(wanted.values()), registered, digest)
+    confirmed, unknown, _ = confirmed_lines(lines, registered, digest)
+    *_, cause = confirmed_lines(list(wanted.values()), registered, digest)
+    unknown = {line['page_number'] for number, line in wanted.items() if number in unknown}
     wanted = {line['page_number']: line for number, line in wanted.items() if number in confirmed}
     texts, methods, _ = pdf_pages.read_missing(pdf, wanted, shutil.which('pdftotext'), lambda *problem: None)
     if digest_of(pdf) != digest:
@@ -149,7 +157,7 @@ def layout_again(job):
         if page in absent:
             continue
         text, state = texts[page], pdf_pages.reading_text(texts[page])[2] or 'unclear'
-        line.update(page_layout=state)
+        line.update(page_layout=state, **(dict(pdf_identity=NOT_CONFIRMED) if page in unknown else {}))
         if state == 'table':
             line.update(text=text, sha256=hashlib.sha256(text.encode()).hexdigest(), method=pdf_pages.LAYOUT)
             line.pop('read_by')
@@ -173,11 +181,12 @@ def choose(job):
     pages, mixed, dry = job
     lines = read_lines(pages)
     changed = 0
-    for number, (text, state) in mixed.items():
+    for number, (text, state, unknown) in mixed.items():
         line = lines[number]
         if reads_better(line['text'], text, known):
             line.update(layout_text=line['text'], page_layout=state, text=text,
-                        sha256=hashlib.sha256(text.encode()).hexdigest(), method='pdftotext', read_by=READING_ORDER)
+                        sha256=hashlib.sha256(text.encode()).hexdigest(), method='pdftotext', read_by=READING_ORDER,
+                        **(dict(pdf_identity=NOT_CONFIRMED) if unknown else {}))
             changed += 1
     if changed and not dry:
         write_lines(pages, lines)
