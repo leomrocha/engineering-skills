@@ -56,7 +56,7 @@ class SkillTextTests(unittest.TestCase):
                           "procedure in the reply", text)
 
     def test_skill_commands_use_the_folder_of_the_active_skill(self):
-        for name in ("engineering-format", "feature-tolerances"):
+        for name in ("engineering-format", "feature-tolerances", "verified-improvement"):
             text = (ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
             self.assertNotIn(".agents/skills", text)
             self.assertIn("Set `SKILL_DIR` to the directory containing the active `SKILL.md`", text)
