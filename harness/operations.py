@@ -2306,7 +2306,7 @@ STOP_THEN = re.compile(
 EFFECT_WORD = r"(?:alter|chang|delet|edit|modif|mov|overwrit|remov|renam|replac|touch|supprim|d[ée]plac)\w*"
 # "Review bay 5, do not touch bay 4" and "review bay 5 without touching bay 4": the restriction stays in the clause.
 RESTRICTION = re.compile(
-    r"(?:(?:do\s+not|don['’]?t|never|without|ne|sans)\s+(?:\w+ly\s+)?" + EFFECT_WORD + r"|(?:leave|leaving|keep|keeping)\s+(?=[^,]*\bunchanged\b))"
+    r"\b(?:(?:do\s+not|don['’]?t|never|without|ne|sans)\s+(?:\w+ly\s+)?" + EFFECT_WORD + r"|(?:leave|leaving|keep|keeping)\s+(?=[^,]*\bunchanged\b))"
     r"(?:(?!\s+(?:and|then|but|et|puis)\s+" + ACTION + r")[^,]|,(?=\s*(?:(?:and|or|et|ou)\s+)?#?\d))*", re.I
 )
 RESTRICTION_END = re.compile(r"(?:,\s*(?:(?:and|then|but|et|puis)\s+)?|\s+(?:and|then|but|et|puis)\s+)(?=" + ACTION + ")", re.I)
