@@ -26,7 +26,7 @@ class MediaReferenceTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root=Path(self.temp.name)
+        self.root=Path(self.temp.name).resolve()
         self.media_root=self.root/'media'
         self.media_root.mkdir()
         (self.media_root/'scan.png').write_bytes(b'local-fixture-image')

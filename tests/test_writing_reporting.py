@@ -25,7 +25,7 @@ def check(text, **options):
 class WritingReporting(unittest.TestCase):
     def test_bound_brief_recovery(self):
         with tempfile.TemporaryDirectory() as folder:
-            project = Path(folder)
+            project = Path(folder).resolve()
             config = project / '.engineering-skills'
             config.mkdir()
             env = dict(os.environ, ENGINEERING_SKILLS_BINDING=str(config / 'binding.json'),

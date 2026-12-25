@@ -17,7 +17,7 @@ class LocalActivation(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        self.root = Path(work.name)
+        self.root = Path(work.name).resolve()
         self.home = self.root / "home"
         self.home.mkdir()
         self.project = self.root / "project with space"

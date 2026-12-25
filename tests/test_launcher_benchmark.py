@@ -45,7 +45,7 @@ class FixtureWorker:
 class BenchmarkAdapterTest(unittest.TestCase):
     def test_actual_score_replays_worker_calls_and_reuses_verified_measurements(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             docs = root/'skills/knowledge-curation/agents'
             docs.mkdir(parents=True)
             for role in ('question_writer','answer'):
@@ -74,7 +74,7 @@ class BenchmarkAdapterTest(unittest.TestCase):
 
     def test_refuses_locator_outside_packet_before_opening_it(self):
         with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp)/'sample.md'
+            source = Path(tmp).resolve()/'sample.md'
             response = dict(model='fixture',error='',note='',questions=[
                 dict(locators=[dict(file='/private/held-out.sql',line=1)])])
             ctx = mock.Mock(root=ROOT)
@@ -106,7 +106,7 @@ class BenchmarkAdapterTest(unittest.TestCase):
 
     def test_regression_precedes_unavailable_or_incomplete_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             ctx = mock.Mock(root=root,round=1)
             folder = Path('tmp/improvement-loop/rounds/round-1')
             prepared = dict(errors=[],suites={'before':{'failures':0,'errors':0},'after':{'failures':1,'errors':0}})

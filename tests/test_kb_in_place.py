@@ -39,7 +39,7 @@ class InPlaceTests(TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.receipts = self.root / 'receipts'
         self.receipts.mkdir()
         self.plan = {'version': 1, 'kind': 'identity-only', 'unresolved_required_semantics': [],

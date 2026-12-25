@@ -27,7 +27,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_measurement_change_detection_uses_local_imports_without_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             kb = root / 'kb'
             kb.mkdir()
             (kb / 'benchmark.py').write_text('import scores\n')
@@ -53,7 +53,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_a_new_data_constant_of_a_measuring_module_is_a_measurement_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             (root / 'kb/limits').mkdir(parents=True)
             (root / 'kb/benchmark.py').write_text("LIMITS = 'kb/limits/new.json'\nABSENT = 'kb/absent.json'\n"
                                                   "SCRIPT = 'local.sql'\nOUTSIDE = '../outside.json'\n")
@@ -72,7 +72,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_only_collected_proposal_and_sibling_patch(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             file = Path('tmp/improvement-loop/loops/a/iteration-1/proposals/P-1.json')
             path = root / file
             path.parent.mkdir(parents=True)
@@ -98,7 +98,7 @@ class GitCustodyTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.git('init', '-q', '-b', 'master')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.invalid')
@@ -173,7 +173,7 @@ class RoundDecisionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
         self.ctx = SimpleNamespace(root=self.root, round=1, launch=1, seed=1)
         self.folder = phases.WORK / 'rounds/round-1'
         (self.root / self.folder).mkdir(parents=True)

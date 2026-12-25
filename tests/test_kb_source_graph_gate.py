@@ -69,7 +69,7 @@ class VerifiedSourceBindingTests(unittest.TestCase):
     def fixture(self, duplicate=False, ownerless=False, integer_lexical=None, same_owner=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        checkout = Path(temporary.name)
+        checkout = Path(temporary.name).resolve()
         base = checkout / 'kb/ontology-engineering'
         base.mkdir(parents=True)
         owners = ['one', 'one' if same_owner else 'two'] if duplicate else ['one']

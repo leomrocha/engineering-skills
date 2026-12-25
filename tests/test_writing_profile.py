@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class WritingProfile(unittest.TestCase):
     def test_defaults_documents_and_actual_lookup(self):
         with tempfile.TemporaryDirectory() as folder:
-            work = Path(folder)
+            work = Path(folder).resolve()
 
             def cli(*args, ok=True):
                 env = dict(os.environ, XDG_CONFIG_HOME=str(work / 'config'))
