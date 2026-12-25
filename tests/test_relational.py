@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -68,6 +69,9 @@ class Relational(unittest.TestCase):
         reply=json.loads(self.call('knowledge.py','--db',self.work/'kind.sqlite3','build','--seed',path))
         self.assertEqual((reply['inserted'],reply['statement_kind_not_stated']),(2,['X1']))
         self.assertIn('states no statement_kind for X1. The kind of these statements is unknown',reply['note'])
+        with closing(sqlite3.connect(self.work/'kind.sqlite3')) as db:
+            self.assertEqual(dict(db.execute('SELECT statement_id,statement_kind FROM source_statement')),
+                             dict(X1=None,X2='definition'))
 
     def test_bm25_import_restore_and_ranking(self):
         db = self.work/'fixture.sqlite3'

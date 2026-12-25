@@ -82,8 +82,8 @@ absent value sets the column resolution of the row. Values of gap_id:
   columns_without_rule   the columns of a table with a value and without a column of the map, with their counts.
   parent_without_relation  a parent column without propertyUrl.
   entity_without_kind    the entities without a kind: a .tabs source, no kb:kind in the map, or no subject_type or
-                         object_type that ENTITY_KINDS holds. The column kb_entity.kind takes no empty value: a stored entity keeps
-                         its kind, and a new entity gets the column value class.
+                         object_type that ENTITY_KINDS holds. A stored entity keeps its kind, and the column kb_entity.kind of a new
+                         entity stays empty.
   annotation_of_repeated_title  annotation columns whose title the table repeats. No fact takes their values, because
                          the table states no column that each of them describes.
   annotation_not_public  an annotation key that the public reply does not show.
@@ -1185,20 +1185,22 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
                 failures.clear()
         for gap_id, locator, reason in rules.gaps():
             gap(gap_id, locator, reason)
-        # A stored entity keeps its kind. The column takes no empty value for a new entity.
-        unknown = [entity for entity, kind in connection.execute(
+        # A stored entity keeps its kind. The column of a new entity stays empty. An import of an earlier version stored
+        # class for an entity without a kind.
+        without = list(connection.execute(
             'SELECT i.entity_id,k.kind FROM import_entity i LEFT JOIN kb_entity k USING(entity_id) WHERE i.kind IS NULL '
-            'ORDER BY i.ord') if kind in (None, 'class')]
-        connection.execute("UPDATE import_entity SET kind=coalesce((SELECT k.kind FROM kb_entity k WHERE "
-                           "k.entity_id=import_entity.entity_id),'class') WHERE kind IS NULL")
+            "AND (k.kind IS NULL OR k.kind='class') ORDER BY i.ord"))
+        unknown = [entity for entity, _ in without]
+        earlier = sum(kind is not None for _, kind in without)
         if unknown:
             cause = (f"the map states no kb:kind for {', '.join(tables_without_kind)}" if tables_without_kind else
                      'a .tabs source states no kind' if Path(entry['file']).suffix.lower() == '.tabs' else
                      'the source states no subject_type or object_type that gives a kind')
             gap('entity_without_kind', 'kb_entity.kind',
-                f'this source gives no kind for {len(unknown)} entities, for example {unknown[0]}: {cause}. The column '
-                'kb_entity.kind takes no empty value and holds class for them. The database does not show if another '
-                'source states class, so the kind is unknown')
+                f'this source gives no kind for {len(unknown)} entities, for example {unknown[0]}: {cause}. The '
+                f'column kb_entity.kind is empty for {len(unknown) - earlier} of them'
+                + (f'. It holds class for {earlier} of them from an earlier load, and the database does not show if a '
+                   'source states class, so their kind is unknown' if earlier else ''))
         append_errors(out, 'import', source_id, failures)
         # The meaning IDs of the new import, then the records of an earlier import that the new import gives no more.
         ontology.use_as_of(connection, as_of)

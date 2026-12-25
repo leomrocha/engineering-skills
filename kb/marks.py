@@ -38,7 +38,7 @@ CASES = {
     'definition_missing': dict(
         text='A source names the term of the meaning, and no source gives its definition: the definition is empty.',
         table='kb_meaning', key='meaning_id', column='definition_mark',
-        condition="definition='' AND definition_kind='textual'",
+        condition="definition='' AND definition_kind IS NOT 'logical'",
         default_terms=('obo:IAO_0000123',),
         labels=('metadata incomplete',),
     ),

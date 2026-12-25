@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS kb_domain(
 CREATE TABLE IF NOT EXISTS kb_entity(
   entity_id TEXT PRIMARY KEY,
   iri TEXT UNIQUE,
-  kind TEXT NOT NULL CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept','rdf_property')),
+  -- Null when no source states the kind of the entity.
+  kind TEXT CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept','rdf_property')),
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','deprecated')),
   replaced_by TEXT REFERENCES kb_entity,
   valid_from TEXT,
@@ -90,7 +91,8 @@ CREATE TABLE IF NOT EXISTS kb_meaning(
   entity_id TEXT NOT NULL REFERENCES kb_entity,
   domain_id TEXT NOT NULL REFERENCES kb_domain,
   definition TEXT NOT NULL,
-  definition_kind TEXT NOT NULL DEFAULT 'textual' CHECK(definition_kind IN ('textual','logical')),
+  -- Null when no record states the kind of the definition.
+  definition_kind TEXT CHECK(definition_kind IN ('textual','logical')),
   authority TEXT NOT NULL CHECK(authority IN ('domain_passage','domain_reference','general_reference')),
   passage_id TEXT REFERENCES src_source_passage,
   reference_title TEXT,

@@ -701,15 +701,25 @@ class FixedSchemaTest(unittest.TestCase):
             ontology.load(db, dict(entities=[dict(entity_id='t:A', kind='individual')]))
         columns = {'code': 'code', 'label': 'label'}
         self.import_map('code,label\nA,pump\nB,valve\n', columns, **{'kb:kind': None})
-        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': 'individual', 't:B': 'class'})
+        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': 'individual', 't:B': None})
         [reason] = self.reasons()
         self.assertIn('this source gives no kind for 1 entities, for example t:B: the map states no kb:kind for t.csv',
                       reason)
-        self.assertIn('does not show if another source states class, so the kind is unknown', reason)
+        self.assertIn('The column kb_entity.kind is empty for 1 of them', reason)
         self.assertEqual(self.rows('SELECT gap_id FROM src_review_gap'), [('entity_without_kind',)])
         self.import_map('code,label\nA,pump\nB,valve\n', columns)
+        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': 'individual', 't:B': 'class'})
         self.assertEqual(self.reasons(), [])
         self.assertEqual(self.rows('SELECT resolution IS NULL FROM src_review_gap'), [(0,)])
+
+    def test_a_class_of_an_earlier_import_without_a_kind_is_named_as_unknown(self):
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='t:B', kind='class')]))
+        self.import_map('code,label\nA,pump\nB,valve\n', {'code': 'code', 'label': 'label'}, **{'kb:kind': None})
+        self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': None, 't:B': 'class'})
+        [reason] = self.reasons()
+        self.assertIn('this source gives no kind for 2 entities', reason)
+        self.assertIn('kb_entity.kind is empty for 1 of them. It holds class for 1 of them from an earlier load', reason)
 
     def test_xlsx_xls_and_parquet_sources_through_their_map(self):
         import openpyxl

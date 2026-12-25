@@ -130,7 +130,7 @@ import sys
 import passages
 import paths
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
-from relational import identity, insert as insert_legacy
+from relational import allow_empty_kinds, identity, insert as insert_legacy
 import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
@@ -1067,7 +1067,9 @@ def upgrade(db, sources=None):
        retag_definitions then gives each item of the tag und of definitions and examples the tag of steps b and c
        of DefinitionLanguages. A repeated run writes nothing.
     7. tmp_build_form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
-    8. kb_reasoning_run.fact_digest (null on each existing row), and tmp_build_term_candidate takes a null method and a null
+    8. source_statement.statement_kind, kb_entity.kind and kb_meaning.definition_kind take null (relational.allow_empty_kinds,
+       which create runs).
+    9. kb_reasoning_run.fact_digest (null on each existing row), and tmp_build_term_candidate takes a null method and a null
        count of occurrences (upgrade_candidates).
     create then gives each rule pin of the resource layer its record in kb_inference_rule (pinned_rule_records).
     """
@@ -1243,6 +1245,7 @@ def create(db, sources=None):
             migrate_rdf_property_kind(db)
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
     add_time_columns(db)
+    allow_empty_kinds(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
@@ -1352,8 +1355,8 @@ def migrate(db, sources=None):
 # Table: (key columns, columns that load can set when they are null).
 FILLABLE = {'src_source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'src_entity_occurrence': (('occurrence_id',), ('meaning_id',)),
-            'kb_meaning': (('meaning_id',), ('valid_until',)),
-            'kb_entity': (('entity_id',), ('replaced_by', 'valid_until')),
+            'kb_meaning': (('meaning_id',), ('definition_kind', 'valid_until')),
+            'kb_entity': (('entity_id',), ('kind', 'replaced_by', 'valid_until')),
             'kb_fact': (('fact_id',), ('valid_until', 'annotations')),
             SUPPORT_TABLE: (('fact_id', 'passage_id', 'support_key'), ('valid_until', 'annotations')),
             'kb_inference_rule': (('rule_id', 'version'), ('valid_until',))}
@@ -1436,8 +1439,8 @@ def merge_meaning_values(db, record):
 def insert_or_fill(db, table, values, defaults=(), counted=None):
     """Insert a row. For an existing key, set the fillable columns that are null.
 
-    Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, valid_until and annotations of a fact and of a row of src_fact_passage, and
+    Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, definition_kind and
+    valid_until of a meaning, kind, replaced_by and valid_until of an entity, valid_until and annotations of a fact and of a row of src_fact_passage, and
     kb_inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only. The columns of MERGEABLE (meaning.definitions and examples) take the new
     language values of the call after the stored values (merge_language_values); the stored values stay. A new
@@ -1820,6 +1823,24 @@ NO_TRIAGE_RULES = ('load takes no list triage_rules: write the triage rules into
                    'the database and run triage')
 
 
+ABSENT_KINDS = ('No record states the kind of these records, so the column stays empty. An entity without a kind has no type in the '
+                'OWL export, and no check of a class or of a property reads it.')
+
+
+def absent_kinds(db, records):
+    """The key absent_kinds of the reply of a load, or nothing: the stored entities without a kind and the stored meanings
+    without a definition_kind among the accepted records, a list of (list field, record)."""
+    found = {}
+    for field, table, key, column in (('entities', 'kb_entity', 'entity_id', 'kind'),
+                                      ('meanings', 'kb_meaning', 'meaning_id', 'definition_kind')):
+        ids = json.dumps([record[key] for name, record in records if name == field])
+        rows = [r[0] for r in db.execute(f'SELECT {key} FROM {table} WHERE {key} IN (SELECT value FROM json_each(?)) '
+                                         f'AND {column} IS NULL ORDER BY 1', (ids,))]
+        if rows:
+            found[f'{table}.{column}'] = rows
+    return dict(absent_kinds=dict(note=ABSENT_KINDS, **found)) if found else {}
+
+
 def _records(data, field):
     """The records of one list of a load file. namespaces is an object: each pair (prefix, IRI) counts as a record."""
     records = data.get(field, ())
@@ -1857,16 +1878,16 @@ def _load_record(db, field, record, correction_index):
         insert(db, 'kb_domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
     elif field == 'entities':
         e = record
-        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'),
+        insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e.get('kind'), e.get('status', 'active'),
                                          e.get('replaced_by'), e.get('valid_from'), e.get('valid_until')),
-                       _absent(e, status='status'))
+                       _absent(e, status='status', kind='kind'))
     elif field == 'meanings':
         m = record
         stored = db.execute('SELECT definition,definitions,examples FROM kb_meaning WHERE meaning_id=?',
                             (m['meaning_id'],)).fetchone()
         text, definitions, examples = meaning_definitions(m, stored)
         insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], text,
-                                          m.get('definition_kind', 'textual'), m['authority'], m.get('passage_id'),
+                                          m.get('definition_kind'), m['authority'], m.get('passage_id'),
                                           m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
                                           m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'), None,
                                           definitions, examples),
@@ -1999,6 +2020,7 @@ def load(db, data, sources=None):
             result['closed_statements'] = list(db.closed_statements)
         if db.skipped_dates:
             result['skipped_dates'] = list(db.skipped_dates)
+    result.update(absent_kinds(db, [(field, record) for field in ('entities', 'meanings') for record in data.get(field) or ()]))
     return result
 
 
@@ -2222,7 +2244,8 @@ class RecordLoader:
             append_lines(error_log, lines)
         dates = {name: rows for name in ('closed_statements', 'skipped_dates') if (rows := getattr(db, name, None))}
         return dict(loaded=loaded, stored=stored, refused=[x for x in lines if not x['waiting']],
-                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks, **dates)
+                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks, **dates,
+                    **absent_kinds(db, accepted))
 
     def _lines(self, left, source_id, file):
         refused = {record[OWN_KEYS[field]] for field, record, _ in left if field in OWN_KEYS
@@ -3616,7 +3639,7 @@ def export_turtle(db, include_derived=False):
     meaning gets skos:definition and skos:example. An entity with several meanings gets one kb:hasMeaning node per
     meaning, with skos:definition, skos:example and kb:inDomain. The definitions and the examples come from the JSON
     columns of kb_meaning (definition_values), one literal per value, with its language tag; the tag 'und' gives a
-    literal without a tag. A meaning without definition gets the definition "".
+    literal without a tag. A meaning without definition gets the definition "". An entity without a kind gets no type.
     """
     from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
 
@@ -3638,7 +3661,7 @@ def export_turtle(db, include_derived=False):
         # Explicit OWL declarations, when present, are exported by the fact loop.
         if kind in ('object_property', 'datatype_property', 'annotation_property') and expand(entity) in generic_properties:
             continue
-        if kind == 'individual' and expand(entity) in shacl_instances:
+        if kind is None or kind == 'individual' and expand(entity) in shacl_instances:
             continue
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
@@ -4485,6 +4508,9 @@ def _run(a, db, data, as_of, writes, values):
             with a.file.open('x') as out:
                 out.write(export_turtle(db, a.derived))
             result = dict(written=str(a.file))
+            untyped = [r[0] for r in db.execute('SELECT entity_id FROM kb_entity WHERE kind IS NULL ORDER BY 1')]
+            if untyped:
+                result['absent_kinds'] = dict(note=ABSENT_KINDS, **{'kb_entity.kind': untyped})
         else:
             raise ValueError(f'unknown command {a.action}')
         if a.action in ('query', 'cq'):
