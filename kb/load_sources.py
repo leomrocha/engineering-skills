@@ -332,10 +332,47 @@ def _page_stages(out, manifest, records, media_rows, recovery_rejected):
              for stage, found in stages.items()}, errors)
 
 
-def _check_record_keys(records):
+def _record_defects(records, source_id, passage_ids=None):
+    """The records that no import of this batch can load: a list as _check_record_keys gives it. A record is no JSON object,
+    a fact has another object_kind than entity and literal, or a record cites a passage of another source.
+    passage_ids: the passages of the source that the batch and the destination hold, or None. With them, a record that
+    cites another passage of the source is in the list too. An occurrence and a fact need a passage."""
+    refused = []
+    for field in ontology.RECORD_LISTS:
+        for index, record in enumerate(records.get(field, []) if field != 'namespaces' else ()):
+            name = text = None
+            if not isinstance(record, dict):
+                text = 'the record is no JSON object'
+            elif field == 'facts' and record.get('object_kind', 'entity') not in ('entity', 'literal'):
+                name, text = 'object_kind', "object_kind must be 'entity' or 'literal'"
+            elif field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
+                passage = record.get('passage_id')
+                if passage is not None and not str(passage).startswith(f'psg:{source_id}:'):
+                    text = f'the record cites a passage outside the source of the batch: {passage}'
+                elif passage_ids is not None and passage not in passage_ids and (
+                        passage is not None or field in ('occurrences', 'facts')):
+                    text = ('the record names no passage of the source' if passage is None else
+                            f'passage_id {passage} is not stored')
+                name = 'passage_id' if text else None
+            if text:
+                refused.append(dict(list=field, index=index, record_id=ontology.RecordLoader._ident(field, record),
+                                    field=name, error=text, waiting=text.endswith('is not stored')))
+    return refused
+
+
+def _without(records, refused):
+    """records without the records of refused. The other records stay the same objects."""
+    left = {(row['list'], row['index']) for row in refused}
+    return {field: [row for index, row in enumerate(rows) if (field, index) not in left]
+            if field in ontology.RECORD_LISTS and field != 'namespaces' else rows for field, rows in records.items()}
+
+
+def _check_record_keys(records, refused=()):
     """The records that lack a key which ontology.load reads or break a constraint of one row: a list of
     {list, index, record_id, field, error, waiting}. Each record runs through the loader on a new empty database.
-    Other errors depend on rows of the destination, and the import reports them."""
+    Other errors depend on rows of the destination, and the import reports them. refused: records that are in such a list
+    already."""
+    skip = {(row['list'], row['index']) for row in refused}
     refused = []
     with tempfile.TemporaryDirectory() as folder:
         db = ontology.open_db(Path(folder) / 'check.sqlite3', 'init')
@@ -345,6 +382,8 @@ def _check_record_keys(records):
                 if field == 'namespaces':
                     continue
                 for index, record in enumerate(records.get(field, [])):
+                    if (field, index) in skip:
+                        continue
                     name = None
                     try:
                         with db:
@@ -843,6 +882,10 @@ def inspect_batch(batch, *, corrected=False):
     elif manifest.get('refused_records') and manifest['status'] in ('ready', 'importing'):
         result['records_error'] = _refusal_text(manifest['refused_records'])
         result['refused_records'] = manifest['refused_records']
+    defects = _record_defects(records, manifest['source_id'])
+    if defects and manifest['status'] in ('awaiting-pdf', 'prepared'):
+        result['records_error'], result['refused_records'] = _refusal_text(defects), defects
+    records = _without(records, defects)
     result['record_counts'] = _record_counts(records)
     result['unresolved_subjects'] = _unresolved_subjects(records)
     if coverage:
@@ -1084,7 +1127,7 @@ def _validate_record_shape(data):
         if field == 'source_projection':
             continue
         rows = data.get(field, [])
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        if not isinstance(rows, list):
             raise ValueError(f'records.{field} must be a list of objects')
 
 
@@ -1182,7 +1225,7 @@ def _validate_source_projection(records, root, manifest):
             raise ValueError('location_keys must be a list')
         selected = {prefix + key for key in keys if isinstance(key, str)}
         for row in records.get('passages', []):
-            passage_id = row.get('passage_id')
+            passage_id = row.get('passage_id') if isinstance(row, dict) else None
             if isinstance(passage_id, str) and passage_id.startswith(prefix) and passage_id not in selected:
                 raise ValueError(f'original passage lacks a current reviewed selection: {passage_id}')
     if 'source_projection' not in records:
@@ -1284,13 +1327,6 @@ def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=Non
     return {key: sorted(values) for key, values in catalog_checks.items()}
 
 
-def _validate_batch_relation_kinds(records):
-    """Reject explicit relation kinds outside the ontology's stored entity/literal values."""
-    for index, fact in enumerate(records.get('facts', [])):
-        if 'object_kind' in fact and fact['object_kind'] not in ('entity', 'literal'):
-            raise ValueError(f"facts[{index}].object_kind must be 'entity' or 'literal'")
-
-
 def mark_batch_ready(batch, media_root=None):
     """Pin the reviewed artifacts of a prepared batch. In phase source-loaded, accept a corrected records.json after
     the loader refused the pinned records: the source, the spans, media.jsonl and review.json keep their pins."""
@@ -1317,14 +1353,15 @@ def _mark_batch_ready(root, media_root):
     for language in review.get('language_tags', {}).values():
         acquire.language_tag(language)
     _validate_record_shape(records)
-    _validate_batch_relation_kinds(records)
     projected = _validate_source_projection(records, root, manifest)
     before_projection_passages = len(records.get('passages', []))
     _ensure_projection_passages(records, projected)
     _validate_record_shape(records)
     if corrected:
         _check_correction(manifest, records)
-    refused_records = _check_record_keys(records)
+    refused_records = _record_defects(records, manifest['source_id'])
+    usable = _without(records, refused_records)
+    refused_records += _check_record_keys(records, refused_records)
     if refused_records and len(refused_records) == sum(len(records.get(field, ())) for field in ontology.RECORD_LISTS):
         raise ValueError(f'records.json holds no record that the import can load. {_refusal_text(refused_records)}')
     inspect_batch(root, corrected=corrected)
@@ -1363,17 +1400,8 @@ def _mark_batch_ready(root, media_root):
         if (extract.pdf_folder(out, manifest['source_id']) / extract.WINDOW_DIR).exists():
             raise ValueError('PDF batch still contains unprocessed temporary window files')
     span_rows = _batch_span_rows(out, manifest['source_id'])
-    manual_passages = _validate_manual_passages(records, manifest['source_id'], span_rows, coverage)
+    manual_passages = _validate_manual_passages(usable, manifest['source_id'], span_rows, coverage)
     available_passages = set(span_rows) | set(manual_passages)
-    for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
-        for row in records.get(field, []):
-            passage_id = row.get('passage_id')
-            if passage_id is not None and not passage_id.startswith(f"psg:{manifest['source_id']}:"):
-                raise ValueError(f'{field} record references passage outside source batch: {passage_id}')
-            if passage_id is not None and passage_id not in available_passages:
-                # Previously imported selected-source pages remain valid citations for a widened retry. The
-                # coordinator checks their existence before the first source commit.
-                continue
     media_rows = _read_media_rows(root / manifest['media'])
     catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
                                            allowed_passages=available_passages, media_root=media_root)
@@ -1711,9 +1739,10 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                           or 'loaded_records' in state and _digests(records) - set(state['loaded_records'])):
                         # Each record that the destination does not hold gets an attempt. The loaded records stay equal.
                         manifest.update(phase='source-loaded', status='importing')
-                manual_passages = _validate_manual_passages(records, entries[0]['id'], span_rows, coverage, db)
+                usable = _without(records, _record_defects(records, entries[0]['id']))
+                manual_passages = _validate_manual_passages(usable, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
-                _validate_batch_records(records, db, entries[0]['id'], planned_passages)
+                defects = _batch_record_defects(records, db, entries[0]['id'], planned_passages)
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 if manifest['phase'] == 'prepared':
@@ -1735,7 +1764,8 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                     # This attempt can commit the records, so the receipt drops the earlier refusal first.
                     _save_import_phase(root, manifest, target, destination, db, inputs)
                 evidence_differs = _keep_stored_evidence(db, ontology_records)
-                report = ontology.RecordLoader(db, sources).load(ontology_records, source_id=entries[0]['id'])
+                report = ontology.RecordLoader(db, sources).load(_without(ontology_records, defects), source_id=entries[0]['id'])
+                defective = {(row['list'], row['index']): row for row in defects}
                 # The loader keeps the record objects. A pair of namespaces is a new object: its prefix is the key.
                 left = {line['record_id'] if line['table'] == 'kb_namespace' else id(line['record']): line
                         for line in report['refused'] + report['waiting']}
@@ -1743,7 +1773,9 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                 for field in ontology.RECORD_LISTS:
                     for index, record in enumerate(ontology._records(ontology_records, field) or ()):
                         line = left.get(record[0] if field == 'namespaces' else id(record))
-                        if line is None:
+                        if (field, index) in defective:
+                            refused.append(defective[field, index])
+                        elif line is None:
                             loaded.append(_digest(field, record))
                         else:
                             refused.append(dict(list=field, index=index, record_id=line['record_id'],
@@ -1789,23 +1821,14 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         os.close(lock_fd)
 
 
-def _validate_batch_records(data, db, source_id, planned_passage_ids=()):
+def _batch_record_defects(data, db, source_id, planned_passage_ids=()):
+    """_record_defects with the passages of the source that the destination db or the batch holds."""
     _validate_record_shape(data)
-    _validate_batch_relation_kinds(data)
     lower = 'psg:' + source_id + ':'
     upper = lower[:-1] + ';'
     passage_ids = {row[0] for row in db.execute(
         'SELECT passage_id FROM src_source_passage WHERE passage_id>=? AND passage_id<?', (lower, upper))}
-    passage_ids.update(planned_passage_ids)
-    for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
-        for row in data.get(field, []):
-            pid = row.get('passage_id')
-            if pid is not None and pid not in passage_ids:
-                raise ValueError(f'{field} record references passage outside source batch: {pid}')
-    for field in ('occurrences', 'facts'):
-        for row in data.get(field, []):
-            if row.get('passage_id') not in passage_ids:
-                raise ValueError(f'{field} record requires a passage from the source batch')
+    return _record_defects(data, source_id, passage_ids.union(planned_passage_ids))
 
 
 def read_manifest(out):

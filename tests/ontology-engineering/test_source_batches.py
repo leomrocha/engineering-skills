@@ -510,7 +510,8 @@ class SourceBatchTest(unittest.TestCase):
         (invalid / 'records.json').write_text(json.dumps({'facts': [fact]}), encoding='utf-8')
         rejected = self.run_batch_cli('mark-batch-ready', '--batch', invalid)
         self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
-        self.assertIn("facts[0].object_kind must be 'entity' or 'literal'", rejected.stderr)
+        self.assertIn("records.facts[0] ex:UnsupportedRelation ex:value source value: object_kind must be 'entity' or "
+                      "'literal'", rejected.stderr)
         manifest = json.loads((invalid / 'batch.json').read_text(encoding='utf-8'))
         self.assertEqual((manifest['status'], manifest['phase']), ('prepared', 'prepared'))
         self.assertNotIn('artifact_sha256', manifest)
@@ -525,12 +526,14 @@ class SourceBatchTest(unittest.TestCase):
         (legacy_ready / 'batch.json').write_text(json.dumps(legacy_manifest), encoding='utf-8')
         rejected_import = self.run_batch_cli('import-batch', '--batch', legacy_ready, '--db', self.db,
                                              '--kb-revision', 'revision-42')
-        self.assertEqual(rejected_import.returncode, 2, rejected_import.stdout + rejected_import.stderr)
-        self.assertIn("facts[0].object_kind must be 'entity' or 'literal'", rejected_import.stderr)
-        after = json.loads((legacy_ready / 'batch.json').read_text(encoding='utf-8'))
-        self.assertEqual((after['status'], after['phase']), ('ready', 'prepared'))
-        self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
-                                         'document_section': 0, 'src_source_passage': 0})
+        # The import loads the source and names the one record that it left out.
+        self.assertEqual(rejected_import.returncode, 0, rejected_import.stdout + rejected_import.stderr)
+        done = json.loads(rejected_import.stdout)
+        self.assertEqual((done['status'], done['next_action']), ('complete_with_refusals', 'mark-batch-ready'))
+        self.assertIn("object_kind must be 'entity' or 'literal'", done['records_error'])
+        self.assertEqual(self.counts()['source_document'], 1)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE origin='asserted'").fetchone(), (0,))
 
     def test_media_canonical_passage_dependencies_allow_extension_and_block_missing_ids(self):
         original = self.prepare('alpha')
@@ -1162,6 +1165,61 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(self.entities()['ex:Bare'], 'class')
         with self.assertRaisesRegex(ValueError, 'extraction must finish'):
             load_sources.mark_batch_ready(batch)
+
+    def test_a_defective_record_leaves_out_this_record_only(self):
+        db = ontology.open_db(self.db, 'load')
+        db.close()
+        beta = self.prepare('beta')
+        self.ready(beta)
+        self.import_batch(beta)
+        good = dict(triple=['ex:Good', 'ex:reportedValue', 'yes'], object_kind='literal', language='en',
+                    passage_id='psg:alpha:0001')
+        cases = {
+            'text': ('a text', None, 'the record is no JSON object'), 'null': (None, None, 'the record is no JSON object'),
+            'kind': (dict(good, object_kind='iri'), 'object_kind', "object_kind must be 'entity' or 'literal'"),
+            # The destination holds the passage of the other source.
+            'source': (dict(good, triple=['ex:Other', 'ex:reportedValue', 'no'], passage_id='psg:beta:0001'), 'passage_id',
+                       'the record cites a passage outside the source of the batch: psg:beta:0001'),
+        }
+        for name, (record, field, text) in cases.items():
+            with self.subTest(name):
+                batch = self.root / 'batches' / f'defect-{name}'
+                load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')
+                records = dict(facts=[record, good], entities=[dict(entity_id='ex:Good', kind='class'), 3])
+                self.write_records(batch, records)
+                wanted = [('entities', 1, None, 'the record is no JSON object'), ('facts', 0, field, text)]
+
+                def refused(state):
+                    self.assertIn('2 records stay out of the database. The other records load.', state['records_error'])
+                    self.assertIn(text, state['records_error'])
+                    return sorted((r['list'], r['index'], r['field'], r['error']) for r in state['refused_records'])
+                self.assertEqual(refused(load_sources.inspect_batch(batch)), wanted)
+                ready = load_sources.mark_batch_ready(batch)
+                self.assertEqual((ready['status'], refused(ready)), ('ready', wanted))
+                for _ in range(2):
+                    done = self.import_batch(batch)
+                    self.assertEqual((done['status'], refused(done)), ('complete_with_refusals', wanted))
+                    self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
+                    self.assertEqual(self.entities()['ex:Good'], 'class')
+                # The corrected file completes the batch.
+                self.write_records(batch, dict(facts=[good], entities=records['entities'][:1]))
+                load_sources.mark_batch_ready(batch)
+                done = self.import_batch(batch)
+                self.assertEqual(done['status'], 'complete')
+                self.assertNotIn('records_error', done)
+
+    def test_a_fact_of_a_passage_that_no_database_holds_waits_and_the_other_fact_loads(self):
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        records = json.loads((batch / 'records.json').read_text())
+        records['facts'].append(dict(records['facts'][0], triple=['ex:X', 'ex:reportedValue', 'no'], passage_id='psg:alpha:0999'))
+        self.write_records(batch, records)
+        self.ready(batch)
+        done = self.import_batch(batch)
+        [refused] = done['refused_records']
+        self.assertEqual((refused['list'], refused['index'], refused['waiting'], refused['error']),
+                         ('facts', 1, True, 'passage_id psg:alpha:0999 is not stored'))
+        self.assertEqual([row[2] for row in self.snapshot()['facts']], ['yes'])
 
     def test_a_media_reference_to_a_refused_passage_waits_and_the_other_reference_loads(self):
         batch = self.prepare('alpha')

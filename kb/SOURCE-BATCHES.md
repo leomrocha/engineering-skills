@@ -59,7 +59,7 @@
    The result also gives these fields. No file stores them: the command derives them from the batch files on each call.
 
    - `next_action`: the command for the next stage. `advance-batch-pdf` for status `awaiting-pdf`, `mark-batch-ready` for `prepared` (after the review), `prepare-batch` for a converted PDF without text (use another batch directory and `--pdf-pages`), `retry-batch-pdf-recovery` for a rejected recovery, `import-batch` for `ready` and `importing`, `mark-batch-ready` for `complete_with_refusals`, `null` for `complete`. The value does not replace the review.
-   - `refused_records` and `records_error`: the records of the pinned `records.json` that stay out of the database, as a list and as text. Each entry gives `list`, `index`, `record_id`, `field`, `error` and `waiting` (`true`: the record names a record that is not stored). `media` in `list` is a line of `media.jsonl`. The fields are present after `mark-batch-ready` for a record that the check refuses, and after an import that left out a record.
+   - `refused_records` and `records_error`: the records of the pinned `records.json` that stay out of the database, as a list and as text. Each entry gives `list`, `index`, `record_id`, `field`, `error` and `waiting` (`true`: the record names a record that is not stored). `media` in `list` is a line of `media.jsonl`. The fields are present before `mark-batch-ready` for a record that is no JSON object, has another `object_kind` or cites another source, after `mark-batch-ready` for each record that the check refuses, and after an import that left out a record.
    - `record_counts`: `literal_facts`, `relation_facts`, `facts_without_passage` and `rules` of `records.json`.
    - `unresolved_subjects`: each occurrence with `candidate_meaning_ids` and no `meaning_id`, with its passage and candidates.
    - `page_stages` (PDF): each physical page has one stage. Each stage gives `pages` and `action`. `action` is `null` when no work is required or the batch is `ready`, `importing` or `complete`.
@@ -91,7 +91,14 @@
      --batch path/to/batches/SOURCE_ID --media-root path/to/media
    ```
 
-   The command names each record that lacks a key of `ontology.load` or breaks a `CHECK` or `NOT NULL` constraint in `refused_records`, and accepts the batch: the import loads the other records. A `records.json` in which the check refuses each record gives no ready batch. The check runs on a new empty database. The import checks the references to stored rows.
+   The command names each of these records in `refused_records` and accepts the batch. The import loads the other records.
+
+   - A record that is no JSON object.
+   - A fact with an `object_kind` other than `entity` and `literal`.
+   - A record that cites a passage of another source.
+   - A record that lacks a key of `ontology.load` or breaks a `CHECK` or `NOT NULL` constraint.
+
+   A `records.json` in which the check refuses each record gives no ready batch. The check runs on a new empty database. The import checks the references to stored rows.
 
    The command applies `media_reference.normalize()` to each media row before it pins a ready revision. The existing segment types include `figure`. Table image regions use `figure` because `table` is not a media segment type. Invalid metadata or segment types leave the batch in its prior state and leave the canonical database unchanged.
 
