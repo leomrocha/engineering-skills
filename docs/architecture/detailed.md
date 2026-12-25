@@ -256,7 +256,7 @@ The cognitive and clinical papers describe human memory. For software behavior, 
 
 ## 8. Benchmark data flow
 
-The benchmark runs offline and starts no language model of a provider. Each page value goes back to one saved observation.
+The benchmark runs offline and starts no language model of a provider. The separate command `eng_sk benchmark --levels` makes model calls and keeps its own results in `_local/benchmarks/levels`. Each page value goes back to one saved observation.
 
 ```mermaid
 flowchart LR

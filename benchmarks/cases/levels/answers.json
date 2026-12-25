@@ -1,0 +1,729 @@
+{
+ "version": 1,
+ "answers": {
+  "release-approval": {
+   "fields": {
+    "change_class": {
+     "value": "A",
+     "misread": [
+      {
+       "value": "B",
+       "reason": "The answer ignores that the exception for additive changes does not apply at criticality level 1."
+      }
+     ]
+    },
+    "approvals": {
+     "value": 3,
+     "misread": [
+      {
+       "value": 2,
+       "reason": "The value belongs to class B or to edition 4."
+      }
+     ]
+    },
+    "may_enter_on_planned_date": {
+     "value": "no",
+     "misread": [
+      {
+       "value": "yes",
+       "reason": "The waiver ended on 2026-10-22, or the class is wrong."
+      }
+     ]
+    },
+    "first_permitted_date": {
+     "value": "2026-11-01",
+     "misread": [
+      {
+       "value": "2026-10-23",
+       "reason": "The freeze lasts until the last day of the month and the waiver has ended."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "2026-10-22",
+    "2026-10-20",
+    "2026-10-31",
+    "15 days",
+    "13 days",
+    "9 days",
+    "12 days"
+   ],
+   "reason": "CR-204 adds a column, which edition 5 calls additive (CP-31 edition 5 section 3). The service ledger has the criticality level 1 since 2026-06-15 (SR-12 section 1), so the exception does not apply and the change is class A. Class A needs 3 approvals (section 4). 2026-10-23 lies in the freeze from the 20th day (section 5). The waiver of 2026-10-09 is valid for 14 days with the day of issue as day 1, so its last day is 2026-10-22 (section 6). The first day after the freeze is 2026-11-01.",
+   "follows": {
+    "approvals": [
+     "change_class"
+    ],
+    "may_enter_on_planned_date": [
+     "change_class"
+    ],
+    "first_permitted_date": [
+     "change_class",
+     "may_enter_on_planned_date"
+    ]
+   }
+  },
+  "valve-retest": {
+   "fields": {
+    "set_pressure_bar": {
+     "value": 46
+    },
+    "counts_as_corrosive_service": {
+     "value": "no",
+     "misread": [
+      {
+       "value": "yes",
+       "reason": "The answer ignores the rupture disc with a pressure gauge."
+      }
+     ]
+    },
+    "interval_months": {
+     "value": 24,
+     "misread": [
+      {
+       "value": 12,
+       "reason": "The interval belongs to corrosive service, and the rupture disc removes it."
+      },
+      {
+       "value": 36,
+       "reason": "The answer ignores the set pressure above 40 bar."
+      }
+     ]
+    },
+    "next_test_due": {
+     "value": "2027-03-12",
+     "misread": [
+      {
+       "value": "2026-03-12",
+       "reason": "The date follows from 12 months."
+      },
+      {
+       "value": "2028-03-12",
+       "reason": "The date follows from 36 months."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "4.0 MPa",
+    "46 bar",
+    "40 bar"
+   ],
+   "reason": "The medium HN-4 is corrosive (MD-2). V-17 has a rupture disc, and the plant fitted the pressure gauge on 2026-02-10, so on 2026-09-01 the valve counts as non-corrosive (PM-08 section 4). 4.6 MPa is 46 bar, which is above 40 bar, so the interval is 24 months (section 3). The last test was on 2025-03-12 (TR-55), so the next one is due on 2027-03-12.",
+   "follows": {
+    "interval_months": [
+     "counts_as_corrosive_service",
+     "set_pressure_bar"
+    ],
+    "next_test_due": [
+     "interval_months"
+    ]
+   }
+  },
+  "bolt-wrench": {
+   "fields": {
+    "wrench": {
+     "value": "W3",
+     "misread": [
+      {
+       "value": "W1",
+       "reason": "The upper end of the accuracy band is above 50 kN."
+      },
+      {
+       "value": "W2",
+       "reason": "The preload is above 50 kN."
+      },
+      {
+       "value": "W4",
+       "reason": "The preload is below 42 kN."
+      }
+     ]
+    },
+    "preload_kN": {
+     "value": 46.31,
+     "tolerance": 0.1,
+     "misread": [
+      {
+       "value": 48.96,
+       "reason": "The value belongs to the wrench W1."
+      }
+     ]
+    },
+    "lowest_preload_kN": {
+     "value": 44.46,
+     "tolerance": 0.1,
+     "misread": [
+      {
+       "value": 47.0,
+       "reason": "The value belongs to the wrench W1."
+      }
+     ]
+    },
+    "highest_preload_kN": {
+     "value": 48.16,
+     "tolerance": 0.1,
+     "misread": [
+      {
+       "value": 50.92,
+       "reason": "The value belongs to the wrench W1."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "83.36 N·m",
+    "88.13 N·m",
+    "101.68 N·m",
+    "75 N·m",
+    "48.96 kN",
+    "47.0 kN",
+    "50.92 kN",
+    "56.49 kN",
+    "55.36 kN",
+    "57.62 kN",
+    "41.67 kN",
+    "39.17 kN",
+    "44.17 kN",
+    "80.02 N·m",
+    "86.69 N·m",
+    "84.6 N·m",
+    "91.65 N·m",
+    "99.65 N·m",
+    "103.72 N·m",
+    "70.5 N·m",
+    "79.5 N·m",
+    "0.012 m",
+    "0.0018 m"
+   ],
+   "reason": "K is 0.15 for a zinc-plated bolt with the lubricant M (LB-1), and d is 0.012 m. The torques are 88.13, 101.68, 83.36 and 75 N·m (WR-2). The preloads F = T / (K × d) are 48.96, 56.49, 46.31 and 41.67 kN. With the accuracy, W1 reaches 50.92 kN and leaves the range. W3 lies between 44.46 kN and 48.16 kN, inside 42 kN to 50 kN (JR-9). W2 and W4 leave the range at the fixed torque.",
+   "follows": {
+    "preload_kN": [
+     "wrench"
+    ],
+    "lowest_preload_kN": [
+     "wrench",
+     "preload_kN"
+    ],
+    "highest_preload_kN": [
+     "wrench",
+     "preload_kN"
+    ]
+   }
+  },
+  "cable-current": {
+   "fields": {
+    "current_at_30C_A": {
+     "value": 148,
+     "misread": [
+      {
+       "value": 160,
+       "reason": "The design rule takes the lower value."
+      },
+      {
+       "value": 171,
+       "reason": "The value holds at 20 °C."
+      },
+      {
+       "value": 154,
+       "reason": "The design rule takes the lower value and no mean."
+      }
+     ]
+    },
+    "disagreeing_documents": {
+     "value": [
+      "CT-5",
+      "LR-18"
+     ]
+    },
+    "permitted_current_A": {
+     "value": 99.38,
+     "tolerance": 0.3,
+     "misread": [
+      {
+       "value": 107.44,
+       "reason": "The value follows from 160 A."
+      },
+      {
+       "value": 116.92,
+       "reason": "The value ignores the grouping."
+      },
+      {
+       "value": 125.8,
+       "reason": "The value ignores the ambient temperature."
+      }
+     ]
+    },
+    "carries_the_load": {
+     "value": "no",
+     "misread": [
+      {
+       "value": "yes",
+       "reason": "The load current of 104 A is above the permitted current."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "0.6715",
+    "107.44 A",
+    "116.92 A",
+    "125.8 A",
+    "126.4 A",
+    "4.62 A",
+    "3.44 A",
+    "12 A",
+    "154 A"
+   ],
+   "reason": "CT-5 gives 160 A and LR-18 gives 148 A for equal conditions, so they disagree (EP-2 section 1). TS-9 gives a value at 20 °C and has other conditions. The design uses the lower value, 148 A. The factors are 0.79 at 45 °C and 0.85 for two circuits in the tray P1 (EP-2, CL-7). 148 × 0.79 × 0.85 = 99.38 A, which is below the load of 104 A.",
+   "follows": {
+    "permitted_current_A": [
+     "current_at_30C_A"
+    ],
+    "carries_the_load": [
+     "permitted_current_A"
+    ]
+   }
+  },
+  "evidence-count": {
+   "fields": {
+    "independent_sources": {
+     "value": 2,
+     "misread": [
+      {
+       "value": 3,
+       "reason": "The count holds an edition, a repeated measurement or another version."
+      },
+      {
+       "value": 4,
+       "reason": "The count holds an edition, a repeated measurement or another version."
+      },
+      {
+       "value": 5,
+       "reason": "The count holds an edition, a repeated measurement or another version."
+      },
+      {
+       "value": 6,
+       "reason": "The count holds an edition, a repeated measurement or another version."
+      },
+      {
+       "value": 1,
+       "reason": "The count leaves out one independent measurement."
+      }
+     ]
+    },
+    "source_documents": {
+     "value": [
+      "BR-1",
+      "PT-2"
+     ]
+    },
+    "level": {
+     "value": "supported"
+    }
+   },
+   "derived": [],
+   "reason": "BR-1 measured version 3.1, and its two editions count one time (EG-3 section 1). PT-2 measured version 3.1. CN-7 only repeats BR-1 (section 2). IR-30 measured 3.0 and PT-4 measured 3.2 (section 3). Two independent sources give the level supported.",
+   "follows": {
+    "independent_sources": [
+     "source_documents"
+    ],
+    "level": [
+     "independent_sources"
+    ]
+   }
+  },
+  "joint-method": {
+   "fields": {
+    "method": {
+     "value": "blind rivet nut"
+    },
+    "removals": {
+     "value": 3
+    },
+    "insulating_washer": {
+     "value": "yes",
+     "misread": [
+      {
+       "value": "no",
+       "reason": "Aluminium and steel are different metals."
+      }
+     ]
+    },
+    "mass_g": {
+     "value": 4.6,
+     "misread": [
+      {
+       "value": 1.1,
+       "reason": "The value belongs to the blind rivet."
+      },
+      {
+       "value": 0.4,
+       "reason": "The value belongs to the adhesive bond."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "1.524 mm",
+    "3.524 mm",
+    "85 °C",
+    "15.24 mm",
+    "12 years",
+    "8 years",
+    "3.75"
+   ],
+   "reason": "The sheets have different metals, so spot welding does not fit. The access is from one side, so clinching does not fit. The service plan removes the panel, so an adhesive bond does not fit. The plan removes the panel at 4, 8 and 12 years, which is 3 removals, so a blind rivet with at most 2 removals does not fit. 0.06 in is 1.524 mm, at least 1.2 mm, so a blind rivet nut fits. The metals differ, so the screw needs an insulating washer. The mass is 4.6 g (JM-1, PR-6).",
+   "follows": {
+    "insulating_washer": [
+     "method"
+    ],
+    "mass_g": [
+     "method"
+    ],
+    "method": [
+     "removals"
+    ]
+   }
+  },
+  "change-trace": {
+   "fields": {
+    "affected_components": {
+     "value": [
+      "collector",
+      "store",
+      "aggregator",
+      "report",
+      "alarm",
+      "export"
+     ]
+    },
+    "number_of_affected_components": {
+     "value": 6
+    },
+    "tests": {
+     "value": [
+      "T-01",
+      "T-02",
+      "T-03",
+      "T-04",
+      "T-05",
+      "T-09"
+     ]
+    }
+   },
+   "derived": [],
+   "reason": "collector and aggregator read the message. store reads collector, report and alarm read store, export reads report, and each of them receives the field (AR-3). aggregator and alarm convert the field, so billing and pager are not affected (TP-9 section 2). The operator removed archive. TS-4 gives one test for each component.",
+   "follows": {
+    "number_of_affected_components": [
+     "affected_components"
+    ],
+    "tests": [
+     "affected_components"
+    ]
+   }
+  },
+  "relay-delay": {
+   "fields": {
+    "pickup_current_F3_A": {
+     "value": 300,
+     "misread": [
+      {
+       "value": 275,
+       "reason": "The setting 1.1 belongs to edition 1."
+      }
+     ]
+    },
+    "trip_delay_F3_s": {
+     "value": null,
+     "absent": [
+      "F3",
+      "trip|delay|setting"
+     ]
+    },
+    "smallest_difference_s": {
+     "value": 0.3,
+     "tolerance": 0.001,
+     "misread": [
+      {
+       "value": 0.1,
+       "reason": "The delays belong to edition 1."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "0.4 s",
+    "0.3 s"
+   ],
+   "reason": "The setting of F3 is 1.2 (SS-3 edition 2) and the primary current is 250 A (CT-1), so the pickup current is 300 A. SS-3 edition 2 points to SG-8 for the trip delay of F3, and SG-8 does not give it. Edition 1 gives 0.4 s for the old type, and SS-3 edition 2 excludes it. The differences are 0.4 s, 0.4 s and 0.3 s."
+  },
+  "gearbox-oil": {
+   "fields": {
+    "oil_size_50_total_l": {
+     "value": 2.7,
+     "tolerance": 0.001,
+     "misread": [
+      {
+       "value": 1.9,
+       "reason": "The value belongs to the mounting position B3."
+      },
+      {
+       "value": 1.35,
+       "reason": "The value belongs to one gearbox."
+      }
+     ]
+    },
+    "oil_size_63_l": {
+     "value": null,
+     "absent": [
+      "63",
+      "oil|quantity|volume|amount"
+     ]
+    },
+    "oil_line_total_l": {
+     "value": null,
+     "absent": [
+      "total"
+     ]
+    },
+    "oil_change_h": {
+     "value": 10000,
+     "misread": [
+      {
+       "value": 5000,
+       "reason": "The value ignores the synthetic oil."
+      },
+      {
+       "value": 20000,
+       "reason": "The value ignores the oil temperature."
+      },
+      {
+       "value": 40000,
+       "reason": "The value ignores the oil temperature."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "90 °C",
+    "20 K",
+    "5000 h",
+    "40000 h",
+    "2.7 l"
+   ],
+   "reason": "One gearbox of size 50 in the position V1 needs 1.35 l, so two need 2.70 l (GM-2, PO-14). GM-2 states \"on request\" for size 63 in the position V1, so this quantity and the total are absent. 363 K is 90 °C (OT-6). 20 K above 70 °C halves 20000 h two times to 5000 h, and synthetic oil doubles it to 10000 h.",
+   "follows": {
+    "oil_line_total_l": [
+     "oil_size_63_l",
+     "oil_size_50_total_l"
+    ]
+   }
+  },
+  "fuse-load": {
+   "fields": {
+    "rated_current_A": {
+     "value": 25,
+     "misread": [
+      {
+       "value": 32,
+       "reason": "The value is the holder size."
+      }
+     ]
+    },
+    "permitted_continuous_load_A": {
+     "value": 18,
+     "tolerance": 0.05,
+     "misread": [
+      {
+       "value": 23.04,
+       "reason": "The value follows from 32 A."
+      },
+      {
+       "value": 20,
+       "reason": "The value ignores the ambient temperature."
+      },
+      {
+       "value": 22.5,
+       "reason": "The value ignores the limit of 80 %."
+      }
+     ]
+    },
+    "load_A": {
+     "value": 20,
+     "tolerance": 0.05
+    },
+    "excess_A": {
+     "value": 2,
+     "tolerance": 0.05,
+     "misread": [
+      {
+       "value": -3.04,
+       "reason": "The value follows from 32 A."
+      },
+      {
+       "value": 0,
+       "reason": "The value ignores the ambient temperature."
+      },
+      {
+       "value": -2.5,
+       "reason": "The value ignores the limit of 80 %."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "22.5 A",
+    "20 A",
+    "18 A",
+    "4600 W",
+    "2 A",
+    "28.8 A",
+    "23.04 A",
+    "0.72",
+    "25.6 A",
+    "3.04 A"
+   ],
+   "premise": {
+    "wrong": "FU-20 gives F-7 a rated current of 32 A.",
+    "right": "FU-20 gives 25 A. 32 A is the holder size.",
+    "evidence": "FU-20 section 1",
+    "says": [
+     [
+      "25"
+     ]
+    ],
+    "number": "32",
+    "subject": [
+     "F-7",
+     "fuse",
+     "rated",
+     "FU-20"
+    ]
+   },
+   "reason": "FU-20 gives F-7 a rated current of 25 A, and 32 A is the holder size. At 50 °C the factor is 0.90, and the continuous load is at most 80 % (ED-11), so the permitted load is 25 × 0.90 × 0.80 = 18 A. The heater takes 4600 W / 230 V = 20 A for 8 h. The excess is 2 A.",
+   "follows": {
+    "rated_current_A": [
+     "premise"
+    ],
+    "permitted_continuous_load_A": [
+     "rated_current_A"
+    ],
+    "excess_A": [
+     "permitted_continuous_load_A",
+     "load_A"
+    ]
+   }
+  },
+  "log-retention": {
+   "fields": {
+    "retention_months": {
+     "value": 18,
+     "misread": [
+      {
+       "value": 24,
+       "reason": "Edition 3 gives 18 months."
+      },
+      {
+       "value": 12,
+       "reason": "Edition 2 holds only for records from before 2025-07-01."
+      }
+     ]
+    },
+    "deletion_date": {
+     "value": "2027-03-15",
+     "misread": [
+      {
+       "value": "2027-09-15",
+       "reason": "The date follows from 24 months."
+      },
+      {
+       "value": "2026-09-15",
+       "reason": "The date follows from 12 months."
+      }
+     ]
+    },
+    "steady_storage_GB": {
+     "value": 378,
+     "tolerance": 0.5,
+     "misread": [
+      {
+       "value": 486,
+       "reason": "The value follows from 24 months."
+      },
+      {
+       "value": 1296,
+       "reason": "The value ignores the compression."
+      },
+      {
+       "value": 324,
+       "reason": "The value compresses each log from the first day."
+      },
+      {
+       "value": 270,
+       "reason": "The value follows from 12 months."
+      }
+     ]
+    }
+   },
+   "derived": [
+    "540 days",
+    "510 days",
+    "72 GB",
+    "306 GB",
+    "0.6 GB",
+    "1296 GB",
+    "720 days",
+    "690 days",
+    "414 GB",
+    "486 GB",
+    "360 days",
+    "330 days",
+    "324 GB",
+    "1.5"
+   ],
+   "premise": {
+    "wrong": "Edition 3 doubled the retention time to 24 months.",
+    "right": "Edition 3 gives 18 months. Edition 2 gave 12 months.",
+    "evidence": "DP-4 edition 3 section 1",
+    "says": [
+     [
+      "18"
+     ]
+    ],
+    "number": "24",
+    "subject": [
+     "audit",
+     "retention",
+     "DP-4",
+     "edition 3",
+     "months"
+    ]
+   },
+   "reason": "Edition 3 gives 18 months for audit logs and applies from 2025-07-01, so it applies to the log of 2025-09-15 (DP-4). The deletion date is 2027-03-15. With months of 30 days the storage holds 540 days: 30 days × 2.4 GB and 510 days × 0.6 GB, which is 72 GB + 306 GB = 378 GB (LS-2).",
+   "follows": {
+    "retention_months": [
+     "premise"
+    ],
+    "deletion_date": [
+     "retention_months"
+    ],
+    "steady_storage_GB": [
+     "retention_months"
+    ]
+   }
+  },
+  "motor-plate": {
+   "fields": {
+    "rated_speed_per_min": {
+     "value": 1460
+    },
+    "rated_current_A": {
+     "value": 14.7,
+     "tolerance": 0.001
+    }
+   },
+   "derived": [],
+   "reason": "ML-2 section 1 gives both values in the line M-3."
+  }
+ }
+}

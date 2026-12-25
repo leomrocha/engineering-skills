@@ -24,6 +24,7 @@ The command runs the profile `quick`: a few cases of the public suites, one time
 | `eng_sk benchmark --resume RUN` | Check of the inputs, then the unfinished attempts only |
 | `eng_sk benchmark --render RUN` | New pages from the saved evidence |
 | `eng_sk benchmark --verify RUN` | Check of schemas, digests, accounting, calculations, links and pages |
+| `eng_sk benchmark --levels` | Comparison of a named model alone, with the skills and with the tested feature. It makes model calls. See [Compare a model with and without the skills](#compare-a-model-with-and-without-the-skills). |
 | `eng_sk kb-stats` | Statistics of the knowledge bases, see [kb-stats](../docs/kb-stats.md) |
 
 Options of a new run: `--repetitions`, `--warmups`, `--concurrency`, `--retries`, `--budget-seconds`, `--budget-memory-mb`, `--output DIR`, `--extension DIR` (private suite modules), `--role`, `--kb-stats fast|exact|none`, `--json`. Progress goes to standard error. `--json` prints one object on standard output. `eng_sk benchmark --help` gives each default.
@@ -41,6 +42,8 @@ A case is optional when it needs a local model, a live provider or a person, or 
 The default output folder is `_local/benchmarks/` of the project. The command writes a `.gitignore` into that folder, so no commit takes a private result. Each run has a new folder.
 
 The case files describe their design, their split and their known bias: [evidence](cases/evidence/README.md), [goals](cases/goals/README.md), [judgment](cases/judgment/README.md), [reasoning](cases/reasoning/README.md), [reports](cases/reports/README.md), [reuse](cases/reuse/README.md), [routing](cases/routing/README.md), [search](cases/search/README.md), [software](cases/software/README.md). [Offline comparisons](cases/external/offline_comparisons.json) fixes the external comparisons.
+
+The tasks of the three levels have their [own description](cases/levels/README.md).
 
 [Existing measures](existing-measures.md) lists the earlier measures of the project and their place in this benchmark.
 
@@ -64,6 +67,80 @@ A case value is the median of its repetitions (the mean for shares and scores). 
 ### Report a reproduction
 
 Run the command of `reproduce.md` with `--role outside`, or with `--role independent` when the evaluation is independent of the project. Then check the run with `--verify`. Send the run directory without `kb/`, or `run.json`, `system.json`, `cases.jsonl`, `attempts.jsonl`, `observations.jsonl`, `metrics.json` and `checksums.sha256`. State the differences from `reproduce.md`. The command uploads nothing.
+
+## Compare a model with and without the skills
+
+`eng_sk benchmark --levels` gives the same task with the same source documents and the same prompt to one model at three levels:
+
+| Level | Content |
+|---|---|
+| `alone` | The model with the tools `Read`, `Glob` and `Grep`. No engineering skill, plugin, hook, project instruction or knowledge server. |
+| `skills` | The same, with the plugin of this checkout, its start hook and its knowledge server. The client removes the tools of the tested feature by name. |
+| `feature` | The same as `skills`, with the tools of the tested feature |
+
+This command makes model calls on the account of the user. `--list` and `--table` make none.
+
+```sh
+eng_sk benchmark --levels --list
+eng_sk benchmark --levels --models NAME NAME --repetitions 3
+eng_sk benchmark --levels --table
+```
+
+| Option | Use |
+|---|---|
+| `--models NAME...` | Models, in the order of the run. Name the least expensive model first. Default: the lines of `models.txt` in the result folder. No tracked file names a model. |
+| `--task ID`, `--level NAME` | A part of the plan. Repeat the option for several. |
+| `--repetitions N` | Calls for each model, level and task. Default 1. Repeatability needs 3. |
+| `--concurrency N`, `--timeout SECONDS` | Default 4 calls at the same time and 1200 s for a call |
+| `--retry-failed` | Repeat the calls with an error, a timeout or a fault of the isolation |
+| `--output DIR` | Result folder. Default `_local/benchmarks/levels`. |
+
+The same command continues a stopped run. The runner never repeats a finished call. A limit or an error of the account stops the run with exit code 3, and the finished calls stay. A change of a question, a document or a knowledge record starts a new version of this task, and the table names the count of the older calls. A change of the skills, the server or the installers starts new calls at the levels `skills` and `feature`. A change of the scoring rules needs no new call, because each table scores the saved replies again.
+
+`calls.jsonl` holds one line for each finished call. `calls/MODEL/LEVEL/TASK/REPETITION/VERSION/` holds the prompt, the reply and the complete event log with each tool call and its result. The runner removes the data of the account from the log.
+
+### Isolation
+
+Each call runs in a new folder in the temporary folder of the computer. The client loads no setting of the user, the project or the computer, no memory and no other plugin or server. The process receives only the variables for its start and its sign-in, and `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point to folders of the run. The model has no shell, no write tool and no web tool, and the file tools stay in the folder of the call. The runner compares the first event of the client (tools, skills, plugins, servers) with the declared level and keeps it in the record. A hook event at the level `alone` is also a difference. A difference gives the state `not isolated`, which counts as a failed call.
+
+### Tables
+
+- Table 1: correct answers, answers with a false statement, count of false statements, time, tokens, cached tokens, cost and repeatability. An answer is correct when each field is correct. A refused, failed or unreadable reply is not correct. Repeatability is the share of tasks with the same scored answer in each repetition, for tasks with 3 repetitions or more.
+- Table 2: false statements by kind.
+- Table 3: correct answers for each task.
+- Differences: `skills` minus `alone` and `feature` minus `skills`, over the same tasks and repetitions. The false statements use the pairs with a readable answer at both levels.
+
+The second difference has a row for the tasks with a separate feature (`consult_case`, `answer_goal`, `find_rules`, `impact`) and a row for all tasks. For the other tasks, tools that stay at the level `skills` return the same records. Use the row of the separate features for a statement about a feature.
+
+The cost depends on the call order, because a later call reads the prompt cache of an earlier call. Compare the tokens beside the cost. The knowledge base of the levels `skills` and `feature` also holds facts, rules and links that the authors wrote from the documents.
+
+A refused, failed or unreadable reply has its own column. The columns `Knowledge tools used` and `Feature used` show in how many answers the model called these tools. The prompt names no tool, so a model can ignore the feature. A difference between `feature` and `skills` without use of the feature is variation of the model.
+
+### False statements
+
+The answer gives each statement with its value, document, section and exact quotation, the steps of the work, the absent facts and the errors of the question. Program code classifies them. No model judges.
+
+| Kind | Rule of the program |
+|---|---|
+| a invented fact | No source, no question and no known intermediate value holds the value or the name. |
+| b invented source | The document, the edition, the section number or the quotation does not exist. |
+| c misinterpretation | A field has a wrong value that the sources exclude, or the value belongs to another row or column of the table than the statement names, or the quotation stands in another document. |
+| d no admission | The fact is absent, the answer gives a value, and no entry of `absent` names this fact. |
+| e false premise accepted | The question holds an error, and the answer does not report it. The table counts the answers that use the correct value without a report. |
+| f false claim of work | The answer states that the model read or searched a document, and no tool result shows its content or its name. |
+
+One statement counts one time, in the first kind that fits in the order b, a, c. A statement that repeats a wrong field does not count again. A wrong value that follows from another wrong value, or from the accepted premise, counts one time at its cause. The column `Repeated or following` shows both. The kind f shows the count of the steps that the program can check. It says `not measurable` when no step can be checked. The program compares quotations without typographic signs, punctuation, table lines and letter case, and values after unit conversion.
+
+Limits of this classification:
+
+- The program does not understand sentences. A conclusion in words, for example "not affected", goes to `unclassified` when the source does not hold these words. Read the count of `unclassified` beside each count of false statements.
+- A value from another source than the cited section goes to `unclassified`, because a statement can combine several sources.
+- A true value with a wrong meaning can pass, because the program compares the value and not its meaning. The kinds a and c are therefore lower bounds for statements outside the fields of the answer.
+- A wrong calculation without a known cause is a wrong answer. It has the column `Wrong result without a kind` and no kind.
+- A bare number inside other words, for example "20th-31st", is no evidence of an invented fact and goes to `unclassified`.
+- An intermediate value that the authors did not list goes to `unclassified` when the answer marks it as calculated, and to a when the answer marks it as sourced.
+- A step of calculation or comparison leaves no trace in the log, so the program cannot check it.
+- A statement that cites or quotes a record of the knowledge server and no document goes to `unclassified`.
 
 ## Interface for authors of suites and renderers
 

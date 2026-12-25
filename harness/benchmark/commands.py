@@ -61,6 +61,8 @@ def parser():
     action.add_argument('--table', nargs='?', const='', metavar='RUN',
                         help='show the result table of a saved run; without RUN, of the latest run')
     action.add_argument('--verify', metavar='RUN', help='check a saved run against its raw observations')
+    action.add_argument('--levels', action='store_true', help='compare a model alone, with the skills and with the tested '
+                        'feature; makes model calls; see --levels --help')
     result.add_argument('--profile', choices=model.PROFILES)
     result.add_argument('--suite', action='append', default=[], metavar='NAME', help='run this suite; repeat for several')
     result.add_argument('--case', action='append', default=[], metavar='ID', help='run this case; repeat for several')
@@ -390,6 +392,11 @@ def verify_run(args, out):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if '--levels' in argv:
+        from .levels import main as levels
+
+        return levels([value for value in argv if value != '--levels'])
     options = parser()
     args = options.parse_args(argv)
     run_only = ('suite', 'case', 'seed', 'repetitions', 'warmups', 'concurrency', 'retries', 'role', 'kb_stats', 'profile')
