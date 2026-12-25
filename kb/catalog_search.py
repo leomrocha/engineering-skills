@@ -21,6 +21,7 @@ import shlex
 import unicodedata
 
 from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
+import excerpts
 from external_sources import PROVIDERS, query_edition
 from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
@@ -214,7 +215,7 @@ def _page_receipt(result, databases, catalog, args, before):
     term = query.get('term')
     # The order of these requests depends on the source text, so a page of an earlier order does not continue.
     order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
-    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'time_limit', 'related_limit', 'recovery_limit')}
+    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'excerpt_size', 'time_limit', 'related_limit', 'recovery_limit')}
     snapshot = _token([asked_for, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
         raise ValueError(SNAPSHOT_MISMATCH)
@@ -710,6 +711,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         limit = max(0, min(limit, args['_until'] - time.monotonic()))
     wire_limit, asked = reply_bytes(args, SEARCH_WIRE_LIMIT), args
     search_recovery.page_of(args)
+    excerpts.excerpt_size(args)
     if compact and compact_search_sources(args) is None:
         return compact_search_scope_gap(args, catalog)
     args = dict(args, page_size=size or 0, _requested=list(args.get('sources') or []))
@@ -769,7 +771,9 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     for state in result['sources']:
         state.update(published_copy(catalog.get(state['kb']), databases))
     result = _page_receipt(result, databases, catalog, args, before)
-    return compact_search_result(result, wire_limit, asked) if compact else result
+    if not compact:
+        return result
+    return excerpts.add_excerpts(compact_search_result(result, wire_limit, asked), databases, result['matches'], asked, wire_limit)
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
@@ -1910,7 +1914,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 stamp=_vector_stamp(db,vector_models) if mode in {'semantic','hybrid'} else None
                 key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
-                             ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes',
+                             ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes','excerpt_size',
                               'related_limit','related_offset','recovery_limit','recovery_offset')}])
             ranking,state=_known_ranking(key) or search_source(db,alias,info)
             if not args.get('_identities'):

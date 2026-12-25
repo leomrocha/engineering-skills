@@ -76,7 +76,7 @@ CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for a
 
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
-               'reply_bytes': ('integer', int), 'time_limit': ('number', (int, float)),
+               'reply_bytes': ('integer', int), 'excerpt_size': ('integer', int), 'time_limit': ('number', (int, float)),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
                'sources': ('array', list), 'aliases': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),

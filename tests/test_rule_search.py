@@ -476,7 +476,9 @@ class RelatedRules(unittest.TestCase):
                      f"'An outlet valve has the state {n}. {'Text. ' * 40}','Write it.','p-pause')" for n in range(40)))
         whole = self.call('search_kbs', 'T-9', detail='references', page_size=100, related_limit=0)
         small = self.call('search_kbs', 'T-9', detail='references', page_size=100, related_limit=0, reply_bytes=16384)
-        self.assertEqual(small['matches'], whole['matches'])
+        references = lambda reply: [{name: row[name] for name in row if not name.startswith('excerpt')} for row in reply['matches']]  # noqa: E731
+        self.assertEqual(references(small), references(whole))
+        self.assertEqual(small['excerpts']['total'], len(whole['matches']))
         shown, page = small['related_rules']['rules'], small['related_rules']['page']
         self.assertTrue(0 < len(shown) < len(whole['related_rules']['rules']) == 43)
         self.assertEqual((page['total'], page['next_offset'], page['has_more']), (43, len(shown), True))

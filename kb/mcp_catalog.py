@@ -14,6 +14,7 @@ import threading
 import time
 
 from collection_store import Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
+import excerpts
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
@@ -105,6 +106,8 @@ CATALOG_TOOLS = {
                    'rules in a source state counts the rules that another search leaves out. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
+                   'With detail references, excerpt gives the text of a match around the words of term; excerpt_total counts the '
+                   'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
                    'and stand outside the matches, each with its source and the reason of the relation. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
@@ -113,7 +116,7 @@ CATALOG_TOOLS = {
                    'filters and the passages of the entity give, each with its step, its basis and its limit. A record of recovery is '
                    'no match, and an empty search states nothing about the content of a publication. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit vector_models role_text related_limit related_offset recovery_limit recovery_offset', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes excerpt_size vector_limit vector_models role_text related_limit related_offset recovery_limit recovery_offset', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -225,6 +228,8 @@ ARGUMENTS.update({
                  'Example: 30000000.',
     'reply_bytes': 'Size limit of a compact reply in bytes; 0 means no limit. A larger page ends earlier and '
                    'page.next_offset leads on. Example: 500000.',
+    'excerpt_size': f'Count of characters of the text excerpt of each match with detail references; 0 gives the complete text. '
+                    f'Default {excerpts.EXCERPT}. Example: 1000.',
     'mode': 'Search mode: auto, exact, phrase, prefix, substring, wildcard, typo, hybrid or semantic. Leave it out for a question. Example: "auto".',
     'kinds': 'Record kinds: statement, passage, fact, resource, private, media or discovery; or rule alone. '
              'Example: ["passage"].',

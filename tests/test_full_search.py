@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from postgres_fixture import ELECTRICAL, ROOT, SOFTWARE, Project, knowledge_base  # noqa: E402
+import excerpts  # noqa: E402
 import mcp_catalog  # noqa: E402
 from resource_private import SCHEMA  # noqa: E402
 from resources import query  # noqa: E402
@@ -257,6 +258,107 @@ class NamedArguments(FileCase):
                 for detail in ('full', 'references'):
                     with self.subTest(args=args, detail=detail), self.assertRaisesRegex(ValueError, text):
                         call('search_kbs', term='fuse', sources=['bench'], detail=detail, **args)
+
+
+class Excerpts(FileCase):
+    def store(self, alias='texts', pages=1, count=3):
+        long = 'word ' * 400
+        path = self.project.root / f'{alias}.sqlite3'
+        with closing(sqlite3.connect(path)) as db:
+            for name in ('schema.sql', 'ontology.sql', 'discovery.sql'):
+                db.executescript((ROOT / 'kb' / name).read_text(encoding='utf-8'))
+            db.executescript("""
+                INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Fixture','Guide');
+                INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url)
+                    VALUES('ed','doc','v1','fixture','urn:guide');
+                INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','all');
+            """)
+            db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_text,statement_kind,scope,limits,status,acquisition) "
+                           "VALUES(?,'sec',?,'definition','','','active','fixture')",
+                           [(f's{n}', f'{long}The relief valve {n} opens. {long}') for n in range(count)] + [('short', 'A valve closes.')])
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator,summary) VALUES('told','sec','row 1','The valve summary.')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator,summary) VALUES('valve-page','sec','page 7',NULL)")
+            for n in range(pages):
+                db.execute("INSERT INTO discovery_source(source_id,edition_id,source_kind,discovery_status,text_status,ocr_status,updated_at) "
+                           "VALUES(?,'ed','pdf','ready','extracted_text','not_applicable','t')", (f'manual{n}',))
+                db.execute("INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,page_number,locator,title,"
+                           "content,ngram_text,discovery_status,text_status,ocr_status,created_at) VALUES(?,?,'ed',?,'pdf',7,'page 7','',?,'',"
+                           "'ready','extracted_text','not_applicable','t')", (f'd{n}', f'manual{n}', str(n) * 64, f'{long}A valve\n stands on the page.'))
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                       "VALUES('f','valve','partOf','pump','entity','asserted','told')")
+            db.commit()
+        return path
+
+    def search(self, call, **args):
+        reply = call('search_kbs', **{'term': 'valve', 'sources': ['texts'], 'detail': 'references', 'mode': 'auto', **args})
+        return reply, {row['id']: row for row in reply['matches']}
+
+    def test_each_reference_holds_a_short_text_around_the_word_of_the_request(self):
+        self.store()
+        self.files(texts='texts.sqlite3')
+        with self.server() as (call, _):
+            reply, rows = self.search(call)
+            self.assertNotIn('excerpts', reply)
+            self.assertEqual({'s0', 's1', 's2', 'short', 'told', 'f', 'd0'} - set(rows), set())
+            for name in ('s0', 's1', 's2', 'd0'):
+                with self.subTest(name=name):
+                    self.assertIn('valve', rows[name]['excerpt'])
+                    self.assertTrue(rows[name]['excerpt'].startswith('\u2026 '))
+                    self.assertLessEqual(len(rows[name]['excerpt']), 244)
+                    self.assertGreater(rows[name]['excerpt_total'], 2000)
+            for name, text in (('short', 'A valve closes.'), ('told', 'The valve summary.'), ('f', 'valve partOf pump')):
+                with self.subTest(name=name):
+                    self.assertEqual(rows[name]['excerpt'], text)
+                    self.assertNotIn('excerpt_total', rows[name])
+
+    def test_a_passage_without_text_takes_the_text_of_its_only_page_record(self):
+        for pages in (0, 1, 2):
+            path = self.store(f'texts{pages}', pages)
+            self.files(texts=path.name)
+            with self.subTest(pages=pages), self.server() as (call, _):
+                row = self.search(call, mode='exact', term='valve-page')[1]['valve-page']
+                self.assertEqual(row.get('excerpt_from'), 'd0' if pages == 1 else None)
+                self.assertEqual('excerpt' in row, pages == 1)
+
+    def test_the_size_of_the_text_is_the_choice_of_the_caller_and_keeps_the_snapshot(self):
+        self.store()
+        self.files(texts='texts.sqlite3')
+        with self.server() as (call, _):
+            first, rows = self.search(call, page_size=4, kinds=['statement'])
+            for size, least, most in ((1, 1, 5), (60, 30, 64), (239, 200, 243), (5000, 4000, 4100), (0, 4000, 4100)):
+                with self.subTest(size=size):
+                    reply, other = self.search(call, page_size=4, kinds=['statement'], excerpt_size=size, snapshot=first['page']['snapshot'])
+                    self.assertEqual(list(other), list(rows))
+                    length = len(other['s0']['excerpt'])
+                    self.assertTrue(least <= length <= most, length)
+                    self.assertEqual('excerpt_total' in other['s0'], size not in (0, 5000))
+            for size in (-1, 1.5, True, 'long'):
+                with self.subTest(size=size), self.assertRaisesRegex(ValueError, 'excerpt_size'):
+                    self.search(call, excerpt_size=size)
+            full = call('search_kbs', term='valve', sources=['texts'], page_size=4)
+            self.assertFalse([row for row in full['matches'] if 'excerpt' in row])
+
+    def test_the_texts_take_no_place_of_a_reference_and_the_reply_counts_the_rest(self):
+        from resource_mcp import result_bytes
+        self.store(count=300)
+        self.files(texts='texts.sqlite3')
+        with self.server() as (call, _):
+            following = None
+            for limit in (dict(), dict(reply_bytes=16384), dict(reply_bytes=60000)):
+                ask = dict(kinds=['statement'], page_size=290, related_limit=1, excerpt_size=2000, **limit)
+                with self.subTest(limit=limit):
+                    reply, rows = self.search(call, **ask)
+                    with patch.object(excerpts, 'add_excerpts', lambda reply, *_: reply):
+                        self.assertEqual(list(self.search(call, **ask)[1]), list(rows))
+                    self.assertLessEqual(result_bytes(reply), limit.get('reply_bytes', 163_840 + 40_960))
+                    shown = [row for row in rows.values() if 'excerpt' in row]
+                    left = reply['excerpts']
+                    self.assertEqual((left['shown'], left['total']), (len(shown), len(rows)))
+                    self.assertEqual(list(rows.values())[:len(shown)], shown)
+                    following = following if limit else left['next_call']
+            whole = call(following['tool'], **following['arguments'])
+            self.assertNotIn('excerpts', whole)
+            self.assertEqual(sum('excerpt' in row for row in whole['matches']), 290)
 
 
 if __name__ == '__main__':
