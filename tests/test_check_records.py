@@ -70,6 +70,25 @@ class CheckRecords(unittest.TestCase):
                 with self.subTest(page=page, wording=wording):
                     self.assertIs(check_records.holds(page, wording), expected)
 
+    def test_a_line_end_a_dash_and_a_power_sign_change_no_number(self):
+        equal = (('is 10 V\nA fuse', 'is 10 V'), ('10 N\nm of', '10 N m of'), ('In 10 min a pump', 'In 10 Min a pump'), ('5–10 mm', '5-10 mm'),
+                 ('10 N m', '10 N·m'), ('10³ Pa', '10^3 Pa'), ('5 ºC', '5 °C'), ('–40 °C', '-40 °C'))
+        different = (('10³ Pa', '103 Pa'), ('5 kn', '5 kN'), ('–40 °C', '40 °C'), ('2·5 mm', '25 mm'), ('10 nm', '10 N m'),
+                     ('10 kN\n/m', '10 kN'), ('820.22 A maker', '820'))
+        for expected, pairs in ((True, equal), (False, different)):
+            for page, wording in pairs:
+                with self.subTest(page=page, wording=wording):
+                    self.assertIs(check_records.holds(page, wording), expected)
+
+    def test_a_date_that_is_no_calendar_date_stays_and_is_named(self):
+        fact = dict(triple=['ex:Gear', 'ex:partOf', 'ex:Wheel'], passage_id=P)
+        for day, named in (('2026-02-30', 1), ('2026-02-28', 0)):
+            with self.subTest(day=day):
+                accepted, _, rejected = self.check(facts=[dict(fact, valid_until=day)])
+                self.assertEqual(accepted['facts'][0]['valid_until'], day)
+                self.assertEqual([(e['status'], e['field']) for e in rejected], [('note', 'valid_until')] * named)
+                self.assertTrue(all(day in e['error'] for e in rejected))
+
     def test_a_definition_with_another_unit_names_both_texts_and_keeps_the_meaning(self):
         pages = {P: dict(PAGES[P], text='A drive is a motor with a power of 5 MW.')}
         given = meaning(definition='A drive is a motor with a power of 5 mW.')

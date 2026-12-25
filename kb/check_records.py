@@ -28,7 +28,8 @@ section_id, ordinal, locator and text, optional page_number. ENTITIES is JSON Li
 Output in the folder --out: NAME.accepted.json (the input of `load`), NAME.waiting.json and NAME.rejected.json (lists of
 {list, table, index, record_id, field, error, waiting_for, status, record}). status: "refused", "waiting",
 "field_removed" (the record without the field is in NAME.accepted.json), "field_changed" (no error: a rule without a
-body, or each rule with --rules-as-case, gets the kind case) or "note" (no error: the list problems). The command prints the counts and each error.
+body, or each rule with --rules-as-case, gets the kind case) or "note" (no error: the list problems, and a date that is no
+calendar date, which stays in the record). The command prints the counts, each error and each note on a date.
 Exit code: 0 without an error, 1 with an error, 2 when the command cannot run.
 
   check_records.py RECORDS PAGES --entities ENTITIES [--out DIR] [--source-id ID] [--rules-as-case]
@@ -63,13 +64,15 @@ UNDETERMINED = 'und'
 ERRORS = ('refused', 'waiting', 'field_removed')  # the other values of status report no error
 TERM = re.compile(r'[A-Za-z][\w.-]*:\S+')
 QUOTES = str.maketrans({'‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"', '„': '"', '\u00ad': None, '‐': '-', '‑': '-',
-                        '−': '-'})
+                        '−': '-', '–': '-', '·': None, '⋅': None, '^': None})     # numbers() compares the signs, the products and the powers
+DEGREE = str.maketrans('º˚', '°°')
 LETTER_HYPHEN = re.compile(r'(?<=[^\W\d_])[-‐‑]\s*(?=[^\W\d_])')
 RAISED = '⁰¹²³⁴-⁹'
-NUMBER = re.compile(r'(?<![^\W_])(?P<sign>(?<![\w)])[-−‑])?(?P<digits>\d{1,3}(?:\s\d{3})+(?!\d)|\d+(?:[.,]\d+)*)'
+NUMBER = re.compile(r'(?<![^\W_])(?P<sign>(?<![\w)])[-−‑–])?(?P<digits>\d{1,3}(?:\s\d{3})+(?!\d)|\d+(?:[.,]\d+)*)'
                     rf'(?:\^(?P<power>[-−]?\d+)|(?P<raised>[⁺⁻]?[{RAISED}]+))?')
 UNIT_WORD = re.compile(rf'(?P<join>\s*[/·⋅*]\s*|\s*)(?P<word>%|°\s?[A-Za-z]?|[^\W\d_{RAISED}]+)'
                        rf'(?P<power>\^?[-−]?\d+(?![\d.,]*\d)|[⁺⁻]?[{RAISED}]+)?')
+PREFIXED = frozenset('m g t l L s Hz N Pa J W V A K B bit bar Wh'.split())    # units of units.UNITS with a prefix: no 'Min' as mega-inch
 SYMBOLS = frozenset('S H F T Ω ohm mol Sv Gy Bq Wb eV b'.split())     # base units outside units.UNITS, read with a prefix
 PRODUCTS = (('N', 'm'), ('V', 'A'), ('W', 'h'), ('A', 'h'), ('Pa', 's'), ('W', 's'), ('J', 's'))    # "10 N m" is one unit
 LINE_HYPHEN = re.compile(r'[-\u00ad‐‑]\s*\n')
@@ -118,14 +121,17 @@ def unit_of(word):
     """The unit that a word names, or None. A word outside units.UNITS can be a prefix and a symbol of SYMBOLS."""
     if word in units.UNITS:
         return units.UNITS[word]
+    if word == 'kn':        # knot, and no kN
+        return 'speed', word
     prefix = 'u' if word[:1] == 'μ' else word[:1]
-    if prefix in units.PREFIX and (word[1:] in SYMBOLS or word[1:] in units.UNITS):
+    if prefix in units.PREFIX and (word[1:] in SYMBOLS or word[1:] in PREFIXED):
         return units.UNITS.get(prefix + word[1:]) or (word[1:], units.PREFIX[prefix])
     return None
 
 
 def unit_after(text, at):
-    """[(join, word, exponent)] of the complete unit expression that starts at the position, such as kN/m or m s⁻¹."""
+    """[(join, word, exponent, open)] of the complete unit expression that starts at the position, such as kN/m or m s⁻¹.
+    open: a line end without a product sign stands before the word, so the word can start the next line of the text."""
     found = []
     while part := UNIT_WORD.match(text, at):
         join, word, power, end = part['join'].strip(), plain(part['word']), plain(part['power']), part.end()
@@ -138,7 +144,7 @@ def unit_after(text, at):
                     power and unit_of(word) or unit_of(before) and any(
                         word == last and before.endswith(first) for first, last in PRODUCTS)):
                 break
-        found.append(('/' if join == '/' else '·' if found else '', word, power))
+        found.append(('/' if join == '/' else '·' if found else '', word, power, bool(found) and not join and '\n' in part['join']))
         at = end
         if word == '%':
             break
@@ -163,13 +169,19 @@ def same_unit(page, wanted):
     return page == wanted or first == second
 
 
+def readings(unit):
+    """The unit expression, and the part of it before each word that can start the next line of the text."""
+    return [unit, *(unit[:place] for place, part in enumerate(unit) if part[3])]
+
+
 def same_number(page, wanted):
-    if page[2] != wanted[2]:
-        return False
-    first, second = page[3], wanted[3]
+    return page[2] == wanted[2] and any(_same_units(a, b) for a in readings(page[3]) for b in readings(wanted[3]))
+
+
+def _same_units(first, second):
     if not second:              # the wording ends at the number: it states no unit
         return True
-    if not any(unit_of(word) for _, word, _ in first + second):
+    if not any(unit_of(part[1]) for part in first + second):
         return not first or first[0][2] == second[0][2]
     return len(first) == len(second) and all(
         a[0] == b[0] and a[2] == b[2] and same_unit(a[1], b[1]) for a, b in zip(first, second))
@@ -179,6 +191,7 @@ def differences(text, wording):
     """For each place of the text that holds the letters and the digits of the wording: None when each number there has the
     sign, the exponent and the unit of the wording, else (number of the text, number of the wording)."""
     text, wording = (unicodedata.normalize('NFC', value) for value in (text, wording))
+    text, wording = text.translate(DEGREE), wording.translate(DEGREE)
     wanted, page = numbers(wording), None
     for start, end in places_of(text, wording):
         page = numbers(text) if page is None else page
@@ -195,7 +208,7 @@ def differences(text, wording):
 def shown(number):
     """A number with its sign, its exponent and its unit, for a message."""
     sign, digits, power = number[2]
-    unit = ''.join(f"{join if join != '·' else ' '}{word}{'^' + power if power else ''}" for join, word, power in number[3][:4])
+    unit = ''.join(f"{join if join != '·' else ' '}{word}{'^' + power if power else ''}" for join, word, power, _ in number[3][:4])
     return f"{'-' if sign else ''}{digits}{'^' + power if power else ''}{' ' + unit if unit else ''}"
 
 
@@ -281,7 +294,7 @@ class Checker:
         self.accepted, self.waiting, self.rejected = {}, [], []
         self.own = {'entities': set(), 'meanings': set(), 'domains': set()}
         self.refused = {'entities': set(), 'meanings': set(), 'domains': set()}
-        self.removed, self.changed = [], []
+        self.removed, self.changed, self.noted = [], [], []
 
     # Tests of one field
     def text(self, record, field):
@@ -312,6 +325,13 @@ class Checker:
         for field in fields:
             if record.get(field) is not None and (not isinstance(record[field], str) or not record[field].strip()):
                 self.remove(record, field, f'{field} is no text')
+
+    def dates(self, record):
+        """Name each date of the record that is no calendar date. The record keeps the text, and the date decides nothing."""
+        self.optional_text(record, 'valid_from', 'valid_until')
+        for field in ('valid_from', 'valid_until'):
+            if record.get(field) is not None and reasoning.readable(record[field]) is None:
+                self.noted.append((field, f'{field} {record[field]!r} is no calendar date YYYY-MM-DD, so it decides nothing'))
 
     def passage(self, record, required=True):
         """Test the field passage_id. Return true when the record cites a passage of the source."""
@@ -397,7 +417,8 @@ class Checker:
             raise RecordError(f'entity_id {ident!r} holds white space', 'entity_id')
         self.choice(record, 'kind', KINDS)
         self.choice(record, 'status', ('active', 'deprecated'), required=False)
-        self.optional_text(record, 'iri', 'replaced_by', 'valid_from', 'valid_until')
+        self.optional_text(record, 'iri', 'replaced_by')
+        self.dates(record)
         if record.get('replaced_by') is not None:
             named = record['replaced_by']
             if named not in self.entities and named not in self.named:
@@ -406,7 +427,8 @@ class Checker:
     def check_meanings(self, record):
         self.text(record, 'meaning_id')
         self.choice(record, 'definition_kind', ('textual', 'logical'), required=False)
-        self.optional_text(record, *REFERENCE, 'valid_from', 'valid_until')
+        self.optional_text(record, *REFERENCE)
+        self.dates(record)
         reference = all(record.get(field) for field in REFERENCE)
         cited = self.passage(record, required=not reference)
         if 'authority' not in record:
@@ -479,7 +501,8 @@ class Checker:
         if not (isinstance(triple, list) and len(triple) == 3 and all(isinstance(t, str) and t.strip() for t in triple)):
             raise RecordError('triple is no list of three texts', 'triple')
         self.choice(record, 'object_kind', ('entity', 'literal'), required='object_kind' in record)
-        self.optional_text(record, 'datatype', 'language', 'valid_from', 'valid_until')
+        self.optional_text(record, 'datatype', 'language')
+        self.dates(record)
         self.choice(record, 'status', ('active', 'withdrawn'), required=False)
         if record.get('annotations') is not None and not isinstance(record['annotations'], dict):
             self.remove(record, 'annotations', 'annotations is no JSON object')
@@ -513,7 +536,7 @@ class Checker:
                     raise RecordError('version is no integer', field)
                 self.remove(record, field, f'{field} is no integer')
         self.choice(record, 'status', ('active', 'withdrawn'), required=False)
-        self.optional_text(record, 'valid_from', 'valid_until')
+        self.dates(record)
         self.passage(record)
         if self.rules_as_case:
             self.as_case(record)
@@ -582,7 +605,7 @@ class Checker:
                 self.note(name, index, given, 'refused', None, 'the record is no JSON object')
                 continue
             record = json.loads(json.dumps(given))
-            self.removed, self.changed = [], []
+            self.removed, self.changed, self.noted = [], [], []
             key = record_id(name, record)
             key = (key, str(record.get('passage_id'))) if name == 'facts' and key is not None else key
             try:
@@ -605,6 +628,8 @@ class Checker:
                 self.note(name, index, given, 'field_removed', field, message)
             for field, message in self.changed:
                 self.note(name, index, given, 'field_changed', field, message)
+            for field, message in self.noted:
+                self.note(name, index, given, 'note', field, message)
             if name in self.own:
                 self.own[name].add(record[MAIN_KEY[name]])
                 self.refused[name].discard(record[MAIN_KEY[name]])
@@ -706,7 +731,9 @@ def main(argv=None):
                   fields_removed=sum(e['status'] == 'field_removed' for e in rejected),
                   fields_changed=sum(e['status'] == 'field_changed' for e in rejected),
                   errors=[{k: e[k] for k in ('list', 'index', 'record_id', 'field', 'status', 'error')}
-                          for e in errors])
+                          for e in errors],
+                  notes=[{k: e[k] for k in ('list', 'index', 'record_id', 'field', 'error')}
+                         for e in rejected if e['status'] == 'note' and e['index'] is not None])
     if args.out:
         result['files'] = {k: str(v) for k, v in write_results(args.out, name, accepted, waiting, rejected).items()}
     print(json.dumps(result, ensure_ascii=False, indent=1))
