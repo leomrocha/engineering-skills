@@ -1,5 +1,6 @@
 """Check the figure search, the PNG files, the description check and the media rows of kb/figures.py."""
 import contextlib
+from datetime import datetime
 import io
 import json
 from pathlib import Path
@@ -95,7 +96,9 @@ class Fixture(unittest.TestCase):
 
     def description(self, figure, **more):
         name = figure['name']
-        return {'figure_id': figure['figure_id'], 'kind': 'diagram', 'description': 'A pump feeds a valve.',
+        png = self.out / f'png/PUMP/{name}.png'
+        return {'figure_id': figure['figure_id'], 'source_sha256': self.found()['source_sha256'],
+                'image_sha256': figures.digest(png) if png.exists() else None, 'kind': 'diagram', 'description': 'A pump feeds a valve.',
                 'visible_text': ['Pump', 'Valve'], 'elements': ['Pump'],
                 'relations': [{'from': 'Pump', 'to': 'Valve', 'label': ''}], 'data_points': [], 'entity_ids': [],
                 'unreadable': [], 'useful': True, 'language': 'en', 'created_by': 'reader',
@@ -170,6 +173,8 @@ class FigureTests(Fixture):
         self.assertEqual(result, {'command': 'queue', 'files': 2, 'figures': 2})
         item = json.loads((self.out / 'queue/0000.json').read_text())[0]
         self.assertEqual((item['page_number'], item['caption']), (3, 'Figure 2. Measured result'))
+        self.assertEqual((item['source_sha256'], item['image_sha256']), (
+            figures.digest(self.root / 'a.pdf'), figures.digest(self.out / 'png/PUMP/p000003-f01.png')))
         with self.assertRaises(SystemExit):
             self.run_command('queue')
 
@@ -231,6 +236,84 @@ class FigureTests(Fixture):
         self.assertEqual([tuple(row) for row in db.execute('SELECT segment_type FROM media_segment ORDER BY 1')],
                          [('caption',), ('description',), ('figure',)])
 
+    def test_fill_binds_no_description_to_the_present_picture(self):
+        self.run_command('find', '--workers', 1)
+        self.run_command('render', '--workers', 1)
+        first = self.found()['figures'][0]
+        value, path = self.description(first)
+        del value['source_sha256'], value['image_sha256']
+        figures.write_json(path, value)
+        (self.root / 'a.pdf').write_bytes(pdf(PAGES) + b'\n')      # another PDF file
+        self.run_command('find', '--workers', 1)
+        self.run_command('render', '--workers', 1)
+        result = self.run_command('check', '--fill')
+        self.assertEqual((result['valid'], result['digest_not_confirmed'], result['blocking_errors'], result['field_errors']), (1, 1, 0, 1))
+        filled = json.loads(path.read_text())
+        self.assertEqual((filled['source_sha256'], filled['image_sha256'], filled['page_number']), (None, None, 1))
+        errors = [row for row in figures.read_lines(self.out / 'errors.jsonl') if row['stage'] == 'check']
+        self.assertEqual([row['file'] for row in errors], ['json/PUMP/p000001-f01.json'])
+        self.assertIn('digest not confirmed', errors[0]['error'])
+        row = figures.read_lines(self.out / 'index.jsonl')[0]
+        self.assertEqual((row['state'], row['digest_state']), ('described', 'not confirmed'))
+        self.assertEqual(self.run_command('refs')['digest_not_confirmed'], 1)
+        value, path = self.description(first, source_sha256=None, image_sha256='0' * 64)
+        figures.write_json(path, value)
+        self.assertEqual(self.run_command('check', '--fill')['blocking_errors'], 1)
+
+    def test_a_description_and_a_made_label_get_no_language_of_the_source(self):
+        self.list.write_text(self.list.read_text().replace('"language": "en"', '"language": "fr"'))
+        self.run_command('find', '--workers', 1)
+        by_page = {row['page_number']: row for row in self.found()['figures']}
+        for number, more in ((1, {}), (3, {'description_language': 'en'}), (7, {})):
+            value, path = self.description(by_page[number], **more)
+            figures.write_json(path, value)
+        self.assertEqual(self.run_command('check')['field_errors'] > 0, True)
+        self.run_command('refs')
+        path = self.out / 'refs/PUMP.media.jsonl'
+        rows = figures.read_lines(path)
+        def languages(rows):
+            return {row['locator']['page_number']: {s['segment_type']: s['language'] for s in normalize(row)['segments']} for row in rows}
+        self.assertEqual({k: v for k, v in languages(rows).items() if k != 5}, {
+            1: dict(figure='fr', caption='fr', description=None), 3: dict(figure='fr', caption='fr', description='en'),
+            7: dict(figure=None, description=None)})
+        # A row of an earlier version keeps its segment; --rebuild writes the language of the description file.
+        for row in rows:
+            for segment in row['segments']:
+                segment.pop('language', None)
+        figures.write_lines(path, rows)
+        self.assertEqual(self.run_command('refs')['descriptions_with_source_language'], 3)
+        self.assertEqual(languages(figures.read_lines(path))[1]['description'], 'fr')
+        self.run_command('refs', '--rebuild')
+        self.assertEqual(languages(figures.read_lines(path))[1]['description'], None)
+
+    def test_each_graphic_object_counts_and_a_limit_is_named(self):
+        small = ''.join(f'{5 + n % 590} {5 + n // 590} .6 .6 re S\n' for n in range(31000))
+        (self.root / 'a.pdf').write_bytes(pdf([small + DRAWING + text(200, 480, 'Figure 1: Flow of a pump') + paragraph(440)]))
+        result = self.run_command('find', '--workers', 1)
+        figure, = self.found()['figures']
+        self.assertEqual((figure['region_method'], self.found()['errors'], result['figures_partial']), ('drawing', [], 0))
+        result = self.run_command('find', '--workers', 1, '--force', '--max-objects', 100)
+        error, = self.found()['errors']
+        self.assertEqual(error['page_number'], 1)
+        self.assertRegex(error['error'], r'^309\d\d graphic objects are not read \(limit --max-objects 100, 0: no limit')
+        self.assertEqual({row.get('region_state') for row in self.found()['figures']}, {'partial'})
+        self.assertEqual(result['figures_partial'], len(self.found()['figures']))
+        self.assertEqual(self.run_command('find', '--workers', 1, '--force', '--max-objects', 0)['figures_partial'], 0)
+
+    def test_forms_inside_forms_are_read_or_counted(self):
+        from unittest import mock
+        def nested(levels):
+            raw = mock.MagicMock(FPDF_PAGEOBJ_FORM=5, FPDF_PAGEOBJ_PATH=2)
+            raw.FPDFPageObj_GetType.side_effect = lambda item: 5 if item else 2
+            raw.FPDFPage_CountObjects.return_value = raw.FPDFFormObj_CountObjects.return_value = 1
+            raw.FPDFPage_GetObject.return_value = levels
+            raw.FPDFFormObj_GetObject.side_effect = lambda form, index: form - 1
+            raw.FS_MATRIX.side_effect = lambda: mock.Mock(a=1, b=0, c=0, d=1, e=0, f=0)
+            raw.FPDFPageObj_GetBounds.return_value = False
+            result = figures.read_graphics(raw, None, (1, 0, 0, 1, 0, 0), 600, 800)
+            return result[1], raw.FPDFPageObj_GetBounds.call_count
+        self.assertEqual((nested(8), nested(figures.MAX_DEPTH + 1)), ((0, 1), (1, 0)))
+
     def test_import_converts_window_pages_and_marks_a_logo(self):
         self.run_command('find', '--workers', 2)
         def picture(page, box, words):
@@ -250,6 +333,8 @@ class FigureTests(Fixture):
         chart = json.loads((self.out / 'json/PUMP/p000003-f01.json').read_text())
         self.assertEqual((chart['kind'], chart['useful'], chart['caption']), ('chart', True, 'Figure 2. Measured result'))
         self.assertEqual((chart['origin']['window_page'], chart['created_by']), (2, 'reader'))
+        self.assertEqual((chart['language'], chart['created_at']), (None, None))
+        self.assertEqual(datetime.fromisoformat(chart['origin']['file_time']).timestamp(), int(output.stat().st_mtime))
         logo = json.loads((self.out / 'json/PUMP/p000002-a01.json').read_text())
         self.assertEqual((logo['kind'], logo['useful'], logo['page_number']), ('decoration', False, 2))
         result = self.run_command('check')
