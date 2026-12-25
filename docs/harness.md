@@ -440,6 +440,7 @@ Run the demonstrations from a source checkout. They use invented records in a di
 uv run --offline --no-sync python -B benchmarks/task_recall.py
 uv run --offline --no-sync python -B benchmarks/source_recall.py
 uv run --offline --no-sync python -B benchmarks/clear_recall.py
+uv run --offline --no-sync python -B benchmarks/right_recall.py
 uv run --offline --no-sync python -B benchmarks/project_context.py
 ```
 
