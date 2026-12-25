@@ -5,6 +5,8 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
   compare          compare each record and a set of searches of the file and of the server
   switch           --to postgresql: make the server the writer. --to sqlite --file FILE: make an exported file the writer
   export --to FILE write the complete present state of the server into a new SQLite file
+  refresh          bring the offline copy of the project to the present state. The earlier copy answers until the new one is verified
+  settle           read the receipts of the writes without an answer, and close the ones with a known result
   create           make an empty collection of the present layer on the server
   load FILE        load ontology records, one savepoint for each record (as kb/ontology.py load --per-record)
   withdraw FILE    as kb/ontology.py withdraw
@@ -13,14 +15,14 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
   vectors          take the stored vectors of a file of kb/vector_index.py. No model runs
   status           writer, generation, revision, staged copy and refused records
 
-stage, switch, create and vectors show the plan and write nothing without --save. Exit 0: complete. Exit 1: complete, with
-refused, waiting or different records. Exit 2: a fault, with {"error", "cause"} on stderr. No text names a host, a user or
+stage, switch, create, refresh and vectors show the plan and write nothing without --save. Exit 0: complete. Exit 1: complete, with
+refused, waiting or different records, or with an open write (settle). Exit 2: a fault, with {"error", "cause"} on stderr, and
+with "operation_id" and "state" (open or not_started) when a write command got no answer. No text names a host, a user or
 role, a database or a password: readers names profiles of the user file. kb/RESOURCES.md, section "Choose the storage of a
 project", describes the tables and the files.
 """
 import argparse
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -31,9 +33,11 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import uuid
 
 import collection_store as store
-from collection_store import StoreFault
+from collection_store import StoreFault, file_sha256
+import storage_state
 
 SIDE_FILES = ('kb.json', 'checks.json', 'sources.jsonl')
 BATCH_ROWS = 20_000
@@ -513,18 +517,13 @@ def write_marker(path, collection, writer, generation, state, **more):
     replace_json(store.writer_file(path), dict(format=store.WRITER, version=1, collection=collection, writer=writer, generation=generation, state=state, **more))
 
 
-def file_sha256(path):
-    total = hashlib.sha256()
-    with open(path, 'rb') as file:
-        while part := file.read(1 << 20):
-            total.update(part)
-    return total.hexdigest()
-
-
-def write_receipt(path, collection, revision):
-    replace_json(store.receipt_file(path), dict(
-        format=store.RECEIPT, version=1, collection=collection, revision=revision, refreshed_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        coverage='complete', bytes=path.stat().st_size, sha256=file_sha256(path)))
+def write_receipt(path, collection, revision, *, to=None, refreshed_at=None, **more):
+    """Write the receipt of the file at path. to: the place that the file gets later, with its receipt."""
+    receipt = dict(format=store.RECEIPT, version=1, collection=collection, revision=revision,
+                   refreshed_at=refreshed_at or storage_state.now().isoformat(timespec='seconds'), coverage='complete', bytes=path.stat().st_size,
+                   sha256=file_sha256(path), **more)
+    replace_json(store.receipt_file(to or path), receipt)
+    return receipt
 
 
 def read_receipt(path):
@@ -566,8 +565,16 @@ def take_back(path, marker):
 
 # Change of the writer
 
-def grant(session, roles):
+OFFLINE_TABLES = ('kb_origin', 'kb_refused')       # with kb_copy, the further tables that an export reads
+
+
+def grant(session, roles, offline=()):
+    """Give roles the right to read the records. offline: roles that can also keep an offline copy."""
     from postgres_writer import PRIVATE_TABLES, form, quoted
+    for number, role in enumerate(offline, 1):
+        if not session.one('SELECT 1 FROM pg_roles WHERE rolname=%s', [role]):
+            raise StoreFault('permission', f'the server has no role with the name of --grant-offline number {number}')
+    roles = [*roles, *(role for role in offline if role not in roles)]
     schema, names = session.schema, session.run('SELECT c.relname::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace '
                                                 "WHERE n.nspname=%s AND c.relkind='r'", [session.schema])
     for number, role in enumerate(roles, 1):
@@ -579,6 +586,10 @@ def grant(session, roles):
         for row in names:
             if row['name'] not in PRIVATE_TABLES:
                 session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(row['name']), quoted(role)))
+        if role in offline:
+            session.run(form('GRANT SELECT ON {} TO {}', qualified(session, 'kb_copy'), quoted(role)))
+            for name in OFFLINE_TABLES:
+                session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(name), quoted(role)))
 
 
 def readers(session, profiles):
@@ -594,7 +605,7 @@ def readers(session, profiles):
     return dict(readers=sorted(named), other_readers=len(roles - set(named.values())))
 
 
-def activate(session, tables, generation, roles):
+def activate(session, tables, generation, roles, offline=()):
     """Make a staged copy the active collection, in the transaction of the caller."""
     import postgres_writer as writer
     for table in tables.values():
@@ -608,27 +619,31 @@ def activate(session, tables, generation, roles):
     session.run("UPDATE kb_state SET writer='postgresql', generation=%s, revision=%s", [generation, f'{generation}.0'])
     session.run(writer.form("UPDATE {} SET state='active' WHERE schema_name=%s", qualified(session, 'kb_copy')), [session.schema])
     session.run(writer.form('INSERT INTO {} VALUES(%s,%s,%s,NULL)', qualified(session, 'kb_collection')), [session.collection, session.schema, f'{generation}.0'])
-    grant(session, roles)
+    grant(session, roles, offline)
 
 
 def save_route(target, entry):
-    store.change_settings(target.project, target.kb, entry, save=True)
+    """Write the entry of the collection. The permitted age of the present entry stays."""
+    present = target.storage.settings.get('collections', {}).get(target.kb)
+    kept = {name: value for name, value in (present or {}).items() if name == 'permitted_age_hours'}
+    store.change_settings(target.project, target.kb, {**kept, **entry}, save=True)
 
 
 def server_entry(target, path, route, reader):
     entry = dict(route=route, profile=reader or target.profile_name, collection=target.collection)
-    return dict(entry, offline_copy=str(path)) if route == 'postgresql-or-offline-copy' else entry
+    return dict(entry, offline_copy=str(target.route.offline_copy or path)) if route == 'postgresql-or-offline-copy' else entry
 
 
 def finish_switch(target, path, row, marker, route, reader):
-    """The files of a change that the server holds already."""
+    """The files of a change that the server holds already. route None: the setting stays."""
     if marker is None or marker['state'] != 'done' or marker['generation'] != row['generation']:
         write_marker(path, target.collection, 'postgresql', row['generation'], 'done', file_mode=(marker or {}).get('file_mode', stat.S_IMODE(path.stat().st_mode)))
         os.chmod(path, stat.S_IMODE(path.stat().st_mode) & ~0o222)
     receipt = read_receipt(path)
     if receipt is None or receipt.get('collection') != target.collection or receipt.get('revision', '').partition('.')[0] != str(row['generation']):
         write_receipt(path, target.collection, f"{row['generation']}.0")
-    save_route(target, server_entry(target, path, route, reader))
+    if route is not None:
+        save_route(target, server_entry(target, path, route, reader))
 
 
 def switched(target, session, row, path, saved=True, **more):
@@ -650,10 +665,12 @@ def switch_to_server(target, args):
                 original = path is not None and session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'") == hashlib.sha256(
                     str(path).encode()).hexdigest()
                 with session.transaction():
-                    grant(session, args.grant)
+                    grant(session, args.grant, args.grant_offline)
+                # A repeated command that only gives rights leaves the route and the offline copy of the project.
+                changes = target.route.local or target.route.fault is not None or args.route or args.reader_profile
                 if original:
-                    finish_switch(target, path, row, marker, route, args.reader_profile)
-                elif target.route.local or args.route or args.reader_profile:
+                    finish_switch(target, path, row, marker, route if changes else None, args.reader_profile)
+                elif changes:
                     save_route(target, server_entry(target, path, route, args.reader_profile))
                 path = path if original else None
             return switched(target, session, row, path, args.save)
@@ -690,7 +707,7 @@ def switch_to_server(target, args):
                     tables = read_layout(db)[0]
                 session.generation = 'stage-0'
                 with session.unlimited(), session.transaction():
-                    activate(session, tables, generation, args.grant)
+                    activate(session, tables, generation, args.grant, args.grant_offline)
                 done = True
             except BaseException:
                 # A lost line during COMMIT leaves the result open: the marker stays, and the next call reads the server.
@@ -752,56 +769,252 @@ def switch_to_file(target, args):
 
 # Export
 
-def export(target, to):
-    """Write the present state of the server into a new file, compare it, and put it in place."""
+def export(target, to, *, offline=False):
+    """Write the present state of the server into a file, compare it, and put it in place with its receipt.
+
+    One transaction gives the records and the comparison, so a write of another command does not stop the export. The file
+    of an earlier export answers until the new one is complete, and its receipt names both files during the replacement."""
     import postgres_writer as writer
     path = Path(to).absolute()
     with closing(session_of(target)) as session:
-        row = active_copy(session)
-        if row is None:
-            raise StoreFault('writer', 'the server is not the writer of this collection, so it gives no present state')
-        session.enter(row['schema_name'])
+        row = present_copy(session, offline)
         original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
-        remove_parts(path)
-        if path.is_symlink() or path.exists() or store.writer_file(path).exists():
-            receipt, marker = read_receipt(path), store.read_writer(path)
-            if (hashlib.sha256(str(path.resolve()).encode()).hexdigest() == original or path.is_symlink() or path.exists() and not path.is_file()
-                    or receipt is None or receipt.get('collection') != target.collection
-                    or marker is not None and ('file_mode' in marker or marker['writer'] == 'sqlite')):
-                raise StoreFault('receipt', f'{path.name} exists and is no export of this collection: name another file')
+        require_export(target, path, original)
         path.parent.mkdir(parents=True, exist_ok=True)
         path = path.parent.resolve() / path.name
+        held_place = held_folder(path)
+        remove_parts(path)
+        previous = require_export(target, path, original)
         part = path.with_name(f'.{path.name}.{os.getpid()}.part')
+        refreshed_at = storage_state.now().isoformat(timespec='seconds')
         try:
             session.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
             with session.unlimited():
-                revision = session.one('SELECT revision FROM kb_state')
+                revision, mark, refused = session.one('SELECT revision FROM kb_state'), state_mark(session), refused_count(session)
                 counts, restored = write_file(session, part)
-            session.run('COMMIT')
             check_file(session, part)
-            write_receipt(part, target.collection, revision)
-            os.replace(store.receipt_file(part), store.receipt_file(path))
+            session.run('COMMIT')
+            facts = dict(state_mark=mark, **file_facts(part, counts, refused))
+            kept, held = keep_changed(path, previous), fitting(path, previous)
+            if held is not None:
+                facts['earlier'] = {name: value for name, value in held.items() if name not in ('format', 'version', 'collection', 'coverage', 'earlier')}
+            receipt = write_receipt(part, target.collection, revision, to=path, refreshed_at=refreshed_at, **facts)
             write_marker(path, target.collection, 'postgresql', row['generation'], 'done')
             os.replace(part, path)
+            receipt.pop('earlier', None)
+            replace_json(store.receipt_file(path), receipt)
         finally:
             for file in (part, Path(f'{part}-journal'), store.receipt_file(part)):
                 file.unlink(missing_ok=True)
-        kept = []
+            os.close(held_place)
+        left = []
         for row in session.run("SELECT name,content FROM kb_origin WHERE kind='file' AND name<>'original' ORDER BY name"):
             side = path.with_name(row['name'])
             if not os.path.lexists(side):
                 side.write_text(row['content'], encoding='utf-8')
             elif not side.is_file() or side.read_bytes() != row['content'].encode():
-                kept.append(row['name'])
+                left.append(row['name'])
     return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored,
-                kept_files=kept, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
-                                                          'exported file read them: name a folder of its own when they belong to another knowledge base'} if kept else {}))
+                kept_files=left, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
+                                                          'exported file read them: name a folder of its own when they belong to another knowledge base'} if left else {}),
+                **({'changed_file': str(kept), 'changed_file_reason': 'the content of the earlier file differed from its receipt, so the command kept it under this '
+                                                                      'name'} if kept else {}))
+
+
+def held_folder(path):
+    """A lock on the folder of a copy: one command at a time writes a file and its receipt there. os.close ends it."""
+    handle = os.open(path.parent, os.O_RDONLY)
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def present_copy(session, offline=False):
+    """Enter the active collection for an export, when the identity can read each table and each row of it."""
+    try:
+        row = active_copy(session)
+    except StoreFault as fault:
+        raise StoreFault('permission', offline_right(session)) from None if fault.cause == 'permission' else fault
+    if row is None:
+        raise StoreFault('writer', 'the server is not the writer of this collection, so it gives no present state')
+    # The names of the catalogue need no right on the tables.
+    tables = session.run("SELECT c.relname::text AS name, has_schema_privilege(n.oid,'USAGE') AND has_table_privilege(c.oid,'SELECT') AS readable, "
+                         "row_security_active(c.oid) AS limited FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                         "WHERE n.nspname=%s AND c.relkind IN ('r','p') ORDER BY 1", [row['schema_name']])
+    from postgres_writer import OWN_TABLES, PRIVATE_TABLES
+    needed = [table for table in tables if table['name'] in ('kb_state', *OFFLINE_TABLES) or table['name'] not in (*OWN_TABLES, *PRIVATE_TABLES)]
+    if not all(table['readable'] for table in needed):
+        raise StoreFault('permission', offline_right(session))
+    limited = [table['name'] for table in needed if table['limited']]
+    if limited:
+        raise StoreFault('permission', ('the server decides on each row of these tables, so their data stays online and no file gets a copy: ' + ', '.join(limited)))
+    session.enter(row['schema_name'])
+    return row
+
+
+def offline_right(session):
+    return (f"the identity of profile {session.profile['name']} has no right to keep an offline copy: the owner of the collection gives it with "
+            'kb/collection_load.py switch --to postgresql --grant-offline ROLE --save')
+
+
+def require_export(target, path, original):
+    """The receipt of the earlier export at path, or None for a free place. Another file is no target."""
+    if not (path.is_symlink() or path.exists() or store.writer_file(path).exists()):
+        return None
+    receipt, marker = read_receipt(path), store.read_writer(path)
+    if (hashlib.sha256(str(path.resolve()).encode()).hexdigest() == original or path.is_symlink() or path.exists() and not path.is_file()
+            or receipt is None or receipt.get('collection') != target.collection
+            or marker is not None and ('file_mode' in marker or marker['writer'] == 'sqlite')):
+        raise StoreFault('receipt', f'{path.name} exists and is no export of this collection: name another file')
+    return receipt if path.exists() else None
+
+
+def keep_changed(path, receipt):
+    """Give a file whose content differs from its receipt a second name, so that no local change is lost. Return this name."""
+    if receipt is None or fitting(path, receipt) is not None:
+        return None
+    found = path.with_name(f'{path.name}.changed-{file_sha256(path)[:12]}')
+    if not os.path.lexists(found):
+        os.link(path, found)
+    return found
+
+
+def fitting(path, receipt):
+    """The part of a receipt that describes the present file, or None."""
+    if receipt is None:
+        return None
+    parts = [part for part in (receipt, receipt.get('earlier')) if isinstance(part, dict)]
+    return next((part for part in parts if part.get('bytes') == path.stat().st_size and part.get('sha256', '') in ('', store.file_digest(path))), None)
+
+
+def state_mark(session):
+    """A text that changes with each change of the records or of the tables, also after a return of the server to an earlier state."""
+    return session.one("SELECT (SELECT xmin::text FROM kb_state) || ' ' || (SELECT md5(string_agg(xmin::text,' ' ORDER BY kind COLLATE \"C\",name COLLATE \"C\")) "
+                       'FROM kb_origin)')
+
+
+def file_facts(path, counts, refused):
+    """What an exported file holds and gives: the keys scope, operations and contents of its receipt."""
+    from mcp_catalog import capabilities
+    from postgres_store import KINDS, SOURCE_KINDS
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        try:
+            (layers, tools), other = capabilities(db, file_checked=True), None
+        except (ValueError, sqlite3.Error) as error:        # a collection of other tables: the knowledge server gives no tool for it
+            layers, tools, other = [], [], str(error)
+        rules = db.execute('SELECT count(*) FROM kb_inference_rule').fetchone()[0] if 'kb_inference_rule' in counts else 0
+        words = bool(db.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('statement_fts','resource_fts')").fetchone())
+    supported = [*tools, *(['fact_record'] if 'facts' in tools else []), 'search_kbs', *([] if 'impact' in tools else ['impact'])] if tools else []
+    server = [*(tool for tool, _, _ in KINDS.values()), *SOURCE_KINDS, 'fact_record'] if 'ontology' in layers else ['statements', 'statement_source']
+    return dict(scope=dict(records='all', tables=counts, refused_records=refused),
+                operations=dict(supported=supported, absent=[*store.WRITE_OPERATIONS, *(tool for tool in server if tool not in supported)],
+                                **({'reason': other} if other else {})),
+                contents=dict(word_index=words, vectors=False, rules=rules, derived_facts='of the last run on a file', attachments='paths only'))
+
+
+# Refresh of the offline copy
+
+def refresh(target, to=None, *, save=False):
+    """Bring the offline copy of the project to the present state of the server. Each fault leaves the earlier copy in its place."""
+    route, configured = target.route, target.route.offline_copy
+    if to is None and configured is None:
+        raise StoreFault('absent', f'the setting of {target.kb} names no offline copy: give --to FILE')
+    path = Path(to or configured).absolute()
+    path = path.parent.resolve() / path.name
+    with closing(session_of(target)) as session:
+        row, moment = present_copy(session, True), storage_state.now().isoformat(timespec='seconds')
+        original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
+        try:
+            previous = require_export(target, path, original)
+        except StoreFault as fault:
+            if to is not None:
+                raise
+            raise StoreFault('receipt', f'{fault}. The original file of a switch stays as it is: give --to FILE') from None
+        with session_state(session):
+            revision, mark, identity = session.one('SELECT revision FROM kb_state'), state_mark(session), server_identity(session)
+        require_known(target, session.profile, identity, revision, previous)
+    held = fitting(path, previous)
+    changes_route = route.route == 'postgresql-or-offline-copy' and route.fault is None and (configured is None or not store.same_file(path, [configured]) and
+                                                                                              path != Path(configured).absolute())
+    reply = dict(kb=target.kb, collection=target.collection, status='planned', saved=save, file=str(path), revision=revision, refreshed_at=None,
+                 previous={name: held[name] for name in ('revision', 'refreshed_at')} if held else None, settings_changed=False)
+    if not save:
+        return dict(reply, tables=None, scope=None, operations=None)
+    same = held and held.get('revision') == revision and held.get('state_mark') == mark and 'sha256' in held
+    if same:
+        # The server has just stated the revision of this file. The file stays, and its receipt gets the time.
+        handle = held_folder(path)
+        try:
+            same = read_receipt(path) == previous       # another command can have replaced the file
+            if same:
+                receipt = {name: value for name, value in {**previous, **held}.items() if name != 'earlier'}
+                replace_json(store.receipt_file(path), dict(receipt, refreshed_at=moment))
+        finally:
+            os.close(handle)
+    if same:
+        reply['status'] = 'unchanged'
+    else:
+        found = export(target, path, offline=True)
+        reply.update({name: found[name] for name in ('kept_files', 'kept_files_reason', 'changed_file', 'changed_file_reason') if name in found}, status='complete')
+    receipt = read_receipt(path)
+    scope = receipt.get('scope') or {}
+    reply.update(revision=receipt['revision'], refreshed_at=receipt['refreshed_at'], scope=scope, operations=receipt.get('operations'), tables=scope.get('tables'),
+                 **ready_for_an_outage(path))
+    if changes_route:
+        entry = target.storage.settings.get('collections', {}).get(target.kb)
+        entry = dict(entry) if entry else dict(route=route.route, profile=route.profile, collection=route.collection)
+        save_route(target, dict(entry, offline_copy=str(path)))
+        reply['settings_changed'] = True
+    elif route.route != 'postgresql-or-offline-copy':
+        reply['note'] = f'the route {route.route} reads no offline copy. The route postgresql-or-offline-copy with offline_copy reads this file during an outage'
+    return reply
+
+
+@contextmanager
+def session_state(session):
+    """One read-only transaction with one state of the server."""
+    session.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    yield
+    session.run('COMMIT')
+
+
+def server_identity(session):
+    from postgres_store import IDENTITY, identity_digest
+    from postgres_writer import form
+    return identity_digest(session.one(form('SELECT ' + IDENTITY)))
+
+
+def require_known(target, profile, identity, revision, previous):
+    """Stop a refresh from another server, and from a server with an earlier state than the known one: the copy can be the only later state."""
+    state = storage_state.ProfileState(profile)
+    known = state.collection(target.collection)
+    difference = state.difference(target.collection, identity, revision)
+    if difference is None and not known.get('revision') and previous and storage_state.earlier(revision, previous.get('revision')):
+        difference = 'revision', f"its revision {revision} is earlier than the revision {previous['revision']} of the offline copy"
+    if difference:
+        raise StoreFault(difference[0], (f'the server answers, but {difference[1]}. The offline copy stays as it is. The command kb/resources.py storage accept --kb {target.kb} --save takes '
+                                         'the present server'))
+    state.answered(target.collection, identity, revision, ends=False)
+    state.test_now()
+
+
+def ready_for_an_outage(path):
+    """Read and index the file now, so that the first call of an outage waits for neither. A failure refuses nothing and is named."""
+    from mcp_catalog import store_file_check
+    from search_index import build_index
+    store.file_digest(path)
+    try:
+        store_file_check(path)
+        build_index(path)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        return dict(word_index='absent', word_index_reason=str(error))
+    return dict(word_index='ready')
 
 
 def remove_parts(path):
     """Remove the temporary files that an ended export to this path left."""
     for file in path.parent.glob('.*.part*') if path.parent.is_dir() else ():
-        found = re.fullmatch(rf'\.{{1,2}}{re.escape(path.name)}(?:\.writer\.json)?\.(\d+)\.part(?:-journal|\.copy\.json(?:\.\d+\.part)?)?', file.name)
+        found = re.fullmatch(rf'\.{{1,2}}{re.escape(path.name)}(?:\.writer\.json|\.copy\.json)?\.(\d+)\.part(?:-journal|\.copy\.json(?:\.\d+\.part)?)?', file.name)
         if found and not running(int(found[1])):
             file.unlink(missing_ok=True)
 
@@ -905,6 +1118,270 @@ def check_file(session, path):
         raise StoreFault('server', 'the server changed during the export, or the file differs. No file took its place: ' + '; '.join(differences))
 
 
+# The operation of a write command
+
+class Settled(StoreFault):
+    """The server holds the receipt of this operation already, so the command writes nothing. row: the last receipt."""
+
+    def __init__(self, rows):
+        super().__init__('operation', 'the server holds the receipt of this operation')
+        self.rows = rows
+
+
+class Operation:
+    """One write command on the server: its ID, its local record until the answer, and its receipt in kb_operation."""
+
+    def __init__(self, target, args):
+        self.target, self.command, self.asked = target, args.action, args.operation_id
+        if self.asked is not None and (not self.asked.strip() or len(self.asked) > 200 or not self.asked.isprintable()):
+            raise ValueError('--operation-id takes a printable text of 1 to 200 characters')
+        self.input = None
+        self.args = args
+        self.ident, self.record, self.begun, self.last, self.db, self.base, self.identity, self.parts = self.asked, None, False, None, None, None, None, False
+
+    def look_for_open(self):
+        """Take the ID of the open write with the same command, collection and input. A write without a server profile has none."""
+        if self.target.profile_name is None:
+            return
+        self.input = input_digest(self.args)
+        rows = [row for row in storage_state.open_writes(self.target.project, self.target.collection) if not row.get('unreadable')]
+        self.record = next((row for row in rows if (row['operation_id'] == self.asked if self.asked else
+                                                    (row.get('command'), row.get('input_sha256')) == (self.command, self.input))), None)
+        self.ident = self.asked or (self.record['operation_id'] if self.record else uuid.uuid4().hex)
+        if self.record:
+            self.require_same(self.record.get('command'), self.record.get('input_sha256'))
+
+    def fault(self, cause, text):
+        fault = StoreFault(cause, text)
+        fault.more = dict(operation_id=self.ident, **({'state': 'open'} if self.record else {}))
+        return fault
+
+    def require_same(self, command, digest):
+        if (command, digest) != (self.command, self.input):
+            raise self.fault('operation', f'the operation ID {self.ident} belongs to another write (command {command}) with another input: the command wrote nothing')
+
+    def prepare(self, db):
+        """Compare an open write with the present server, and stop when its receipt exists."""
+        self.session, session = db.session, db.session
+        self.identity = server_identity(session)
+        record = self.record
+        if record:
+            if record.get('identity') and self.identity and record['identity'] != self.identity:
+                raise self.fault('identity', (f'the write {self.ident} is open on another server: this command wrote nothing. Read its receipt there with settle, or '
+                                              'give a new --operation-id for a write on the present server'))
+        if present(session, 'kb_operation', session.schema):
+            if record or self.asked:
+                with session.transaction():         # an earlier transaction of this operation ends before the lock is free
+                    self.require_new()
+        else:
+            from postgres_writer import OPERATION_TABLE, form, quoted
+            with session.transaction():
+                session.run(form(OPERATION_TABLE, quoted(session.schema)))
+        if record and record.get('generation') != session.generation:
+            rows = operation_rows(session, self.ident)
+            if any(row['ended'] for row in rows):
+                raise Settled(rows)
+            raise self.fault('writer', (f"the write {self.ident} is open for the generation {record.get('generation')} of the writer, and the present one is "
+                                        f'{session.generation}: this command wrote nothing. Read its receipt with settle, or give a new --operation-id'))
+
+    @contextmanager
+    def of(self, db, parts=False):
+        """The transactions of the block belong to the operation. parts: several transactions, and a last one ends the operation."""
+        if not getattr(db, 'server', False):
+            yield
+            return
+        self.db, self.parts = db, parts
+        db.operation = self
+        yield
+        if parts:
+            db.start()
+            self.receipt(self.session.one('SELECT revision FROM kb_state'), ended=True)
+            db.commit()
+            self.last = self.last or self.session.one('SELECT revision FROM kb_state')
+        db.operation = None
+
+    # Called by postgres_writer.ServerConnection
+
+    def begin(self):
+        """Store the local record before the first transaction."""
+        if self.begun:
+            return
+        self.base = self.session.one('SELECT revision FROM kb_state')
+        started = (self.record or {}).get('started_at') or storage_state.text_of(storage_state.now())
+        self.stored = storage_state.begin_write(self.target.project, dict(
+            operation_id=self.ident, command=self.command, kb=self.target.kb, collection=self.target.collection, identity=self.identity,
+            generation=self.session.generation, input_sha256=self.input, base_revision=(self.record or {}).get('base_revision') or self.base, started_at=started))
+        self.begun = True
+
+    def require_new(self):
+        rows = self.session.run('SELECT command,input_sha256,base_revision,revision,ended FROM kb_operation WHERE operation_id=%s ORDER BY committed_at', [self.ident])
+        for row in rows[:1]:
+            self.require_same(row['command'], row['input_sha256'])
+        if any(row['ended'] for row in rows):
+            raise Settled(rows)
+        if self.last is None:       # with the lock of the collection, this is the revision before the change
+            self.base = self.session.one('SELECT revision FROM kb_state')
+
+    def receipt(self, revision, ended=None):
+        self.session.run('INSERT INTO kb_operation(operation_id,command,input_sha256,base_revision,revision,ended) VALUES(%s,%s,%s,%s,%s,%s) '
+                         'ON CONFLICT (operation_id,revision) DO UPDATE SET ended=EXCLUDED.ended', [
+                             self.ident, self.command, self.input, self.base, revision, (not self.parts) if ended is None else ended])
+
+    def committed(self, revision):
+        self.last = revision
+
+    # The end
+
+    def end(self):
+        storage_state.end_write(self.target.project, self.ident)
+
+
+WRITES = {}
+
+
+def input_digest(args):
+    """The SHA-256 of what a write command reads. The span files and the error lines of a folder belong to the command itself."""
+    if args.action != 'sources':
+        return storage_state.digest([args.action, file_sha256(args.file), getattr(args, 'update', False), getattr(args, 'source_id', None)])
+    files = [[path.relative_to(args.out).as_posix(), file_sha256(path)] for path in sorted(args.out.rglob('*')) if path.is_file()
+             and path.relative_to(args.out).parts[0] not in ('spans', 'errors.jsonl', 'errors.md')]
+    return storage_state.digest([args.action, file_sha256(args.source_list), args.domain, args.domain_label, files])
+
+
+def written(target, args):
+    """Run one write command. After a lost line, the receipt on the server decides on the reply."""
+    operation = Operation(target, args)
+    try:
+        reply = WRITES[args.action](target, args, operation)
+    except Settled as found:
+        reply = settled_reply(target, operation, found.rows)
+    except StoreFault as fault:
+        if fault.cause == 'operation' or fault.more:
+            raise
+        if fault.cause != 'outage':
+            operation.end() if operation.begun else None
+            raise
+        reply = after_loss(target, operation, fault)
+    except Exception:
+        operation.end() if operation.begun else None        # the command answered with a fault, and the server took nothing back later
+        raise
+    if operation.begun or reply.get('settled'):
+        operation.end()
+        if target.profile_name:
+            storage_state.ProfileState(target.profile()).test_now()     # the next call reads this change
+    return reply
+
+
+def after_loss(target, operation, fault):
+    """The reply from the receipt after a lost line, or the fault with the operation ID and its state."""
+    ident = operation.ident
+    if operation.last is not None and not operation.parts:         # the server answered the transaction, and a later statement lost the line
+        return settled_reply(target, operation, [dict(revision=operation.last)], count=False)
+    if operation.begun:
+        found = None
+        try:
+            target.storage = target.storage.for_call()
+            found = receipts(target, [ident], lock_seconds=target.profile()['connect_seconds'] or 10)[ident]
+        except StoreFault:
+            pass
+        if found and found['state'] == 'committed':
+            return settled_reply(target, operation, found['rows'], changes=found['changes'])
+    started = operation.begun or operation.record is not None
+    text = (f'{fault}. The result of the write {ident} is open. Repeat the command, or run settle --kb {target.kb}: the receipt on the server decides, and '
+            'no write happens twice' if started else f'{fault}. The command wrote nothing, and it keeps no input')
+    if operation.begun and not operation.stored:
+        text += '. The state folder of the user refused the local record: name the ID with --operation-id'
+    raised = StoreFault('outage', text)
+    raised.more = dict(operation_id=ident, state='open' if started else 'not_started')
+    raise raised from None
+
+
+def settled_reply(target, operation, rows, *, changes=None, count=True):
+    """The reply of a write that a receipt answers."""
+    revisions = [row['revision'] for row in rows]
+    if changes is None and count:
+        changes = receipts(target, [operation.ident])[operation.ident]['changes']
+    return dict(kb=target.kb, copy='postgresql', operation_id=operation.ident, settled='committed', revision=revisions[-1], changes=changes)
+
+
+def operation_rows(session, ident):
+    """The receipts of an operation in each schema of the collection: a change of the writer leaves them in the earlier one."""
+    from postgres_writer import form, quoted
+    found = []
+    for copy in copies(session):
+        if present(session, 'kb_operation', copy['schema_name']):
+            found += [dict(row, schema=copy['schema_name']) for row in session.run(form(
+                'SELECT command,revision,ended FROM {}.kb_operation WHERE operation_id=%s ORDER BY committed_at,revision', quoted(copy['schema_name'])), [ident])]
+    return found
+
+
+def receipts(target, idents, *, lock_seconds=None):
+    """{operation ID: state, rows and changes} from one server. The call writes no record.
+
+    The lock of the collection is free when each earlier transaction ended, so an absent receipt then is a final answer."""
+    from postgres_writer import form, quoted
+    result = {}
+    with closing(session_of(target)) as session:
+        identity = server_identity(session)
+        rows = {ident: operation_rows(session, ident) for ident in idents}
+        final = all(any(row['ended'] for row in found) for found in rows.values())
+        reason = None
+        if not final:
+            session.lock_seconds = lock_seconds or session.lock_seconds
+            try:
+                with session.transaction():
+                    rows = {ident: operation_rows(session, ident) for ident in idents}
+                final = True
+            except StoreFault as fault:
+                if fault.cause == 'outage' or session.broken is not None:
+                    raise
+                reason = f'{fault}, so a transaction of the write can still run'
+        for ident, found in rows.items():
+            ended, changes = any(row['ended'] for row in found), {}
+            for row in found:
+                for change in session.run(form('SELECT table_name,upper(operation) AS operation,count(*) AS total FROM {}.kb_change WHERE revision=%s GROUP BY 1,2 '
+                                               'ORDER BY 1,2', quoted(row['schema'])), [row['revision']]):
+                    kinds = changes.setdefault(change['table_name'], {})
+                    kinds[change['operation']] = kinds.get(change['operation'], 0) + change['total']
+            result[ident] = dict(state='committed' if ended else 'open' if not final else 'partial' if found else 'not_committed', rows=found, changes=changes,
+                                 identity=identity, **({'reason': reason} if reason and not ended else {}))
+    return result
+
+
+def settle(target, ident=None):
+    """Read the receipt of each open write of this project and collection, and remove the local record of a known result."""
+    records = {row['operation_id']: row for row in storage_state.open_writes(target.project, target.collection)}
+    chosen = list(records) if ident is None else [ident]
+    unreadable = [name for name in chosen if records.get(name, {}).get('unreadable')]
+    found, cause = {}, None
+    asked = [name for name in chosen if name not in unreadable]
+    if asked:
+        try:
+            found = receipts(target, asked)
+        except StoreFault as fault:
+            if ident is not None and ident not in records:
+                raise
+            cause = dict(cause=fault.cause, reason=str(fault))
+    operations = []
+    for name in chosen:
+        record, result = records.get(name, {}), found.get(name)
+        row = dict(operation_id=name, command=record.get('command'), state='open', revisions=[], changes={}, started_at=record.get('started_at'))
+        if name in unreadable:
+            row['reason'] = 'the local record of this write is unreadable, and it stays: --operation-id reads a receipt by its ID'
+        elif result is None:
+            row['reason'] = cause['reason']
+        elif record.get('identity') and result['identity'] and record['identity'] != result['identity']:
+            row['reason'] = 'the write belongs to another server than the one that answers now'
+        else:
+            row.update(state=result['state'], revisions=[item['revision'] for item in result['rows']], changes=result['changes'],
+                       command=row['command'] or next((item['command'] for item in result['rows']), None), **({'reason': result['reason']} if 'reason' in result else {}))
+            if row['state'] in ('committed', 'not_committed') and name in records:
+                storage_state.end_write(target.project, name)
+        operations.append(row)
+    return dict(kb=target.kb, collection=target.collection, operations=operations, open=sum(row['state'] in ('open', 'partial') for row in operations),
+                **(cause or {}))
+
+
 # Direct writes
 
 @contextmanager
@@ -937,16 +1414,20 @@ def require_generation(wanted, found):
 
 
 @contextmanager
-def writer_of(target, args, update=False):
+def writer_of(target, args, operation, update=False):
     """(connection, path for the side files, reply parts) of the present writer: the server or the complete file."""
     import ontology
     import passages
+    operation.look_for_open()
     with server_writer(target, args.generation, update) as found:
         if found is not None:
             db, place = found
             passages.use_checks(passages.kb_checks(place))
             ontology.use_as_of(db, ontology.stated_as_of())
-            reply = dict(copy='postgresql', generation=db.session.generation)
+            reply = dict(copy='postgresql', generation=db.session.generation, operation_id=operation.ident)
+            operation.prepare(db)
+            if operation.record:        # the rules of the loader judge each record against the present state
+                reply['base_revision'] = operation.record.get('base_revision')
             yield db, place, reply
             reply['revision'] = db.session.one('SELECT revision FROM kb_state')
             note = ontology.reasoning.run_note(db)
@@ -963,6 +1444,8 @@ def writer_of(target, args, update=False):
         ontology.use_as_of(db, ontology.stated_as_of())
         ontology.public_only(db)
         reply = dict(copy='complete_file', generation=generation, revision=None)
+        if operation.asked:
+            reply['operation_note'] = 'a file keeps no receipt of an operation, so --operation-id had no effect'
         yield db, path, reply
         reply.update(ontology.reasoning.run_note(db))
     ontology.keep_file_check(path)
@@ -975,46 +1458,55 @@ def read_object(path):
     return data
 
 
-def load(target, args):
+def load(target, args, operation):
     import ontology
     data = read_object(args.file)
-    with writer_of(target, args, args.update) as (db, _, reply):
+    with writer_of(target, args, operation, args.update) as (db, _, reply):
         with db:
             ontology.settle_present(db)
-        found = ontology.RecordLoader(db).load(data, args.error_log, args.source_id, args.file)
+        loader = ontology.RecordLoader(db)
+        with operation.of(db):
+            found = loader.load(data, args.error_log, args.source_id, args.file)
     lines = [] if args.error_log else [{name: line[name] for name in ('table', 'record_id', 'field', 'error', 'status')} for line in found['refused'] + found['waiting']]
     return dict(kb=target.kb, **reply, loaded=found['loaded'], stored=found['stored'], refused=len(found['refused']), waiting=len(found['waiting']),
                 error_log=None if args.error_log is None else str(args.error_log), **({'errors': lines} if lines else {}),
                 **{name: found[name] for name in ('closed_statements', 'skipped_dates') if name in found})
 
 
-def withdraw(target, args):
+def withdraw(target, args, operation):
     import ontology
     data = read_object(args.file)
-    with writer_of(target, args) as (db, _, reply):
-        found = ontology.withdraw(db, data)
+    with writer_of(target, args, operation) as (db, _, reply):
+        if reply['copy'] == 'postgresql':
+            ontology.create(db)         # the present form of the layer first: the change of the command is then one transaction
+        with operation.of(db):
+            found = ontology.withdraw(db, data)
     return dict(kb=target.kb, **reply, **found)
 
 
-def correct_literal(target, args):
+def correct_literal(target, args, operation):
     import ontology
     data = read_object(args.file)
-    with writer_of(target, args) as (db, _, reply):
+    with writer_of(target, args, operation) as (db, _, reply), operation.of(db):
         found = ontology.correct_asserted_literal(db, data)
     return dict(found, kb=target.kb, **reply)
 
 
-def sources(target, args):
+def sources(target, args, operation):
     import load_sources
-    with writer_of(target, args) as (db, place, reply):
+    with writer_of(target, args, operation) as (db, place, reply):
         import ontology
         ontology.create(db)
         # The spans of an earlier run stay: step load compares the digest of each file with them.
         steps = ['seed', 'load'] if (args.out / load_sources.MAP_INDEX).is_file() else ['spans', 'seed', 'load']
-        found = load_sources.run(args.out, args.source_list, place, steps, domain=args.domain, domain_label=args.domain_label,
-                                 connect=lambda: Kept(db))
+        with operation.of(db, parts=True):
+            found = load_sources.run(args.out, args.source_list, place, steps, domain=args.domain, domain_label=args.domain_label,
+                                     connect=lambda: Kept(db))
         found.pop('database')
     return dict(found, kb=target.kb, **reply)
+
+
+WRITES.update({'load': load, 'withdraw': withdraw, 'correct-literal': correct_literal, 'sources': sources})
 
 
 class Kept:
@@ -1195,6 +1687,8 @@ def command_parser():
         return one
 
     source = ['--from'], dict(dest='source', type=Path, metavar='FILE', help='file of the collection; default: the file of the catalogue')
+    operation = ['--operation-id'], dict(metavar='ID', help='name of this write; the same ID repeats a write without an answer. Default: the ID of the open write '
+                                         'with the same input, else a new one')
     save = ['--save'], dict(action='store_true', help='write; without it the command shows the plan only')
     log = ['--error-log'], dict(type=Path, metavar='FILE', help='append one JSON line for each refused record')
     roles = ['--grant'], dict(action='append', default=[], metavar='ROLE', help='role that gets the right to read the records; repeatable')
@@ -1206,15 +1700,20 @@ def command_parser():
     command('switch', 'change the writer', (['--to'], dict(required=True, choices=('postgresql', 'sqlite'))), source,
             (['--file'], dict(type=Path, help='exported file that becomes the writer; for --to sqlite')),
             (['--route'], dict(choices=('postgresql', 'postgresql-or-offline-copy'), help='route of storage.json; default postgresql')),
-            (['--reader-profile'], dict(metavar='NAME', help='profile that storage.json gets; default --profile')), roles, log, save)
+            (['--reader-profile'], dict(metavar='NAME', help='profile that storage.json gets; default --profile')), roles,
+            (['--grant-offline'], dict(action='append', default=[], metavar='ROLE', help='role that gets the rights of --grant and can keep an offline copy; repeatable')),
+            log, save)
     command('export', 'write the present state of the server into a file', (['--to'], dict(required=True, type=Path, metavar='FILE')))
+    command('refresh', 'bring the offline copy to the present state', (['--to'], dict(type=Path, metavar='FILE', help=(
+        'file of the copy, and the new offline_copy of storage.json; default: the present offline copy when an export wrote it'))), save)
+    command('settle', 'read the receipts of the writes without an answer', (['--operation-id'], dict(metavar='ID', help='one write, also without a local record')))
     command('create', 'make an empty collection on the server', roles, save)
     command('load', 'load ontology records', (['file'], dict(type=Path)), log, (['--source-id'], {}),
-            (['--update'], dict(action='store_true', help='change stored records, as kb/ontology.py load --update')), generation)
-    command('withdraw', 'remove curated records with a reason', (['file'], dict(type=Path)), generation)
-    command('correct-literal', 'correct one literal', (['file'], dict(type=Path)), generation)
+            (['--update'], dict(action='store_true', help='change stored records, as kb/ontology.py load --update')), generation, operation)
+    command('withdraw', 'remove curated records with a reason', (['file'], dict(type=Path)), generation, operation)
+    command('correct-literal', 'correct one literal', (['file'], dict(type=Path)), generation, operation)
     command('sources', 'load sources and passages', (['--out'], dict(type=Path, required=True, metavar='DIR')),
-            (['--source-list'], dict(type=Path, required=True, metavar='FILE')), (['--domain'], {}), (['--domain-label'], {}), generation)
+            (['--source-list'], dict(type=Path, required=True, metavar='FILE')), (['--domain'], {}), (['--domain-label'], {}), generation, operation)
     command('vectors', 'take stored vectors', (['--index'], dict(type=Path, required=True, metavar='FILE')), save)
     command('status', 'show the writer and the copies')
     return parser
@@ -1241,8 +1740,17 @@ def run(args):
         return reply, int(bool(reply['refused']) and args.to == 'postgresql')
     if args.action == 'export':
         return export(target, args.to), 0
-    reply = {'create': create, 'load': load, 'withdraw': withdraw, 'correct-literal': correct_literal, 'sources': sources, 'vectors': vectors,
-             'status': status}[args.action](target, args)
+    if args.action == 'refresh':
+        return refresh(target, args.to, save=args.save), 0
+    if args.action == 'settle':
+        reply = settle(target, args.operation_id)
+        return reply, int(bool(reply['open']))
+    if args.action in WRITES:
+        reply = written(target, args)
+    else:
+        reply = {'create': create, 'vectors': vectors, 'status': status}[args.action](target, args)
+    if reply.get('settled'):
+        return reply, 0
     refused = args.action == 'load' and (reply['refused'] or reply['waiting']) or args.action == 'sources' and reply.get('refused')
     return reply, int(bool(refused))
 
@@ -1252,7 +1760,7 @@ def main(argv=None):
     try:
         reply, code = run(args)
     except StoreFault as fault:
-        print(json.dumps(dict(error=str(fault), cause=fault.cause), ensure_ascii=False), file=sys.stderr)
+        print(json.dumps(dict(error=str(fault), cause=fault.cause, **fault.more), ensure_ascii=False), file=sys.stderr)
         return 2
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps(dict(error=f'{error.args[0]} is missing' if isinstance(error, KeyError) else str(error), cause=None), ensure_ascii=False), file=sys.stderr)

@@ -375,7 +375,7 @@ class Outage(ServerCase):
         """The project reads through a line that forwards nothing after a statement with the mark."""
         relay = fixture.SilentRelay((self.server.host, self.server.port), mark)
         self.addCleanup(relay.close)
-        self.team(port=relay.port, connect_seconds=2, statement_seconds=1)
+        self.team(port=relay.port, connect_seconds=2, statement_seconds=1, test_first_seconds=0)
         self.route(**entry)
         return relay
 

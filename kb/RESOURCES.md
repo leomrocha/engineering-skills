@@ -85,6 +85,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `profile` names the server settings. `collection` gives the ID on the server; the default is the alias. `default` holds one entry for the canonical aliases and the aliases of the project catalogue. An entry of `collections` stands above it. `all_from` lists profiles, and each collection that the profile can read becomes an alias. A full stop replaces each character that an alias cannot hold: `team/units` gives `team.units`.
 
+   `permitted_age_hours` of an entry gives the age that an offline copy can have, in hours. The default is 168. An object gives one number for each use: `{"search": 24, "record": 168, "reasoning": 8}`. An older copy answers too, and its reply names it `older`. `--permitted-age-hours` of `set` takes one number.
+
    The commands show, test and change the choice. `show` opens no connection. `set` and `unset` write with `--save` only.
 
    ```sh
@@ -103,7 +105,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
      "sslrootcert": "/absolute/path/ca.pem", "password": {"file": "/absolute/path/password"}}}}
    ```
 
-   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit.
+   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit. `test_first_seconds` 1 and `test_most_seconds` 60 give the waits between two tests of a server without an answer. With `test_first_seconds` 0 each call tests the server.
 
    `connect_seconds` limits the address test and the login, about this time together. The server stops a statement after `statement_seconds`, or earlier at the time limit of a search. The client waits `connect_seconds` longer (10 when the value is 0). Then it ends the line, and the cause is `outage`. With `statement_seconds` 0 the client waits without a limit on a line that stays open.
 
@@ -116,9 +118,13 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    With a storage file, each source row and each reply of a tool with `kb` holds `copy`: `name` (`complete_file`, `sample_file`, `postgresql`, `offline_copy` or null), `collection`, `revision`, `reason` and `cause`. A null `name` means that no copy answered. `list_kbs` and the storage commands add `passed_over`, the copies that did not answer.
 
-   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server` and `writer`. Only `outage` permits an offline copy. `permission` has one text for an absent collection and for a collection without a right.
+   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server`, `writer`, `identity`, `revision` and `operation`. `outage` permits an offline copy. `identity` (another server or database answers) and `revision` (the server holds an earlier revision than the last known one) permit it too. After a refused login or a denied access, no offline copy answers until the server accepts this identity again. `permission` has one text for an absent collection and for a collection without a right.
 
-   A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. During an outage each call tries the server again. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
+   A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. The time to the next test grows from `test_first_seconds` to `test_most_seconds`, with a random part. `storage check` tests at once. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
+
+   A line that ends during a call starts the call again, at one revision of one copy. After a second lost line the offline copy gives the complete reply. A page snapshot of another copy is refused, so one list never joins two copies.
+
+   With the name `offline_copy`, `copy` also holds `refreshed_at`, `age_hours`, `use`, `permitted_age_hours`, `age_state` (`within`, `older` or `unknown`), `verified`, `absent_operations`, `last_server_revision`, `pending_writes` and `outage` with its start, the count of failures and the time of the next test.
 
 
 4. **Give an offline copy its receipt.**
@@ -130,7 +136,9 @@ A project reads its collections from SQLite files. A project without `.engineeri
     "refreshed_at": "2026-01-02T03:04:05+00:00", "coverage": "complete", "bytes": 1048576}
    ```
 
-   `kb/collection_load.py` writes this receipt for the file of a `switch` and of an `export`.
+   `kb/collection_load.py` writes this receipt for the file of a `switch`, of an `export` and of a `refresh`, with `sha256`. A reader compares the content with this digest: a changed file does not answer, and the cause is `receipt`. A receipt without `sha256` gets a test of the size, and `verified` names the test.
+
+   The receipt of an export also holds `scope` (tables and refused records), `operations` (supported and absent) and `contents`. `earlier` describes the file before a replacement that did not end.
 
 
 5. **Prepare the server.**
@@ -172,7 +180,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
 
-   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
+   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin` and `kb_refused`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
 
    After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
 
@@ -192,6 +200,16 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    The server computes no rules. The derived facts are those of the last run on a file.
 
+   Each of these commands has an operation ID in its reply: `--operation-id ID`, or a new one. The server stores the ID with the change. When the answer of the server is lost, the command reads this receipt and gives `settled`. Without a connection it ends with the exit code 2 and `state`: `open` means that the result is unknown, and `not_started` means that the command wrote nothing. A command keeps no input for a later write.
+
+   Repeat an open command with the same input: it takes the same ID, and no change happens twice. `settle` reads the receipts of all open writes of the project.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py settle --kb new-notes
+   ```
+
+   Its states are `committed`, `not_committed`, `partial` (some transactions of `sources`; repeat the command) and `open`. The exit code 1 names a remaining open write. A file keeps no receipt of an operation.
+
 
 9. **Return to a file.**
 
@@ -205,6 +223,30 @@ A project reads its collections from SQLite files. A project without `.engineeri
    An export writes `kb.json`, `checks.json` and `sources.jsonl` beside the file. A file of this name with another content stays, and `kept_files` names it. An interrupted export runs again with the same command.
 
    The original file keeps its earlier state and stays without a write permission. `storage.json` names the new file. The schema of the collection stays on the server with the state `retired`.
+
+
+10. **Refresh the offline copy, and return after an outage.**
+
+   `refresh` brings the offline copy to the present state of the server. It writes and compares a new file, and the earlier copy answers until the new one is complete. `--to FILE` names a new place and changes `offline_copy`. The original file of a `switch` is no target. No program of this package starts a refresh by itself.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py refresh --kb software-engineering --to copies/software.sqlite3 --save
+   uv run --extra postgresql python -B kb/collection_load.py refresh --kb software-engineering --save
+   uv run --extra postgresql python -B kb/resources.py storage check --kb software-engineering
+   ```
+
+   The status `unchanged` means that the server holds the revision of the file: the receipt gets the new time only. A file with a content of its own stays under the name in `changed_file`. A server with row rules for the role gives no copy, and the cause is `permission`.
+
+   After an outage, the first reply of the server holds `returned` with the start and the end of the outage, `pending_writes` and `settlement` (`complete` or `open`). The return of the service does not end the settlement: run `settle` for that. Before the return, the call compares the server, the database, the rights, the tables and the revision with the known state. `state` of `storage show` holds these values.
+
+   A server with another identity or an earlier revision does not replace the offline copy. Look for the cause first. `storage accept` takes the present server as the known one:
+
+   ```sh
+   uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering
+   uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering --save
+   ```
+
+   The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds` or `test_most_seconds`: remove these keys before a return to it.
 
 ## Query several knowledge bases through one MCP server
 

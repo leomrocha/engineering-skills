@@ -4,25 +4,32 @@
 A project without this file uses its SQLite files, and no call loads a database driver or opens a network connection.
 kb/RESOURCES.md, section "Choose the storage of a project", describes the files, the reply key copy and the causes.
 """
+from contextlib import suppress
 from datetime import datetime
 import filecmp
 import hashlib
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sqlite3
 import stat
 
+from file_cache import store as store_cache, stored_path
 from project_catalog import project_binding, write_project_file
 from resource_store import dbopen, parse_json
 
 ROUTES = ('sqlite', 'postgresql', 'postgresql-or-offline-copy')
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 SETTINGS_FIELDS = {'version', 'project', 'default', 'collections', 'all_from'}
-ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy', 'file'}
-PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30)
+ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy', 'file', 'permitted_age_hours'}
+USES = ('search', 'record', 'reasoning')
+PERMITTED_AGE_HOURS = 168       # one week, for each use
+PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30,
+                        test_first_seconds=1, test_most_seconds=60)
+SECONDS = ('connect_seconds', 'statement_seconds', 'test_first_seconds', 'test_most_seconds')
 PROFILE_FIELDS = {'host', 'database', 'user', 'sslrootcert', 'password', *PROFILE_DEFAULTS}
 TLS_MODES = ('disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full')
 PLAIN_MODES = TLS_MODES[:3]     # the connection can stay without TLS, so the address must be on this computer
@@ -30,7 +37,11 @@ RECEIPT = 'engineering-skills-offline-copy'
 WRITER = 'engineering-skills-writer'
 WRITERS = ('sqlite', 'postgresql')
 CAUSES = ('absent', 'sample', 'receipt', 'outage', 'driver', 'profile', 'authentication', 'certificate', 'permission',
-          'schema', 'server', 'writer')
+          'schema', 'server', 'writer', 'identity', 'revision', 'operation')
+FALLBACK_CAUSES = ('outage', 'identity', 'revision')        # the causes that permit an offline copy
+# The commands that an offline copy never gives: the server stays the writer.
+WRITE_OPERATIONS = ('load', 'withdraw', 'correct-literal', 'sources', 'vectors')
+RUNS = 3        # runs of one call: a lost line starts the call again
 
 
 class StoreFault(ValueError):
@@ -38,7 +49,7 @@ class StoreFault(ValueError):
 
     def __init__(self, cause, reason):
         super().__init__(reason)
-        self.cause = cause
+        self.cause, self.more = cause, {}       # more: further keys for the error of a command
 
 
 def _text(value):
@@ -169,9 +180,9 @@ def profile_fault(name, item):
         return f'profile {name}: sslmode disable, allow and prefer are for a socket and a loopback address only'
     if 'sslrootcert' in row and not _text(row['sslrootcert']):
         return f'profile {name}: sslrootcert must be a path'
-    for field in ('connect_seconds', 'statement_seconds'):
+    for field in SECONDS:
         if not _seconds(row[field]):
-            return f'profile {name}: {field} must be a number of seconds, and 0 sets no limit'
+            return f"profile {name}: {field} must be a number of seconds, and 0 sets no {'wait' if field.startswith('test') else 'limit'}"
     secret = row.get('password')
     if secret is not None and not (isinstance(secret, dict) and len(secret) == 1 and secret.keys() <= {'file', 'env'}
                                    and all(map(_text, secret.values()))):
@@ -231,9 +242,10 @@ class Route:
     """The choice for one alias. fault holds the StoreFault of an invalid choice, and such a route opens no copy."""
 
     def __init__(self, kb, route='sqlite', *, collection=None, profile=None, offline_copy=None, source='no setting', fault=None,
-                 file=None):
+                 file=None, permitted_age=None):
         self.kb, self.route, self.collection, self.profile = kb, route, collection or kb, profile
         self.offline_copy, self.source, self.fault, self.file = offline_copy, source, fault, file
+        self.permitted_age = permitted_age or dict.fromkeys(USES, PERMITTED_AGE_HOURS)
 
     @property
     def local(self):
@@ -243,6 +255,18 @@ class Route:
     def stamp(self):
         return [self.kb, self.route, self.collection, self.profile, str(self.offline_copy), str(self.fault or ''),
                 *([str(self.file)] if self.file else [])]
+
+
+def permitted_age(*given):
+    """{use: hours} from the values of default and of the entry, or None for an invalid value."""
+    found = dict.fromkeys(USES, PERMITTED_AGE_HOURS)
+    for value in given:
+        value = dict.fromkeys(USES, value) if not isinstance(value, dict) else value
+        if not value or value.keys() - set(USES) or not all(
+                type(hours) in (int, float) and 0 <= hours < math.inf for hours in value.values()):
+            return None
+        found.update(value)
+    return found
 
 
 def entry_route(alias, entry, source, default=None, project=None):
@@ -257,7 +281,10 @@ def entry_route(alias, entry, source, default=None, project=None):
     given = {**{name: value for name, value in (default or {}).items() if name in ('route', 'profile')}, **entry}
     if given.get('route') not in ROUTES:
         return refused('route must be one of ' + ', '.join(ROUTES))
-    for name in ENTRY_FIELDS - {'route'}:
+    ages = permitted_age(*(row['permitted_age_hours'] for row in (default or {}, entry) if 'permitted_age_hours' in row))
+    if ages is None:
+        return refused('permitted_age_hours must be a number of hours, or an object with ' + ', '.join(USES) + ' and a number of hours for each')
+    for name in ENTRY_FIELDS - {'route', 'permitted_age_hours'}:
         if name in given and not _text(given[name]):
             return refused(f'{name} must be a nonempty text')
     if given['route'] != 'sqlite' and 'profile' not in given:
@@ -268,7 +295,7 @@ def entry_route(alias, entry, source, default=None, project=None):
         return refused('only the route postgresql-or-offline-copy takes offline_copy')
     offline, file = given.get('offline_copy'), given.get('file')
     return Route(alias, given['route'], collection=given.get('collection'), profile=given.get('profile'), source=source,
-                 offline_copy=None if offline is None else Path(project or '.') / offline, file=None if file is None else Path(project or '.') / file)
+                 permitted_age=ages, offline_copy=None if offline is None else Path(project or '.') / offline, file=None if file is None else Path(project or '.') / file)
 
 
 def routes(settings, aliases, discovered=(), project=None):
@@ -311,6 +338,12 @@ class Copy:
         self.route, self.name, self.path, self.server, self.reason, self.cause = route, name, path, server, reason, cause
         self.passed_over, self.revision, self.refreshed_at, self.fault = list(passed_over), revision, refreshed_at, fault
         self.project = project
+        # age: the keys of an offline copy. outage: the keys of a reply without the server. returned: the first reply of the server after an outage.
+        self.age, self.outage, self.returned, self.stamp = {}, {}, None, None
+
+    def unchanged(self):
+        """True while the file of the offline copy is the one that its receipt described."""
+        return self.stamp is None or path_stamp(self.path) == self.stamp
 
     def refuse(self, error, cause):
         """The selected file gives no answer. The reply keeps the text of the error."""
@@ -332,8 +365,12 @@ class Copy:
             row['profile'] = self.route.profile
             if self.server is not None:
                 row['requests'] = self.server.requests
+            if self.returned is not None:
+                row['returned'] = self.returned
+            return row
         if self.name == 'offline_copy':
-            row['refreshed_at'] = self.refreshed_at
+            row.update(refreshed_at=self.refreshed_at, **self.age)
+        row.update(self.outage)
         return row
 
 
@@ -363,6 +400,42 @@ def is_sample(path, samples=()):
 
 def receipt_file(path):
     return path.with_name(path.name + '.copy.json')
+
+
+def path_stamp(path):
+    """The place, size and times of a file, or None for an absent one."""
+    try:
+        row = path.stat()
+    except OSError:
+        return None
+    return [row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns, row.st_ctime_ns]
+
+
+def file_sha256(path):
+    total = hashlib.sha256()
+    with open(path, 'rb') as file:
+        while part := file.read(1 << 20):
+            total.update(part)
+    return total.hexdigest()
+
+
+def file_digest(path):
+    """The SHA-256 of a file. The user cache keeps it with the stamp of the file, so an unchanged file is read once."""
+    stamp, kept = path_stamp(path), stored_path(path, '.sha256.json')
+    try:
+        known = json.loads(kept.read_text(encoding='utf-8'))
+        if known['stamp'] == stamp:
+            return known['sha256']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        value = file_sha256(path)
+    except OSError:
+        return None
+    if path_stamp(path) == stamp:
+        with suppress(OSError):
+            store_cache(kept, json.dumps(dict(stamp=stamp, sha256=value)).encode())
+    return value
 
 
 def offline_copy(route, samples=()):
@@ -400,15 +473,30 @@ def offline_copy(route, samples=()):
         datetime.fromisoformat(receipt.get('refreshed_at'))
     except (TypeError, ValueError):
         raise StoreFault('receipt', 'the receipt of the offline copy gives no valid time in refreshed_at') from None
-    if type(receipt.get('bytes')) is not int or receipt['bytes'] != path.stat().st_size:
+    stamp = path_stamp(path)
+    # During a replacement the receipt names the new file and, in the key earlier, the file that it replaces.
+    parts = [part for part in (receipt, receipt.get('earlier')) if isinstance(part, dict) and _text(part.get('revision'))
+             and _text(part.get('refreshed_at')) and stamp
+             and type(part.get('bytes')) is int and part['bytes'] == stamp[2]]
+    if not parts:
         raise StoreFault('receipt', 'the size of the offline copy differs from its receipt')
-    return receipt
+    found = next((part for part in parts if 'sha256' not in part or part['sha256'] == file_digest(path)), None)
+    if found is None:
+        raise StoreFault('receipt', 'the content of the offline copy differs from the SHA-256 of its receipt')
+    return dict(found, verified='sha256' if 'sha256' in found else 'size', stamp=stamp)
 
 
-def connect_collection(route, profiles):
-    """Open the server collection of a route. The driver module loads here and nowhere else."""
+def connect_collection(profile, collection):
+    """Open one server collection. The driver module loads here and nowhere else.
+
+    A line that ends during the opening is no confirmed outage: the opening starts again, RUNS times at most."""
     import postgres_store
-    return postgres_store.Collection(server_profile(route.profile, profiles), route.collection)
+    for run in range(1, RUNS + 1):
+        try:
+            return postgres_store.Collection(profile, collection)
+        except StoreFault as fault:
+            if fault.cause != 'outage' or 'outage' in profile or run == RUNS:
+                raise
 
 
 def server_profile(name, profiles):
@@ -442,12 +530,23 @@ def file_copies(file, complete, samples):
     return [(name, path) for path, name in found.items()]
 
 
-def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, project=None):
+def age_of(receipt, route, use):
+    """The age of an offline copy for one use, and what the copy does not give. No age refuses a copy."""
+    from storage_state import moment_of, now
+    hours, permitted = (now() - moment_of(receipt['refreshed_at'])).total_seconds() / 3600, route.permitted_age[use]
+    operations = receipt.get('operations')
+    absent = operations.get('absent') if isinstance(operations, dict) else None
+    return dict(age_hours=None if hours < 0 else round(hours, 2), use=use, permitted_age_hours=permitted,
+                age_state='unknown' if hours < 0 else 'older' if hours > permitted else 'within', verified=receipt['verified'],
+                absent_operations=absent if isinstance(absent, list) else list(WRITE_OPERATIONS))
+
+
+def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, project=None, use='search'):
     """Select the one copy of a collection that answers.
 
     file is the file that the catalogue selects for the alias, and complete the place of the complete file. connect(route)
-    opens the server collection and raises a StoreFault. Without connect the call opens no connection and says so. Only the
-    cause outage permits the offline copy.
+    opens the server collection and raises a StoreFault. Without connect the call opens no connection and says so. Only an
+    outage, and a server that is not the known one, permit the offline copy (FALLBACK_CAUSES).
     """
     files = file_copies(file, complete, samples)
     if route.fault is not None:
@@ -479,18 +578,22 @@ def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, p
     try:
         server = connect(route)
     except StoreFault as fault:
-        if fault.cause != 'outage' or not fallback:
+        if fault.cause not in FALLBACK_CAUSES or not fallback:
             return Copy(route, reason=str(fault), cause=fault.cause, fault=fault, project=project, passed_over=[
                 {**row, 'reason': 'only an outage of the server permits the offline copy'} for row in unused] + excluded)
         try:
             receipt = offline_copy(route, samples)
         except StoreFault as other:
             text = f'{fault}. Offline copy: {other}'
-            return Copy(route, reason=text, cause='outage', fault=StoreFault('outage', text), project=project,
+            return Copy(route, reason=text, cause=fault.cause, fault=StoreFault(fault.cause, text), project=project,
                         passed_over=[dict(name='offline_copy', cause=other.cause, reason=str(other))] + excluded)
-        return Copy(route, 'offline_copy', path=route.offline_copy, revision=receipt['revision'], cause='outage', project=project,
+        copy = Copy(route, 'offline_copy', path=route.offline_copy, revision=receipt['revision'], cause=fault.cause, project=project,
                     refreshed_at=receipt['refreshed_at'], passed_over=excluded,
                     reason=f"{fault}. The offline copy of {receipt['refreshed_at']} answers.")
+        copy.age, copy.stamp = age_of(receipt, route, use), receipt['stamp']
+        if copy.age['age_state'] == 'older':
+            copy.reason += f" It is {copy.age['age_hours']:g} h old, and the setting permits {copy.age['permitted_age_hours']:g} h for the use {use}."
+        return copy
     return Copy(route, 'postgresql', server=server, revision=server.revision, project=project, passed_over=unused + excluded,
                 reason=f'{chosen}, and the server answers.')
 
@@ -528,6 +631,33 @@ def refusal_cause(error, denied=False):
     return 'permission' if isinstance(error, OSError) or 'unable to open' in text else 'schema'
 
 
+class Attempt:
+    """One run of a call. A line that ends during the call starts the call again, so a reply never joins two states of a store.
+
+    use: one of USES. excluded: {profile: text} of the profiles that count as an outage in this run."""
+
+    def __init__(self, use='search', number=1, excluded=None):
+        self.use, self.number, self.excluded = use, number, excluded or {}
+        self.servers, self.replaced = [], False     # (profile name, server collection, function that tests its offline copy)
+
+    def next(self):
+        """The next run, or None when the result of this run stands.
+
+        The second run opens a new line. A line that ends again, and an address without an answer, are an outage: an offline
+        copy then answers for the profile. Without such a copy the present result stands."""
+        lost = {name: server for name, server, _ in self.servers if server.session.lost}
+        if self.number == RUNS or not (lost or self.replaced):
+            return None
+        gone = {name: str(server.session.lost) for name, server in lost.items() if self.number == RUNS - 1 or server.session.profile.get('silent')}
+        if lost and lost.keys() == gone.keys() and not any(eligible() for name, _, eligible in self.servers if name in gone):
+            return None
+        return Attempt(self.use, self.number + 1, {**self.excluded, **gone})
+
+
+# (state file, collection) -> start of the outage in which another copy or no copy answered this process.
+_WITHOUT_SERVER = {}
+
+
 class Storage:
     """The storage settings of one project for one call. False for a project without storage.json, except in a report."""
 
@@ -537,15 +667,15 @@ class Storage:
         self.settings = {} if self.text is None else _settings(self.text)
         self.identity = self.settings.get('project') or str(project)
         self.routes, self.samples, self.complete = {}, [], {}
-        self._profiles, self.unlisted = None, []
+        self._profiles, self.unlisted, self._states, self.attempt, self.test_now = None, [], {}, Attempt(), False
 
     def __bool__(self):
         return self.report or self.text is not None
 
-    def for_call(self):
-        """The same settings and routes with profiles that the next call reads again."""
+    def for_call(self, attempt=None):
+        """The same settings and routes with profiles and states that the next call reads again."""
         other = object.__new__(Storage)
-        other.__dict__.update(self.__dict__, routes=dict(self.routes), _profiles=None, unlisted=[])
+        other.__dict__.update(self.__dict__, routes=dict(self.routes), _profiles=None, unlisted=[], _states={}, attempt=attempt or Attempt())
         return other
 
     @property
@@ -617,9 +747,124 @@ class Storage:
         return bool(self.settings.get('all_from')) and (aliases is None or any(alias not in paths for alias in aliases))
 
     def resolve(self, alias, file, *, connect=True):
-        return resolve_copy(self.routes.get(alias) or Route(alias), file, complete=self.complete.get(alias), samples=self.samples,
-                            connect=(lambda route: connect_collection(route, self.profiles)) if connect else None,
-                            project=self.identity)
+        route = self.routes.get(alias) or Route(alias)
+        copy = resolve_copy(route, file, complete=self.complete.get(alias), samples=self.samples, connect=self.connect if connect else None,
+                            project=self.identity, use=self.attempt.use)
+        if connect and route.fault is None and not route.local:
+            self.note(copy)
+        return copy
+
+    # The state of the servers (kb/storage_state.py)
+
+    def state(self, route):
+        """The state of the profile of a route, read once for each call, or None for an invalid profile."""
+        from storage_state import ProfileState
+        if route.profile not in self._states:
+            try:
+                self._states[route.profile] = ProfileState(server_profile(route.profile, self.profiles))
+            except StoreFault:
+                return None
+        return self._states[route.profile]
+
+    def eligible(self, route):
+        """True when an outage lets the offline copy of the route answer."""
+        state = self.state(route)
+        if route.route != 'postgresql-or-offline-copy' or state is None or state.denial(route.collection):
+            return False
+        try:
+            return bool(offline_copy(route, self.samples))
+        except StoreFault:
+            return False
+
+    def connect(self, route):
+        """Open the server collection of a route, or raise the StoreFault that says why another copy or no copy answers.
+
+        During a known outage the server gets its next test after a wait, when an offline copy can answer in the meantime."""
+        profile, state = server_profile(route.profile, self.profiles), self.state(route)
+        name = route.profile
+        if name in self.attempt.excluded:
+            profile.setdefault('outage', self.attempt.excluded[name])
+        elif 'outage' not in profile and not self.test_now:
+            outage = state.waiting()
+            if outage is not None and self.eligible(route):
+                raise StoreFault('outage', f"the server of profile {name} gave no answer since {outage['since']}. Its next test is at {outage['next_test_at']}")
+        try:
+            server = connect_collection(profile, route.collection)
+        except StoreFault as fault:
+            if fault.cause == 'outage':
+                if not profile.get('counted'):
+                    profile['counted'] = True
+                    state.failed()
+                denial = state.denial(route.collection) if route.route == 'postgresql-or-offline-copy' else None
+                if denial:
+                    raise StoreFault(denial['cause'], (f"{fault}. Its last answer of {denial['at']} refused this identity, so no offline copy "
+                                                       'answers')) from None
+            elif fault.cause in ('authentication', 'permission'):
+                state.denied(route.collection, fault.cause)
+            raise
+        difference = state.difference(route.collection, server.identity, server.revision)
+        if difference and self.eligible(route):
+            server.close()
+            raise StoreFault(difference[0], f'the server of profile {name} answers, but {difference[1]}. The command storage accept takes the present server')
+        known = state.collection(route.collection)
+        ended = state.answered(route.collection, server.identity, server.revision)
+        earlier_answer = _WITHOUT_SERVER.pop((state.path, route.collection), None)
+        since = ended['since'] if ended else earlier_answer or profile.get('returned')
+        if since:
+            profile['returned'] = since
+        if since or difference:
+            server.returned = self.returned(route, since, difference, [
+                name for name, value in (('identity', server.identity), ('revision', server.revision)) if not value or not known.get(name)])
+        self.attempt.servers.append((name, server, lambda: self.eligible(route)))
+        return server
+
+    def returned(self, route, since, difference, not_verified):
+        """The key returned of the first reply of the server: the service and the end of the settlement are two facts."""
+        from storage_state import now, text_of
+        pending = self.pending(route)
+        return dict(outage_since=since, returned_at=text_of(now()), settlement='open' if pending else 'complete', pending_writes=pending,
+                    **({'difference': dict(cause=difference[0], reason=difference[1])} if difference else {}),
+                    **({'not_verified': not_verified} if not_verified else {}))
+
+    def pending(self, route):
+        from storage_state import pending
+        return [] if self.project is None else pending(self.project, route.collection)
+
+    def note(self, copy):
+        """Give a resolved copy the facts on the outage."""
+        route, state = copy.route, self.state(copy.route)
+        if copy.server is not None:
+            copy.returned = copy.server.returned
+        elif state is not None and (copy.name == 'offline_copy' or copy.cause in FALLBACK_CAUSES):
+            outage = state.outage()
+            copy.outage = dict(last_server_revision=state.collection(route.collection).get('revision'), pending_writes=self.pending(route), outage=outage)
+            if outage:
+                _WITHOUT_SERVER[state.path, route.collection] = outage['since']
+
+    def report_state(self, alias):
+        """The key state of storage show and check. The call opens no connection."""
+        route = self.routes[alias]
+        state, pending = self.state(route), self.pending(route)
+        return dict(outage=state and state.outage(), last_outage=state and state.row['last_outage'], pending_writes=pending,
+                    settlement='open' if pending else 'complete')
+
+    def accept(self, alias, *, save=False):
+        """Take the present server of an alias as the known one."""
+        route = self.routes[alias]
+        if route.fault is not None:
+            raise route.fault
+        if route.local:
+            raise ValueError(f'{alias} reads a file: storage accept is for a route with a server')
+        profile, state = server_profile(route.profile, self.profiles), self.state(route)
+        server = connect_collection(profile, route.collection)
+        server.close()
+        before = state.collection(route.collection).get('revision')
+        if save:
+            state.answered(route.collection, server.identity, server.revision, accept=True, ends=False)
+            state.test_now()
+            if not state.stored:
+                raise ValueError('the state folder of the user refuses a write, so no server is known')
+        return dict(kb=alias, saved=save, before=dict(revision=before), after=dict(revision=server.revision))
 
 
 # The command kb/resources.py storage

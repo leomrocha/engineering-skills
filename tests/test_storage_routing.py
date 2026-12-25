@@ -78,7 +78,7 @@ class StorageCase(unittest.TestCase):
 
     def profile(self, port, **changes):
         self.project.profiles(team={**dict(host='127.0.0.1', port=port, database='private-database', user='private-user', sslmode='disable',
-                                           connect_seconds=2), **changes})
+                                           connect_seconds=2, test_first_seconds=0), **changes})
 
     def simulated_driver(self, text):
         folder = self.project.home / 'driver'
@@ -385,6 +385,7 @@ class OfflineCopy(StorageCase):
                 self.simulated_driver(text)
                 copy = self.copies()['search']
                 self.assertEqual((copy['name'], copy['cause']), (None, cause))
+        shutil.rmtree(self.project.home / 'state')      # a refused identity stays known, and no copy answers it during a later outage
         self.simulated_driver('FATAL:  the database system is starting up')
         self.assertEqual(self.copies()['search']['name'], 'offline_copy')
 

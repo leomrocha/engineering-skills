@@ -70,12 +70,13 @@ def records(path):
 @unittest.skipIf(REASON, REASON)
 class LoadCase(unittest.TestCase):
     maxDiff = 4000
+    prefix = 'pg_04'
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
-        fixture.Server.prefix, before = 'pg_04', fixture.Server.prefix
+        fixture.Server.prefix, before = self.prefix, fixture.Server.prefix
         try:
             self.server = fixture.Server()
             self.addCleanup(self.server.close)
@@ -636,7 +637,7 @@ class DirectWrites(LoadCase):
     def both(self, *args, code=0):
         server, file = self.command(*args, code=code), self.command(*args, code=code, project=self.other)
         self.assertEqual((server.pop('copy'), file.pop('copy')), ('postgresql', 'complete_file'))
-        plain = lambda reply: {key: value for key, value in reply.items() if key not in ('generation', 'revision', 'derived_facts')}
+        plain = lambda reply: {key: value for key, value in reply.items() if key not in ('generation', 'revision', 'derived_facts', 'operation_id')}
         self.assertEqual(plain(server), plain(file))
         return server
 

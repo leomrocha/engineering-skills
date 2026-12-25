@@ -35,7 +35,7 @@ Owner-only private files inside an authorized project directory can offer `priva
 
 ### Read which copy answers
 
-A project can hold `.engineering-skills/storage.json`. Each reply then holds `copy`: the complete file, the sample file, the PostgreSQL collection or the offline copy, with its revision and the reason. Name the copy in the answer when it is a sample or an offline copy: an empty result of a sample tells nothing about the complete collection. A `copy` with a null `name` means that the collection did not answer. Report its `cause`. Read another collection in its place only when the answer names this change. `kb/resources.py storage show` lists the choice of each alias.
+A project can hold `.engineering-skills/storage.json`. Each reply then holds `copy`: the complete file, the sample file, the PostgreSQL collection or the offline copy, with its revision and the reason. Name the copy in the answer when it is a sample or an offline copy: an empty result of a sample tells nothing about the complete collection. For an offline copy, state its `revision` and `age_hours`, and name `pending_writes` and an `age_state` of `older`. `returned` tells that the server answers again. A `copy` with a null `name` means that the collection did not answer. Report its `cause`. Read another collection in its place only when the answer names this change. `kb/resources.py storage show` lists the choice of each alias.
 
 ### Use compact inventory and search references
 

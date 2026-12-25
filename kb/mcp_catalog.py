@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from collection_store import Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
+from collection_store import Attempt, Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
 import excerpts
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
@@ -1155,6 +1155,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 raise ValueError('file is already designated by another alias')
             with ExitStack() as opening:
                 db = opening.enter_context(closing(open_collection(path)))
+                if offline and not copy.unchanged():
+                    storage.attempt.replaced = True
+                    raise ValueError('a refresh replaced the offline copy during the opening: repeat the call')
                 if selected is not None:
                     info['_opened'] = True
                 if {'private_record','private_reference'} == {n for n in table_names(db) if not n.startswith('sqlite_')}:
@@ -1280,6 +1283,7 @@ def storage_report(config, data_root, project, *, kb=None, check=False):
 
     check opens each selected collection as a call of the server does."""
     storage = Storage(project, report=True)
+    storage.test_now = check
     configured, official = launch_paths(config, data_root)
     metadata = catalog_metadata(configured, official, project=project, compact=True, storage=storage)
     paths = metadata[1]
@@ -1307,10 +1311,21 @@ def storage_report(config, data_root, project, *, kb=None, check=False):
             else:
                 continue        # the file of another alias
             rows.append(dict(kb=alias, collection=route.collection, route=route.route, profile=route.profile, source=route.source,
-                             copy=public, passed_over=passed_over))
+                             copy=public, passed_over=passed_over, **({'state': storage.report_state(alias)} if route.profile else {})))
     text = storage.settings.get('all_from')
     return dict(settings=str(storage_file(project)) if storage.text is not None else None, collections=rows,
                 **({'all_from': text, 'listed': check} if text else {}))
+
+
+def accept_server(config, data_root, project, kb, *, save=False):
+    """Take the present server of an alias as the known one (kb/resources.py storage accept)."""
+    storage = Storage(project, report=True)
+    paths = catalog_metadata(*launch_paths(config, data_root), project=project, compact=True, storage=storage)[1]
+    if storage.needs_list([kb], paths):
+        storage.list_all(paths)
+    if kb not in storage.routes:
+        raise ValueError('unknown KB alias: ' + kb)
+    return storage.accept(kb, save=save)
 
 
 def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None, changing=(), changed=(), later=()):
@@ -1730,11 +1745,12 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return dict(row, _unopened=True) if path is not None and path.is_file() else row
 
         @contextmanager
-        def current(aliases, *, again=False, until=None):
+        def current(aliases, *, again=False, until=None, attempt=None):
             """The catalogue for one call: the files and the server collections of aliases (None: each one).
 
             A file stays open for the next calls. A changed storage.json closes the files. Each call opens its server
-            collections itself and closes them. until is the last time for the wait for a file check (None: no limit)."""
+            collections itself and closes them. until is the last time for the wait for a file check (None: no limit).
+            attempt is the run of the call."""
             nonlocal catalog, connections, access, metadata, storage, tried
             if catalog is None or again or Storage(project).text != storage.text:
                 configured, official = launch_paths(config, data_root)
@@ -1746,7 +1762,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             if not storage:
                 yield entries, connections, access
                 return
-            plan, paths = storage.for_call(), dict(metadata[1])
+            plan, paths = storage.for_call(attempt), dict(metadata[1])
             if plan.needs_list(aliases, paths):
                 plan.list_all(paths)
             wanted = {alias for alias, route in plan.routes.items() if not route.local and (aliases is None or alias in aliases)}
@@ -1775,13 +1791,14 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             """The configured local files whose word index can say that a word has a correct spelling. The search opens none of them."""
             return {alias: path for alias, path in paths.items() if path is not None and (not plan or plan.routes[alias].local)}
 
-        def compact_dispatch(name, args, observe, started, until):
+        def compact_dispatch(name, args, observe, started, until, attempt):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
             validate_arguments(name, args, CATALOG_TOOLS)
             permitted = compact_permission()
             configured, official = launch_paths(config, data_root)
             plan = Storage(project)
+            plan.attempt = attempt
             metadata = catalog_metadata(configured, official, project=project, compact=True, storage=plan)
             asked = called_aliases(name, args)
             if plan.needs_list(asked, metadata[1]):
@@ -1850,7 +1867,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
                 operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
-                given = waited(args, started, until)
+                given = waited(name, args, started, until, attempt)
                 result = operation(scoped_readers, name, dict(given, _files=word_files(paths, plan)) if name == 'search_kbs' else given)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(scoped_catalog.get(args['kb']), scoped_readers))
@@ -1867,29 +1884,47 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             seconds = search_seconds(args) if name == 'search_kbs' and enforce_mcp else None
             return None if seconds is None else started + max(seconds / 2, seconds - SOURCE_SECONDS)
 
-        def waited(args, started, until):
-            """The arguments of a search with the end of its time, when the wait for a file check took a part of the time."""
+        def waited(name, args, started, until, attempt):
+            """The arguments of a search with the end of its time, when the wait for a file check or an earlier run took a part of the time."""
+            from catalog_search import search_seconds
+            if attempt.number > 1 and name == 'search_kbs':
+                seconds = search_seconds(args)
+                return args if seconds is None else dict(args, _until=started + seconds)
             if until is None or time.monotonic() - started < 1:
                 return args
-            from catalog_search import search_seconds
             return dict(args, _until=started + search_seconds(args))
 
         def dispatch(_, name, args, observe=None):
-            started = time.monotonic()
+            """The reply of one call. A lost line of a server collection drops the complete result, and the call runs again."""
+            started, attempt = time.monotonic(), Attempt(use_of(name))
+            while True:
+                result = fault = None
+                try:
+                    result = one_run(name, args, observe, started, attempt)
+                except (ValueError, OSError, sqlite3.Error) as error:
+                    fault = error
+                following = attempt.next()
+                if following is None:
+                    if fault is not None:
+                        raise fault
+                    return result
+                attempt = following
+
+        def one_run(name, args, observe, started, attempt):
             until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
             if compact or 'source_revision' in args:
-                return compact_dispatch(name, args, observe, started, until)
-            with current(called_aliases(name, args), again=name == 'list_kbs', until=until) as (entries, readers, permitted):
-                given = waited(args, started, until)
+                return compact_dispatch(name, args, observe, started, until, attempt)
+            with current(called_aliases(name, args), again=name == 'list_kbs', until=until, attempt=attempt) as (entries, readers, permitted):
+                given = waited(name, args, started, until, attempt)
                 if name == 'search_kbs':
                     given = dict(given, _files=word_files(metadata[1], storage))
-                result = full_dispatch(entries, readers, permitted, name, given, observe)
+                result = full_dispatch(entries, readers, permitted, name, given, observe, attempt)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(entries.get(args['kb']), readers))
                 return result
 
-        def full_dispatch(catalog, connections, access, name, args, observe):
+        def full_dispatch(catalog, connections, access, name, args, observe, attempt):
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
             operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
             if name in LOCAL_VIEWS:
@@ -1922,11 +1957,13 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                                               and (mode == 'live' or name not in providers)))
                     if live:
                         result = operation(connections, name, args)
+                        if attempt.next() is not None:
+                            return result       # the call runs again, so this run asks no provider
                         return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args), observe, args.get('term',''))
             return operation(connections, name, args)
 
         def proof(alias, identifier):
-            with current([alias]) as (entries, readers, _):
+            with current([alias], attempt=Attempt('reasoning')) as (entries, readers, _):
                 return proof_of(entries, readers, alias, identifier)
 
         def proof_of(catalog, connections, alias, identifier):
@@ -1962,6 +1999,16 @@ def with_same_file(paths, aliases):
 
 # The operations of the local interface that read a file only.
 LOCAL_VIEWS = {'graph_neighbors', 'random_graph_start', 'browse', 'open_record'}
+
+
+RECORD_TOOLS = {'statement_source', 'passage_source', 'fact_record', 'get', 'source', 'discovery_record', 'media_record',
+                'private_record_exact', 'open_record'}
+REASONING_TOOLS = {'answer_goal', 'consult_case', 'find_rules', 'impact', 'evaluate', 'select', 'discover'}
+
+
+def use_of(name):
+    """The use of an offline copy that a tool makes: storage.json can permit another age for each."""
+    return 'record' if name in RECORD_TOOLS else 'reasoning' if name in REASONING_TOOLS else 'search'
 
 
 def called_aliases(name, args):
