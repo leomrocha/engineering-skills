@@ -9956,8 +9956,9 @@ def unread_sources(result, partial=False):
 
 
 def find_knowledge(store, state, clauses, offset, count, size):
-    """Read `count` matches of the knowledge collections from `offset`, with the total and the search snapshot.
+    """Read `count` matches of the knowledge collections from `offset`, with the total, the search snapshot and the recovery.
 
+    The recovery names the causes of a search without a record and gives the records of its other steps.
     `size` is the page size of the whole recall. The search snapshot belongs to one page size.
     """
     from catalog_search import reference_row
@@ -9973,18 +9974,23 @@ def find_knowledge(store, state, clauses, offset, count, size):
     with coordinator(None, query, project=store.project, session_id=store.session) as (call, _):
         inventory = call(None, "list_kbs", {})
         kept = [row["kb"] for row in inventory if "error" not in row and set(row["tools"]) - {"search_kbs"}]
+        if not kept and not any("error" in row for row in inventory):
+            return [], 0, None, ["no local knowledge collection is configured"], "unavailable", None
         if not kept:
             gaps = [f"{row['kb']} (unavailable)" for row in inventory if "error" in row]
-            return [], 0, None, gaps or ["no local knowledge collection is configured"], "unavailable"
+            recovery = call(None, "search_kbs", dict(term=term, mode="auto", page_size=size)).get("recovery")
+            return [], 0, None, gaps, "unavailable", without_command(recovery)
 
         def page(start, **selection):
-            return call(None, "search_kbs", dict(selection, term=term, mode="auto", page_size=size, offset=start))
+            return call(None, "search_kbs", dict(selection, term=term, mode="auto", page_size=size, offset=start,
+                                                 recovery_limit=0 if size == EVERY_MATCH else size))
 
         def missing(result):
             return [(row.get("kb"), row.get("kind"), row.get("id")) for row in result.get("gaps", ())]
 
         # Without a source list, a source without a search index gets a part of the time and not all of it.
         result, gaps, selection = page(offset), [], {}
+        recovery = result.get("recovery")
         stable = [row["kb"] for row in result["sources"] if row["outcome"].startswith("complete") and row.get("revision")]
         if result["page"]["snapshot"] is None and stable and len(stable) < len(result["sources"]):
             # A source that is not complete gives no stable pages. Page through the others and name this source.
@@ -10012,7 +10018,14 @@ def find_knowledge(store, state, clauses, offset, count, size):
         rows.append(found_row("knowledge", "knowledge", "/".join(map(str, key)), versions.get(key[0]), None,
                               dict(reason="the record cannot be read", terms=[]), "the record cannot be read"))
     gaps += unread_sources(result)
-    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete"
+    # The first search names each source, also a source without a stable page.
+    return rows[:count], result["page"]["total"], result["page"]["snapshot"], gaps, "incomplete", without_command(
+        recovery if "recovery" in result or not result["page"]["total"] else None)
+
+
+def without_command(recovery):
+    """The recovery of a knowledge search without the command of this same recall."""
+    return recovery and {name: value for name, value in recovery.items() if name != "earlier_work"}
 
 
 def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE):
@@ -10059,11 +10072,11 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
             outcome(name, len(found), gaps)
     cursor, _, position = (after or "").partition(":")
     offset = int(position) if re.fullmatch(r"[0-9]{1,9}", position) else 0
-    page, local, total, snapshot, steady = rows[offset:offset + size], len(rows), len(rows), None, None
+    page, local, total, snapshot, steady, recovery = rows[offset:offset + size], len(rows), len(rows), None, None, None
     if "knowledge" in names:
         try:
             require(names_object(clauses), "the text names no object")
-            found, count, snapshot, gaps, state_name = find_knowledge(
+            found, count, snapshot, gaps, state_name, recovery = find_knowledge(
                 store, state, clauses, max(0, offset - local), max(1, size - len(page)), size)
         except (*CATALOGUE_ERRORS, AttributeError, ImportError) as error:
             found, count, gaps, state_name = [], 0, [safe_failure(error)["reason"]], "unavailable"
@@ -10105,7 +10118,7 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
                  if match and name in recorded],
         sources=[states.get(name) or dict(source=name, outcome="not_searched", total=None, search=command(sources=(name,)))
                  for name in RECALL_SOURCES],
-        required=required)
+        required=required, **({"recovery": recovery} if recovery else {}))
     # The gap of one unreadable knowledge record belongs to its page. The context is the same on each page.
     result["context"] = project_context(
         store, state, text, related, rows, [steady if steady and row["source"] == "knowledge" else row for row in result["sources"]],

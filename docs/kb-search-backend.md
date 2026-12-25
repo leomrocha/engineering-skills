@@ -118,7 +118,7 @@ A shared word shows that both texts name one subject. It does not show that the 
 
 ## Result without a match
 
-A request without a match shows that the stored records do not hold the typed text. It does not show what a publication contains. `search_kbs`, `statements`, `passages`, `facts` and `meanings` then hold the key `recovery`. `search_kbs` holds it also when each match is a link between two concepts, because such a match gives no record about the term. `kb/search_recovery.py` holds the code. A request with another match has no key `recovery`.
+A request without a match shows that the stored records do not hold the typed text. It does not show what a publication contains. `search_kbs`, `statements`, `passages`, `facts`, `meanings` and `eng_sk recall` with the source `knowledge` then hold the key `recovery`. `search_kbs` and `eng_sk recall` hold it also when each match is a link between two concepts, because such a match gives no record about the term. `kb/search_recovery.py` holds the code. A request with another match has no key `recovery`.
 
 `recovery.causes` gives each cause with its source in `kb` and its `reason`:
 

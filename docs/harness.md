@@ -303,6 +303,8 @@ eng_sk recall "Why does the mixer M20 stop?" --source documents --source helpers
 
 The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
 
+When the knowledge collections give no record, `recovery` names the cause for each collection and gives the records of the other steps. These records are no matches, and `total` does not count them. The [search guide](kb-search-backend.md#result-without-a-match) defines each cause and each step.
+
 `sources` gives one row for each source with `total` and one `outcome`:
 
 - `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no line or name agreed by these rules. It does not prove that the object is absent.
