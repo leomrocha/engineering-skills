@@ -49,6 +49,8 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 `uv run --offline --no-sync python -B benchmarks/knowledge_replies.py` shows the replies of the knowledge server outside a benchmark run: a compact search without sources, the general rules beside references, and a change of the package files while the server runs. It uses invented records, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The search reference](../docs/kb-search-backend.md) states the rules.
 
+`uv run --offline --no-sync python -B benchmarks/search_replies.py` shows a search of invented records: the first full search beside a second larger file, the text of each reference, a request with typing errors, the records that depend on a passage, and two refusals. Exit code 0 means that each reply is the expected one, and `--source DIRECTORY` selects another source tree.
+
 `uv run --offline --no-sync python -B benchmarks/result_reuse.py` shows the reuse of one verified calculation outside a benchmark run. It uses invented procedures and one invented knowledge base, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The harness reference](../docs/harness.md) states the rules.
 
 ### Measurement
