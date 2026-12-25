@@ -1,4 +1,6 @@
-"""Exercise the real launcher, Chromium and SDK clients against the tracked databases."""
+"""Exercise the real launcher, Chromium and SDK clients against the tracked databases.
+
+test_local_server_routes.py tests the server without a browser."""
 import asyncio
 from contextlib import asynccontextmanager
 import json
@@ -21,11 +23,11 @@ try:
     from playwright.async_api import async_playwright, expect
     import uvicorn
 except ImportError as exc:
-    raise unittest.SkipTest(f'Optional UI test dependency missing: {exc}')
+    raise unittest.SkipTest(f'not verified: the browser page, {exc.name} is absent')
 
 import catalog_search
 import search_index
-from local_ui import application, Journal
+from local_ui import application
 
 NASA = dict(term='R-SEH-VERIFY-READY', sources=['engineering'], access='local')
 B2 = dict(kb='engineering', id='R-JRC-B2-PRESSURE', rev=1)
@@ -368,15 +370,3 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await client.get('/api/activity')).json()[0],finished)
                 print('Live graph 2 edges, completed and History graphs 3 edges. '
                       'Client, tool, source and expansion selected matching events without replay.',flush=True)
-
-    def test_eviction(self):
-        journal = Journal()
-        active = journal.begin('Browser','get',{},None)
-        for i in range(52):
-            key = journal.begin('Browser','get',{},None)
-            journal.finish(key,{},dict(i=i),'complete',100)
-        self.assertEqual(len(journal.snapshot()),51)
-        self.assertIn(active,journal.entries)
-        key = journal.begin('Browser','get',{},None)
-        journal.finish(key,{},dict(),'complete',33*1024*1024)
-        self.assertFalse(journal.entries[key]['retained'])
