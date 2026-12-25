@@ -241,6 +241,37 @@ class PdfPagesTests(Folder):
         self.assertEqual(pdf_pages.classify_text('This page intentionally left blank', 3, 100), 'blank')
         self.assertEqual(pdf_pages.classify_text('\n'.join(LEFT), 3, 100), 'body')
 
+    TABLE = '\n'.join(f'M{size} {metal}   {load}' for size, metal, load in zip(
+        list(range(3, 17)) * 2, ['steel', 'brass', 'copper', 'nylon'] * 7, range(120, 148)))
+
+    def test_a_table_with_numbers_at_the_end_of_a_file_is_no_index(self):
+        materials = '\n'.join(f'{name} {number}' for number, name in enumerate(('steel', 'brass', 'copper', 'nylon', 'zinc', 'iron') * 5, 100))
+        articles = '\n'.join(f'Article {n}   Article {n + 3}' for n in range(1, 25))
+        for text in (self.TABLE, 'M10 steel 120\n' * 28, materials, articles):
+            self.assertEqual([pdf_pages.classify_text(text, number, 100) for number in (10, 90)], ['body', 'body'], text[:40])
+        self.assertEqual(pdf_pages.classify_text('Index\n' + materials, 90, 100), 'index')
+
+    def test_an_index_without_a_title_keeps_its_kind(self):
+        words = ('Adapter', 'angle of a tooth', 'Bearing', 'grease', 'load', 'Clutch', 'coolant', 'Damper', 'Édition', 'Engine',
+                 'filter', 'Gear', 'backlash', 'housing', 'Impeller', 'joint', 'Key', 'Lever', 'limit 3', 'Motor', 'noise', 'Oil', 'Pump', 'shaft')
+        text = '\n'.join(f'{word}, {number}, {number + 4}' for number, word in enumerate(words, 11))
+        self.assertEqual(pdf_pages.classify_text(text, 95, 100), 'index')
+
+    def test_a_kept_index_page_with_a_table_gets_the_kind_body(self):
+        content = pdf_bytes(['A page of the widget manual with words'] * 5)
+        _, rows = self.build(content)
+        target = self.root / 'pages/CHANGE.jsonl'
+        table = dict(text=self.TABLE, sha256=pdf_pages.text_sha256(self.TABLE), page_kind='index')
+        rows[3].update(table, read_by='ocr', ocr_state='read')
+        rows[4].update(table)
+        target.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        with mock.patch.object(pdf_pages.subprocess, 'run', side_effect=AssertionError('a reading of the PDF')):
+            result, after = self.build(content)
+            self.assertEqual((result['kinds_changed'], result['skipped'], result['failed']), (1, False, False))
+            self.assertEqual(after, rows[:4] + [dict(rows[4], page_kind='body')])
+            result, after = self.build(content)
+        self.assertEqual((result['kinds_changed'], result['skipped']), (0, True))
+
     def test_reading_text_puts_the_left_column_first(self):
         lines = [f'{left:<40}{right}' for left, right in zip(LEFT * 2, RIGHT * 2)]
         text, columns, state = pdf_pages.reading_text('\n'.join(lines))
