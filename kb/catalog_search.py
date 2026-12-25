@@ -23,6 +23,7 @@ from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
+import search_recovery
 from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -166,7 +167,7 @@ SNAPSHOT_MISMATCH = 'search snapshot mismatch or unavailable, restart at offset 
 
 def _page_receipt(result, databases, catalog, args, before):
     query = {key: value for key, value in args.items() if not key.startswith('_') and key not in (
-        'snapshot', 'offset', 'link_offset', 'related_offset')}
+        'snapshot', 'offset', 'link_offset', 'related_offset', 'recovery_offset')}
     versions = []
     stable = True
     for state in result['sources']:
@@ -195,7 +196,7 @@ def _page_receipt(result, databases, catalog, args, before):
     term = query.get('term')
     # The order of these requests depends on the source text, so a page of an earlier order does not continue.
     order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
-    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'time_limit', 'related_limit')}
+    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'time_limit', 'related_limit', 'recovery_limit')}
     snapshot = _token([asked_for, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
         raise ValueError(SNAPSHOT_MISMATCH)
@@ -209,6 +210,8 @@ def _page_receipt(result, databases, catalog, args, before):
         result['query']['link_offset'] = args['link_offset']
     if args.get('related_offset'):
         result['query']['related_offset'] = args['related_offset']
+    if args.get('recovery_offset'):
+        result['query']['recovery_offset'] = args['recovery_offset']
     return result
 
 
@@ -235,7 +238,7 @@ SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
     'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason',
-    'filters_not_applied',
+    'filters_not_applied', 'kinds_not_supported',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
@@ -400,6 +403,19 @@ def compact_related(result, rows, related, wire_limit, dates):
     return dict(reply, related_rules=part(least))
 
 
+def compact_recovery(result, rows, recovery, wire_limit, dates):
+    """As many records and documents of the recovery as the size of the compact reply leaves place for beside the references."""
+    from resource_mcp import result_bytes
+    from search_recovery import largest, recovery_page
+    part = lambda count: recovery_page(recovery, count)
+    size = lambda count: result_bytes(compact_page(dict(result, recovery=part(count)), rows, 'matches', wire_limit=None, dates=dates))
+    least, most = 0, largest(recovery) + 1
+    while most - least > 1:
+        middle = (least + most) // 2
+        least, most = (middle, most) if wire_limit is None or size(middle) <= wire_limit else (least, middle)
+    return part(least)
+
+
 def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
     states = result['sources']
     versions = {row['kb']: row.get('revision') for row in states}
@@ -409,11 +425,13 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
     result.pop('link_page', None)
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
-    related = result.pop('related_rules', None)
+    related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
+    if recovery:
+        result['recovery'] = compact_recovery(result, rows, recovery, wire_limit, dates)
     if related:
-        return compact_related(result, rows, related, wire_limit, shown_dates(result, rows))
+        return compact_related(result, rows, related, wire_limit, dates)
     return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
-                        dates=shown_dates(result, rows))
+                        dates=dates)
 
 
 def kinds_of(args):
@@ -545,6 +563,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     if seconds is not None and (type(seconds) not in {int, float} or not 0 <= seconds < math.inf):
         raise ValueError('time_limit must be 0 for no limit or a count of seconds')
     wire_limit = reply_bytes(args, SEARCH_WIRE_LIMIT)
+    search_recovery.page_of(args)
     if compact and compact_search_sources(args) is None:
         return compact_search_scope_gap(args)
     args = dict(args, page_size=size or 0, _requested=list(args.get('sources') or []))
@@ -577,13 +596,30 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 # A reader still refers to the previous file. Keep independent aliases available.
                 databases = {name: db for name, db in databases.items() if name != alias}
                 catalog = {**catalog, alias: {'error': str(exc)}}
-    search = search_rules if 'rule' in kinds_of(args) else search_bounded
-    result = search(databases, catalog, args, dispatch, records, providers, observe)
+    rules, started = 'rule' in kinds_of(args), time.monotonic()
+    result = (search_rules if rules else search_bounded)(databases, catalog, args, dispatch, records, providers, observe)
+    if not rules and search_recovery.needed(args.get('term'), result['matches'], result['page']['total']):
+        # The steps get the time that the request has left. A request without a time limit gets LINK_SECONDS, and
+        # time_limit sets another time or no limit.
+        left = LINK_SECONDS if args['_seconds'] is None else max(0, args['_seconds'] - (time.monotonic() - started))
+        left = math.inf if seconds == 0 else left if seconds else min(left, LINK_SECONDS)
+        result['recovery'] = recover_search(databases, catalog, args, dispatch, records, result['sources'], result['matches'], left)
     if not args['_requested'] and 'sources' not in args:
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
     result = _page_receipt(result, databases, catalog, args, before)
     return compact_search_result(result, wire_limit) if compact else result
+
+
+def recover_search(databases, catalog, args, dispatch, records, states, matches, seconds, tool=None):
+    """The key recovery of a reply without a match: kb/search_recovery.py with the present search."""
+    cancel_event = args.get('_cancel_event')
+    base = dict(page_size=0, _identities=True, _cancel_event=cancel_event)
+    return search_recovery.recover(
+        databases, catalog, args, states, matches,
+        lambda more: search_bounded(databases, catalog, {**base, **more}, dispatch, records, None, None),
+        lambda key: resolve(key, databases, dispatch, records), seconds=seconds, tool=tool,
+        cancelled=lambda: cancel_event is not None and cancel_event.is_set())
 
 
 # The arguments of a search that the text comparison in a local provider edition does not use.
@@ -720,6 +756,7 @@ def media_record(db,identifier):
 INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" '
                'kb/search_index.py build --db "$KB_PATH"')
 INDEX_ACTIONS = {
+    'kind-unsupported': 'Select a source that holds the record kind: list_kbs with detail references gives the kinds of each source.',
     'cancelled': 'Repeat the same query.',
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
     'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
@@ -995,7 +1032,7 @@ def exact_matches(db, term, exact, lexical, match, vectors):
 # The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
 RANK_BASE = 60
 # States of a source that repeat for the same query and the same files.
-REPEATABLE = {'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
+REPEATABLE = {'kind-unsupported', 'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
               'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
               'private-semantic-unsupported', 'semantic-off', 'semantic-missing', 'semantic-definition',
               'semantic-files', 'semantic-filter-unsupported', 'missing'}
@@ -1232,6 +1269,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         causes=[];fallback_reasons=[];reasons={}
         def skip(index,reason):
             parts.append((index,'incomplete'));reasons[index]=reason
+        unsupported=sorted(set(requested_kinds or ())-search_recovery.supported_kinds(info))
+        if unsupported and set(unsupported)==set(requested_kinds):
+            # A source without page records has its own state for the kind discovery.
+            if unsupported!=['discovery']: skip('kind-unsupported','the source holds no records of the kinds '+', '.join(unsupported))
+        else: unsupported=[]
         filters={key:args[key] for key in ('source_id','edition_id','source_kind','language','discovery_status','text_status')
                  if key in args}
         match=discovery_state=None
@@ -1331,6 +1373,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None else lexical_state.get('index')
         names=[name for name,_ in parts]
         state=dict(kb=alias,index=names[0] if len(set(names))==1 else 'mixed' if names else 'ready',indexes=names)
+        if unsupported:
+            state['kinds_not_supported']=unsupported
         if discovery_state is not None:
             state['discovery']=discovery_state
             if discovery_state.get('outcome')!='complete' and discovery_state.get('reason'):
@@ -1430,10 +1474,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes',
-                              'related_limit','related_offset')}])
+                              'related_limit','related_offset','recovery_limit','recovery_offset')}])
             ranking,state=_known_ranking(key) or search_source(db,alias,info)
-            with limited([db],source_stopped):
-                ranking.advance(db,min(len(ranking),offset+count))
+            if not args.get('_identities'):
+                with limited([db],source_stopped):
+                    ranking.advance(db,min(len(ranking),offset+count))
             semantic=state.get('semantic') or {}
             if key is not None and state['_repeatable'] and 'full_size_loading' not in semantic and semantic.get('index') not in {
                     'semantic-loading','semantic-unavailable'} and (stamp is None or stamp==_vector_stamp(db)):
@@ -1446,6 +1491,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc)))
         report('Catalog outcome',states[-1])
     _keep_rankings(kept)
+    if args.get('_identities'):         # search_recovery needs no record: it opens the records of its own page
+        return dict(sources=states,identities=[(alias,*row[4]) for alias,ranking in rankings.items() for row in ranking.order])
     if deadline<math.inf:
         deadline=time.monotonic()+LINK_SECONDS          # the records and the links of the page have their own time
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.

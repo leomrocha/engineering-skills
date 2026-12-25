@@ -60,6 +60,8 @@ CASE_TOOLS = {
                      'The call runs the rules again and never reads a stored '
                      'conclusion. limited_by_exceptions names each conclusion that holds only on the days outside an exception, '
                      'and unread_exception_dates each hand-written rule that reads an exception with dates as a fact of every day. '
+                     'unread_observations names each observation that no active rule reads, with the reason: an empty list of '
+                     'conclusions says nothing about it. '
                      'A page holds a part of conclusions, questions and withdrawn; each other list is complete in every page. '
                      'Continue with page.next_offset and page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                      'decides. Call answer_goal for the reasons of one statement.',

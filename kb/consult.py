@@ -43,6 +43,10 @@ Result (JSON):
                  triple, periods (the days on which the conclusion holds) and exceptions with their periods
   unread_exception_dates  the hand-written rules that read an exception with dates as a fact of every day
   invalid_dates  the used assertions with a date that is no calendar date. The date decides nothing.
+  unread_observations  observations that no active rule reads: id, triple, reason and rules, the rules that read the predicate
+                 with another object. An observation that a rule uses through a derived fact has no row. The absence of a
+                 conclusion then says nothing about the observation. reason counts the project rules without a pattern to
+                 compare. A conclusion of an owl2rl rule counts as a use.
   unread_values  observations with a value that a rule reads as a number and that is none: id, value, datatype, rules, reason
   earlier_versions  the rules that run in an earlier version, because their newer version ended or was withdrawn.
                  newer_version_ended of a conclusion names that version.
@@ -480,6 +484,32 @@ def _unread_values(rules, patterns, observations):
     return list(found.values())
 
 
+def _unread_observations(rules, patterns, observations, used):
+    """The observations that agree with no pattern of the active rules: id, triple, reason, rules. used holds the IDs of the
+    observations that a derived fact uses. A negated pattern reads a fact too."""
+    read, open_rules = [], 0
+    for rule_id, version, *_ in rules:
+        pattern = patterns.get((rule_id, version))
+        open_rules += pattern is None and not rule_id.startswith('owl2rl:')
+        read += [(rule_id, triple) for triple in [*pattern['body'], *(row for group in pattern.get('negated') or () for row in group)]
+                 ] if pattern else []
+    found = []
+    for terms, rows in observations.values():
+        *values, kind, datatype, _ = terms
+        agrees = lambda triple: (not (len(triple) > 3 and triple[3] != kind or len(triple) > 4 and triple[4] != datatype)
+                                 and reasoning.unify(triple, values, {}) is not None)
+        if any(agrees(triple) for _, triple in read):
+            continue
+        others = sorted({rule_id for rule_id, triple in read if triple[1] == values[1]})
+        reason = f'no active rule pattern reads the predicate {values[1]}'
+        if others:
+            reason += f' with this subject and the {kind} {values[2]}' + (f' of the datatype {datatype}' if datatype else '')
+        if open_rules:
+            reason += f'; {open_rules} active rules hold no pattern, so this comparison leaves them out'
+        found += [dict(id=row['id'], triple=values, reason=reason, rules=others) for row in rows if row['id'] not in used]
+    return found
+
+
 def ended_on(rows, today):
     """The rows of dated_rows whose valid_until is a day not after today."""
     return [row for row in rows if reasoning.readable(row['valid_until']) and row['valid_until'] <= today]
@@ -628,6 +658,8 @@ def consult(db, observations, as_of=None, today=None):
         unread_dates = reasoning.unread_exception_dates(db, run)
         invalid = [row for row in reasoning.invalid_dates(db) if row['fact_id'] in used and row['fact_id'] not in own]
         unread = _unread_values(rules, patterns, observations)
+        unread_observations = _unread_observations(rules, patterns, observations, {
+            ident for fid, idents in support.items() if fid not in own for ident in idents})
         earlier = reasoning.earlier_versions(db, case.as_of, case.every)
         stored = stored_run(db)
         # An assertion outside its dates on the day of the run was a conclusion when it has a trace.
@@ -639,7 +671,7 @@ def consult(db, observations, as_of=None, today=None):
     conclusions.sort(key=lambda row: (row['rule_id'].startswith('owl2rl:'), len(row['chain']), row['rule_id'], row['triple']))
     return dict(as_of=as_of, stored_as_of=stored, stored_conclusions_used=False, conclusions=conclusions,
                 conclusions_total=len(conclusions), checks=checks, questions=questions,
-                questions_total=len(questions), stored_open=stored_open, **lists, unread_values=unread, not_comparable=not_comparable, contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
+                questions_total=len(questions), stored_open=stored_open, **lists, unread_observations=unread_observations, unread_values=unread, not_comparable=not_comparable, contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
                 left_out=sorted(left_out), ended=ended_on(dated, today) if as_of is not None else [], dated=dated, periods_apart=apart,
                 limited_by_exceptions=limited, unread_exception_dates=unread_dates, invalid_dates=invalid, earlier_versions=earlier,
                 note=date_note(as_of, dated, apart, limited, unread_dates), final_decision='owner', unused_fields=[

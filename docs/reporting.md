@@ -201,6 +201,7 @@ The [fixture suite](../tests/test_reporting.py) gives input examples and the [re
 | Kind | Input and operation |
 |---|---|
 | `dictionary` | Map each term to one definition in `terms`. Place this section before dependent tables. |
+| `receipts` | Join the receipts of one identity. Each row of `receipts` gives `identity`, `writer` and `state`, and can give `digest`, `locator` and `sequence`. `conflict` is true for two writers or two digests. `recovery` is the last receipt with the state `complete` after a receipt with another state; it needs a `sequence` in each receipt. `authority` is `NONE`: a receipt gives no permission for a transfer. |
 | `inventory` | Supply file types by path, register IDs, media target paths, URL references, SQLite row counts and byte counts. The renderer distinguishes references from unique files and prints missing paths separately. |
 | `cache` | Identify the project, input database, cache path, actor, trigger and lifetime. Keep filesystem creation and refresh evidence separate. List keyword and range observations individually. |
 | `bibliography` | Retain the author, year, title, edition, document language, passage language, path, pages and pending operation. Supply the original passage and source for each translation. |

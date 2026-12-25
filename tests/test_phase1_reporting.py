@@ -913,6 +913,51 @@ class ReportProjectionTests(unittest.TestCase):
         self.assertIn("Section 1", result.stderr)
         self.assertIn("alternatives", result.stderr)
 
+    def receipts(self, *rows):
+        return reporting.RENDERERS["receipts"](dict(receipts=list(rows)))
+
+    def test_receipts_of_one_identity_count_once_and_name_the_recovery(self):
+        first = dict(identity="batch-7", writer="writer-a", state="interrupted", sequence=1, digest="a1")
+        second = dict(identity="batch-7", writer="writer-b", state="complete", sequence=2, digest="a1")
+        for rows in ([first, second], [second, first]):
+            result = self.receipts(*rows)
+            self.assertEqual(len(result["identities"]), 1)
+            row = result["identities"][0]
+            self.assertEqual((row["conflict"], row["recovery"], result["authority"], result["complete"]), (True, second, "NONE", False))
+            self.assertIn("**Identity batch-7.** 1 identity, 2 receipts.", result["markdown"])
+            self.assertIn("Recovery: the receipt of writer writer-b with sequence 2 recovers batch-7.", result["markdown"])
+            self.assertIn("The receipts of batch-7 give no permission for a transfer or an import.", result["markdown"])
+
+    def test_receipts_state_what_stays_open(self):
+        def row(state, sequence=None, writer="writer-a", **more):
+            return dict(dict(identity="batch-7", writer=writer, state=state, **more), **({} if sequence is None else dict(sequence=sequence)))
+        cases = [
+            ([row("complete", 1)], False, None, "No receipt recovers batch-7."),
+            ([row("complete", 1), row("failed", 2)], False, None, "No receipt recovers batch-7."),
+            ([row("failed", 1), row("failed", 2)], False, None, "No receipt recovers batch-7."),
+            ([row("failed"), row("complete")], False, None, "their order is unknown"),
+            ([row("failed", 1), row("complete", 1)], False, None, "No receipt recovers batch-7."),
+            ([row("complete", 1, digest="a"), row("complete", 2, digest="b")], True, None, "more than one digest"),
+        ]
+        for rows, conflict, recovery, words in cases:
+            with self.subTest(words=words, rows=rows):
+                result = self.receipts(*rows)
+                self.assertEqual((result["identities"][0]["conflict"], result["identities"][0]["recovery"]), (conflict, recovery))
+                self.assertIn(words, result["markdown"])
+        later = self.receipts(row("failed", 1), row("complete", 2), row("failed", 3))
+        self.assertEqual(later["identities"][0]["recovery"]["sequence"], 2)
+        self.assertIn("After the recovery: writer writer-a, state failed.", later["markdown"])
+
+    def test_receipts_without_an_identity_or_a_writer_stay_visible(self):
+        known, unnamed = dict(identity="batch-7", state="complete", sequence=1), dict(writer="writer-c", state="complete")
+        result = self.receipts(known, unnamed)
+        self.assertEqual((result["without_identity"], result["complete"]), ([unnamed], False))
+        self.assertIn("Writer not recorded: state complete (sequence 1)", result["markdown"])
+        self.assertIn("Receipts without an identity: 1.", result["markdown"])
+        shown = self.report(request(section("receipts", dict(receipts=[known]))))
+        self.assertIn("**Identity batch-7.** 1 identity, 1 receipt.", shown.stdout)
+        self.report(request(section("receipts", dict(receipts=[]))), code=1)
+
     def test_progress_decision_inspection_and_diagnostic_fields(self):
         source = pointer("original")
         conflicting = pointer("alternative")

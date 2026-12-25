@@ -1279,6 +1279,50 @@ def decision(data):
     return dict(markdown="\n".join(lines), decisions=records, complete=complete)
 
 
+def receipts(data):
+    """Join the receipts of one identity: the count, the conflict of two writers or two digests, and the receipt that recovers it."""
+    rows = entries(data.get("receipts"))
+    groups, unnamed = {}, []
+    for row in rows:
+        ident = row.get("identity")
+        if ident is None:
+            unnamed.append(row)
+        else:
+            groups.setdefault(text(ident), []).append(row)
+    lines, records = [], []
+    stated = lambda row, name: text(row[name]) if row.get(name) is not None else "not recorded"
+    complete = lambda row: isinstance(row.get("state"), str) and row["state"].strip().casefold() == "complete"
+    for ident, found in groups.items():
+        differs = [name for name in ("writer", "digest") if len({text(row[name]) for row in found if row.get(name) is not None}) > 1]
+        ordered = sorted(found, key=lambda row: row["sequence"]) if all(type(row.get("sequence")) is int for row in found) else []
+        ready = [place for place, row in enumerate(ordered) if complete(row)]
+        recovery = later = None
+        last = ordered[ready[-1]] if ready else None
+        if last and any(row.get("state") is not None and not complete(row) and row["sequence"] < last["sequence"] for row in ordered):
+            recovery, later = last, [row for row in ordered if row["sequence"] > last["sequence"]]
+        records.append(dict(identity=ident, receipts=found, conflict=bool(differs), recovery=recovery))
+        lines.append(f"**Identity {ident}.** 1 identity, {len(found)} {'receipt' if len(found) == 1 else 'receipts'}.")
+        for row in found:
+            more = [f"{name} {public_value(row[name], name)}" for name in ("sequence", "digest", "locator") if row.get(name) is not None]
+            lines.append(f"- Writer {stated(row, 'writer')}: state {stated(row, 'state')}{' (' + ', '.join(more) + ')' if more else ''}")
+        if differs:
+            lines.append(f"- Conflict: the receipts of {ident} name more than one {' and more than one '.join(differs)}.")
+        if recovery:
+            lines.append(f"- Recovery: the receipt of writer {stated(recovery, 'writer')} with sequence {recovery['sequence']} recovers {ident}.")
+            if later:
+                lines.append(f"- After the recovery: {'; '.join('writer ' + stated(row, 'writer') + ', state ' + stated(row, 'state') for row in later)}.")
+        else:
+            lines.append(f"- No receipt recovers {ident}." + (
+                " A receipt states no sequence, so their order is unknown." if len(found) > 1 and not ordered else ""))
+    if unnamed:
+        lines.append(f"Receipts without an identity: {len(unnamed)}. The report joins them with no other receipt.")
+    if groups:
+        lines.append(f"The receipts of {', '.join(groups)} give no permission for a transfer or an import.")
+    return dict(markdown="\n".join(lines), identities=records, authority="NONE",
+                **({"without_identity": unnamed} if unnamed else {}),
+                complete=not unnamed and not any(row["conflict"] for row in records))
+
+
 RENDERERS = {
     fn.__name__: fn
     for fn in (
@@ -1296,6 +1340,7 @@ RENDERERS = {
         planning,
         stage_findings,
         decision,
+        receipts,
     )
 }
 
@@ -1395,6 +1440,7 @@ SECTION_FIELDS = dict(
                    "required_route_kind review roles routes scope shared_stages"),
     stage_findings=known("stage source_records draft report"),
     decision=known("items", decisions=known("id statement owner reasons uses sequence")),
+    receipts=known("", receipts=known("identity writer state locator digest sequence")),
 )
 OPTION_FIELDS = known("name id method reason limit limits feasible supported claim_ids method_claim_id constraint_claim_ids "
                       "calculated_detail travel")

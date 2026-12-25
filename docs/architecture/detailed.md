@@ -154,7 +154,7 @@ flowchart TD
     original --> context["Optional case, component, units, conditions and outcome"]
 ```
 
-For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. Each reference names its memory role. The context names each gap and fills none. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
+For the bore inspection, a revised drawing can change the limits while the original observation remains valid. Recall identifies the earlier result and its basis. A match by name gives the reason of the match and grants no reuse. A knowledge search without a match names the cause for each collection, and gives the records behind other written forms, linked concepts, removed filters and source passages. It states nothing about the content of a publication. Each reference names its memory role. The context names each gap and fills none. Each reply states the outcome of every source and names a source that it did not search. The launcher checks whether that basis permits reuse. [Save and recall project evidence](https://leomrocha.github.io/engineering-skills/memory-and-knowledge.html)
 
 ## 4. Knowledge-base schemas and source evidence
 

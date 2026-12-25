@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "28bc60dddd1dece0ba7fbb49a7cd356a99e24cefacef9923d539616baf610c61"
+    "sha256": "6b9375bdca3f64f8e732b2f5b7d7eab5c1a603728990d441fadd43252c9f2306"
   },
   "files": [
     ".env.example",
@@ -216,6 +216,7 @@
     "kb/request-examples.jsonl",
     "kb/request_model.py",
     "kb/rule_search.py",
+    "kb/search_recovery.py",
     "kb/lineage.py",
     "kb/units.py",
     "kb/vector-models.json",
