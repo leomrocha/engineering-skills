@@ -265,16 +265,25 @@ def _as_of_of(db):
     return value
 
 
-NO_DATE = ('The profile and the checks of the knowledge base hold no key as_of. The run has no date and reads each record, also '
-           'a record with an end date. The validity of the records in dated is unknown for this run.')
+NO_DATE_EFFECT = ('The run has no date and reads each record, also a record with an end date. The validity of the records in dated '
+                  'is unknown for this run.')
+NO_DATE = f'The profile and the checks of the knowledge base hold no key as_of. {NO_DATE_EFFECT}'
 
 
 def run_as_of(profile, db):
-    """The as-of date of a run and its source: the profile, the checks of the KB folder, else no date (None, NO_DATE)."""
+    """The as-of date of a run and its source: the profile, the checks of the KB folder, else no date with
+    its cause: (None, NO_DATE), or the error of a checks file whose date the run cannot read."""
     if profile.get('as_of'):
         return profile['as_of'], 'profile'
     value = _as_of_of(ROOT / db) if db else None
-    return (value, 'checks of the knowledge base') if value else (None, NO_DATE)
+    if value:
+        return value, 'checks of the knowledge base'
+    try:
+        passages.checks_as_of(passages.kb_checks(ROOT / db if db else None))
+    except (OSError, ValueError, KeyError) as error:
+        return None, (f'The profile holds no key as_of, and the key as_of of the checks of the knowledge base is not readable: '
+                      f'{error}. {NO_DATE_EFFECT}')
+    return None, NO_DATE
 
 
 def _digest_of(*functions):
@@ -1611,8 +1620,8 @@ def main(argv=None):
         result = run(load_profile(a.profile, params, **options), a.out)
         print(json.dumps(dict(run=result['run'], measures={k: v['value'] for k, v in result['measures'].items()}),
                          indent=1, sort_keys=True))
-        if result['as_of_source'] == NO_DATE:
-            print(f"{NO_DATE} Count of records in dated of result.json: {result.get('dated', {}).get('count', 0)}.", file=sys.stderr)
+        if result['as_of'] is None:
+            print(f"{result['as_of_source']} Count of records in dated of result.json: {result.get('dated', {}).get('count', 0)}.", file=sys.stderr)
         for key, entry in result['measures'].items():
             for note in measure_notes(key, entry):
                 print(note, file=sys.stderr)
