@@ -12,6 +12,9 @@ import sys
 import tempfile
 
 HELPER = 'installers/multiclient/adapter/run.py'
+CODE_FOLDERS = {'contracts', 'harness', 'installers', 'profiles', 'scripts', 'skills', 'tools'}
+CODE_SUFFIXES = {'.json', '.md', '.py', '.sql'}
+CATALOG = 'kb/mcp-catalog.json'
 
 
 class BindError(ValueError):
@@ -43,6 +46,63 @@ def tree_hash(root):
     if any(p.is_symlink() or not (p.is_file() or p.is_dir()) for p in root.rglob('*')):
         raise BindError('unsafe runtime tree')
     return digest_files(root, (p.relative_to(root) for p in root.rglob('*') if p.is_file()))
+
+
+def code_digests(runtime, files):
+    """Return the SHA-256 of each code file, by path. run.py compares them before each command."""
+    return {rel.as_posix(): sha_file(runtime / rel) for rel in sorted(map(Path, files))
+            if rel.parts[0] in CODE_FOLDERS or len(rel.parts) == 1
+            or (rel.parts[0] == 'kb' and len(rel.parts) == 2 and rel.suffix in CODE_SUFFIXES)}
+
+
+def data_root_state(project, runtime):
+    """Report which knowledge bases of the package this project can read, with a sentence for the user."""
+    owner_file = project / '.engineering-skills/data.json'
+    name = '.engineering-skills/data.json'
+    catalog = runtime / CATALOG
+    files = json.loads(catalog.read_text()) if catalog.is_file() else {}
+    result = dict(state='none', readable=[], unreadable=sorted(files))
+    affected = f" This project cannot read these knowledge bases: {', '.join(sorted(files))}." if files else ''
+    form = f' The key data_root of {name} holds the path of a data checkout.'
+    if not owner_file.exists() and not owner_file.is_symlink():
+        return dict(result, message=f'{name} is absent.' + affected + form)
+    try:
+        if owner_file.is_symlink() or not owner_file.is_file():
+            raise ValueError('it is not a regular file')
+        spec = json.loads(owner_file.read_text(encoding='utf-8'))
+        if not isinstance(spec, dict):
+            raise ValueError('it holds no JSON object')
+        value = spec.get('data_root')
+        if value is None:
+            return dict(result, message=f'{name} has no key data_root.' + affected + form)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError('data_root is not a path')
+        root = project / value
+        if not root.is_dir():
+            raise ValueError(f'the folder of data_root is absent: {root}')
+        if not (root / '.git').exists():
+            raise ValueError(f'the folder of data_root is no Git checkout: {root}')
+    except (OSError, ValueError) as error:
+        return dict(result, state='invalid', message=f'{name} names no usable data checkout: {error}.' + affected + form)
+    readable = sorted(alias for alias, path in files.items() if (root / path).is_file())
+    absent = sorted(set(files) - set(readable))
+    message = f"The data checkout {root} holds these knowledge bases: {', '.join(readable) or 'none'}."
+    if absent:
+        message += ' These files are absent: ' + ', '.join(f'{files[alias]} ({alias})' for alias in absent) + '.'
+    return dict(state='designated', data_root=str(root), readable=readable, unreadable=absent, message=message)
+
+
+def other_runtime(project, existing, binding, source):
+    """Name both runtimes and the commands that move the project to the new one."""
+    current = existing.get('code_binding_version') == binding['code_binding_version']
+    command = 'stage' if current else 'stage-transition'
+    data = '' if current else ' --data-root DATA_CHECKOUT'
+    adapter = source / 'installers/multiclient/adapter/project_upgrade.py'
+    return (f"existing binding names another runtime; no overwrite. Present runtime: {existing.get('runtime_path')} "
+            f"(version {existing.get('package_version')}). Requested runtime: {binding['runtime_path']} "
+            f"(version {binding['package_version']}). The upgrade to the same or a newer version has two commands: "
+            f"{adapter} {command} --project {project} --stage-dir DIR --runtime {source}{data}, "
+            f"then {adapter} apply --stage-dir DIR --approval PLAN_ID.")
 
 
 def relative(name):
@@ -142,6 +202,8 @@ def bind(project, source):
                 existing = json.loads(binding_path.read_text())
             except ValueError as e:
                 raise BindError(f'existing binding is invalid: {e}')
+            if not isinstance(existing, dict):
+                raise BindError('existing binding is invalid: expected a JSON object')
         runtime = project / runtime_rel
         helper_bytes = (stage / HELPER).read_bytes()
         helper_sha = hashlib.sha256(helper_bytes).hexdigest()
@@ -150,10 +212,11 @@ def bind(project, source):
                        code_binding_version=1,
                        installed_at=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                        scope='project',
-                       runtime_helper_sha256=helper_sha, clients=[], selected_skills=[])
+                       runtime_helper_sha256=helper_sha, code_sha256=code_digests(stage, files),
+                       clients=[], selected_skills=[])
         if existing is not None:
             if any(existing.get(k) != binding[k] for k in ('package_version', 'runtime_path', 'code_binding_version')):
-                raise BindError('existing binding names another runtime; no overwrite')
+                raise BindError(other_runtime(project, existing, binding, source))
         if helper_path.exists() and sha_file(helper_path) != helper_sha:
             raise BindError('existing runtime helper differs; no overwrite')
         if runtime.exists():
@@ -175,7 +238,7 @@ def bind(project, source):
     return dict(status='BOUND' if created else 'UNCHANGED', project=str(project),
                 package_version=version, runtime_path=runtime_rel.as_posix(),
                 runtime_tree_sha256=digest, created=created,
-                helper='.engineering-skills/run.py')
+                helper='.engineering-skills/run.py', data=data_root_state(project, runtime))
 
 
 def main(argv=None):
@@ -187,6 +250,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     result = bind(args.project, args.runtime)
     print(json.dumps(result, indent=2))
+    print(result['data']['message'], file=sys.stderr)
     return 0
 
 

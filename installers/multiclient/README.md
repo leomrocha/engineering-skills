@@ -38,7 +38,21 @@ Apply copies each selected skill folder from the project runtime into the skill 
 
 Add `--adopt-installed` to `stage` when the selected skills already exist in the skill directory of the client, for example from an earlier copy or a Skills CLI install. The plan lists adopted skill directories separately from new writes. Adoption requires skill files that are byte-identical to the runtime skill folders. Approval transfers those copies into project setup management and points their lock entries at the verified project runtime. Apply preserves the adopted files. Disable may remove unchanged adopted copies. A new `stage` and `apply` copies them again from the project runtime.
 
+The reply of `apply` and of `bind_runtime.py` has the key `data`. Its `message` names the knowledge bases that the project can read, the absent files, and the reason when `.engineering-skills/data.json` names no data checkout.
+
+The binding records one SHA-256 for each code file of the runtime in `code_sha256`. The project helper `.engineering-skills/run.py` compares them before each command. It runs the command and names each changed or absent file on standard error. The reply of `scripts/package.py route` repeats this in `runtime_state`, `runtime_changed_files` and `runtime_message`. `runtime_state` is `MODIFIED` when a file differs, and `NOT_RECORDED` when an earlier installer wrote the binding without digests.
+
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
+
+## Recover an interrupted setup
+
+`apply` writes `.engineering-skills/setup-journal.json` before its first change and deletes it after its last one. When the process stops between them, a second `apply` with the same plan restores the earlier files and applies the plan again. The command `recover` restores the earlier files only:
+
+```sh
+uv run python installers/multiclient/adapter/project_setup.py recover --project /path/to/project
+```
+
+The commands `stage`, `stage-disable`, `apply-disable` and those of the upgrade adapter stop while the journal exists. Their message names the plan ID and the `recover` command. `recover` keeps text that a user added to the instruction file after the stop. The key `kept` lists each other file with later edits.
 
 ## Install the project-owned Codex SessionStart hook
 
@@ -64,6 +78,8 @@ uv run python installers/multiclient/adapter/project_upgrade.py stage \
 uv run python installers/multiclient/adapter/project_upgrade.py apply \
   --stage-dir /path/to/update-stage --approval PLAN_ID
 ```
+
+An upgrade replaces the managed block of the instruction file and keeps the text before and after it. When the block itself differs from the installed bytes, the upgrade stops and names the file.
 
 Review `plan.json` before applying. It lists the before and after fingerprints for the managed paths and the old and new code versions. The preview runs the setup against a disposable set of managed project files. The apply operation stops if a reviewed file changed. Keep the stage directory for recovery and rollback.
 
@@ -99,7 +115,7 @@ uv run python installers/multiclient/adapter/project_setup.py apply-disable \
   --stage-dir /path/to/disable-stage --approval PLAN_ID
 ```
 
-Inspect the disable plan before applying. The adapter removes unchanged managed skill folders with Python, restores the prior instruction bytes, retains the runtime and the lockfile, and preserves owner-edited skill copies. A client with a shared project skill directory must be reviewed with the other client. Session-only behavior depends on the client. The setup adapter operates at project scope.
+Inspect the disable plan before applying. The adapter removes unchanged managed skill folders with Python, removes the managed block from the instruction file, keeps the text before and after it, retains the runtime and the lockfile, and preserves owner-edited skill copies. When the block is edited, repeated or absent, the adapter leaves the instruction file as it is, removes the other managed files and gives the reason in `instruction_kept`. A client with a shared project skill directory must be reviewed with the other client. Session-only behavior depends on the client. The setup adapter operates at project scope.
 
 Disable or roll back the SessionStart hook separately through the project hook controls or the `activate_local.py rollback` command before removing project setup. The hook status reports its owner, trust and recovery path.
 

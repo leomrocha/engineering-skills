@@ -167,11 +167,11 @@ def legacy_codex(project, binding, runtime, transition=False):
         prefix, sep, tail = data.partition(b'\n' + marker + b'\n')
         # Exact fragment shipped with the pre-contract Codex installer.
         if sep and tail.endswith(b'\n') and setup.sha_bytes(tail[:-1]) == 'aebe092bf2bbb3fd08c3f908b228746242ae2b6f57d32456a5dbfb328c5f0ad4':
-            return {'codex-cli': (binding['selected_skills'], prefix or None)}
+            return {'codex-cli': (binding['selected_skills'], prefix or None, b'')}
     if data.count(marker) != 1 or not data.endswith(suffix):
         raise ValueError('legacy Codex instructions differ from the installed bytes')
     prefix = data[:-len(suffix)]
-    return {'codex-cli': (binding['selected_skills'], prefix or None)}
+    return {'codex-cli': (binding['selected_skills'], prefix or None, b'')}
 
 
 def installed_clients(project, binding, runtime, transition=False):
@@ -207,15 +207,12 @@ def installed_clients(project, binding, runtime, transition=False):
         if not (project / instruction).is_file() or (project / instruction).stat().st_nlink != 1:
             raise ValueError(f'unsafe client instruction file: {instruction}')
         data = (project / instruction).read_bytes()
-        n = entry['prior_instruction_bytes']
-        prefix, suffix = data[:n], data[n:]
-        if (len(suffix) != entry['managed_instruction_suffix_bytes']
-                or setup.sha_bytes(suffix) != entry['managed_instruction_suffix_sha256']
-                or (setup.sha_bytes(prefix) if entry['prior_instruction_present'] else None)
-                != entry['prior_instruction_sha256']
-                or (not entry['prior_instruction_present'] and prefix)):
-            raise ValueError(f'project instructions changed: {instruction}')
-        result[name] = (entry['selected_skills'], prefix if entry['prior_instruction_present'] else None)
+        try:
+            before, after = setup.managed_slice(data, name, entry)
+        except ValueError as error:
+            raise ValueError(f'project instructions changed: {instruction}: {error}')
+        result[name] = (entry['selected_skills'],
+                        before if before or entry['prior_instruction_present'] else None, after)
     return result
 
 
@@ -225,6 +222,7 @@ def stage_upgrade(args):
         raise ValueError('use an existing project and a new stage directory outside it')
     if fingerprint(project, JOURNAL):
         raise ValueError('recover the interrupted project update first')
+    setup.refuse_interrupted_setup(project)
     source = Path(args.runtime).resolve()
     binding = read_json(project, BINDING)
     initial_binding = fingerprint(project, BINDING)
@@ -239,7 +237,7 @@ def stage_upgrade(args):
             if Path(value).absolute() != Path(value).resolve():
                 raise ValueError('transition paths must be direct paths without symlinks or ..')
         allowed = {'scope', 'installed_at', 'package_version', 'clients', 'client', 'selected_skills',
-                   'runtime_helper_sha256', 'runtime_path', 'installed_kb_sha256', 'database_sha256'}
+                   'runtime_helper_sha256', 'runtime_path', 'installed_kb_sha256', 'database_sha256', 'code_sha256'}
         if binding.keys() - allowed:
             raise ValueError('unrecognized legacy binding fields need owner review')
         recorded_helper = binding.get('runtime_helper_sha256')
@@ -307,7 +305,7 @@ def stage_upgrade(args):
     conflicts = []
     new_commands = set()
     if choice is True:
-        prior_skills, prefix = clients.get('codex-cli', ([], None))
+        prior_skills, prefix, after = clients.get('codex-cli', ([], None, b''))
         candidate = commands - set(prior_skills)
         conflicts = setup.command_collisions(project, candidate, lock)
         new_commands = candidate - {row['name'] for row in conflicts}
@@ -324,10 +322,10 @@ def stage_upgrade(args):
                 if original.exists() and (not original.is_file() or original.stat().st_nlink != 1):
                     raise ValueError('unsafe Codex project instruction file')
                 prefix = original.read_bytes() if original.is_file() else None
-            clients['codex-cli'] = ([*prior_skills, *sorted(new_commands)], prefix)
+            clients['codex-cli'] = ([*prior_skills, *sorted(new_commands)], prefix, after)
     elif choice is False and 'codex-cli' in clients:
-        skills, prefix = clients['codex-cli']
-        clients['codex-cli'] = ([skill for skill in skills if skill not in old_commands], prefix)
+        skills, prefix, after = clients['codex-cli']
+        clients['codex-cli'] = ([skill for skill in skills if skill not in old_commands], prefix, after)
     if new_runtime == old_runtime and clients == prior_clients:
         raise ValueError('the project already uses this runtime and command skill layout')
     paths = {BINDING, HELPER, new_runtime}
@@ -335,7 +333,7 @@ def stage_upgrade(args):
         paths.update((REGISTRY, LOCK))
     if transition:
         paths.add(DATA)
-    for name, (skills, _) in clients.items():
+    for name, (skills, *_) in clients.items():
         client = setup.MAP['clients'][name]
         paths.add(setup.checked_relative(client['instruction_file']))
         if len(set(skills)) != len(skills) or set(skills) - setup.available_skills(source):
@@ -344,7 +342,7 @@ def stage_upgrade(args):
             if len(setup.checked_relative(skill).parts) != 1:
                 raise ValueError(f'invalid selected skill name: {skill}')
             paths.add(setup.checked_relative(client['skills_dir']) / skill)
-    for name, (skills, _) in prior_clients.items():
+    for name, (skills, *_) in prior_clients.items():
         client = setup.MAP['clients'][name]
         for skill in skills:
             if len(setup.checked_relative(skill).parts) != 1:
@@ -376,7 +374,7 @@ def stage_upgrade(args):
     shadow.mkdir()
     original_lock = json.loads(json.dumps(lock))
     retired = set()
-    for skills, _ in prior_clients.values():
+    for skills, *_ in prior_clients.values():
         for skill in skills:
             lock['skills'].pop(skill, None)
             retired.add(skill)
@@ -388,7 +386,7 @@ def stage_upgrade(args):
     if transition:
         (shadow / DATA).parent.mkdir(exist_ok=True)
         (shadow / DATA).write_bytes(owner_settings)
-    for name, (skills, prefix) in clients.items():
+    for name, (skills, prefix, after) in clients.items():
         instruction = shadow / setup.MAP['clients'][name]['instruction_file']
         if prefix is not None:
             instruction.parent.mkdir(parents=True, exist_ok=True)
@@ -401,8 +399,11 @@ def stage_upgrade(args):
             info = json.loads((plan_dir / 'plan.json').read_text())
             setup.apply_stage(SimpleNamespace(**options, approval=info['plan_id']))
         shutil.rmtree(plan_dir)
+        if after:
+            with instruction.open('ab') as stream:
+                stream.write(after)
     result_lock = read_json(shadow, LOCK) if clients else None
-    installed = {skill for skills, _ in clients.values() for skill in skills}
+    installed = {skill for skills, *_ in clients.values() for skill in skills}
     for skill in installed:
         if result_lock['skills'][skill].get('sourceType') != 'local' or Path(result_lock['skills'][skill].get('source', '')) != new_runtime:
             raise ValueError(f'new lockfile entry is not project-relative: {skill}')
@@ -489,6 +490,7 @@ def execute(args):
     descriptor = os.open(project, os.O_RDONLY)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        setup.refuse_interrupted_setup(project)
         active = read_json(project, JOURNAL) if fingerprint(project, JOURNAL) else None
         if active and active.get('plan_id') != token:
             raise ValueError('a different project update is interrupted')
