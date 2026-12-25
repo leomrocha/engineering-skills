@@ -36,14 +36,16 @@ def withdrawn_records(db,resource,proof):
 
 
 def decision(db,resource,args):
-    """The evaluation of one resource with its three flags (harness/flags.py). A date changes no outcome. A withdrawn rule or source
-    gives no PASS: the outcome is UNKNOWN, and result_with_withdrawn_records keeps the computed one."""
+    """The evaluation of one resource with its three flags (harness/flags.py). A date changes no outcome. A withdrawn rule or source,
+    and a cited statement that a withdrawn one supersedes, give no PASS: the outcome is UNKNOWN, and
+    result_with_withdrawn_records keeps the computed one."""
     from harness.flags import QUESTION_DATE, flags, missing_text, sentence
     proof=None
     rule=resource.get('rule')
     if rule:
         proof=replay(db,resource,args)
-    answer=evaluate(resource,args,proof)
+    answer=evaluate(resource,args,proof and dict(proof,result=proof.get('result_with_withdrawn_records',proof['result'])))
+    answer['rule_proof']=proof
     if proof and args.get('scope')=='conflict':
         answer.update(outcome='CONFLICT',next_action=resource.get('branches',{}).get('CONFLICT','reconcile applicability'))
     if proof:
@@ -51,7 +53,8 @@ def decision(db,resource,args):
             answer['missing_facts']=sorted(set(answer['missing_facts']) |
                 {k for k,v in proof['primitive_observations'].items() if not v})
     withdrawn,computed=withdrawn_records(db,resource,proof),answer['outcome']
-    if withdrawn:
+    doubted={step['citation']['id']:step['reason'] for step in (proof['derivation'] if proof else ()) if 'reason' in step}
+    if withdrawn or doubted:
         answer['result_with_withdrawn_records']=computed
         if computed=='PASS':
             answer['outcome']='UNKNOWN'
@@ -60,12 +63,13 @@ def decision(db,resource,args):
     for step in proof['derivation'] if proof else ():
         sources.append(dict(step['rule_record'] or {},label=f"rule {step['rule']['id']} version {step['rule']['version']}"))
     items=open_items(answer)+[dict(field=f"active record in place of {row['kind']} {row['id']}",affects='the outcome') for row in withdrawn]
-    doubted={step['citation']['id']:step['reason'] for step in (proof['derivation'] if proof else ()) if 'reason' in step}
     items+=[dict(field='validity of source statement '+key,affects='the outcome') for key in doubted]
     state=flags(answer['outcome'],items,sources,asked)
     notes=[open_text(answer),*(row['text'] for row in withdrawn),*doubted.values()]
-    if withdrawn:
-        notes.append(f"With {'this record' if len(withdrawn)==1 else 'these records'} the result is {computed}.")
+    if withdrawn or doubted:
+        used=[*(f"{row['kind']} {row['id']}" for row in withdrawn),
+              *(f'statement {key}' for key in doubted if key not in {row['id'] for row in withdrawn})]
+        notes.append(f"With {' and '.join(used)} the result is {computed}.")
     notes+=['The question names no date.' if asked is None and item['field']==QUESTION_DATE else 'Missing: '+missing_text(item)+'.'
             for item in state['missing'][len(items):]]
     notes=[note for note in notes if note]
@@ -75,19 +79,21 @@ def decision(db,resource,args):
     if asked and state['validity'][0]['validity'] in DATE_APPLICABILITY:
         answer['date_applicability']=DATE_APPLICABILITY[state['validity'][0]['validity']]
     open_dates=any(row['validity'] not in ('VALID','NO_DATE_IN_SOURCE') for row in state['validity'])
-    if computed=='PASS' and (notes or open_dates):
-        branch=resource.get('branches',{}).get(answer['outcome'])
+    if withdrawn or doubted or computed=='PASS' and (notes or open_dates):
+        branch=answer['next_action'] if computed!='PASS' else resource.get('branches',{}).get(answer['outcome'])
         answer['next_action']=' '.join([answer['text'],*([branch] if branch else [])])
     return answer
 
 
 def search_text(hits):
     """The total, the steps and the way to the other rows of a search, as one line."""
+    from harness.flags import missing_text
     search=hits.search
     first=search['offset']+1
     shown=f"Rows {first} to {first+len(hits)-1} of {search['total']}." if hits else f"No row from offset {search['offset']}. Total: {search['total']}."
     steps=' Steps: '+', '.join(f"{step['match']} {step['total']}" for step in search['steps'])+'.' if search['steps'] else ''
-    rest=f" offset {search['next_offset']} gives the next rows, and limit 0 gives every row." if search['next_offset'] is not None else ''
+    rest=''.join(' Missing: '+missing_text(item)+'.' for item in search.get('missing',()))
+    rest+=f" offset {search['next_offset']} gives the next rows, and limit 0 gives every row." if search['next_offset'] is not None else ''
     return shown+steps+rest
 
 

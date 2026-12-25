@@ -388,3 +388,16 @@ class Resources(unittest.TestCase):
         self.assertEqual({hit['id']:(hit['validity']['validity'],hit['date_applicability']) for hit in found},
                          dict(Undated=('NO_DATE_IN_SOURCE','unknown'),Period=('EXPIRED','outside'),StartOnly=('VALID','inside'),
                               OldSource=('NO_DATE_IN_SOURCE','unknown'),AloneSource=('NO_DATE_IN_SOURCE','unknown'),Doubled=('EXPIRED','outside')))
+        # A date text that is no ISO date removes no row. The rows show their dates, and the search names the text.
+        plain={hit['id'] for hit in found}
+        for op,extra in (('discover',{}),('select',dict(kind='component',scope='fixture',facts=dict(load=dict(value=5,unit='N'))))):
+            with self.subTest(op=op):
+                run=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,op],capture_output=True,text=True,cwd=self.folder,
+                                   input=json.dumps(dict(extra,goal='check the load',as_of='last week')))
+                self.assertEqual(run.returncode,0,run.stderr)
+                rows={hit['id']:hit for hit in json.loads(run.stdout)}
+                self.assertEqual(set(rows),plain if op=='discover' else plain-{'Doubled'})
+                self.assertIn("date of the question (affects the validity of the sources; the stored text 'last week' is no ISO date)",run.stderr)
+                period=rows['Period']['validity']
+                self.assertEqual((period if op=='discover' else period[0])['last_valid_day'],'2020-12-31')
+                self.assertNotIn('date_applicability',rows['Period'])

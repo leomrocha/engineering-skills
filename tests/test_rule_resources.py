@@ -154,6 +154,48 @@ class PinnedRuleResources(unittest.TestCase):
         for part in ('NASA-VR','supersedes','FHWA-METHOD'):
             self.assertIn(part,found['text'])
 
+    def test_a_withdrawn_source_of_a_rule_keeps_the_result_of_the_premises(self):
+        sys.path.insert(0,str(KB))
+        from resource_store import dbopen
+        from resources import query
+        both=dict(start=True,end=True)
+        names=('withdrawn source','withdrawn statement that supersedes')
+        for name,sql,named in zip(names,(
+                ["UPDATE source_statement SET status='withdrawn' WHERE statement_id='FHWA-METHOD'"],
+                ["UPDATE source_statement SET status='withdrawn' WHERE statement_id='NASA-VR'",
+                 "INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('NASA-VR','supersedes','FHWA-METHOD','event')"]),
+                (['FHWA-METHOD'],[])):
+            with self.subTest(name),tempfile.TemporaryDirectory() as folder:
+                self.layer(folder,'one.sqlite3')
+                path=Path(folder)/'one.sqlite3'
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    for line in sql:
+                        db.execute(line)
+                    db.commit()
+                with contextlib.closing(dbopen(path)) as db:        # the changed rows have no seal, so the command line stops
+                    def ask(facts,ident='bridge-dates-v1',scope='event'):
+                        return query(db,'evaluate',dict(id=ident,scope=scope,facts=facts))
+                    # bridge-dates reads the result of bridge-start, and only bridge-start cites the statement.
+                    for ident,facts,outcome,kept in (
+                            ('bridge-start-v1',dict(start=True),'UNKNOWN','PASS'),('bridge-start-v1',dict(start=False),'FAIL','FAIL'),
+                            ('bridge-start-v1',dict(start=[True,False]),'CONFLICT','CONFLICT'),('bridge-start-v1',{},'UNKNOWN','UNKNOWN'),
+                            ('bridge-dates-v1',both,'UNKNOWN','PASS'),('bridge-dates-v1',dict(both,start=False),'FAIL','FAIL'),
+                            ('bridge-dates-v1',dict(both,end=False),'FAIL','FAIL'),('bridge-dates-v1',dict(end=True),'UNKNOWN','UNKNOWN')):
+                        with self.subTest(ident=ident,facts=facts):
+                            found=ask(facts,ident)
+                            self.assertEqual((found['outcome'],found['result_with_withdrawn_records'],found['information']),(outcome,kept,'INCOMPLETE'))
+                            self.assertEqual([row['id'] for row in found['withdrawn_records']],named)
+                            for part in ('FHWA-METHOD',f'the result is {kept}.'):
+                                self.assertIn(part,found['text'])
+                            self.assertIn(found['text'],found['next_action'])
+                            self.assertEqual('obtain missing facts' in found['next_action'],bool(found['missing_facts']))
+                    # A fact that is absent stays named, and the scope keeps its own result.
+                    self.assertIn('start is missing.',ask(dict(end=True))['text'])
+                    step=ask(both)['rule_proof']['derivation'][0]
+                    self.assertEqual((step['result'],step['result_with_withdrawn_records']),('UNKNOWN','PASS'))
+                    for scope,word in (('unknown','UNKNOWN'),('conflict','CONFLICT'),('outside','NOT_APPLICABLE')):
+                        self.assertEqual(ask(both,scope=scope)['outcome'],word)
+
     def test_a_missing_rule_input_makes_the_information_incomplete(self):
         found=self.evaluate({'end':True})
         self.assertEqual((found['outcome'],found['information']),('UNKNOWN','INCOMPLETE'))

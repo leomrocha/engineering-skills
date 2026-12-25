@@ -484,11 +484,13 @@ def subject_words(text):
 def discover(db,args,all_words=True,any_word=True):
     """The resources that match the request. When no resource holds all words of a keyword search, the rows hold any subject
     word. all_words and any_word select the steps."""
-    from harness.flags import validity
+    from harness.flags import unread_date, validity
     page={k:args[k] for k in ('limit','offset') if k in args}
     args={k:v for k,v in args.items() if k not in page}
     offset=page.get('offset',0)
     require(type(offset) is int and offset>=0,'offset must be a nonnegative integer')
+    asked=args.get('as_of') or None
+    unread=unread_date(asked)       # a date text that is no ISO date removes no row, and the search names it
     steps=[]
     term=args.get('term','').replace('\0',' ')
     keyword=args.get('method','keyword')=='keyword'
@@ -515,13 +517,14 @@ def discover(db,args,all_words=True,any_word=True):
                           (*values,-1 if limit is None else limit,offset)) if total else ():
         item=dict(row,match=name,selected_because=why)
         dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
-        if args.get('as_of') or any(dates.values()):        # the row keeps its place and shows its dates
-            item['validity']=validity(dates,args.get('as_of') or None)
-            if args.get('as_of'):
+        if asked or any(dates.values()):        # the row keeps its place and shows its dates
+            item['validity']=validity(dates,None if unread else asked)
+            if asked and not unread:
                 item['date_applicability']=DATE_APPLICABILITY[item['validity']['validity']]
         hits.append(item)
     following=offset+len(hits)
-    hits.search=dict(steps=ran,total=total,limit=limit or 0,offset=offset,next_offset=following if hits and following<total else None)
+    hits.search=dict(steps=ran,total=total,limit=limit or 0,offset=offset,next_offset=following if hits and following<total else None,
+                     **(dict(missing=[unread]) if unread else {}))
     return hits
 
 

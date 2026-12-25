@@ -54,6 +54,22 @@ def contract(db, resource):
     return dict(rules=rules,primitive_inputs=sorted(leaves))
 
 
+def keep_results(proof):
+    """Name in each step the result of its premises when a withdrawn statement took it away.
+
+    infer gives UNKNOWN for a step with a withdrawn citation, or with a citation that a withdrawn statement supersedes. It
+    does not read the premises of this step."""
+    computed={}
+    for step in proof:
+        found=step['result']
+        # Another status of the citation, for example informative, keeps the UNKNOWN of infer.
+        if step['applicability']=='applicable' and step['citation']['status'] in ('active','withdrawn'):
+            premises={computed.get(name,value) for name,value in step['premises'].items()}
+            found=next((word for word in ('CONFLICT','FAIL') if word in premises),'PASS' if premises<={'PASS'} else 'UNKNOWN')
+        if found!=step['result']:
+            step['result_with_withdrawn_records']=computed[step['rule']['output']]=found
+
+
 def replay(db,resource,args):
     graph=contract(db,resource)
     facts=args.get('facts',{})
@@ -73,6 +89,7 @@ def replay(db,resource,args):
     scopes={r['scope']:state if r['scope']==resource['scope'] else 'unknown' for r in graph['rules']}
     pins={r['id']:r['version'] for r in graph['rules']}
     proof=infer(db,dict(facts=observations,scopes=scopes,rule_versions=pins),pinned_only=True)['proof']
+    keep_results(proof)
     by_id={r['id']:r for r in graph['rules']}
     for step in proof:
         node=by_id[step['rule']['id']]
