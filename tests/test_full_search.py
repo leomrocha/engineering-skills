@@ -16,6 +16,8 @@ from postgres_fixture import ELECTRICAL, ROOT, SOFTWARE, Project, knowledge_base
 import excerpts  # noqa: E402
 import mcp_catalog  # noqa: E402
 from resource_private import SCHEMA  # noqa: E402
+import search_index  # noqa: E402
+import search_recovery  # noqa: E402
 from resources import query  # noqa: E402
 
 
@@ -359,6 +361,146 @@ class Excerpts(FileCase):
             whole = call(following['tool'], **following['arguments'])
             self.assertNotIn('excerpts', whole)
             self.assertEqual(sum('excerpt' in row for row in whole['matches']), 290)
+
+
+class CorrectedWords(FileCase):
+    """The matches of a request with typing errors."""
+
+    def words(self, name='texts', rows=(), pages=()):
+        path = self.project.root / f'{name}.sqlite3'
+        with closing(sqlite3.connect(path)) as db:
+            for script in ('schema.sql', 'ontology.sql', 'discovery.sql'):
+                db.executescript((ROOT / 'kb' / script).read_text(encoding='utf-8'))
+            db.executescript("""
+                INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Fixture','Guide');
+                INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url)
+                    VALUES('ed','doc','v1','fixture','urn:guide');
+                INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','all');
+                INSERT INTO src_source_passage(passage_id,section_id,locator,summary) VALUES('p','sec','row 1','Guide');
+                INSERT INTO discovery_source(source_id,edition_id,source_kind,discovery_status,text_status,ocr_status,updated_at)
+                    VALUES('manual','ed','pdf','ready','extracted_text','not_applicable','t');
+            """)
+            db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_text,statement_kind,scope,limits,status,acquisition) "
+                           "VALUES(?,'sec',?,'definition','','','active','fixture')", [(f's{n}', text) for n, text in enumerate(rows)])
+            db.executemany("INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,page_number,locator,title,"
+                           "content,ngram_text,discovery_status,text_status,ocr_status,created_at) VALUES(?,'manual','ed',?,'pdf',?,?,'',?,'',"
+                           "'ready','extracted_text','not_applicable','t')",
+                           [(f'd{n}', 'a' * 64, n + 1, f'page {n + 1}', text) for n, text in enumerate(pages)])
+            db.commit()
+        search_index.build_index(path)
+        self.names.append(name)
+        self.files(**{known: f'{known}.sqlite3' for known in self.names})
+        return path
+
+    def setUp(self):
+        super().setUp()
+        self.names = []
+
+    TEXTS = ('The error budget policy has an owner.', 'The team keeps an error budget policy.', 'The travel policy.', 'An error stops the pump.',
+             'The budget of the team.')
+
+    def test_two_typing_errors_give_the_records_of_the_corrected_words_first(self):
+        self.words(rows=self.TEXTS, pages=['An error budget policy names the next step.', 'The policy of the site.'])
+        with self.server() as (call, _):
+            for mode in ({}, dict(mode='auto'), dict(mode='hybrid'), dict(mode='typo')):
+                for detail in ('full', 'references'):
+                    with self.subTest(mode=mode, detail=detail):
+                        reply = call('search_kbs', term='eror budgte policy', sources=['texts'], detail=detail, **mode)
+                        state, = reply['sources']
+                        ids = [row['id'] for row in reply['matches']]
+                        self.assertEqual(set(ids[:3]), {'s0', 's1', 'd0'})
+                        self.assertEqual(len(ids), len(set(ids)))
+                        self.assertEqual([row['match_explanation'].get('corrected') for row in reply['matches']],
+                                         ['error budget policy'] * 3 + [None] * (len(ids) - 3))
+                        self.assertEqual(state['corrected'], dict(typed='eror budgte policy', searched='error budget policy',
+                                                                  words=dict(eror='error', budgte='budget'), matches=3))
+                        self.assertIn('mode phrase searches the typed text only', state['action'])
+                        self.assertNotIn('recovery', reply)
+                        if mode.get('mode') != 'typo':
+                            self.assertTrue({'s2', 'd1'} <= set(ids[3:]))       # the matches of the typed word stay
+
+    def test_a_word_that_the_source_holds_is_not_corrected(self):
+        self.words(rows=[*self.TEXTS, 'The eror code of the panel.', 'A budgets table.'], pages=['The polic page.'])
+        with self.server() as (call, _):
+            for term in ('error budget policy', 'eror', 'budge', 'polic', 'the', 'zeppelin', '"budgte"', 'budgte9', 'err'):
+                for detail in ('full', 'references'):
+                    with self.subTest(term=term, detail=detail):
+                        state, = call('search_kbs', term=term, sources=['texts'], detail=detail)['sources']
+                        self.assertNotIn('corrected', state)
+            for mode in ('exact', 'phrase', 'prefix', 'substring', 'wildcard'):
+                with self.subTest(mode=mode):
+                    reply = call('search_kbs', term='budgte', sources=['texts'], mode=mode)
+                    self.assertEqual((reply['page']['total'], 'corrected' in reply['sources'][0]), (0, False))
+
+    def test_a_rare_stored_word_is_corrected_beside_an_absent_word(self):
+        self.words(rows=['A regression testing strategy.', 'Regression testing.', 'Regression testing again.', 'The regresion word.'])
+        with self.server() as (call, _):
+            reply = call('search_kbs', term='regresion testng strategy', sources=['texts'], mode='auto')
+            self.assertEqual(reply['matches'][0]['id'], 's0')
+            self.assertEqual(reply['sources'][0]['corrected']['words'], dict(regresion='regression', testng='testing'))
+
+    def test_the_other_words_of_the_same_distance_are_named_and_the_most_frequent_one_is_used(self):
+        self.words(rows=['The valve opens.', 'The valve closes.', 'The value is 3.'])
+        with self.server() as (call, _):
+            state, = call('search_kbs', term='valxe', sources=['texts'], mode='auto')['sources']
+            self.assertEqual((state['corrected']['words'], state['corrected']['alternatives']), (dict(valxe='valve'), dict(valxe=['value'])))
+
+    def test_a_correction_without_a_record_keeps_the_typed_matches_and_the_recovery(self):
+        self.words(rows=['The motor turns.', 'The gasket seals.'])
+        with self.server() as (call, _):
+            typed = call('search_kbs', term='moter gasket', sources=['texts'], mode='auto')
+            self.assertEqual([row['id'] for row in typed['matches']], ['s1'])
+            self.assertEqual(typed['sources'][0]['corrected']['matches'], 0)
+            some = call('search_kbs', term='moter gaskit', sources=['texts'], mode='auto')
+            self.assertEqual({row['id'] for row in some['matches']}, {'s0', 's1'})
+            self.assertEqual(some['sources'][0]['corrected']['matches'], 2)
+            none = call('search_kbs', term='moter', sources=['texts'], mode='auto', kinds=['fact'])
+            self.assertEqual((none['matches'], none['sources'][0]['corrected']['matches']), ([], 0))
+            self.assertIn('recovery', none)
+
+    def test_the_pages_of_a_corrected_search_continue_and_the_excerpt_shows_the_corrected_word(self):
+        self.words(rows=[f'The valve {n} opens. {"Text. " * 100}' for n in range(30)])
+        with self.server() as (call, _):
+            ask = dict(term='vavle', sources=['texts'], detail='references', page_size=7)
+            reply = call('search_kbs', **ask)
+            ids = []
+            while True:
+                ids += [row['id'] for row in reply['matches']]
+                self.assertTrue(all('valve' in row['excerpt'] for row in reply['matches']))
+                if reply['page']['next_offset'] is None:
+                    break
+                reply = call('search_kbs', **ask, offset=reply['page']['next_offset'], snapshot=reply['page']['snapshot'])
+            self.assertEqual((len(ids), len(set(ids))), (30, 30))
+
+    def test_corrected_matches_stand_beside_the_matches_of_another_source(self):
+        self.words('one', rows=self.TEXTS)
+        self.words('two', rows=['The eror budgte policy is the title of a joke.'])
+        with self.server() as (call, _):
+            reply = call('search_kbs', term='eror budgte policy', sources=['one', 'two'], mode='auto')
+            self.assertEqual({row['kb'] for row in reply['matches'][:2]}, {'one', 'two'})
+            self.assertEqual(['corrected' in state for state in reply['sources']], [True, False])
+
+    def test_the_time_limit_of_the_correction_is_named_and_the_typed_matches_stay(self):
+        self.words(rows=self.TEXTS)
+        with self.server() as (call, _), patch.object(search_recovery, 'corrected_words', return_value=None):
+            reply = call('search_kbs', term='eror budgte policy', sources=['texts'], mode='auto')
+            self.assertEqual({row['id'] for row in reply['matches']}, {'s0', 's1', 's2'})
+            self.assertIn('the time limit ended the comparison', reply['sources'][0]['corrected']['reason'])
+            self.assertIsNone(reply['page']['snapshot'])
+        with self.server() as (call, _):
+            self.assertEqual(call('search_kbs', term='eror budgte policy', sources=['texts'], mode='auto')['sources'][0]['corrected']['matches'], 2)
+
+    def test_a_changed_record_counts_as_a_stored_word(self):
+        path = self.words(rows=self.TEXTS)
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_text,statement_kind,scope,limits,status,acquisition,_created_at,"
+                       "_last_updated_at) VALUES('new','sec','The budgte list.','definition','','','active','fixture','2999-01-01','2999-01-01')")
+            db.commit()
+        with self.server() as (call, _):
+            state, = call('search_kbs', term='budgte list', sources=['texts'], mode='auto')['sources']
+            self.assertNotIn('corrected', state)
+            state, = call('search_kbs', term='eror', sources=['texts'], mode='auto')['sources']
+            self.assertEqual(state['corrected']['matches'], 3)
 
 
 if __name__ == '__main__':

@@ -108,6 +108,8 @@ CATALOG_TOOLS = {
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
                    'With detail references, excerpt gives the text of a match around the words of term; excerpt_total counts the '
                    'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
+                   'A word that a source does not hold gets the nearest stored word: corrected in the source state names it, '
+                   'match_explanation.corrected marks its matches, and mode phrase searches the typed text only. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
                    'and stand outside the matches, each with its source and the reason of the relation. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '

@@ -206,6 +206,7 @@ def _page_receipt(result, databases, catalog, args, before):
         if revision is None or (indexed and identity is None):
             stable = False
         version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'),
+                   *([state['corrected'].get('searched')] if state.get('corrected') else []),
                    *([info['_copy'].identity()] if info.get('_copy') else []))
         semantic = state.get('semantic')
         # A page of the joined search continues only with the same vectors.
@@ -256,7 +257,7 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
-    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason',
+    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason', 'corrected',
     'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
@@ -779,7 +780,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
     """The key recovery of a reply without a match: kb/search_recovery.py with the present search."""
     cancel_event = args.get('_cancel_event')
-    base = dict(page_size=0, _identities=True, _cancel_event=cancel_event)
+    base = dict(page_size=0, _identities=True, _typed=True, _cancel_event=cancel_event)       # recovery names the step of each record
     return search_recovery.recover(
         databases, catalog, args, states, known,
         lambda more: search_bounded(databases, catalog, {**base, **more}, dispatch, records, None, None),
@@ -1380,6 +1381,7 @@ class Ranking:
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
         self.word_rules = {}        # key -> the word rule of the match
+        self.corrected = ()         # the keys of the matches of the corrected text
         # A search with further models: (label, similarity by key in the order of the model) of each answering model, and
         # the place of each word match in its list.
         self.models, self.word_places = [], {}
@@ -1467,11 +1469,13 @@ def record_key(kind, ident, revision):
     return kind, ident, None if kind == 'media' else revision
 
 
-def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=()):
+def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=()):
     """Join the ordered lists of one source. Each list has its own ranks, because the scales of the scores differ.
 
     lexical holds (key, score, detail), match the pages of the word search, vectors (kind, ID, revision, similarity) or
     None. weight is the weight of a word rank beside the weight 1 of a vector rank. exact comes from exact_matches.
+
+    first holds the keys that come before each other match without an exact quantity: the matches of a corrected text.
 
     models holds (label, weight, kinds, vectors) of each answering model of a search with further models, the model of the
     knowledge base first. The models that hold vectors of one kind share the weight 1 in the ratio of their weights. Only
@@ -1523,6 +1527,12 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
         for place, key in enumerate(similarity, RANK_BASE + 1):
             points[key] = points.get(key, 0) + shares.get(key[0], 1) / place
         found.append((label, similarity))
+    if first:
+        # The places change and the values stay, so the order across several sources compares the same values as before.
+        # The small part keeps two equal values in the new order.
+        values = sorted(points.values(), reverse=True)
+        order = sorted(points, key=lambda key: (key not in first, -points[key], key[0], str(key[1]), key[2] or 0))
+        points = {key: value - place * 1e-15 for place, (key, value) in enumerate(zip(order, values))}
     ranking = Ranking(points, pages, private, exact)
     ranking.words, ranking.word_places = words, places
     # A record that only a further model finds has no similarity of the model of the knowledge base.
@@ -1534,7 +1544,7 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Order every match, then read the records and the links of one page only."""
     from discovery import describe_discoveries, match_discoveries
-    from search_index import bounded_fallback, match_keys, read_changes
+    from search_index import ANY, ANY_BEGINNING, Hits, bounded_fallback, match_keys, read_changes
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
     count=min(args.get('_rows',2**63),page_size or 2**63)       # matches of this reply; page_size 0 asks for each one
@@ -1690,6 +1700,83 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if annotation_filters and 'media' in word_kinds:
             skip('media-annotation-filter-unsupported','structured annotation filters apply to fact records')
         lexical,hits,lexical_state,word_rules=[],None,dict(kb=alias,index='skipped',count=0,has_more=False),{}
+        corrected,fixed=None,None       # the state of the correction, and the matches of the corrected text
+        def whole(rules):
+            """The keys of the word rules that say: the record holds each word of the text."""
+            return {key for key,rule in rules.items() if rule not in {ANY,ANY_BEGINNING}}
+        def correct():
+            """Search the nearest stored words for the words of the request that the source does not hold."""
+            nonlocal corrected,fixed
+            if '"' in term or not term.strip() or args.get('_typed') or whole(word_rules) or match and whole(match['rules']):
+                return
+            now=time.monotonic();step_end=now+max(0,source_deadline[0]-now)/4
+            late=lambda:source_stopped() or time.monotonic()>=step_end
+            partly=None
+            for stored in (False,True):
+                # A second word can be a rare stored word, but only a text with an absent word gets this step.
+                try:
+                    with limited([db],late):
+                        found=search_recovery.corrected_words(db,term,late,stored)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error): raise
+                    found=None
+                if found is None:
+                    corrected=corrected or dict(typed=term,matches=0)
+                    corrected.update(_stopped=True,reason='the time limit ended the comparison of the typed words with the stored words')
+                    break
+                text,used,others=found
+                if not used or corrected and text==corrected['searched']: break
+                rows,own_hits,own_state,rules=(word_matches(db,alias,{**local_args,'term':text,'mode':'auto'}) if word_kinds else
+                                               ([],None,{},{}))
+                own_match,page_state=None,{}
+                if pages_known and wants('discovery') and not annotation_filters and not args.get('subject'):
+                    own_match,page_state=match_discoveries(db,{**filters,'query':text,'mode':'auto','_cancel_event':cancel_event},
+                                                           source_deadline[0],catalog_order=True)
+                page_rows=own_match['rows'] if own_match else []
+                full,full_pages=whole(rules),whole(own_match['rules']) if own_match else ()
+                answer=dict(typed=term,searched=text,words=used,**(dict(alternatives=others) if others else {}),matches=0)
+                for part in (own_state,page_state):
+                    if part.get('outcome','complete')!='complete' and part.get('reason'):
+                        answer.update(reason=part['reason'],_stopped=True)
+                keep,pages=[row for row in rows if row[0] in full],[row for row in page_rows if row[0] in full_pages]
+                value=lambda keep,pages:(dict(answer,matches=len({row[0] for row in keep})+len(pages)),
+                                         (keep,own_hits,rules,pages,own_match,page_state))
+                if keep or pages:
+                    corrected,fixed=value(keep,pages)
+                    return
+                corrected=corrected or answer
+                partly=partly or value(rows,page_rows)
+            # Records with some of the corrected words follow only when the typed text gives no record at all.
+            if partly and mode!='typo' and not lexical and not (match and match['rows']) and (partly[1][0] or partly[1][3]):
+                corrected,fixed=partly
+        def join():
+            """Put the matches of the corrected text before the other matches of the typed text. Return their keys."""
+            nonlocal lexical,hits,word_rules,match,discovery_state
+            keep,own_hits,rules,pages,own_match,page_state=fixed
+            keys={row[0] for row in keep}|{('discovery',row[2],None) for row in pages}
+            if keep:
+                lexical=keep+[row for row in lexical if row[0] not in keys]
+                word_rules={**word_rules,**{key:rule for key,rule in rules.items() if key in keys}}
+                if hits is None: hits=own_hits
+                else:
+                    typed,new=(value if isinstance(value,dict) else {None:value} for value in (hits.tokens,own_hits.tokens))
+                    hits=Hits(hits.rows,'auto',own_hits.term,
+                              {name:[*typed.get(name,typed.get(None,())),*new.get(name,())] for name in {None,*typed,*new}},
+                              {**hits.rules,**own_hits.rules})
+            if pages:
+                chosen={row[0] for row in pages}
+                before=match or dict(rows=[],rules={})
+                match={**own_match,'rows':pages+[row for row in before['rows'] if row[0] not in chosen],
+                       'rules':{**before['rules'],**{row:rule for row,rule in own_match['rules'].items() if row in chosen}}}
+                if discovery_state is not None and discovery_state.get('index')=='unsupported-mode':
+                    # The pages have an answer now: the search of the corrected text in the mode auto.
+                    parts[:]=[part for part in parts if part[0]!='unsupported-mode']
+                    named={rule for row,rule in own_match['rules'].items() if row in chosen}
+                    discovery_state=dict(page_state,count=len(pages),
+                                         words={rule:count for rule,count in page_state.get('words',{}).items() if rule in named})
+                    parts.append((page_state.get('index','unavailable'),'complete' if page_state.get('outcome')=='complete' else 'incomplete'))
+            return keys
+        if mode=='typo': correct()
         if word_kinds and mode!='semantic':
             word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
             lexical,hits,lexical_state,word_rules=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
@@ -1699,6 +1786,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     fallback_reasons.append(lexical_state['fallback_reason'])
             parts.append((lexical_state.get('index','unavailable'),
                           'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
+        if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
+        first=join() if fixed else ()
         vectors=semantic_state=further=None;answers=[];vector_kinds=[]
         if mode in {'semantic','hybrid'}:
             if language or args.get('subject') or annotation_filters:
@@ -1767,7 +1856,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
             ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
-                                exact,answers)
+                                exact,answers,first)
         if not vector_models and args.get('mode') in {None,'','hybrid'} and re.search(r'[^\W_]',term) and not (
                 language or args.get('subject') or annotation_filters):
             # The reply names the further models when the search finds little without them.
@@ -1838,10 +1927,14 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         rules=count_rules(db)
         if rules!=0:
             state['rules']=rules
+        late_words=False
+        if corrected:
+            late_words=corrected.pop('_stopped',False)
+            state['corrected']=corrected;ranking.corrected=first
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
                      _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'},
-                     _repeatable=all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
+                     _repeatable=not late_words and all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
         return ranking,state
 
     def server_source(alias,info,seconds):
@@ -1912,7 +2005,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if revision is not None and not private_source:     # each read of a private record checks its access again
                 _,sidecar=catalog_revision(db,info,cache=True)
                 stamp=_vector_stamp(db,vector_models) if mode in {'semantic','hybrid'} else None
-                key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,
+                key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,*(['typed words'] if args.get('_typed') else []),
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes','excerpt_size',
                               'related_limit','related_offset','recovery_limit','recovery_offset')}])
@@ -2036,6 +2129,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     parts=[record.get(name) for name in ('subject','predicate','object')] if kind=='fact' else _texts(record)
                     notes=explain(item,wanted,[*map(str,parts),*annotation_texts(record.get('annotations'))])[1]
                 item['match_explanation'].update(notes or {})
+                if found in ranking.corrected:
+                    item['match_explanation']['corrected']=next(row['corrected']['searched'] for row in states if row['kb']==alias)
                 if kind=='discovery' and record.get('added_forms'):
                     item['match_explanation']['added_forms']=record['added_forms']
                 item['record_sha256']=record_digest(databases[alias],kind,ident,revision)
@@ -2083,6 +2178,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             action=' '.join(filter(None,(action,f"The time limit ended the search of this source after {state.get('match_count',0)} "
                                                 f"matches. The same query with sources [\"{state['kb']}\"] and time_limit 0 has no "
                                                 'time limit.')))
+        if state.get('corrected',{}).get('matches'):
+            action=' '.join(filter(None,(action,f"This source holds no record with each typed word. {state['corrected']['matches']} matches come from the text of "
+                                                'corrected.searched, and match_explanation.corrected marks them. The same query '
+                                                'with mode phrase searches the typed text only.')))
         if state.get('subject_words_omitted'):
             action=' '.join(filter(None,(action,'Records that hold only some of the subject words are outside this result. '
                                                 'A call for each word of subject_words_omitted finds them.')))

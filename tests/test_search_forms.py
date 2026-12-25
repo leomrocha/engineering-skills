@@ -126,7 +126,7 @@ class Forms(Case):
 
     def test_a_compact_reply_gives_the_reason(self):
         self.fill((statement, 's', 'pump'), (page, 'd', 'pump', 1))
-        for term, args in (('pmup', dict(mode='typo')), ('???', {})):
+        for term, args in (('pump', dict(mode='typo')), ('???', {})):
             full, compact = (self.call('indexed', term, detail=detail, **args)['sources'][0] for detail in ('full', 'references'))
             self.assertEqual(full['outcome'], 'incomplete')
             self.assertTrue(full['reason'])
