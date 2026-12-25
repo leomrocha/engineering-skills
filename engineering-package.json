@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "7189bced9741f8863ac80b34e7bed142fb056e7c93fd3d86eaa2b6f97f3fdeed"
+    "sha256": "8f4438200843a7828e3b6a6eee5730afd9e936ac032c0b30cea47c83955deeab"
   },
   "files": [
     ".env.example",

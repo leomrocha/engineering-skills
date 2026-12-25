@@ -258,11 +258,42 @@ def compact_search_sources(args):
     return aliases
 
 
-def compact_search_scope_gap(args):
+PROVIDER_ARGUMENTS = ('access', 'public_query', 'dbpedia_resource')
+
+
+def compact_scope_reason(args):
+    """The causes for which compact_search_sources gives no source list."""
+    aliases, causes = args.get('sources'), []
+    if not aliases:
+        causes.append('detail references searches the named sources only, and this call names none; detail full searches '
+                      'every alias without a list')
+    elif not isinstance(aliases, list):
+        causes.append('sources must be a list of aliases')
+    else:
+        invalid = [alias for alias in aliases if not isinstance(alias, str) or not ALIAS.fullmatch(alias)]
+        repeated = [alias for alias in dict.fromkeys(map(str, aliases)) if aliases.count(alias) > 1]
+        if invalid:
+            causes.append('sources holds a text that is no alias: ' + ', '.join(map(str, invalid)))
+        if repeated:
+            causes.append('sources names an alias more than one time: ' + ', '.join(repeated))
+    if args.get('access', 'local') != 'local' or args.get('public_query') or args.get('dbpedia_resource'):
+        causes.append('detail references asks no external provider; a call with detail full and '
+                      + ', '.join(name for name in PROVIDER_ARGUMENTS if args.get(name)) + ' asks it')
+    return '; '.join(causes)
+
+
+def compact_search_scope_gap(args, names):
+    """The reply to a compact search without an exact list of local sources. names holds each alias of the catalog.
+
+    The reply opens no database: a compact call reads only the sources that its caller names."""
     aliases = args.get('sources')
     exact = list(dict.fromkeys(alias for alias in aliases if isinstance(alias, str) and ALIAS.fullmatch(alias))
                  ) if isinstance(aliases, list) else []
     following = dict(diagnostic='explicit-local-alias-selection-required',
+                     reason=compact_scope_reason(args), aliases=list(names),
+                     next_call=dict(tool='search_kbs', arguments={
+                         **{name: value for name, value in args.items()
+                            if name not in PROVIDER_ARGUMENTS and not name.startswith('_')}, 'sources': exact or list(names)}),
                      next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)))
     return dict(detail='references', outcome='incomplete', sources=[], matches=[], selected=[],
                 requested_count=len(aliases) if isinstance(aliases, list) else 0, **following,
@@ -391,16 +422,22 @@ def reply_bytes(args, default):
         raise ValueError('reply_bytes must be 0 for no limit or a positive integer') from None
 
 
-def compact_related(result, rows, related, wire_limit, dates):
+def related_state(state, args, snapshot):
+    """The state for related_page of a part of the related rules, with the call that gives the rules after this part."""
+    return dict({name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, next_call=dict(
+        tool='search_kbs', arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
+                                      **({'snapshot': snapshot} if snapshot else {}), 'related_limit': 0}))
+
+
+def compact_related(result, rows, related, wire_limit, dates, args):
     """The compact page with the references, and as many related rules as its size leaves place for beside them.
 
     The page keeps place for one rule, so that a caller reaches each rule by its offset. The references that this place takes
     stand on the next page. Without place for a rule, the text names the size limit."""
     from resource_mcp import result_bytes
     from rule_search import related_page
-    state = related['page']
-    part = lambda count: related_page(related['rules'][:count], {
-        name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, related.get('gaps', []))
+    state = related_state(related['page'], args, result['page'].get('snapshot'))
+    part = lambda count: related_page(related['rules'][:count], state, related.get('gaps', []))
     page = lambda base: compact_page(base, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
     first = min(1, len(related['rules']))
     for least in range(first, -1, -1):
@@ -417,7 +454,7 @@ def compact_related(result, rows, related, wire_limit, dates):
     return dict(reply, related_rules=part(least))
 
 
-def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
+def compact_recovery(result, rows, recovery, wire_limit, dates, related=None, args=None):
     """As much of the recovery as the size of the compact reply leaves place for beside the references, or None without a place.
 
     The search texts, the records and the documents become fewer first. Then the reasons and the steps go, and the causes last.
@@ -426,8 +463,8 @@ def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
     from rule_search import related_page
     from search_recovery import largest, recovery_page, short_forms
     part = lambda count: recovery_page(recovery, count)
-    first = [dict(result, related_rules=related_page(related['rules'][:1], {
-        name: value for name, value in related['page'].items() if name not in ('has_more', 'next_offset')}, related.get('gaps', [])))] if related else []
+    first = [dict(result, related_rules=related_page(
+        related['rules'][:1], related_state(related['page'], args or {}, result['page'].get('snapshot')), related.get('gaps', [])))] if related else []
     for base in (*first, result):
         for place, form in enumerate((part(1), part(0), *short_forms(recovery))):
             reply = compact_page(dict(base, recovery=form), rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
@@ -444,7 +481,8 @@ def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
     return None
 
 
-def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
+def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
+    """The compact form of a search result. args is the request of the caller, for the calls that continue the result."""
     states = result['sources']
     versions = {row['kb']: row.get('revision') for row in states}
     rows = [reference_row(hit, versions) for hit in result['matches']]
@@ -455,11 +493,11 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
     if recovery:
-        recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related)
+        recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related, args)
         if recovery:
             result['recovery'] = recovery
     if related:
-        return compact_related(result, rows, related, wire_limit, dates)
+        return compact_related(result, rows, related, wire_limit, dates, args or {})
     return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
                         dates=dates)
 
@@ -597,10 +635,10 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     seconds = args.get('time_limit')
     if seconds is not None and (type(seconds) not in {int, float} or not 0 <= seconds < math.inf):
         raise ValueError('time_limit must be 0 for no limit or a count of seconds')
-    wire_limit = reply_bytes(args, SEARCH_WIRE_LIMIT)
+    wire_limit, asked = reply_bytes(args, SEARCH_WIRE_LIMIT), args
     search_recovery.page_of(args)
     if compact and compact_search_sources(args) is None:
-        return compact_search_scope_gap(args)
+        return compact_search_scope_gap(args, catalog)
     args = dict(args, page_size=size or 0, _requested=list(args.get('sources') or []))
     if seconds is None:
         args['_seconds'] = SEARCH_SECONDS if paged or compact or not args['_requested'] else None
@@ -654,7 +692,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
     result = _page_receipt(result, databases, catalog, args, before)
-    return compact_search_result(result, wire_limit) if compact else result
+    return compact_search_result(result, wire_limit, asked) if compact else result
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):

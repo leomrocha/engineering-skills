@@ -1,12 +1,15 @@
 """Public entry-point tests use synthetic observations and an isolated publisher seed."""
+from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 KB=Path(__file__).resolve().parents[1]/'kb'
 
@@ -298,6 +301,40 @@ class Resources(unittest.TestCase):
         self.assertEqual(replies[2]['structuredContent']['result'],self.q('evaluate',**args))
         self.assertTrue(replies[3]['isError'])
         self.assertTrue(replies[4]['structuredContent']['result']['original_url'].startswith('https://'))
+
+    def test_a_stored_seal_check_saves_the_digest_for_the_unchanged_file_only(self):
+        sys.path.insert(0,str(KB))
+        import mcp_catalog
+        import resource_store
+        path=self.common.resolve()
+        with mock.patch.dict(os.environ,XDG_CACHE_HOME=str(self.folder/'cache')), \
+                mock.patch.object(resource_store,'distribution_digest',wraps=resource_store.distribution_digest) as digest:
+            def digests_of_a_new_process():
+                digest.reset_mock()
+                with mock.patch.object(mcp_catalog,'CHECKED_FILES',{}),closing(mcp_catalog.dbopen(path)) as db:
+                    self.assertIn('resources',mcp_catalog.checked_capabilities(db,path)[0])
+                return digest.call_count
+            self.assertEqual(digests_of_a_new_process(),1)
+            seal=mcp_catalog.passed_seal_file(path)
+            self.assertFalse(seal.exists())         # a server writes no file
+            self.assertTrue(mcp_catalog.store_file_check(path))
+            self.assertEqual(set(mcp_catalog.read_passed_check(path)),{'version','stamp'})
+            self.assertEqual(digests_of_a_new_process(),0)
+            good=seal.read_text()
+            for text in ('no JSON',json.dumps(dict(json.loads(good),version=0))):
+                seal.write_text(text)
+                self.assertEqual(digests_of_a_new_process(),1)
+            seal.write_text(good)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE resource_revision SET title='Changed title'")
+                db.commit()
+            with self.assertRaisesRegex(ValueError,'differ from reviewed'):
+                digests_of_a_new_process()
+            seal.unlink()
+            mcp_catalog.store_file_check(path)
+            self.assertFalse(seal.exists())
+            with self.assertRaisesRegex(ValueError,'differ from reviewed'):
+                digests_of_a_new_process()
 
     def test_dates_operators_and_input_validation(self):
         base=dict(rev=1,scope='fixture',source='SYNTHETIC-FIELDS',goal='fixture condition',kind='reasoning_check')

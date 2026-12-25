@@ -69,6 +69,18 @@ class FileValue(FileCase):
             self.assertEqual(len(file_cache._VALUES), file_cache.MAX_ENTRIES)
 
 
+    def test_the_values_of_four_files_with_ten_names_stay(self):
+        paths = [self.path.with_name(f'file-{number}.sqlite3') for number in range(4)]
+        for path in paths:
+            path.write_bytes(self.path.read_bytes())
+        for _ in range(3):
+            for path in paths:
+                with closing(sqlite3.connect(path)) as db:
+                    for name in range(10):
+                        file_cache.file_value(db, f'four-{name}', self.names)
+        self.assertEqual(self.calls, 40)
+
+
 class FileChecks(FileCase):
     def setUp(self):
         super().setUp()

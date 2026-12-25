@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
 import ontology
 import rule_search
+from file_cache import stored_path
 from mcp_catalog import catalog_dispatch
 from test_ontology import AS_OF, new_db
 
@@ -415,6 +416,60 @@ class RelatedRules(unittest.TestCase):
         for args in (dict(related_limit=-1), dict(related_offset=-1)):
             with self.assertRaises(ValueError):
                 self.call('statements', 'T-9', **args)
+
+    def test_a_compact_reply_shows_ten_rules_and_gives_the_call_for_each_other_one(self):
+        self.write(*(f"INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('n{n}',1,'case',"
+                     f"'An outlet valve has the state {n}.','Write it.','p-pause')" for n in range(60)))
+        full = self.call('search_kbs', 'T-9', page_size=100)['related_rules']
+        whole = self.call('search_kbs', 'T-9', page_size=100, related_limit=0)['related_rules']['rules']
+        self.assertEqual((len(full['rules']), 'next_call' in full['page']), (50, False))
+        for size in ({}, dict(reply_bytes=16384)):
+            with self.subTest(size=size):
+                reply = self.call('search_kbs', 'T-9', detail='references', page_size=100, **size)
+                part = reply['related_rules']
+                shown = len(part['rules'])
+                self.assertEqual((part['page']['total'], part['page']['next_offset']), (len(whole), shown))
+                self.assertTrue(0 < shown < 10 if size else shown == 10)
+                self.assertEqual(set(part['rules'][0]), set(full['rules'][0]))
+                self.assertIn(f'related_offset {shown}', part['text'])
+                self.assertIn('related_limit 0', part['text'])
+                read, calls = list(part['rules']), 0
+                while 'next_call' in part['page']:
+                    following = part['page']['next_call']
+                    self.assertEqual(following['arguments']['snapshot'], reply['page']['snapshot'])
+                    part = self.call(following['tool'], **{name: value for name, value in following['arguments'].items() if name != 'sources'})['related_rules']
+                    read += part['rules']
+                    calls += 1
+                self.assertEqual([row['id'] for row in read], [row['id'] for row in whole])
+                self.assertEqual(calls > 1, bool(size))
+        self.assertEqual(len(self.call('search_kbs', 'T-9', detail='references', page_size=100, related_limit=25)['related_rules']['rules']), 25)
+        self.assertEqual(len(self.call('statements', 'T-9')['related_rules']['rules']), 50)
+
+    def test_stored_rules_equal_the_computed_ones_and_another_state_computes_them(self):
+        self.write("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('new','explains','coat','')")
+        read = lambda: closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True))  # noqa: E731
+        file = stored_path(self.path, '.rules')
+        with read() as db, mock.patch('rule_search.general_rules', wraps=rule_search.general_rules) as made:
+            computed = rule_search.stored_general_rules(db)
+            self.assertEqual((made.call_count, file.exists()), (1, False))       # a search writes no file
+            self.assertTrue(rule_search.store_general_rules(db))
+            made.reset_mock()
+            self.assertEqual(rule_search.stored_general_rules(db), computed)
+            self.assertEqual(made.call_count, 0)
+            self.assertTrue(computed['links'] and computed['terms'] is not None and computed['pairs'])
+            with mock.patch.object(rule_search, 'GENERAL_RULES_VERSION', 0):
+                rule_search.stored_general_rules(db)
+            good = file.read_bytes()
+            for damaged in (good[:-20], good.split(b'\n')[0] + b'\nno rules', b''):
+                file.write_bytes(damaged)
+                self.assertEqual(rule_search.stored_general_rules(db), computed)
+            self.assertEqual(made.call_count, 4)
+            file.write_bytes(good)
+        self.write("UPDATE source_statement SET statement_text='A pump stops.' WHERE statement_id='sign'")
+        with read() as db:
+            changed = rule_search.stored_general_rules(db)
+        self.assertNotEqual(changed, computed)
+        self.assertIn('A pump stops.', [row.get('text') for row in changed['rows']])
 
     def test_a_small_reply_keeps_the_references_and_states_the_total(self):
         self.write(*(f"INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('n{n}',1,'case',"
