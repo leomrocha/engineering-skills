@@ -1439,6 +1439,21 @@ class BuilderChangeTest(MeasureRepoTestCase):
             code = improve.main(['apply', '--proposal', str(proposal), *options], root=self.repo.root)
         return code, stdout.getvalue(), stderr.getvalue()
 
+    def test_apply_without_a_sandbox_changes_nothing_and_names_the_cause_and_the_option(self):
+        self.run_change(demo_patch('self.assertTrue(number)'))
+        proposal = self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json'
+        head = self.git('rev-parse', 'HEAD')
+        absent = self.repo.root / 'absent'
+        with mock.patch.object(improve.loop_sandbox, 'SEATBELT', absent), \
+                mock.patch.object(improve.loop_sandbox, 'BWRAP', absent):
+            code, _, err = self.apply(proposal, options=())
+        self.assertEqual(code, 1)
+        self.assertIn('no test ran: the test sandbox is not available', err)
+        self.assertIn('--no-sandbox', err)
+        self.assertEqual((self.git('rev-parse', 'HEAD'), self.git('status', '--porcelain')), (head, ''))
+        code, _, err = self.apply(proposal)
+        self.assertEqual(code, 0, err)
+
     def test_apply_command_applies_the_proposal_and_commits_it(self):
         self.run_change(demo_patch('self.assertTrue(number)'))
         proposal = self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json'

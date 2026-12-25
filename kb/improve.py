@@ -391,13 +391,14 @@ line gets a new line with the status open and the target name in targets (key op
 writes DIR/iteration-N/close/close.json. The outputs of the step hold the count reopened_other_target. Only a measure
 closes a finding.
 
-Step report (step_report), cleanup of temporary files (cleanup_iteration): after report.md, the command deletes the
+Step report (step_report), cleanup of temporary files (cleanup_iteration): before report.md, the command deletes the
 files of each iteration folder older than the last KEEP_ITERATIONS iterations except KEPT_ITERATION_FILES, the stored
 measures that the last KEEP_ITERATIONS iterations did not use (a reuse sets the modification time of the stored file,
 touch), the records of build steps that kb/build.py --rerun replaced before the last KEEP_ITERATIONS reruns (suffix
 before-rerun-N in agent-done, agent-checks and work/decision-review), and the entries of BUILD_OUT/work/STEP/ older
 than the start of the oldest kept iteration (not work/decision-review). The database, the source files and the source
-lists stay. DIR/iteration-N/report/cleanup.json lists each removed path and its size.
+lists stay. An entry of the build folder that is older than the first iteration of DIR also stays (key
+kept_before_loop). DIR/iteration-N/report/cleanup.json lists each removed path and its size.
 
 Step report (step_report): the command commits the database file of the key db (commit_database: explicit path,
 commit lock, message chore(SCOPE): iteration N, database of the knowledge base) when the file holds uncommitted
@@ -3235,8 +3236,8 @@ def run_tests(tree, ids, output, required=()):
     -s tests resolve). required: the tests of the finding; each one also runs. passed needs the exit code 0, at least
     one test with the outcome passed, and the outcome passed for each test of required (benchmark.test_outcome). The
     tests run in the sandbox of kb/loop_sandbox.py. Without a sandbox no test runs, and reason names the cause and the
-    option NO_SANDBOX. Result: isolation (the name of the sandbox program, or none), ids, returncode, ran, passed_count, skipped, outcomes, finding_test (identifier to outcome), passed, output, and
-    reason when passed is false."""
+    option NO_SANDBOX. Result: isolation (the name of the sandbox program, or none), ids, returncode, ran, passed_count,
+    skipped, outcomes, finding_test (identifier to outcome), passed, output, and reason when passed is false."""
     ids = list(dict.fromkeys([*ids, *(benchmark.test_scope(item) or item for item in required)]))
     if not ids:
         return dict(ids=[], returncode=None, ran=0, passed=False, output=None, reason='the change names no test')
