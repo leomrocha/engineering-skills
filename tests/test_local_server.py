@@ -1,7 +1,11 @@
-"""The pages and the headers of the local server, read without a browser."""
+"""The pages, the headers and the dropped calls of the local server, read without a browser."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import re
 import sys
+from threading import Event
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kb'))
@@ -39,6 +43,43 @@ class LocalServer(unittest.IsolatedAsyncioTestCase):
         self.assertIn('snapshot', re.search(r'function searchPage\(.*?\n}', script, re.S)[0])
         self.assertIn('The knowledge base changed. Restart the search.', re.search(r'async function search\(.*?\n}', script, re.S)[0])
         self.assertNotRegex(script, r'delete args\.(page_size|offset)')
+
+    async def test_a_dropped_search_without_a_page_size_frees_the_worker(self):
+        app, started, stopped = application(8765), Event(), Event()
+
+        def dispatch(databases, name, args, observe):
+            cancel = args.get('_cancel_event')
+            started.set()
+            if cancel is not None and cancel.wait(10):
+                stopped.set()
+            return dict(outcome='incomplete', matches=[], links=[])
+
+        body = json.dumps(dict(name='search_kbs', arguments=dict(term='pump'))).encode()
+        messages = [dict(type='http.request', body=body, more_body=False)]
+
+        async def receive():
+            if messages:
+                return messages.pop()
+            while not started.is_set():
+                await asyncio.sleep(.01)
+            return dict(type='http.disconnect')
+
+        async def send(message):
+            pass
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            app.app.state.run = lambda function: asyncio.get_running_loop().run_in_executor(pool, function)
+            app.app.state.dispatch = dispatch
+            scope = dict(type='http', asgi=dict(version='3.0'), http_version='1.1', method='POST', scheme='http', path='/api/call',
+                         raw_path=b'/api/call', query_string=b'', root_path='', client=('127.0.0.1', 1), server=('127.0.0.1', 8765),
+                         headers=[(b'host', b'127.0.0.1:8765'), (b'content-type', b'application/json'),
+                                  (b'content-length', str(len(body)).encode())])
+            try:
+                await asyncio.wait_for(app(scope, receive, send), 5)
+            except asyncio.TimeoutError:
+                pass
+            self.assertTrue(started.is_set())
+            self.assertTrue(await asyncio.to_thread(stopped.wait, 3))
 
 
 if __name__ == '__main__':
