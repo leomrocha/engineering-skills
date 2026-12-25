@@ -8,6 +8,7 @@ from settings import count_limit
 
 EXCERPT = 240                   # characters of one text
 EXCERPT_BYTES = 40_960          # bytes that the texts can add to a reply without reply_bytes
+COUNT_BYTES = 200               # bytes of the smallest form of the key excerpts in the two representations of a reply
 CUT = '\u2026'
 
 
@@ -123,11 +124,13 @@ def reference_texts(databases, hits, args):
     return result
 
 
-def add_excerpts(reply, databases, hits, args, wire_limit):
+def add_excerpts(reply, databases, hits, args, wire_limit, compact=None):
     """Add the texts to the first references of a compact reply, as many as its size allows.
 
     The reply already has its references, so a text takes no place of a reference. Without reply_bytes the texts can use
-    EXCERPT_BYTES above the limit of the references. excerpts names the references whose text the size leaves out."""
+    EXCERPT_BYTES above the limit of the references. excerpts names the references whose text the size leaves out. compact(limit)
+    gives the reply of another size: a reply without a place for this key leaves its last related rule or its last reference to
+    the next page."""
     from resource_mcp import result_bytes
     rows = reply['matches']
     if not rows:
@@ -152,4 +155,14 @@ def add_excerpts(reply, databases, hits, args, wire_limit):
     while most - least > 1:
         middle = (least + most) // 2
         least, most = (middle, most) if fits(part(middle)) else (least, middle)
-    return next((value for value in (part(least), part(0, False)) if fits(value)), reply)
+    for value in (part(least), part(0, False)):
+        if fits(value):
+            return value
+    given = reply
+    if compact and wire_limit > COUNT_BYTES:
+        reply = compact(wire_limit - COUNT_BYTES)
+        rows, texts = reply['matches'], texts[:len(reply['matches'])]
+        total = sum(map(bool, texts))
+        if rows and fits(part(0, False)):
+            return part(0, False)
+    return given

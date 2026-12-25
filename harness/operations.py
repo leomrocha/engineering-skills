@@ -11649,7 +11649,9 @@ def find_knowledge(store, state, clauses, offset, count, size):
             "knowledge", "knowledge", f"{hit['kb']}/{hit['kind']}/{hit['id']}",
             hit["revision"] if hit["revision"] is not None else versions.get(hit["kb"]), digest(hit["record"]),
             dict(reason="; ".join(filter(None, (hit["match_explanation"]["method"],
-                                                ", ".join(map(str, hit["match_explanation"]["matched_fields"] or ()))))),
+                                                ", ".join(map(str, hit["match_explanation"]["matched_fields"] or ())),
+                                                f'a match of the corrected text "{hit["match_explanation"]["corrected"]}" and not of the typed text'
+                                                if hit["match_explanation"].get("corrected") else ""))),
                  terms=[]),
             "a search match; open the source record before use", metadata=found.get("metadata", {}), expand=found["expand"]))
     for key in absent:

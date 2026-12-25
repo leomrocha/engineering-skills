@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from postgres_fixture import ELECTRICAL, ROOT, SOFTWARE, Project, knowledge_base  # noqa: E402
 import excerpts  # noqa: E402
 import mcp_catalog  # noqa: E402
+from resource_mcp import result_bytes  # noqa: E402
 from resource_private import SCHEMA  # noqa: E402
 import search_index  # noqa: E402
 import search_recovery  # noqa: E402
@@ -363,6 +364,27 @@ class Excerpts(FileCase):
             self.assertEqual(sum('excerpt' in row for row in whole['matches']), 290)
 
 
+    def test_a_reply_with_no_place_for_the_count_of_its_texts_makes_one(self):
+        self.store(count=130)
+        self.files(texts='texts.sqlite3')
+        with self.server() as (call, _):
+            for size in (3, 10, 40):
+                ask = dict(term='valve', sources=['texts'], kinds=['statement'], detail='references', page_size=size, related_limit=1)
+                with patch.object(excerpts, 'add_excerpts', lambda reply, *_: reply):
+                    plain = call('search_kbs', **ask, reply_bytes=0)
+                for more in (0, 5, 60):
+                    with self.subTest(size=size, more=more):
+                        limit = result_bytes(plain) + more
+                        reply = call('search_kbs', **ask, reply_bytes=limit)
+                        rows = [row['id'] for row in reply['matches']]
+                        if not all('excerpt' in row for row in reply['matches']):
+                            self.assertEqual(reply.get('excerpts', {}).get('total'), len(rows))
+                        self.assertEqual(rows, [row['id'] for row in plain['matches']][:len(rows)])
+                        self.assertGreaterEqual(len(rows), size - 1)
+                        self.assertEqual(reply['page']['next_offset'], len(rows))
+                        self.assertLessEqual(result_bytes(reply), limit)
+
+
 class CorrectedWords(FileCase):
     """The matches of a request with typing errors."""
 
@@ -436,7 +458,9 @@ class CorrectedWords(FileCase):
         self.words(rows=['A regression testing strategy.', 'Regression testing.', 'Regression testing again.', 'The regresion word.'])
         with self.server() as (call, _):
             reply = call('search_kbs', term='regresion testng strategy', sources=['texts'], mode='auto')
-            self.assertEqual(reply['matches'][0]['id'], 's0')
+            # The record of the typed word stands first, because a stored word can be the intended one.
+            self.assertEqual([row['id'] for row in reply['matches'][:2]], ['s3', 's0'])
+            self.assertEqual([row['match_explanation'].get('corrected') for row in reply['matches'][:2]], [None, 'regression testing strategy'])
             self.assertEqual(reply['sources'][0]['corrected']['words'], dict(regresion='regression', testng='testing'))
 
     def test_the_other_words_of_the_same_distance_are_named_and_the_most_frequent_one_is_used(self):
@@ -476,9 +500,13 @@ class CorrectedWords(FileCase):
         self.words('one', rows=self.TEXTS)
         self.words('two', rows=['The eror budgte policy is the title of a joke.'])
         with self.server() as (call, _):
-            reply = call('search_kbs', term='eror budgte policy', sources=['one', 'two'], mode='auto')
-            self.assertEqual({row['kb'] for row in reply['matches'][:2]}, {'one', 'two'})
-            self.assertEqual(['corrected' in state for state in reply['sources']], [True, False])
+            reply = call('search_kbs', term='eror polixy', sources=['one', 'two'], mode='auto')
+            self.assertEqual([state['corrected']['words'] for state in reply['sources']], [dict(polixy='policy')] * 2)       # `two` holds eror
+            self.words('three', rows=['The policy of the harbor.'])
+        with self.server() as (call, _):
+            reply = call('search_kbs', term='budgte policy', sources=['one', 'three'], mode='auto')
+            self.assertEqual({row['kb'] for row in reply['matches'][:2]}, {'one', 'three'})
+            self.assertEqual([state.get('corrected', {}).get('words') for state in reply['sources']], [dict(budgte='budget'), None])
 
     def test_the_time_limit_of_the_correction_is_named_and_the_typed_matches_stay(self):
         self.words(rows=self.TEXTS)
@@ -501,6 +529,75 @@ class CorrectedWords(FileCase):
             self.assertNotIn('corrected', state)
             state, = call('search_kbs', term='eror', sources=['texts'], mode='auto')['sources']
             self.assertEqual(state['corrected']['matches'], 3)
+
+    VALVE = [f'The relief valve {n} opens at its set pressure.' for n in range(6)]
+    VALUE = [f'The value of the account {n} is stated.' for n in range(6)]
+
+    def test_a_word_that_another_searched_source_holds_is_not_corrected(self):
+        self.words('finance', rows=self.VALUE)
+        self.words('pumps', rows=self.VALVE)
+        self.words('scans', pages=self.VALVE)
+        self.words('longer', rows=['All valves are closed.'])
+        self.words('unread', rows=self.VALVE)
+        search_index._cache_path(self.project.root / 'unread.sqlite3').unlink()
+        with self.server() as (call, _):
+            for other in ('pumps', 'scans', 'longer', 'unread'):
+                for sources in ([other, 'finance'], ['finance', other]):
+                    for mode in ({}, dict(mode='auto'), dict(mode='typo')):
+                        with self.subTest(sources=sources, mode=mode):
+                            reply = call('search_kbs', term='valve', sources=sources, **mode)
+                            state, = [row for row in reply['sources'] if row['kb'] == 'finance']
+                            self.assertNotIn('corrected', state)
+                            if mode.get('mode') != 'typo':
+                                self.assertEqual({row['kb'] for row in reply['matches']}, {other})
+            self.assertEqual(call('search_kbs', term='valve', sources=['finance'])['sources'][0]['corrected']['matches'], 6)
+
+    def test_the_order_of_one_source_is_not_reused_beside_a_source_that_holds_the_word(self):
+        self.words('finance', rows=self.VALUE)
+        self.words('pumps', rows=self.VALVE)
+        with self.server() as (call, _):
+            for sources, total in ((['finance'], 6), (['finance', 'pumps'], 6), (['finance'], 6), (['finance', 'pumps'], 6)):
+                reply = call('search_kbs', term='valve', sources=sources, mode='auto', page_size=20)
+                self.assertEqual((reply['page']['total'], {row['kb'] for row in reply['matches']}), (total, {sources[-1]}))
+
+    def test_a_partial_correction_adds_no_match_beside_the_typed_matches_of_another_source(self):
+        self.words('one', rows=['The motor turns.', 'The gasket seals.'])
+        self.words('two', rows=['The harbor crane.'])
+        with self.server() as (call, _):
+            reply = call('search_kbs', term='moter gaskit crane', sources=['one', 'two'], mode='auto')
+            self.assertEqual([row['kb'] for row in reply['matches']], ['two'])
+            self.assertEqual(reply['sources'][0]['corrected']['matches'], 0)
+
+    def test_a_source_without_a_complete_answer_stops_the_correction_and_is_named(self):
+        self.words('finance', rows=self.VALUE)
+        self.words('pumps', rows=self.VALVE)
+        with self.server() as (call, _), patch.object(search_recovery, 'holds_word', side_effect=sqlite3.OperationalError('interrupted')):
+            reply = call('search_kbs', term='valve', sources=['finance', 'pumps'], mode='auto', page_size=20)
+            self.assertEqual({row['kb'] for row in reply['matches']}, {'pumps'})
+            self.assertIn('the source pumps gave no complete answer for the word "valve"', reply['sources'][0]['corrected']['reason'])
+            self.assertIsNone(reply['page']['snapshot'])
+
+    def test_the_records_of_a_stored_word_stand_before_the_records_of_its_replacement(self):
+        self.words(rows=[*self.VALVE[:2], *['The mistral value.'] * 9], pages=[*self.VALVE[2:4], *self.VALUE])
+        with self.server() as (call, _):
+            for detail in ('full', 'references'):
+                reply = call('search_kbs', term='mitral valve', sources=['texts'], mode='auto', detail=detail)
+                self.assertEqual({row['id'] for row in reply['matches'][:4]}, {'s0', 's1', 'd0', 'd1'})
+                self.assertFalse(any(row['match_explanation'].get('corrected') for row in reply['matches'][:4]))
+
+    def test_a_reply_with_corrected_matches_only_keeps_the_recovery(self):
+        self.words(rows=self.VALUE)
+        with self.server() as (call, _):
+            for detail in ('full', 'references'):
+                ask = dict(term='valve', sources=['texts'], mode='auto', detail=detail, page_size=4)
+                reply = call('search_kbs', **ask)
+                self.assertEqual((len(reply['matches']), reply['page']['total']), (4, 6))
+                self.assertTrue(reply['recovery']['causes'])
+                self.assertIn('Each match of this reply holds a corrected word', reply['recovery']['text'])
+                self.assertIn('eng_sk recall valve', reply['recovery']['earlier_work'])
+                following = call('search_kbs', **ask, offset=4, snapshot=reply['page']['snapshot'])
+                self.assertEqual((len(following['matches']), 'recovery' in following), (2, False))
+            self.assertNotIn('recovery', call('search_kbs', term='value', sources=['texts'], mode='auto'))
 
 
 if __name__ == '__main__':

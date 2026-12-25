@@ -108,12 +108,12 @@ CATALOG_TOOLS = {
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
                    'With detail references, excerpt gives the text of a match around the words of term; excerpt_total counts the '
                    'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
-                   'A word that a source does not hold gets the nearest stored word: corrected in the source state names it, '
+                   'A word that no searched source holds gets the nearest stored word: corrected in the source state names it, '
                    'match_explanation.corrected marks its matches, and mode phrase searches the typed text only. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
                    'and stand outside the matches, each with its source and the reason of the relation. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
-                   'recovery stands in a reply without a match, and when each match is only a link between two concepts. causes names '
+                   'recovery stands in a reply without a match, when each match holds a corrected word, and when each match is only a link between two concepts. causes names '
                    'what each source lacks. records holds what the other written forms, the linked concepts, the text without the '
                    'filters and the passages of the entity give, each with its step, its basis and its limit. A record of recovery is '
                    'no match, and an empty search states nothing about the content of a publication. '
@@ -1909,7 +1909,7 @@ def complete_external(result, live, phrase, resource, observe=None, term=None):
         result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,
                                       source_url=state.get('used_endpoint'), retrieved_at=state.get('retrieved_at')) for row in rows)
     recovery = result.pop('recovery', None)
-    if recovery and not result['matches']:
+    if recovery and all(row.get('match_explanation', {}).get('corrected') for row in result['matches']):
         from search_recovery import with_live_states
         result['recovery'] = with_live_states(recovery, [item for item in result['sources'] if item['kb'] in live])
     if term is not None:

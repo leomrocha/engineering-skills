@@ -113,43 +113,74 @@ def shown_text(term):
 RARE = 2                # a stored word is a possible typing error when its nearest word stands in this many times more records
 
 
-def corrected_words(source, term, stopped, stored=False):
+def correctable(typed):
+    """The normalized form of a word that can get a correction, or None."""
+    word = _normalize(typed)
+    return None if len(word) < 4 or word in QUESTION_WORDS or not word.isalpha() or UNSPACED_SCRIPT.search(word) else word
+
+
+def _stored(source, layers, word, stopped, complete=False):
+    """The count of the indexed records and of the pages with a word, or None after an interruption.
+
+    The count is 1 at least for a word that begins a longer indexed word, because the search gives the records of the longer
+    word. complete=True leaves this rule out and counts each page."""
+    index, changes = layers
+    count = 0
+    for number in (0, 1) if changes is not None else (0,):
+        with changes.reader(stopped) if number else _same(index) as layer:
+            if layer is None:
+                return None
+            row = layer.execute('SELECT documents FROM search_term WHERE term=?', (word,)).fetchone()
+            count += row[0] if row else 0
+            if not complete and layer.execute('SELECT 1 FROM search_term WHERE term>? AND term<? LIMIT 1',
+                                              (word, word + '\U0010ffff')).fetchone():
+                count = count or 1
+    if 'discovery_fts' in _tables(source) and (complete or not count):
+        count += source.execute('SELECT count(*) FROM (SELECT 1 FROM discovery_fts WHERE discovery_fts MATCH ? LIMIT ?)',
+                                (f'"{word}"', -1 if complete else 1)).fetchone()[0]
+    return count
+
+
+def holds_word(source, word, stopped):
+    """True when a source holds a word or a longer word that begins with it. None: no ready search index, or an interruption."""
+    index, _, changes = _open_layers(source)
+    if index is None:
+        return None
+    try:
+        index.set_progress_handler(lambda: int(stopped()), 1000)
+        count = _stored(source, (index, changes), _normalize(word), stopped)
+        return None if count is None else count > 0
+    finally:
+        index.close()
+
+
+def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word: False):
     """The nearest words of the word index for the words of a text that the source does not hold.
 
     The mode typo has the same rule: one edit for a word of four or five letters, and two edits for a longer word. The most
     frequent word of the smallest distance comes first. stored=True also corrects a stored word when its nearest word stands
-    in RARE times more records. Return (corrected text, used word by typed word, other words of the same distance by typed
-    word), or None when stopped() ended the search."""
+    in RARE times more records. A word that this source lacks stays as typed when elsewhere(word) finds it in another searched
+    source. Return (corrected text, used word by typed word, other words of the same distance by typed word), or None when
+    stopped() ended the search."""
     index, _, changes = _open_layers(source)
     if index is None:
         return term, {}, {}
     used, others = {}, {}
     try:
         index.set_progress_handler(lambda: int(stopped()), 1000)
-        pages = 'discovery_fts' in _tables(source)
         for typed in dict.fromkeys(re.findall(r'[^\W_]+', term)):
-            word = _normalize(typed)
+            word = correctable(typed)
             if stopped():
                 return None
-            if len(word) < 4 or word in QUESTION_WORDS or not word.isalpha() or UNSPACED_SCRIPT.search(word):
+            if word is None:
                 continue
-            count = 0
-            for number in (0, 1) if changes is not None else (0,):
-                with changes.reader(stopped) if number else _same(index) as layer:
-                    if layer is None:
-                        return None
-                    row = layer.execute('SELECT documents FROM search_term WHERE term=?', (word,)).fetchone()
-                    count += row[0] if row else 0
-                    # The search gives the records with a longer word that begins with the typed word.
-                    if not stored and layer.execute('SELECT 1 FROM search_term WHERE term>? AND term<? LIMIT 1',
-                                                    (word, word + '\U0010ffff')).fetchone():
-                        count = count or 1
-            held = pages and source.execute('SELECT 1 FROM discovery_fts WHERE discovery_fts MATCH ? LIMIT 1',
-                                            (f'"{word}"',)).fetchone() is not None
-            if (count or held) and not stored:
+            count = _stored(source, (index, changes), word, stopped, stored)
+            if count is None:
+                return None
+            if count and not stored:
                 continue
             most, letters, near = 1 if len(word) <= 5 else 2, _letters(word), []
-            least = RARE * max(1, count) if count or held else 1
+            least = RARE * count or 1
             for candidate, documents in index.execute(
                     'SELECT term,documents FROM search_term WHERE length(term) BETWEEN ? AND ? AND documents>=?',
                     (len(word) - most, len(word) + most, least)):
@@ -157,7 +188,7 @@ def corrected_words(source, term, stopped, stored=False):
                     distance = _edit_distance_one_transposition(word, candidate)
                     if distance <= most:
                         near.append((distance, -documents, candidate))
-            if near:
+            if near and (count or not elsewhere(typed)):
                 near.sort()
                 used[typed] = near[0][2]
                 same = [candidate for distance, _, candidate in near[1:] if distance == near[0][0]]
