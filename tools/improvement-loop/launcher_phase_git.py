@@ -108,7 +108,9 @@ def reviewed_digest(root, number, launch, slot):
 
 
 def executed_tests(result):
-    """The count of the tests that ran: tests minus skips. A result without the key skips gives the count tests."""
+    """The count of the tests that ran: the key executed. A result of an earlier version gives tests minus skips."""
+    if isinstance(result.get('executed'), int):
+        return result['executed']
     return (result.get('tests') or 0) - (result.get('skips') or 0)
 
 

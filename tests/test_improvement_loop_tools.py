@@ -154,6 +154,33 @@ class DetachedCallTest(unittest.TestCase):
         self.assertEqual(common.wait_detached(record, .05), -1)
         self.assertIn('exit code not recorded', common.read_json(record)['exit_code_cause'])
 
+    def test_without_an_answer_of_ps_a_live_command_keeps_the_call_live_and_the_text_names_it(self):
+        refusing = self.loop / 'refusing'
+        refusing.mkdir()
+        (refusing / 'ps').write_text('#!/bin/sh\necho "ps: refused" >&2\nexit 1\n', encoding='utf-8')
+        (refusing / 'ps').chmod(0o755)
+        for name, path in (('absent', self.loop / 'empty'), ('refused', refusing)):
+            with self.subTest(ps=name), mock.patch.dict(os.environ, PATH=str(path)):
+                self.stop.unlink(missing_ok=True)
+                record, attached = self.start(name)
+                self.assertFalse(attached)
+                for _ in range(200):
+                    value = common.read_json(record)
+                    if value.get('child_pid') or value['exit_code'] is not None:
+                        break
+                    time.sleep(.05)
+                self.assertEqual((value['exit_code'], value['child_start']), (None, None))
+                self.assertIn('no start time', common.identity_note(value))
+                os.kill(value['pid'], signal.SIGKILL)
+                for _ in range(200):
+                    if not common.pid_exists(value['pid']):
+                        break
+                    time.sleep(.05)
+                self.assertEqual(self.start(name + '-2', lambda: self.fail('no start')), (record, True))
+                self.stop.touch()
+                self.assertEqual(common.wait_detached(record, .05), -1)
+        self.assertIsNone(common.identity_note(dict(value, child_start='a start time')))
+
     def test_two_callers_at_the_same_time_give_one_start_and_one_attach(self):
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(2) as pool:
@@ -201,6 +228,20 @@ class TestIdentifiersTest(unittest.TestCase):
         line = self.run_ids('test_improvement_loop_tools.ToolFilesTest.test_run_config_names_roles_only\n')
         self.assertEqual((line['exit_code'], line['tests'], line['skips']), (0, 1, 0))
         self.assertNotIn('reason', line)
+
+    def test_a_passed_test_counts_beside_a_class_that_its_setup_skips(self):
+        path = ROOT / 'tests' / f'test_fixture_{os.getpid()}.py'
+        self.addCleanup(path.unlink, missing_ok=True)
+        path.write_text('import unittest\n\n\nclass A(unittest.TestCase):\n    def test_a(self):\n        pass\n\n\n'
+                        'class B(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n'
+                        '        raise unittest.SkipTest("absent")\n\n    def test_b(self):\n        pass\n',
+                        encoding='utf-8')
+        line = self.run_ids(f'{path.stem}.A.test_a\n{path.stem}.B.test_b\n')
+        self.assertEqual((line['exit_code'], line['tests'], line['skips'], line['executed']), (0, 1, 1, 1))
+        self.assertNotIn('reason', line)
+        line = self.run_ids(f'{path.stem}.B.test_b\n')
+        self.assertEqual((line['exit_code'], line['executed']), (5, 0))
+        self.assertIn('no test ran', line['reason'])
 
 
 class ProbeSetsTest(unittest.TestCase):
@@ -335,6 +376,22 @@ run(process.argv[4] === 'off' ? undefined : dispatch, async (fs) => Promise.all(
         self.assertIn('test-run-stop-1', labels)
         self.assertNotIn('test-fixer-stop', labels)
         self.assertIn('No test ran', entries)
+
+    def test_a_class_that_its_setup_skips_does_not_hide_an_executed_test(self):
+        replies = {'writer-r1-t1': dict(changed=True, not_done=''), 'reviewer-r1-t1': dict(findings=0),
+                   'commit-r1-t1': dict(committed=True, no_change=False, hash='abcdef1'),
+                   'test-run-stop-1': dict(ids=2, exit_code=0, tests=1, failures=0, errors=0, skips=1, executed=1)}
+        _, labels, entries = self.round_with([dict(self.TASK, scope='loop')], **replies)
+        self.assertIn('test-run-stop-1', labels)
+        self.assertNotIn('No test ran', entries)
+
+    def test_the_report_agent_gets_the_complete_data(self):
+        tasks = [dict(self.TASK, title='x' * 20000)]
+        out = self.run_script({'agents': self.deployments}, replies={'manager-round-1': dict(tasks=tasks, held=0)})
+        [report] = [prompt for label, _, prompt in out['seen'] if label.startswith('report-')]
+        data = json.loads(report.split('Values of the script: ', 1)[1].split('.\nSections: ', 1)[0])
+        self.assertEqual((data['applied'][0]['status'], len(data['decision_tasks'][0]['title'])), ('held', 20000))
+        self.assertIn('started', data)
 
     def test_each_cut_of_the_script_gives_a_failure_entry(self):
         waiting = dict(denied=False, exit_code=3, complete=False, wait='build', loop_step='content-change',

@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'kb'))
@@ -189,6 +190,16 @@ def measurement_inputs(root):
     return paths
 
 
+def in_range(root, commit, command):
+    """True when the range START..END at the end of command (the key suspects_rest) holds commit. A shortened list of
+    suspects leaves this commit out."""
+    span = re.search(r'\b[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$', command or '')
+    try:
+        return bool(span) and commit in git(root, 'rev-list', span.group()).decode().split()
+    except subprocess.CalledProcessError:  # The repository does not hold the range.
+        return False
+
+
 def earlier_revert(ctx, task, collection, slot):
     """Resolve a manager's candidate against successful stop receipts and recorded regressions."""
     matches, reversed_hashes = {}, set()
@@ -229,6 +240,8 @@ def earlier_revert(ctx, task, collection, slot):
         data = json.loads(report.read_text()).get('findings', {}).get('reopened_other_target', {})
         for finding in data.get('findings', []):
             if any(s.get('commit') == commit for s in finding.get('suspects', [])):
+                return commit
+            if in_range(ctx.root, commit, finding.get('suspects_rest')):
                 return commit
         for finding in data.get('close', []):
             if commit in (finding.get('against') or {}).get('commits', []):

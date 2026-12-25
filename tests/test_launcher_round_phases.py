@@ -226,13 +226,17 @@ class RoundDecisionTests(unittest.TestCase):
         for result, text in [
                 (dict(ids=0, exit_code=0, tests=0, failures=0, errors=0, skips=0), '0 test identifiers'),
                 (dict(ids=0, exit_code=5, tests=0, failures=0, errors=0, skips=0), '0 test identifiers'),
-                (dict(ids=3, exit_code=0, tests=3, failures=0, errors=0, skips=3), '3 tests, 3 skipped')]:
+                (dict(ids=3, exit_code=0, tests=3, failures=0, errors=0, skips=3), '3 tests, 3 skipped'),
+                (dict(ids=2, exit_code=5, tests=1, failures=0, errors=0, skips=1, executed=0), '1 tests, 1 skipped')]:
             with self.subTest(result=result):
                 self.ctx.fixed = lambda key, argv: result
                 cycle = phases.test_cycle(self.ctx, self.ids, phases.WORK / 'logs/round-1-L1')
                 self.assertIn('no test ran', cycle['blocked'])
                 self.assertIn(text, cycle['blocked'])
                 self.assertIn(str(self.ids), cycle['blocked'])
+        cycle = phases.test_cycle(SimpleNamespace(fixed=lambda *_: dict(
+            ids=2, exit_code=0, tests=1, failures=0, errors=0, skips=1, executed=1)), self.ids, phases.WORK / 'logs')
+        self.assertNotIn('blocked', cycle)
         # A result of an earlier version has no key skips.
         self.ctx.fixed = lambda key, argv: dict(exit_code=0, tests=2, failures=0, errors=0)
         self.assertNotIn('blocked', phases.test_cycle(self.ctx, self.ids, phases.WORK / 'logs/round-1-L1'))
@@ -265,6 +269,36 @@ class RoundDecisionTests(unittest.TestCase):
         (path.parent / 'applied-2.json').write_text(json.dumps(dict(hash='2'*40, reverts=sha)))
         with self.assertRaisesRegex(ValueError, 'one live'):
             phases.earlier_revert(self.ctx, task, collection, 1)
+
+    def test_a_revert_finds_a_commit_that_the_shortened_suspect_list_leaves_out(self):
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=', *args], cwd=self.root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+        if not (self.root / '.git').exists():
+            git('init', '-q')
+        commits = []
+        for n in range(4):
+            git('commit', '-q', '--allow-empty', '-m', f'c{n}')
+            commits.append(git('rev-parse', 'HEAD'))
+        self.ctx.round = 2
+        receipt = self.root / self.folder / 'launch-1/applied-1.json'
+        receipt.parent.mkdir()
+        name = 'tmp/improvement-loop/loops/a/iteration-2/report.md'
+        report = (self.root / name).with_suffix('.json')
+        report.parent.mkdir(parents=True)
+
+        def revert(commit, rest):
+            receipt.write_text(json.dumps(dict(hash=commit)))
+            finding = dict(suspects=[dict(commit=commits[3])], suspects_rest=rest)
+            report.write_text(json.dumps(dict(findings=dict(reopened_other_target=dict(findings=[finding])))))
+            return phases.earlier_revert(self.ctx, dict(commit=commit), dict(reopened=[], reports=[name]), 1)
+
+        command = f'git log --format="%H %s" {commits[0]}..{commits[3]}'
+        self.assertEqual(revert(commits[1], command), commits[1])
+        for commit, rest in ((commits[0], command), (commits[1], None),
+                             (commits[1], f'git log {"0" * 40}..{commits[3]}')):
+            with self.subTest(rest=rest), self.assertRaisesRegex(ValueError, 'links this commit'):
+                revert(commit, rest)
 
     def test_missing_benchmark_probe_blocks_generic_comparison(self):
         config = self.root / phases.TARGETS

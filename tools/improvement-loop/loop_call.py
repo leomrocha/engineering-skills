@@ -28,7 +28,8 @@ call after its end. Before a start, the tool takes the lock LOOP_DIR/call.lock a
 LOOP_DIR/*/call.json. It releases the lock after the start. When a record holds exit_code null and its wrapper or its
 kb/improve.py is a live process, the tool starts no second kb/improve.py and attaches: it waits for the end of that
 process and takes exit_code from its record. A record with exit_code null and no live process counts as ended with
-exit_code -1 and the key exit_code_cause. The wait has no time limit. When the harness ends the Bash call, only the
+exit_code -1 and the key exit_code_cause. When ps gives no answer on the host, a live pid counts as the process of the
+record, and one line to stderr states it. The wait has no time limit. When the harness ends the Bash call, only the
 waiting tool ends: kb/improve.py goes on, and the next call of the tool attaches to it. With a live process, --end-wait writes no file,
 writes no entry into to-review.md and sets no key end_wait_refused. At its start the tool prints one line to stderr with
 the pid and the record file.
@@ -60,8 +61,8 @@ waits for the files of its agents)."""
 from pathlib import Path
 import sys
 
-from common import HELD_OUT, ROOT, WORK, build_state, emit, read_json, read_jsonl, run_paths, \
-    start_or_attach, targets, wait_detached
+from common import HELD_OUT, ROOT, WORK, build_state, emit, identity_note, read_json, read_jsonl, \
+    run_paths, start_or_attach, targets, wait_detached
 
 path, index, run, prefix = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
 data, kbs = targets(path)
@@ -138,6 +139,9 @@ if not state_only:
     print(f"loop_call.py: {'attached to' if attached else 'started'} kb/improve.py, wrapper pid {pid}, record file {record}. "
           f"A second call of the same command attaches to the live process and starts no second kb/improve.py.",
           file=sys.stderr, flush=True)
+    note = identity_note(value)
+    if note:
+        print(f'loop_call.py: {note}.', file=sys.stderr, flush=True)
     code = wait_detached(record)
     cause = (read_json(record, {}) or {}).get('exit_code_cause')
     if cause:
