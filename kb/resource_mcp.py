@@ -9,7 +9,8 @@ import sys
 from threading import Lock
 import traceback
 
-from resource_store import dbopen, parse_json
+from collection_store import open_collection
+from resource_store import parse_json
 
 VERSION='2025-06-18'
 SCHEMAS={
@@ -246,9 +247,7 @@ def case_query(db, name, args, revision, today=None):
     snapshot = _token([name, dict(request, as_of=day), today if day else None, before])      # ended compares with today
     if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
         raise ValueError(f'missing or stale {name} snapshot, restart at offset 0 without snapshot')
-    with closing(dbopen(file)) as own:
-        own.execute('PRAGMA query_only=OFF')
-        own.execute('PRAGMA trusted_schema=OFF')
+    with closing(open_collection(file, 'case')) as own:
         if name == 'answer_goal':
             with consult.Case(own, day, args.get('observations') or None, proofs=True) as case:
                 result = explain.answer(case, args['triple'], today)

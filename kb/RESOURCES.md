@@ -67,6 +67,87 @@ The scope-specific records retain the ESAC source edition, exact locator and PDF
 
 The sum operation accepts distinct numeric observations in one declared unit. Each input and the output must use that same unit. A conflicting, missing, or incompatible observation prevents a numeric result.
 
+## Choose the storage of a project
+
+A project reads its collections from SQLite files. A project without `.engineering-skills/storage.json` keeps this behavior: the server loads no driver and opens no connection. The file gives a collection another storage:
+
+```json
+{"version": 1,
+ "collections": {"software-engineering": {"route": "postgresql-or-offline-copy", "profile": "team", "offline_copy": "copies/software.sqlite3"}}}
+```
+
+
+1. **Select the route.**
+
+   `sqlite` reads the complete file, or the sample file `mini-*` when the complete file is absent. `postgresql` reads the server, and no file answers in its place. `postgresql-or-offline-copy` reads the offline copy during an outage of the server only.
+
+   `profile` names the server settings. `collection` gives the ID on the server; the default is the alias. `default` holds one entry for the canonical aliases and the aliases of the project catalogue. An entry of `collections` stands above it. `all_from` lists profiles, and each collection that the profile can read becomes an alias. A full stop replaces each character that an alias cannot hold: `team/units` gives `team.units`.
+
+   The commands show, test and change the choice. `show` opens no connection. `set` and `unset` write with `--save` only.
+
+   ```sh
+   uv run python -B kb/resources.py storage show
+   uv run python -B kb/resources.py storage check --kb software-engineering
+   uv run python -B kb/resources.py storage set --kb software-engineering --route postgresql --profile team
+   ```
+
+
+2. **Write the profile of the user.**
+
+   The file `~/.config/engineering-skills/postgresql.json` (or the folder `XDG_CONFIG_HOME`) holds the address. The project file never holds it.
+
+   ```json
+   {"version": 1, "profiles": {"team": {"host": "db.example", "database": "knowledge", "user": "reader",
+     "sslrootcert": "/absolute/path/ca.pem", "password": {"file": "/absolute/path/password"}}}}
+   ```
+
+   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit.
+
+   `connect_seconds` limits the address test and the login, about this time together. The server stops a statement after `statement_seconds`, or earlier at the time limit of a search. The client waits `connect_seconds` longer (10 when the value is 0). Then it ends the line, and the cause is `outage`. With `statement_seconds` 0 the client waits without a limit on a line that stays open.
+
+   `sslmode` `disable`, `allow` and `prefer` are valid for a socket path and a loopback address only. The variables `PG*` of the environment have no effect.
+
+   The Python environment of the server needs the package `psycopg[binary]>=3.3,<4`.
+
+
+3. **Read the copy of a reply.**
+
+   With a storage file, each source row and each reply of a tool with `kb` holds `copy`: `name` (`complete_file`, `sample_file`, `postgresql`, `offline_copy` or null), `collection`, `revision`, `reason` and `cause`. A null `name` means that no copy answered. `list_kbs` and the storage commands add `passed_over`, the copies that did not answer.
+
+   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema` and `server`. Only `outage` permits an offline copy. `permission` has one text for an absent collection and for a collection without a right.
+
+   A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. During an outage each call tries the server again. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
+
+
+4. **Give an offline copy its receipt.**
+
+   The receipt `FILE.copy.json` stands beside the file. `bytes` equals the file size, and `collection` equals the ID on the server. A sample file is never an offline copy, with or without a receipt.
+
+   ```json
+   {"format": "engineering-skills-offline-copy", "version": 1, "collection": "software-engineering", "revision": "r1",
+    "refreshed_at": "2026-01-02T03:04:05+00:00", "coverage": "complete", "bytes": 1048576}
+   ```
+
+
+5. **Prepare the server.**
+
+   No command of this package loads a server. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column, with the texts of the word index of a file. Without it exact reads work and a search is `incomplete`.
+
+   - `statement`: the fields `statement_id`, `statement_text`, `statement_kind`, `scope`, `limits`, `alias` (each label of `term_alias`) and `subject` (each name of its subjects).
+   - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
+   - `fact`: the fields `fact_id`, `subject`, `predicate`, `object`, `alias` (each written form of its entities) and `annotations` (the public values, in the order of their names).
+
+   The server cannot report an absent row of this table: a search then finds the record by its other texts only. A writer changes `revision` in the transaction of its change.
+
+   The role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A call sends the words of its search to this server.
+
+
+6. **Check the limits.**
+
+   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record` and `search_kbs`. Each other tool refuses and names these tools. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
+
+   A runtime of an earlier version does not read `storage.json`. It answers from the files.
+
 ## Query several knowledge bases through one MCP server
 
 

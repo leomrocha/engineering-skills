@@ -16,6 +16,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 
+import collection_store
 import mcp_catalog
 from mcp_catalog import catalog_dispatch, open_catalog, records
 from resource_store import dbopen
@@ -167,7 +168,7 @@ class ServerReaderTests(unittest.TestCase):
         def serve_search():
             try:
                 PausingConnection.pause_state = state
-                with patch.object(mcp_catalog, 'dbopen', reader_open), \
+                with patch.object(collection_store, 'dbopen', reader_open), \
                      patch.dict(os.environ, XDG_CACHE_HOME=str(cache)), ExitStack() as stack:
                     catalog, databases = open_catalog(config, stack)
                     db = databases['fixture']

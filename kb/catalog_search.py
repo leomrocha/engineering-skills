@@ -66,6 +66,11 @@ def facts_of_passage(db, tables, passage):
 
 def targets(db, key, record):
     alias, kind, identifier, revision = key
+    if db is None:      # a server collection: the record itself names its passage and its statement
+        for field, relation, target in (('passage_id','asserted-passage','passage'),('statement_id','source-statement','statement')):
+            if kind!=target and kind!='statement' and record.get(field):
+                yield relation,(alias,target,record[field],None)
+        return
     if kind=='resource':
         yield 'source-statement',(alias,'statement',record['source'],None)
         for link in record['links']:
@@ -114,6 +119,8 @@ def private_targets(key, record, resource_sources, databases):
 
 def resolve(key, databases, dispatch, records):
     alias,kind,ident,revision = key
+    if kind=='fact' and alias not in databases:       # a server collection
+        return dispatch(databases,'fact_record',dict(kb=alias,id=ident))['result']
     if kind=='fact':
         values = records(databases[alias],'facts',{},alias=alias,exact_id=ident)
         if len(values)!=1:
@@ -140,6 +147,16 @@ def _file_revision(path, expected=None):
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+def file_token(path, expected=None):
+    """The revision that the catalogue gives for a file and its write-ahead log. expected is the known device and inode."""
+    source = _file_revision(path, expected)
+    try:
+        wal = _file_revision(Path(str(path) + '-wal'))
+    except FileNotFoundError:
+        wal = None
+    return _token([source, wal])
+
+
 def catalog_revision(db, info, *, cache=False):
     """Fingerprint file metadata and the WAL, without opening a persistent read transaction."""
     try:
@@ -147,14 +164,9 @@ def catalog_revision(db, info, *, cache=False):
         if not filename:
             return None, None
         path = Path(filename)
-        source = _file_revision(path, info.get('_identity'))
-        try:
-            wal = _file_revision(Path(filename + '-wal'))
-        except FileNotFoundError:
-            wal = None
+        revision = file_token(path, info.get('_identity'))
     except (OSError, sqlite3.Error):
         return None, None
-    revision = _token([source, wal])
     identity = None
     if cache:
         from search_index import INDEX_VERSION, _cache_path
@@ -179,6 +191,7 @@ def _page_receipt(result, databases, catalog, args, before):
         indexed = state.pop('_used_sidecar', False)
         # A mode that a record type does not support gives the same reply again. A time limit does not.
         stable = state.pop('_repeatable', False) and stable
+        info = catalog.get(alias, {})
         if alias in databases:
             try:
                 after, current_cache = catalog_revision(databases[alias], catalog.get(alias, {}), cache=indexed)
@@ -191,7 +204,8 @@ def _page_receipt(result, databases, catalog, args, before):
         state.update(revision=revision, cache_identity=identity if indexed else None)
         if revision is None or (indexed and identity is None):
             stable = False
-        version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'))
+        version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'),
+                   *([info['_copy'].identity()] if info.get('_copy') else []))
         semantic = state.get('semantic')
         # A page of the joined search continues only with the same vectors.
         used = [semantic, *state.get('further_vectors', ())] if semantic is not None else []
@@ -242,7 +256,7 @@ SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
     'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason',
-    'filters_not_applied', 'kinds_not_supported',
+    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
@@ -599,6 +613,11 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     kept = {}
     for alias in selected:
         info = catalog.get(alias, {})
+        if '_server' in info:
+            states.append(dict(kb=alias, access='local', attempted=True, queried=False, index='postgresql', indexes=['postgresql'], match_count=0,
+                               outcome='incomplete', reason='the copy postgresql gives no records of the kinds rule',
+                               kinds_not_supported=['rule'], _repeatable=True))
+            continue
         if alias not in databases:
             states.append(dict(kb=alias, outcome='unavailable', match_count=0, reason=info.get('error', 'unknown KB alias'),
                                availability=info.get('_availability', 'unavailable' if info else 'absent')))
@@ -692,7 +711,9 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     selected = args.get('sources') or list(catalog)
     before = {}
     for alias in selected:
-        if alias in PROVIDERS and alias not in catalog:
+        if '_server' in catalog.get(alias, {}):
+            before[alias] = catalog[alias]['_server'].token, None
+        elif alias in PROVIDERS and alias not in catalog:
             try:
                 before[alias] = _token(_file_revision(providers[alias]['path'])), None
             except (KeyError, OSError):
@@ -713,6 +734,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     def only_links():
         """Read the identities of the matches on every page. A reply of a provider has no identity here."""
         nonlocal known
+        if any(alias not in databases for alias, *_ in known):
+            return False        # a match of a server collection is no link that this check can read
         left = args['_seconds'] and max(0, args['_seconds'] - (time.monotonic() - started))
         known = search_bounded(databases, catalog, {**args, '_identities': True, '_seconds': left}, dispatch, records, None, None)['identities']
         return len(known) == result['page']['total'] and search_recovery.all_links(databases, known)
@@ -726,6 +749,9 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     if not args['_requested'] and 'sources' not in args:
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
+    from mcp_catalog import published_copy
+    for state in result['sources']:
+        state.update(published_copy(catalog.get(state['kb']), databases))
     result = _page_receipt(result, databases, catalog, args, before)
     return compact_search_result(result, wire_limit, asked) if compact else result
 
@@ -851,12 +877,14 @@ def _record_states(db):
     return {key: sorted(later) for key, later in superseded.items() if key}, {key: row for key, row in editions.items() if key}
 
 
-def record_digest(db, kind, ident, revision=None):
+def record_digest(db, kind, ident, revision=None, rows=None):
     """The SHA-256 of the stored content of one record, or None for an absent record.
 
-    A copy of the file, a change of another record and another query leave it equal."""
-    def rows(table, key, columns, value, version=None):
-        return stored_rows(db, table, key, columns, value, version)
+    A copy of the file, a change of another record and another query leave it equal. rows reads another store than db, with
+    the arguments of stored_rows after db."""
+    if rows is None:
+        def rows(table, key, columns, value, version=None):
+            return stored_rows(db, table, key, columns, value, version)
 
     if kind == 'resource':
         found = rows('resource_revision', 'resource_id', 'content_sha256', ident, ('revision', revision))
@@ -938,6 +966,7 @@ INDEX_ACTIONS = {
     'kind-unsupported': 'Select a source that holds the record kind: list_kbs with detail references gives the kinds of each source.',
     'cancelled': 'Repeat the same query.',
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
+    'postgresql': None,                 # reason names the cause and the value that a server collection does not support
     'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
@@ -1758,6 +1787,22 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                      _repeatable=all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
         return ranking,state
 
+    def server_source(alias,info,seconds):
+        """Search one collection of a server, keep its ranking and return its state."""
+        if stopped():
+            return dict(kb=alias,outcome='incomplete',match_count=0,reason='search cancelled' if cancelled() else 'search deadline reached',
+                        index='cancelled' if cancelled() else 'deadline-exceeded')
+        if observe:
+            observe('Catalog search',kb=alias)
+        try:
+            rankings[alias],state=info['_server'].search(args,alias,info.get('_annotation_extensions'),seconds)
+            return state
+        except ValueError as error:
+            late=getattr(error,'cause',None)=='server' and source_stopped()
+            return dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,outcome='incomplete',
+                        index='deadline-exceeded' if late else 'postgresql',indexes=['deadline-exceeded' if late else 'postgresql'],
+                        reason='search deadline reached' if late else str(error),**({'cause':error.cause} if hasattr(error,'cause') else {}))
+
     def report(name,state):
         if observe:
             observe(name,**{key:state[key] for key in ('kb','access','attempted','queried','match_count','outcome','index','words',
@@ -1773,6 +1818,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if alias in PROVIDERS and alias not in catalog:
             state,found=provider_matches(alias,(providers or {}).get(alias),args,observe,source_stopped)
             states.append(state);provider_rows+=found
+            continue
+        if '_server' in info:
+            state=server_source(alias,info,source_seconds[0] if source_deadline[0]<math.inf else None)
+            states.append(state)
+            report('Catalog outcome',state)
             continue
         if alias not in databases:
             state = dict(kb=alias, outcome='unavailable', match_count=0,
@@ -1852,11 +1902,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     connections=list({id(db):db for db in databases.values()}.values())
     known={};matches=[];hydrate_gaps=[];wanted=asked(term)
     model_places={}         # the places of the records of this page in the list of each model
+    served={alias for alias in rankings if alias not in databases}
     for alias,ranking in rankings.items():
         own={key for name,key,_ in page if name==alias} if ranking.models else ()
         model_places[alias]=[{key:place for place,key in enumerate(similarity,1) if key in own} for _,similarity in ranking.models]
     with limited(connections,stopped):
         for alias,ranking in rankings.items():
+            if alias in served: continue        # the search of a server gives complete records
             own=[key for name,key,_ in page if name==alias]
             try:
                 if ranking.hits is not None:
@@ -1869,7 +1921,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             except sqlite3.Error:
                 continue        # each row below then reports its own gap
         for alias,(kind,ident,revision),local_rank in page:
-            ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found);mode=modes[alias]
+            ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found)
+            if alias in served:
+                matches.append(ranking.match(found,local_rank));known[key]=matches[-1]['record']
+                continue
+            mode=modes[alias]
             near=[dict(model=label,place=places[found],similarity=similarity[found])
                   for (label,similarity),places in zip(ranking.models,model_places.get(alias,())) if found in places]
             try:
@@ -1947,6 +2003,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     related=[]
     from rule_search import related_reply,related_rules
     for alias in rankings:
+        if alias in served: continue        # the rules of a server collection have no reader
         found=[(key[1],key[2],record) for key,record in known.items() if key[0]==alias and key[1]!='private']
         if found:
             seen_here=[(kind,ident) for kind,ident,_ in found]
@@ -2038,7 +2095,7 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
             if key[1]=='private':
                 edges = private_targets(key,record,resource_sources,databases)
             else:
-                edges = ((relation,target,None) for relation,target in targets(databases[key[0]],key,record))
+                edges = ((relation,target,None) for relation,target in targets(databases.get(key[0]),key,record))
             for relation,target,error in edges:
                 if end is not None and len(links)>=end:
                     return result(True)

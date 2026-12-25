@@ -20,6 +20,7 @@ from harness.state import Store, digest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "kb"))
 
+import collection_store
 import mcp_catalog
 from catalog_search import compact_page
 from resource_mcp import tools_list, validate_arguments
@@ -263,7 +264,7 @@ class Phase1Retrieval(unittest.TestCase):
             with self.subTest(aliases=size):
                 chosen = [*list(records)[:size - 1], "target-final"]
                 self.catalog({alias: records[alias] for alias in reversed(chosen)})
-                with patch.object(mcp_catalog, "dbopen", wraps=mcp_catalog.dbopen) as opened, self.coordinator() as call:
+                with patch.object(collection_store, "dbopen", wraps=collection_store.dbopen) as opened, self.coordinator() as call:
                     self.assertEqual(opened.call_count, 0)
                     page_options = {"detail": "references", "aliases": list(reversed(chosen)), "limit": 8}
                     page = call("list_kbs", **page_options)
@@ -388,7 +389,7 @@ class Phase1Retrieval(unittest.TestCase):
     def test_compact_search_scope_does_not_probe_beyond_exact_aliases(self):
         aliases = [f"alias-{n}" for n in range(9)]
         self.catalog({alias: self.database(alias) for alias in aliases})
-        with patch.object(mcp_catalog, "dbopen", wraps=mcp_catalog.dbopen) as opened, self.coordinator() as call:
+        with patch.object(collection_store, "dbopen", wraps=collection_store.dbopen) as opened, self.coordinator() as call:
             for selection in (None, [], [aliases[0], aliases[0]]):
                 with self.subTest(selection=selection):
                     args = {"sources": selection} if selection is not None else {}
@@ -418,7 +419,7 @@ class Phase1Retrieval(unittest.TestCase):
             (dict(sources=["beta", "alpha", "beta"]), "more than one time: beta", set(aliases)),
             (dict(sources=["alpha"], access="live", public_query="needle"), "no external provider", {"alpha"}),
         )
-        with patch.object(mcp_catalog, "dbopen", wraps=mcp_catalog.dbopen) as opened, self.coordinator() as call:
+        with patch.object(collection_store, "dbopen", wraps=collection_store.dbopen) as opened, self.coordinator() as call:
             known = {row["kb"] for row in call("list_kbs", detail="references")["aliases"]}
             for args, cause, selected in cases:
                 with self.subTest(args=args):

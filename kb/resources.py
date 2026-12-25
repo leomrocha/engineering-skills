@@ -205,7 +205,7 @@ def build(source,dest,input_path,review_path,source_seed=None):
 
 def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source']))
+    parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source'],['storage']))
     sub=parser.add_subparsers(dest='op',required=True)
     make=sub.add_parser('build')
     for name in ('destination','input','review'):make.add_argument(name,type=Path)
@@ -218,6 +218,17 @@ def command_parser(argv):
     sub.add_parser('impact',help='list the records that depend on one record (JSON on stdin), read-only')
     add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
     add.add_argument('path',type=Path)
+    storage=sub.add_parser('storage',help='show, check or change the storage choice of the project (.engineering-skills/storage.json)')
+    storage.add_argument('action',choices=('show','check','set','unset'),
+                         help='show opens no connection; check opens one read-only connection for each server route; set and unset write with --save only')
+    storage.add_argument('--kb',help='alias; show and check take each alias without it')
+    storage.add_argument('--route',choices=('sqlite','postgresql','postgresql-or-offline-copy'))
+    storage.add_argument('--profile',help='name of a profile in the user file engineering-skills/postgresql.json')
+    storage.add_argument('--collection',help='ID of the collection on the server; the default is the alias')
+    storage.add_argument('--offline-copy',help='SQLite file with the receipt FILE.copy.json; for the route postgresql-or-offline-copy')
+    storage.add_argument('--save',action='store_true',help='write the change; without it the command shows the change only')
+    storage.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files, as for mcp')
+    storage.add_argument('--data-root',type=Path,help='checkout containing canonical kb/ databases, as for mcp')
     mcp=sub.add_parser('mcp')
     mcp.add_argument('--session', help='explicit Engineering Skills control session')
     mcp.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files')
@@ -244,14 +255,34 @@ def impact_command(db, path, args):
     return impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
 
 
+def current_project():
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    return Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
+
+
+def storage_command(a):
+    """Show, test or change the storage choice of the project. The reply names no host, user, database or password."""
+    from collection_store import change_settings
+    given={'route':a.route,'profile':a.profile,'collection':a.collection,'offline_copy':a.offline_copy}
+    entry={name:value for name,value in given.items() if value is not None}
+    if a.action in ('show','check'):
+        require(not entry and not a.save,a.action+' takes --kb, --config and --data-root only')
+        from mcp_catalog import storage_report
+        return storage_report(a.config,a.data_root,current_project(),kb=a.kb,check=a.action=='check')
+    require(a.kb,a.action+' requires --kb')
+    require(a.route if a.action=='set' else not entry,'set requires --route' if a.action=='set' else 'unset takes --kb and --save only')
+    return change_settings(current_project(),a.kb,entry if a.action=='set' else None,save=a.save)
+
+
 def main():
     parser=command_parser(sys.argv[1:])
     a=parser.parse_args()
     if a.op=='add-source':
         from project_catalog import add_path
-        binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
-        project = Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
-        print(json.dumps(add_path(project,a.path),sort_keys=True))
+        print(json.dumps(add_path(current_project(),a.path),sort_keys=True))
+        return
+    if a.op=='storage':
+        print(json.dumps(storage_command(a),ensure_ascii=False,indent=2))
         return
     if a.op=='mcp' and a.db is None:
         from mcp_catalog import serve_catalog

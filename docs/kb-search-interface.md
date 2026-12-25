@@ -38,6 +38,10 @@ Compact pagination preserves the query, filters, selected aliases and snapshot. 
 
 The public MCP `impact` tool also accepts `detail: "references"`. The compact response preserves the root identity and exact root revision, dependent identities, paths and incompleteness marks. It defaults to 100 dependents and accepts any `limit`, and 0 asks for every one; the result envelope uses the limit of a compact search and accepts `reply_bytes`. A compact resource root requires `rev`. Continue only with a returned snapshot and `page.next_offset`. The traversal reads all dependents, and the pages reach each one. Omitting `detail` preserves the full impact response, which has no byte cap.
 
+## Copy of each source
+
+In a project with `.engineering-skills/storage.json`, each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes the kinds statement, passage and fact, and the modes `auto`, `phrase`, `substring` and `exact`. Another value gives the outcome `incomplete`, and `reason` names it. `words` gives the count of each word rule, as for a file. `absent_fields` names the record fields that the server copy does not hold. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
+
 ## Requests without a date
 
 `find_rules`, `impact`, the record kind `rule` of `search_kbs` and the added written forms of a page search take no date from the clock. With `as_of`, a reply holds the records that are valid on this date. Without it, `as_of` is null, each active record keeps its place, and an ended record shows `valid_until`. The reply then has three more fields when a shown record has a date: `validity` with `NO_DATE_IN_QUESTION`, `dated` with the ID, `valid_from` and `valid_until` of each such record, and `dated_text`, a sentence with the end dates. A record without a date gets none.

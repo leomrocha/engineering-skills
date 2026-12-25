@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.012",
+  "version": "0.6.013",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "c42a6a0f530fab8f0e8e1ac244d6bb3114fa8a39caa1f06b06841767883682b1"
+    "sha256": "733db8b74d622c855690c6f6e8e03609edfef21e66326085f384217decda7fc2"
   },
   "files": [
     ".env.example",
@@ -295,6 +295,8 @@
     "kb/mcp-catalog.json",
     "kb/mcp_catalog.py",
     "kb/project_catalog.py",
+    "kb/collection_store.py",
+    "kb/postgres_store.py",
     "kb/provider_live.py",
     "kb/fact_attestations.py",
     "kb/resource_mcp.py",
@@ -2664,6 +2666,9 @@
     "tests/test_docling_convert.py",
     "tests/test_document_items.py",
     "tests/test_file_cache.py",
+    "tests/postgres_fixture.py",
+    "tests/test_postgres_routing.py",
+    "tests/test_storage_routing.py",
     "tests/test_form_tables.py",
     "tests/test_rule_evaluation.py",
     "tests/test_consult_fresh.py",
@@ -2843,6 +2848,7 @@
     "docs/index.md",
     "docs/kb-exploration-research.md",
     "docs/kb-search-interface.md",
+    "docs/storage-parity.md",
     "docs/kb-search-research.md",
     "docs/local-activation.md",
     "docs/media-reference-interface.md",

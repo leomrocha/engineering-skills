@@ -311,7 +311,7 @@ class Resources(unittest.TestCase):
                 mock.patch.object(resource_store,'distribution_digest',wraps=resource_store.distribution_digest) as digest:
             def digests_of_a_new_process():
                 digest.reset_mock()
-                with mock.patch.object(mcp_catalog,'CHECKED_FILES',{}),closing(mcp_catalog.dbopen(path)) as db:
+                with mock.patch.object(mcp_catalog,'CHECKED_FILES',{}),closing(resource_store.dbopen(path)) as db:
                     self.assertIn('resources',mcp_catalog.checked_capabilities(db,path)[0])
                 return digest.call_count
             self.assertEqual(digests_of_a_new_process(),1)

@@ -36,6 +36,8 @@ The command takes the first scope that exists: the options, the bound project la
 
 A private project store gives counts only when the project authorizes it: the current user owns the file and no other user can read it. Without this permission the result has the reason `denied`.
 
+In a project with `.engineering-skills/storage.json`, each row of `collections` holds `copy`: the file or the server collection that gave the counts. A server collection gives the counts `documents`, `editions`, `sections`, `passages`, `statements` and `facts`. Each other count has the reason `server_copy`, and the state is `partial`. A collection that no copy answers has the reason `no_copy`. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the file.
+
 `index_leftovers` counts the cache files whose source path is outside the scope. Such a file can belong to another folder.
 
 ## Counts

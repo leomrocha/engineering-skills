@@ -323,10 +323,12 @@ def fragments(term):
 
 
 def rank(matches, term):
-    """One direct-hit corpus per query across sources. No per-index score mixing. Exact quantities of the term come first."""
+    """One direct-hit corpus per query across sources. No per-index score mixing. Exact quantities of the term come first.
+
+    Return {id(match): count of its exact quantities}."""
     parts = fragments(term)
     if not parts or not matches:
-        return
+        return {}
     lengths, frequencies = [], []
     df = [0] * len(parts)
     wanted, exact_count = asked(term), {}
@@ -359,6 +361,7 @@ def rank(matches, term):
                            for weight,count in zip(idf,counts))
     matches.sort(key=lambda r: (-exact_count.get(id(r), 0), -r['bm25'],r['kb'],r['kind'],str(r.get('id','')),
                                 r.get('revision') or 0))
+    return exact_count
 
 
 def browse(db, alias, kinds, args):

@@ -72,7 +72,7 @@ def all_links(databases, identities):
         if kind != 'fact':
             return False
         facts.setdefault(alias, set()).add(ident)
-    return all(databases[alias].execute(
+    return all(alias in databases and databases[alias].execute(
         'SELECT count(*) FROM kb_fact WHERE fact_id IN (SELECT value FROM json_each(?)) AND predicate IN (SELECT value FROM json_each(?))',
         (json.dumps(sorted(ids)), json.dumps(LINKS))).fetchone()[0] == len(ids) for alias, ids in facts.items())
 
@@ -476,6 +476,9 @@ def recover(databases, catalog, args, states, known, run, read, *, seconds, canc
         if alias not in databases:
             if not own and alias in PROVIDERS:
                 causes.append(dict(kb=alias, cause='insufficient-evidence', reason='the local edition holds no record with the text'))
+            elif not own and catalog.get(alias, {}).get('_server') is not None:
+                causes.append(dict(kb=alias, cause='insufficient-evidence', reason=(
+                    'the PostgreSQL copy holds no record with the words; the further steps of recovery read local files only')))
             continue
         first, count = len(search.steps), len(search.records)
         absent_kinds = sorted(set(filters.get('kinds', ())) - supported_kinds(catalog.get(alias, {})))

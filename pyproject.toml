@@ -1,6 +1,6 @@
 [project]
 name = "engineering-skills"
-version = "0.6.012"
+version = "0.6.013"
 requires-python = ">=3.12"
 dependencies = [
     "docling>=2.157.0",
@@ -19,6 +19,7 @@ nlp = [
     "fr-core-news-md",
     "spacy==3.8.21",
 ]
+postgresql = ["psycopg[binary]>=3.3,<4"]
 
 [tool.uv.sources]
 en-core-web-md = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl" }
