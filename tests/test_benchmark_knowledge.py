@@ -180,9 +180,9 @@ class Limits(Attempts):
             order = sorted(rows, key=lambda row: digest(*row))
             self.assertEqual((len(rows), order[position - 1][1]), (10, 'x:excludes'))
 
-    def test_inventory_names_the_page_limit_of_the_index(self):
+    def test_inventory_names_the_reply_limit_of_the_search(self):
         rows = limits.declared_limits()
-        self.assertTrue(any(row['file'] == 'kb/search_index.py' and row['name'] == 'MAX_PAGE' for row in rows))
+        self.assertTrue(any(row['file'] == 'kb/catalog_search.py' and row['name'] == 'SEARCH_WIRE_LIMIT' for row in rows))
         self.assertFalse(any(row['file'].startswith('harness/benchmark/') for row in rows))
 
 
