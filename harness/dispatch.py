@@ -334,6 +334,8 @@ def dispatch(store, request, resume=False, notify=disclose):
             state["attempts"][key].update(status="HELD", reservation=0)
         raise
 
+    codex = route.get("provider", {}).get("protocol") == "codex"
+
     def cancelled():
         with store.transaction() as state:
             return state["attempts"][key].get("cancel_requested", False)
@@ -381,7 +383,7 @@ def dispatch(store, request, resume=False, notify=disclose):
             changes["reservation"] = 0
     except Exception as exc:
         changes = dict(status="UNKNOWN", error=type(exc).__name__, calls=None)
-        if route["provider"]["protocol"] != "codex":
+        if not codex:
             changes["reason"] = operations.safe_failure(exc)["reason"]
     with store.transaction() as state:
         active = state["attempts"][key]
@@ -400,15 +402,14 @@ def dispatch(store, request, resume=False, notify=disclose):
                 changes.update(status="QUARANTINED", error=str(exc))
                 state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
             active.update(changes, elapsed_s=time.monotonic() - start)
-            stopped = (active.get("cancel_requested") and active.get("error") == "TimeoutError"
-                       and route["provider"]["protocol"] != "codex")
+            stopped = active.get("cancel_requested") and active.get("error") == "TimeoutError" and not codex
             if active["status"] == "UNKNOWN" and stopped:
                 active.update(cancelled=True, notice=(
                     f"A stop order ended this call. The deployment {row['deployment']} stays enabled."))
             elif active["status"] == "UNKNOWN" and row["deployment"] in state["models"]:
                 state["models"][row["deployment"]]["enabled"] = False
                 state["generation"] += 1
-                if route["provider"]["protocol"] != "codex":
+                if not codex:
                     active.update(deployment_disabled=True, notice=(
                         f"The result of this call is unknown. The launcher disabled the deployment {row['deployment']}. "
                         f"The command eng_sk {slash('models')} enable {row['deployment']} enables it."))
