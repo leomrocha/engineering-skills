@@ -271,7 +271,7 @@ class PrivacyTests(Reported):
             some, name = texts[place:place + 5], names[number]
             with self.subTest(path=paths[number]):
                 for part, text in enumerate(some):
-                    self.record(id=f"v{number}-{part}", object=name, goal=text, result=dict(out=text) if part % 2 else text,
+                    self.record(id=f"v{number}-{part}", object=name, goal=text, result=dict(out=text) if part else text,
                                 sources=[text, "drawing 7"], open_points=[text], decisions=[dict(decision=text, reason=text)],
                                 failures=[dict(failure=text, cause=text, correction=text, code=text)],
                                 counterexamples=[dict(reason=text, input=text)])
