@@ -356,7 +356,7 @@ class CompareTests(unittest.TestCase):
         rows = {entry['code']: (entry['before'], entry['after'], entry['move']) for entry in result['measures']}
         self.assertEqual(rows, dict(M1=(4, 3, 'better'), M2=(0.5, 0.5, 'same'), M3=(0.5, 0.4, 'worse'),
                                     M4=(2, 2, 'same'), M5=(0.4, 0.4, 'same'), M10=(1.0, 0.5, 'not checked')))
-        self.assertEqual([entry['move'] for entry in result['tests']], ['unavailable', 'unavailable'])
+        self.assertEqual([entry['move'] for entry in result['tests']], [benchmark.NOT_MEASURED] * 2)
 
     def test_each_bad_direction_and_the_test_counts(self):
         for code, after in (('M1', 5), ('M2', 0.4), ('M4', 3), ('M5', 0.3)):
@@ -375,6 +375,42 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((result['passed'], result['worse']), (False, ['tests.failures']))
         self.assertEqual({entry['code']: entry['move'] for entry in result['tests']},
                          {'tests.failures': 'worse', 'tests.errors': 'better'})
+
+    def compare_tests(self, before, after):
+        for side, tests in (('before', before), ('after', after)):
+            shutil.rmtree(self.dir / side, ignore_errors=True)
+            self.write_run(side, 'r1', dict(M1=4), tests=tests)
+        return self.call()
+
+    def test_tests_of_one_side_give_no_result(self):
+        counts = dict(ran=1, failures=0, errors=0)
+        code, result = self.compare_tests(counts, None)
+        self.assertEqual((code, result['passed'], result['unavailable']),
+                         (benchmark.COMPARE_NO_RESULT, None, ['tests.failures', 'tests.errors']))
+
+    def test_test_identifiers(self):
+        def record(**outcomes):
+            values = list(outcomes.values())
+            return dict(ran=len(values), failures=values.count('failure'), errors=values.count('error'),
+                        outcomes={name.replace('__', '.'): value for name, value in outcomes.items()})
+        code, result = self.compare_tests(record(m__a='passed', m__b='failure'), record(m__a='failure', m__b='passed'))
+        self.assertEqual((code, result['worse']), (1, ['tests.newly_failed']))
+        changes = result['test_changes']
+        self.assertEqual((changes['newly_failed'], changes['newly_passed'], changes['identifiers']),
+                         ([dict(test='m.a', before='passed', after='failure')],
+                          [dict(test='m.b', before='failure', after='passed')], 'compared'))
+        before = record(m__a='passed', m__b='passed')
+        code, result = self.compare_tests(before, record(m__a='passed'))
+        self.assertEqual((code, result['unavailable']), (benchmark.COMPARE_NO_RESULT, ['tests.no_longer_passed']))
+        self.assertEqual((result['test_changes']['no_longer_passed'], result['test_changes']['ran']),
+                         ([dict(test='m.b', before='passed', after='did not run')], dict(before=2, after=1)))
+        imports = dict(ran=1, failures=0, errors=1, outcomes={'unittest.loader._FailedTest.m': 'error'})
+        self.assertEqual([entry['test'] for entry in self.compare_tests(before, imports)[1]['test_changes'][
+            'newly_failed']], ['unittest.loader._FailedTest.m'])
+        self.assertEqual(self.compare_tests(record(m__a='failure'), record(m__a='failure'))[0], 0)
+        old = {key: value for key, value in before.items() if key != 'outcomes'}
+        code, result = self.compare_tests(old, before)
+        self.assertEqual((code, result['test_changes']['identifiers']), (0, 'not recorded'))
 
     def test_absent_measure_is_unavailable_and_the_last_run_of_a_folder_counts(self):
         self.write_run('before', '20261201T000000', dict(M1=4, M2=0.5))

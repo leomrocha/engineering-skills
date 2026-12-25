@@ -35,6 +35,7 @@ class RoundCheckTest(unittest.TestCase):
         self.rdir = self.root / 'tmp' / 'rounds'
         self.write_round_file(ROUND_FILE)
         self.builds, self.benchmarks, self.build_status, self.failures = [], [], 'complete', 0
+        self.outcomes = None
         for name, stub in (('run_probe_build', self.stub_build), ('run_probe_benchmark', self.stub_benchmark),
                            ('test_measures', self.stub_tests)):
             patcher = mock.patch.object(improve, name, stub)
@@ -68,7 +69,11 @@ class RoundCheckTest(unittest.TestCase):
         return dict(command=[], returncode=0, output=None)
 
     def stub_tests(self, root, output, command):
-        return dict(ran=3, failures=self.failures, errors=0, skipped=0, failed=[], returncode=0, output=str(output))
+        if self.failures is None:
+            raise ValueError('the test suite gave no line "Ran N tests" (exit code 1)')
+        value = dict(ran=3, failures=self.failures, errors=0, skipped=0, failed=[], returncode=0, output=str(output))
+        return value if self.outcomes is None else dict(value, outcomes=self.outcomes, failures=list(
+            self.outcomes.values()).count('failure'))
 
     def round(self, *extra):
         argv = ['round', '--round-file', str(self.root / 'round-file.json'), '--run-config',
@@ -172,12 +177,93 @@ class RoundCheckTest(unittest.TestCase):
         moves = {entry['code']: entry['move'] for entry in
                  value['checks'][0]['probe_results']['probe-a']['compare']['measures']}
         self.assertEqual((moves['M1'], moves['M5']), ('same', 'absent'))
-        self.assertEqual(value['checks'][0]['tests']['after'], dict(ran=3, failures=0, errors=0))
-        self.assertEqual(value['checks'][0]['tests']['before'], dict(ran=3, failures=0, errors=0))
+        for side in ('before', 'after'):
+            self.assertEqual(value['checks'][0]['tests'][side], dict(ran=3, failures=0, errors=0, skipped=0, failed=[]))
+        self.assertIn('no test identifiers', value['checks'][0]['tests']['note'])
         self.assertEqual(self.benchmarks[0]['agents'], False)
         self.assertEqual(sorted(self.builds), [('after', '1'), ('before', '1')])
         self.assertEqual(self.check()[1]['status'], 'passed')
         self.assertEqual(len(self.builds), 2)
+
+    def check_with(self, before, after, prepare=None):
+        """The check of a round with one generic commit: the test stub gives the outcomes before at the round start and
+        after in the check."""
+        self.outcomes = before
+        self.round()
+        head = self.commit('lib/helper.txt', 'helper\n', 'feat(lib): helper')
+        self.close_positions()
+        self.outcomes = after
+        if prepare:
+            prepare()
+        value = self.check()[1]
+        review = self.rdir / 'round-1' / 'to-review.md'
+        return value, head, review.read_text(encoding='utf-8') if review.is_file() else ''
+
+    def test_swapped_failure_fails_the_check_and_the_report_names_the_test(self):
+        value, head, _ = self.check_with(dict(a='passed', b='failure'), dict(a='failure', b='passed'))
+        self.assertEqual(value['checks'][0]['status'], 'failed')
+        tests = value['checks'][0]['tests']
+        self.assertEqual([entry['test'] for entry in tests['newly_failed']], ['a'])
+        self.assertEqual([entry['test'] for entry in tests['newly_passed']], ['b'])
+        self.assertNotEqual(self.git('rev-parse', 'HEAD'), head)
+        report = json.loads((self.rdir / 'round-1' / 'report.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['generalization']['checks'][0]['tests']['newly_failed'], tests['newly_failed'])
+
+    def test_removed_and_skipped_tests_give_unavailable_and_revert_nothing(self):
+        value, head, review = self.check_with(dict(a='passed', b='passed', c='passed'), dict(a='passed', b='skipped'))
+        self.assertEqual((value['status'], self.git('rev-parse', 'HEAD')), ('unavailable', head))
+        self.assertIn('b (skipped), c (did not run)', review)
+
+    def test_suite_without_a_result_after_the_change_gives_unavailable_and_names_the_output(self):
+        def stop():
+            self.failures = None
+        value, head, review = self.check_with(None, None, stop)
+        self.assertEqual((value['status'], self.git('rev-parse', 'HEAD')), ('unavailable', head))
+        self.assertEqual(value['checks'][0]['probe_results']['probe-a']['status'], 'passed')
+        self.assertIn('tests, after: ValueError: the test suite gave no line', review)
+        self.assertIn(str(self.rdir / 'round-1' / 'generalization' / 'check-1' / 'tests.txt'), review)
+
+    def test_start_record_survives_the_removal_of_the_store(self):
+        def remove():
+            for path in (self.rdir / 'measure-cache').glob('*.json'):
+                path.unlink()
+        value, _, _ = self.check_with(dict(a='passed', b='failure'), dict(a='failure', b='failure'), remove)
+        self.assertEqual(value['checks'][0]['status'], 'failed')
+
+    def test_round_of_an_earlier_version_reads_the_store(self):
+        def old_record():
+            for name in ('round-1/round.json', 'rounds.jsonl'):
+                path = self.rdir / name
+                rows = [json.loads(line) for line in path.read_text().splitlines()] if name.endswith('l') \
+                    else [json.loads(path.read_text())]
+                for row in rows:
+                    row['start_tests'] = None
+                path.write_text('\n'.join(json.dumps(row) for row in rows) + '\n', encoding='utf-8')
+        value, _, _ = self.check_with(dict(a='passed'), dict(a='passed'), old_record)
+        self.assertEqual(value['status'], 'passed')
+
+    def test_absent_start_record_gives_unavailable(self):
+        def remove():
+            (self.rdir / 'round-1' / 'start-tests.json').unlink()
+            for path in (self.rdir / 'measure-cache').glob('*.json'):
+                path.unlink()
+        value, _, review = self.check_with(dict(a='passed'), dict(a='passed'), remove)
+        self.assertEqual(value['status'], 'unavailable')
+        self.assertIn('tests, before: no test record of the round start', review)
+
+    def test_one_probe_set_without_a_result_gives_unavailable(self):
+        self.write_round_file(dict(ROUND_FILE, probes=[PROBE, dict(PROBE, name='probe-b')]))
+        real = self.stub_benchmark
+
+        def stub(root, profile, out, db):
+            if 'probe-b' in str(out):
+                return dict(command=[], returncode=2, output='out.txt')
+            return real(root, profile, out, db)
+        with mock.patch.object(improve, 'run_probe_benchmark', stub):
+            value, head, review = self.check_with(dict(a='passed'), dict(a='passed'))
+        self.assertEqual((value['status'], self.git('rev-parse', 'HEAD')), ('unavailable', head))
+        self.assertIn('probe set probe-b: before: kb/benchmark.py run exit code 2', review)
+        self.assertIn('probe-a passed, probe-b unavailable', review)
 
     def test_failed_check_1_and_passed_check_2_revert_only_the_newest_generic_commit(self):
         self.round()

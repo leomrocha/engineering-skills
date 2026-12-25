@@ -1,7 +1,10 @@
 """Outcome of each test in kb/improve.py and kb/loop_sandbox.py: the counts of a suite, the close of a test finding and
 the trial of a change (kb/IMPROVEMENT-LOOP.md, steps measure and close, section "Changes to code, skills, scripts,
 instructions and commands")."""
+import contextlib
+import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -160,6 +163,60 @@ class TrialOutcomeTest(OutcomeTestCase):
         result = self.trial_of(SKIPS, [FINDING], ())
         self.assertFalse(result['passed'])
         self.assertIn('no test of the change passed', result['reason'])
+
+
+class ChildProcessTest(OutcomeTestCase):
+    """Process record and time limits of run_child (section "Processes" of kb/IMPROVEMENT-LOOP.md)."""
+
+    def test_running_file_names_the_process_during_the_run_only(self):
+        folder = self.repo.root / 'tmp'
+        code = ("import json; print(json.dumps(json.load(open('tmp/running.json'))))")
+        with improve.child_context(folder=folder, step='measure'):
+            done = improve.run_child([sys.executable, '-c', 'import time; time.sleep(0.3); ' + code], self.repo.root,
+                                     output=folder / 'out.txt')
+        record = json.loads(done.stdout)
+        self.assertEqual((record['step'], record['command'][1], record['output'], record['limit']),
+                         ('measure', '-c', str(folder / 'out.txt'), None))
+        self.assertTrue(record['pid'] and record['start'])
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ['out.txt'])
+
+    def test_limit_of_the_suite_gives_an_unavailable_measure_keeps_the_output_and_the_next_step_runs(self):
+        config = dict(test_improve.fixture('run-config.json'), time_limits=dict(suite=2))
+        self.write_tests("import sys, time\nprint('text before the stop', flush=True)\ntime.sleep(60)\n")
+        steps = {step: (lambda context: {}) for step in improve.STEPS}
+        steps.update({step: improve.STEP_FUNCTIONS[step] for step in ('start', 'measure')})
+        code, _, err = self.repo.run(test_improve.FIXTURE_TARGET, steps=steps, config=config)
+        self.assertEqual(code, 0, err)
+        measures = self.repo.read('tmp/loop/iteration-1/measure/measures.json')
+        self.assertEqual(measures['tests'], 'unavailable')
+        self.assertIn('time limit of 2 seconds (key time_limits.suite', measures['errors']['tests'])
+        self.assertIn('text before the stop',
+                      (self.repo.root / 'tmp/loop/iteration-1/measure/tests.txt').read_text(encoding='utf-8'))
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('command: ', review)
+        self.assertFalse((self.repo.root / 'tmp/loop/running.json').exists())
+
+    def test_time_limits_of_the_run_configuration(self):
+        config = test_improve.fixture('run-config.json')
+        self.assertEqual(improve.check_run_config(dict(config, time_limits=dict(suite=0.5, build=9000))), [])
+        for value, text in (([], 'no JSON object'), (dict(gate=3), 'key gate is no name of'),
+                            (dict(suite=0), 'suite is no positive number'), (dict(suite=True), 'no positive number')):
+            self.assertIn(text, ' '.join(improve.check_run_config(dict(config, time_limits=value))))
+
+    def test_record_of_an_interrupted_call_is_named_at_the_next_call(self):
+        folder = self.repo.root / 'tmp'
+        done = subprocess.Popen([sys.executable, '-c', 'pass'])
+        done.wait()
+        for pid, text, left in ((done.pid, 'stopped before the end of its process', 'running-interrupted.json'),
+                                (os.getpid(), 'whose ID still lives', 'running.json')):
+            improve.write_json(folder / 'running.json', dict(pid=pid, step='measure', start='t', output='o',
+                                                             command=['c']))
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                improve.report_running(folder)
+            self.assertIn(text, err.getvalue())
+            self.assertIn('step measure', err.getvalue())
+            self.assertTrue((folder / left).is_file())
 
 
 if __name__ == '__main__':

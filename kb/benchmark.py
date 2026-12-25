@@ -23,14 +23,17 @@ Commands:
       List each measure with its value before and after (generalization check of kb/IMPROVEMENT-LOOP.md, section
       "Benchmark knowledge base"). BEFORE and AFTER are the --out folders of two runs. The result file of a folder is
       FOLDER/result.json, else the result.json of the last run (key run) below FOLDER/PROFILE/RUN/. The file
-      FOLDER/tests.json (keys ran, failures, errors), when both folders hold it, gives the test counts. Each measure of
+      FOLDER/tests.json (keys ran, failures, errors, and outcomes: test identifier to outcome) gives the test result. The
+      key test_changes lists the tests of compare_tests: newly_failed fails the check, no_longer_passed (a test that
+      passed before and that the run after skipped or did not run) gives no result, and identifiers states compared or
+      not recorded. A file in one folder only gives no result; without both files the tests are not measured. Each measure of
       BAD_DIRECTION (M1 to M5) and each test count of TEST_BAD_DIRECTION gets the move worse (a move in its bad
       direction), better, same, not measured (no entry in both result files: no run had the inputs of the measure),
       absent (an entry without a number value in both result files) or unavailable (a number value in one folder
       only). The moves not measured and absent block nothing. --tolerance X (a number from 0 to 1, default 0): a move
       of a measure of BAD_DIRECTION in its bad direction of at most X times the absolute value before gets the move
       same. The check fails (passed false) when a measure or a test count gets the move worse. Else a measure of
-      BAD_DIRECTION with the move unavailable gives no result (passed null, list unavailable). Else a check without a
+      BAD_DIRECTION or a test count with the move unavailable gives no result (passed null, list unavailable). Else a check without a
       measure of BAD_DIRECTION with a number value in both folders gives no result. Else the check passes. Exit code
       0 for a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the code of an
       error).
@@ -1322,10 +1325,48 @@ def _test_counts(folder):
     return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
 
 
+FAILING_OUTCOMES = ('failure', 'error', 'unexpected_success')
+
+
+def compare_tests(before, after):
+    """Compare two test records (the counts ran, failures and errors, and outcomes: test identifier to outcome); None
+    stands for an absent record. Result: counts (one entry per count of TEST_BAD_DIRECTION), ran of both sides,
+    newly_failed (a test without a failing outcome before and with one after), newly_passed, no_longer_passed (a test
+    that passed before and has the outcome skipped, expected_failure or did not run after), identifiers (compared, or not
+    recorded: one record holds no outcomes, and code compared the counts only), worse and unavailable (names of the
+    moves). A test that fails on both sides enters no list."""
+    counts = []
+    for key, bad in TEST_BAD_DIRECTION.items():
+        old, new = ((side or {}).get(key) for side in (before, after))
+        counts.append(dict(code=f'tests.{key}', before=old, after=new, bad_direction=bad, move=NOT_MEASURED
+                           if not _number(old) and not _number(new) else move(old, new, bad)))
+    result = dict(counts=counts, ran=dict(before=(before or {}).get('ran'), after=(after or {}).get('ran')),
+                  newly_failed=[], newly_passed=[], no_longer_passed=[], identifiers='not recorded')
+    old, new = ((side or {}).get('outcomes') for side in (before, after))
+    if isinstance(old, dict) and isinstance(new, dict):
+        result['identifiers'] = 'compared'
+        for name, outcome in sorted(new.items()):
+            earlier = test_outcome(old, name)
+            if outcome in FAILING_OUTCOMES and earlier not in FAILING_OUTCOMES:
+                result['newly_failed'].append(dict(test=name, before=earlier, after=outcome))
+        for name, outcome in sorted(old.items()):
+            later = test_outcome(new, name)
+            if outcome in FAILING_OUTCOMES and later == 'passed':
+                result['newly_passed'].append(dict(test=name, before=outcome, after=later))
+            elif outcome == 'passed' and later != 'passed' and later not in FAILING_OUTCOMES:
+                result['no_longer_passed'].append(dict(test=name, before=outcome, after=later))
+    result['worse'] = [entry['code'] for entry in counts if entry['move'] == 'worse']
+    result['worse'] += ['tests.newly_failed'] if result['newly_failed'] else []
+    result['unavailable'] = [entry['code'] for entry in counts if entry['move'] == 'unavailable']
+    result['unavailable'] += ['tests.no_longer_passed'] if result['no_longer_passed'] else []
+    return result
+
+
 def compare(before, after, tolerance=0):
     """Compare the run folders before and after (module text, command compare). Result: the files, the tolerance, one
-    entry per measure (code, name, before, after, bad_direction, move), one entry per test count, the list worse, the
-    list unavailable (the measures of BAD_DIRECTION with the move unavailable) and passed (true, false, or null without
+    entry per measure (code, name, before, after, bad_direction, move), one entry per test count, test_changes (the
+    lists of compare_tests), the list worse, the list unavailable (the measures of BAD_DIRECTION and the test counts with
+    a value on one side only, and tests.no_longer_passed) and passed (true, false, or null without
     result). A measure of BAD_DIRECTION without an entry in both result files gets the move NOT_MEASURED; a measure of
     BAD_DIRECTION with an entry but without a number value in both result files gets the move ABSENT. Both moves block
     nothing. The tolerance applies to the measures of BAD_DIRECTION, not to the test counts."""
@@ -1347,18 +1388,15 @@ def compare(before, after, tolerance=0):
             state = move(old, new, bad, tolerance)
         measures.append(dict(code=code, name=MEASURES[code][0] if code in MEASURES else None, before=old, after=new,
                              bad_direction=bad, move=state))
-    counts = {side: _test_counts(folder) for side, folder in (('before', before), ('after', after))}
-    tests = []
-    for key, bad in TEST_BAD_DIRECTION.items():
-        old, new = ((counts[side] or {}).get(key) for side in ('before', 'after'))
-        tests.append(dict(code=f'tests.{key}', before=old, after=new, bad_direction=bad, move=move(old, new, bad)))
-    worse = [entry['code'] for entry in measures + tests if entry['move'] == 'worse']
+    tests = compare_tests(_test_counts(before), _test_counts(after))
+    counts = tests.pop('counts')
+    worse = [entry['code'] for entry in measures if entry['move'] == 'worse'] + tests.pop('worse')
     unavailable = [entry['code'] for entry in measures if entry['code'] in BAD_DIRECTION
-                   and entry['move'] == 'unavailable']
+                   and entry['move'] == 'unavailable'] + tests.pop('unavailable')
     compared = [entry['code'] for entry in measures if entry['move'] in ('worse', 'better', 'same')]
     passed = False if worse else (None if unavailable or not compared else True)
     return dict(before=str(files['before']), after=str(files['after']), tolerance=tolerance, measures=measures,
-                tests=tests, worse=worse, unavailable=unavailable, passed=passed)
+                tests=counts, test_changes=tests, worse=worse, unavailable=unavailable, passed=passed)
 
 
 def main(argv=None):

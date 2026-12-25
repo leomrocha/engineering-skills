@@ -950,7 +950,7 @@ class ContentChangeTest(MeasureRepoTestCase):
     def test_input_source_without_manifest_entry_reruns_the_build_from_extract(self):
         build_out = write_build_state(self.repo)
         (build_out / 'manifest.json').write_text(json.dumps(dict(files=[dict(id='S-2')])), encoding='utf-8')
-        real_run = improve.subprocess.run
+        real_run = improve.run_child
         commands = []
 
         def fake_run(command, *args, **kwargs):
@@ -959,7 +959,7 @@ class ContentChangeTest(MeasureRepoTestCase):
                 return subprocess.CompletedProcess(command, 0, json.dumps(dict(status='complete', next=None)), '')
             return real_run(command, *args, **kwargs)
 
-        with mock.patch.object(improve.subprocess, 'run', side_effect=fake_run):
+        with mock.patch.object(improve, 'run_child', side_effect=fake_run):
             self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
         summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
         self.assertEqual((summary['build_step'], summary['unbuilt_sources'], summary['agent_steps']),
