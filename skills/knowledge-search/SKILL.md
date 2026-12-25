@@ -84,6 +84,8 @@ A stage that requires a method uses an applicable record. A claim of full search
 
 ## Continue after a search without a match
 
+For a compact search with no direct evidence, check `recovery.shortened`. If the reply omits recovery details or shows more records without a next offset, repeat the same lookup with a larger `reply_bytes` before drawing a conclusion. Check `basis` for any filter the search dropped. A record in another language, source or category may answer a different question. See [search recovery](../../docs/kb-search-backend.md#result-without-a-match).
+
 1. Read `recovery.causes`. `extraction-failed` and `original-absent` name documents that the search did not read. `unsupported-argument` names the argument to remove, and `catalogue-unavailable` the source to repair.
 2. Open the records of `recovery.records` with their `expand` call. Each one is no match: compare it with the question. For a record with `link`, state that it is about the linked concept.
 3. Run the command of `recovery.earlier_work` for the earlier tasks and the documents of the project.

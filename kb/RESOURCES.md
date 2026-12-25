@@ -77,7 +77,9 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
 
 2. **Select the database files at launch.**
 
-   The [canonical catalog](mcp-catalog.json) identifies three files relative to the official checkout. The `engineering` name selects `kb/engineering/engineering.sqlite3`, which supplies both ontology and resource operations. `ontology-engineering` and `controlled-language` select their separate `kb/ALIAS/ontology.sqlite3` files. The catalog rejects the retired name. Each missing or incompatible file gets its own status in `list_kbs`.
+   The [canonical catalog](mcp-catalog.json) defines four aliases relative to the data checkout. The `engineering` alias selects `kb/engineering/engineering.sqlite3`, which supplies both ontology and resource operations. The `ontology-engineering`, `controlled-language` and `software-engineering` aliases each select `kb/ALIAS/ontology.sqlite3`. The catalog rejects the retired name. The `list_kbs` reply names each missing or incompatible database.
+
+   For example, the reader uses `kb/software-engineering/mini-ontology.sqlite3` only when the full file has no directory entry. Both forms of `list_kbs` include `subset` when the reader uses the smaller file. An empty search then tells you only about that subset. If the full path contains a damaged file or a broken link, the reader reports the error. Restore the full file or repair the link and restart the reader to retry.
 
    In an installed project the owner selects data by creating `.engineering-skills/data.json`. Setup, code upgrade, disable and rollback leave this file with the owner. Example:
 

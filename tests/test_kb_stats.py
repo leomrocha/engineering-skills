@@ -103,6 +103,25 @@ class Case(unittest.TestCase):
 
 
 class Counts(Case):
+    def test_validity_needs_a_date_but_independent_counts_continue(self):
+        path = filled_store(self.folder / 'undated.sqlite3')
+        result = kb_stats.collect(paths=[path], mode='exact')
+        self.assertIsNone(result['as_of'])
+        self.assertIn('NO_DATE_IN_QUESTION', kb_stats.markdown(result))
+        metrics = next(iter(result['stores'].values()))['metrics']
+        for name in ('facts_by_validity', 'stale_facts'):
+            self.assertEqual(metrics[name]['reason'], 'no_date_in_question')
+            self.assertIsNone(metrics[name]['value'])
+        for name, count in (('facts', 4), ('documents', 2), ('editions', 3)):
+            self.assertEqual(metrics[name]['value'], count)
+        for day in ('2024-02-29', DAY, '2030-01-01'):
+            dated = kb_stats.collect(paths=[path], mode='exact', as_of=day)
+            self.assertEqual(dated['as_of'], day)
+            self.assertEqual(next(iter(dated['stores'].values()))['metrics']['stale_facts']['status'], 'exact')
+        for bad in ('', '2025-02-29', 'no date'):
+            with self.assertRaises(ValueError):
+                kb_stats.collect(paths=[path], mode='exact', as_of=bad)
+
     def test_known_store(self):
         store, row = self.one(filled_store(self.folder / 'a.sqlite3'))
         self.assertEqual((row['state'], store['consistent'], store['schema_state']), ('complete', True, 'knowledge_base'))
@@ -131,7 +150,7 @@ class Counts(Case):
         self.assertEqual({name: self.value(store, name) for name in dates}, dates)
         for name in ('facts_by_validity', 'stale_facts'):
             self.assertEqual({key: store['metrics'][name][key] for key in ('value', 'status', 'reason')},
-                             {'value': None, 'status': 'unavailable', 'reason': 'no_date'})
+                             {'value': None, 'status': 'unavailable', 'reason': 'no_date_in_question'})
         text = kb_stats.markdown(result)
         self.assertIn('As-of date: none.', text)
         self.assertIn('The request gives no date, so the result counts no valid, future or ended facts. path-1: 2 facts have a '

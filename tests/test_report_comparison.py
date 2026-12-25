@@ -613,3 +613,153 @@ class IndependentObligations(unittest.TestCase):
             saved.symlink_to(path)
             self.assertFalse(comparison.verify_document(dict(receipt, sha256=digest(b"corrected")),
                                                         directory=archive))
+
+
+class IndependentScope(unittest.TestCase):
+    def test_project_duties_and_reader_gaps(self):
+        for case, proof in (("upgrade", "rollback log"), ("shaft", "contact trace"), ("alarm", "trip record")):
+            duty = dict(id=case, target=case, criterion="Verify function", evidence_requirement=proof,
+                        source_revision="spec7")
+            request = dict(request_id=case, original_request="Review " + case)
+            baseline = dict(request_id=case, work_revision="R7", source_revision="procedure7",
+                            expected_checks=[duty])
+            for variant in ("complete", "absent", "blank", "inconclusive"):
+                with self.subTest(case=case, variant=variant), TemporaryDirectory() as root:
+                    def investigate(task):
+                        self.assertEqual(task.pop("expected_checks"), [duty])
+                        task.pop("original_request")
+                        row = dict(duty, revision="R7", execution="ran", evidence_status="complete",
+                                   verdict="PASS", evidence=[proof])
+                        if variant == "blank":
+                            row.update(evidence=" ")
+                        if variant == "inconclusive":
+                            row.update(evidence=[], verdict="UNKNOWN")
+                        return dict(task, work_revision="R7", check_results=[] if variant == "absent" else [row],
+                                    sections=[dict(kind="answer", data=dict(question="Which record?",
+                                                                           answers=[case], locator="sheet 4"))])
+
+                    def write(path, rev, data):
+                        self.assertEqual(data["expected_checks"], [duty])
+                        path.write_text(case)
+                        return rev
+
+                    receipt = comparison.investigate_and_compare(
+                        request, Path(root)/"report.md", investigate, write, revision="R7", scope_baseline=baseline)
+                    self.assertEqual(receipt["coverage_complete"], variant == "complete")
+                    self.assertEqual(receipt["scope_source_revision"], "procedure7")
+                    body = Path(receipt["pipeline"]["path"]).read_text()
+                    self.assertEqual(body.count("Verify function"), int(variant != "complete"))
+                    if variant == "inconclusive":
+                        self.assertIn(proof, body)
+                        self.assertEqual(len(receipt["incomplete_checks"]), 2)
+
+    def test_scope_identity(self):
+        duty = dict(id="one", target="pump", criterion="Check flow")
+        request = dict(request_id="job", expected_checks=[duty])
+        baseline = dict(request_id="job", work_revision="A", source_revision="s", expected_checks=[duty])
+        for change in (dict(request_id="other"), dict(work_revision="B"), dict(expected_checks=[]),
+                       dict(expected_checks=[duty, duty]), dict(expected_checks=[dict(duty, target="fan")])):
+            with self.assertRaises(ValueError):
+                comparison._scope_inputs(request, dict(baseline, **change), "A")
+        self.assertEqual(comparison._scope_inputs(request, baseline, "A"), [duty])
+        gaps = [dict(id=i, criterion="Check flow", missing="no record") for i in ("one", "two")]
+        self.assertEqual(comparison._reader_gaps(gaps, []).count("Check flow"), 2)
+
+    def test_only_unique_linked_findings_supply_missing_proof(self):
+        for fact in ("load", "voltage", "installed version"):
+            gaps = [dict(id="a", criterion="Verify duty", missing="no record")]
+            expected = [dict(id="a", finding_id="b")]
+            row = dict(id="b", verdict="UNKNOWN", missing_facts=[dict(fact=fact)],
+                       action="Measure again", check="Compare with requirement")
+            for rows in ([row], [row, row], [dict(row, id="c")], [dict(row, verdict="PASS")]):
+                body = comparison._reader_gaps(gaps, expected, rows)
+                for value in (fact, row["action"], row["check"]):
+                    self.assertEqual(value in body, rows == [row])
+
+    def test_scoped_evidence_is_local(self):
+        for heading, fact in (("Pressure", "25 kPa"), ("Upgrade", "release B"), ("Support", "0.5 mm")):
+            with TemporaryDirectory() as root:
+                path = Path(root) / "report.md"
+                duty = dict(id="a", required_sections=[dict(heading=heading, literals=[fact])])
+                for content in [fact, "### Detail\n" + fact, "**" + fact + "**"]:
+                    path.write_text("## " + heading + "\n" + content)
+                    self.assertFalse(comparison._publication_checks(path, [duty]))
+                for content in ["## Other\n" + fact, "<!-- " + fact + " -->", "~~~\n" + fact + "\n~~~",
+                                "[link](" + fact + ")", "## " + heading + "\n" + fact]:
+                    path.write_text("## " + heading + "\n" + content)
+                    self.assertTrue(comparison._publication_checks(path, [duty]))
+
+    def test_independent_subject_and_evidence_survive_both_writers(self):
+        for subject in ("Cooling line", "Batch upload", "Cutoff switch"):
+            criterion = dict(id="one", target=subject, subject=subject, criterion="Inspect",
+                             finding_evidence_digest=comparison.digest([subject]))
+            check = dict(criterion, revision="r", verdict="PASS", evidence=[subject])
+            good = dict(id="one", subject=subject, verdict="PASS", evidence=[subject])
+            for rows in ([good], [], [dict(good, subject="other")], [dict(good, evidence=["other"])],
+                         [good,good]):
+                issues, _ = comparison._check_scope([criterion], dict(check_results=[check],delivery=rows), "r")
+                self.assertEqual(bool(issues), rows != [good])
+
+    def test_both_writers_cannot_omit_local_evidence(self):
+        for name in ("line", "upload", "switch"):
+            with TemporaryDirectory() as folder:
+                path = Path(folder)/"readme.md"
+                expected = [dict(id=name, required_sections=[dict(heading=name, literals=["critical value"])])]
+                def ordinary(filename, revision):
+                    filename.write_text("## Overview\ncritical value")
+                    return revision
+                result = comparison.compare_reports(mixed_case(), path, ordinary,
+                                                    revision="R2", publication_checks=expected)
+                self.assertFalse(result["comparable"])
+                self.assertEqual(result["shared_publication_gaps"],
+                                 [dict(id=name, missing="unique required heading", heading=name)])
+                for branch in ("current","pipeline"):
+                    self.assertTrue(comparison.verify_document(result[branch]))
+
+    def test_reverse_scope_keeps_independent_work(self):
+        for name in ("seal", "accounting import", "oscillator"):
+            item = dict(id=name, region="visible", permitted_operations=["inspect"])
+            other = dict(id="control")
+            duties = [item, dict(item, id="second", finding_id=name), other]
+            for change in ({}, {"region":"hidden"}, {"permitted_operations":["inspect","advise"]},
+                           {"id":"outside"}, {"id":None}):
+                row = dict(item, **change)
+                findings = dict(delivery=[row, other], check_results=[item, other])
+                issues, isolated = comparison._reconcile_inventory(duties, findings)
+                self.assertEqual(findings["delivery"], [other] if change else [item,other])
+                self.assertEqual(bool(issues), bool(change))
+                if change:
+                    self.assertEqual(isolated[0]["digest"], comparison.digest(row))
+                findings["check_results"].append(dict(id="new"))
+                _, isolated = comparison._reconcile_inventory(duties, findings)
+                self.assertEqual(isolated[0]["field"], "check_results")
+                self.assertEqual(findings["check_results"], [item,other])
+
+    def test_duplicates_and_empty_proof_do_not_hide_independent_results(self):
+        for name in ("reservoir", "gain", "handover"):
+            for key in ("delivery","check_results"):
+                first = dict(id=name)
+                other = dict(id="other")
+                findings = {key:[first, other, dict(first)]}
+                issues, held = comparison._reconcile_inventory([first, other], findings)
+                self.assertEqual(len(held),2)
+                self.assertEqual(findings[key],[other])
+            duty = dict(id=name, target=name, criterion="Verify")
+            for proof in ([" "], [{}], [{"record":[None]}], [{"value":0}]):
+                row = dict(duty, verdict="PASS", revision="R", evidence=proof)
+                gaps, _ = comparison._check_scope([duty],dict(check_results=[row]),"R")
+                self.assertEqual(bool(gaps),proof != [{"value":0}])
+
+    def test_pipeline_diagnostic_cannot_replace_the_finding(self):
+        for name in ("Intake fan", "Route filter", "Duty cycle"):
+            with TemporaryDirectory() as folder:
+                path = Path(folder)/"readme.md"
+                case = mixed_case()
+                case["coverage_gaps"] = [dict(id="omitted", criterion=name, missing="missing finding")]
+                duty = dict(id="omitted", required_literals=[name])
+                def ordinary(filename, revision):
+                    filename.write_text("Other subjects")
+                    return revision
+                result = comparison.compare_reports(case, path, ordinary, revision="R2", publication_checks=[duty])
+                self.assertIn(name, Path(result["pipeline"]["path"]).read_text())
+                self.assertEqual(result["shared_publication_gaps"][0]["value"], name)

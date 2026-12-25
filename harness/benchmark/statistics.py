@@ -54,7 +54,9 @@ def wilson(successes, total):
     share, spread = successes / total, z * z / total
     center = (share + spread / 2) / (1 + spread)
     half = z * math.sqrt(share * (1 - share) / total + spread / (4 * total)) / (1 + spread)
-    return [max(0.0, center - half), min(1.0, center + half)]
+    # Avoid cancellation at the two exact boundaries.
+    return [0.0 if successes == 0 else max(0.0, center - half),
+            1.0 if successes == total else min(1.0, center + half)]
 
 
 def change(baseline, candidate, kind, direction):

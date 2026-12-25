@@ -103,14 +103,14 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
     """Observe the stores of the scope and return one inventory. The function writes no file.
 
     db: aliases to observe; None selects each alias. paths: files outside the catalog, which replace the catalog when db
-    is None. as_of: the date of the validity counts; without it these counts have the reason no_date, and the counts of the
+    is None. as_of: the date of the validity counts; without it these counts have the reason no_date_in_question, and the counts of the
     recorded start and end dates stay. seconds: a time budget for each store. digest: SHA-256 of each store before and
     after the observation.
     The caller holds no open connection to these stores (see kb_stats_readers).
     """
     if mode not in ('fast', 'exact'):
         raise ValueError('mode is fast or exact')
-    as_of = None if as_of is None else date.fromisoformat(as_of).isoformat()
+    as_of = date.fromisoformat(as_of).isoformat() if as_of is not None else None
     started, before = time.monotonic(), usage()
     explicit = [dict(alias=f'path-{number}', group='explicit', path=Path(path).expanduser().resolve())
                 for number, path in enumerate(paths, 1)]
@@ -436,7 +436,7 @@ def markdown(result):
     lines = ['# Knowledge base statistics', '',
              f"- Mode: {result['mode']}. As-of date: {result['as_of'] or 'none'}. Observation: {result['generated_at']}.",
              *([] if result['as_of'] else ['- The request gives no date, so the result counts no valid, future or ended facts. '
-                                           + dated_facts(result)]),
+                                           + dated_facts(result) + ' (NO_DATE_IN_QUESTION)']),
              f"- State: {result['state']}. {total['names']} names, {total['physical_stores']} physical stores, "
              f"{total['complete_stores']} complete.",
              f"- Database files: {size(total['main_bytes']['value'])}. Word indexes: {size(total['word_index_bytes']['value'])}. "

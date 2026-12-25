@@ -55,7 +55,10 @@ class Judgment(Suite):
     def setup(self, ctx, case, variant):
         folder = project(ctx)
         for name, record in case.input['files'].items():
-            (folder / name).write_text(json.dumps(record))
+            # A group-writable fixture would fail the launcher's record trust check.
+            path = folder / name
+            path.write_text(json.dumps(record))
+            path.chmod(0o600)
 
     def run(self, ctx, case, variant, state):
         data = case.input['request']

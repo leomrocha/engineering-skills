@@ -180,6 +180,14 @@ class Limits(Attempts):
             order = sorted(rows, key=lambda row: digest(*row))
             self.assertEqual((len(rows), order[position - 1][1]), (10, 'x:excludes'))
 
+    def test_inventory_distinguishes_page_defaults_from_hard_limits(self):
+        rows = limits.declared_limits()
+        defaults = {(r['file'], r['name'], r['value']) for r in rows if r['kind'] == 'default'}
+        self.assertIn(('kb/search_index.py', 'page_size', 20), defaults)
+        self.assertIn(('kb/catalog_search.py', 'limit', 80), defaults)
+        self.assertIn(('kb/discovery.py', 'limit', 10), defaults)
+        self.assertFalse(any(row['file'] == 'kb/search_index.py' and row['name'] == 'MAX_PAGE' for row in rows))
+
     def test_inventory_names_the_reply_limit_of_the_search(self):
         rows = limits.declared_limits()
         self.assertTrue(any(row['file'] == 'kb/catalog_search.py' and row['name'] == 'SEARCH_WIRE_LIMIT' for row in rows))

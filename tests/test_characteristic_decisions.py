@@ -18,6 +18,9 @@ class CharacteristicDecisionTests(unittest.TestCase):
             {"id": "method", "value": "de-burr bearing edge", "use": "method_only",
              "applicability": {"scope": "pin-bore", "conditions": "assembly state"}, "source":
              {"kb": "fixture", "kind": "procedure", "id": "m1", "locator": "Step 2", "revision": "A"}},
+            {"id": "heated", "value": "exceeds rating", "use": "observation",
+             "applicability": {"scope": "pin-bore", "conditions": "assembly state"}, "source":
+             {"kb": "fixture", "kind": "test", "id": "h1", "locator": "Cycle 3", "revision": "A"}},
             {"id": "constraint", "value": "bearing land remains intact",
              "applicability": {"scope": "pin-bore", "conditions": "assembly state"}, "source":
              {"kb": "fixture", "kind": "drawing", "id": "d1", "locator": "Detail B", "revision": "A"}},
@@ -32,7 +35,10 @@ class CharacteristicDecisionTests(unittest.TestCase):
              "alternatives": [{"name": "de-burr bearing edge", "method": "de-burr bearing edge",
                                "claim_ids": ["travel", "method", "constraint"],
                                "method_claim_id": "method", "feasible": True, "supported": True},
-                              {"name": "heat fit", "feasible": False, "reason": "thermal limit"}],
+                              {"name": "heat fit", "feasible": False, "reason": "thermal limit",
+                               "constraint_claim_ids": ["heated"], "claim_ids": ["heated"],
+                               "constraint_checks": {"heated": "within rating"},
+                               "constraint_rationale": "Heat must preserve the bearing rating."}],
              "recommendation": "de-burr", "retain": ["nominal diameter"],
              "continuation": "inspect the mating bore"},
             {"id": "nominal", "subject": "pin", "function": "provide nominal size", "scope": "pin",

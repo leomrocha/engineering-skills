@@ -101,6 +101,20 @@ class Routes(Attempts):
 
 
 class Comparisons(Attempts):
+    def test_limit_files_are_private_under_different_creation_masks(self):
+        for mask in (0, 0o002, 0o022, 0o077):
+            with self.subTest(mask=mask), tempfile.TemporaryDirectory() as folder:
+                ctx = Context(Path(folder), Path(folder), Path(folder) / 'evidence', seed=1)
+                suite = judgment.SUITES[0]
+                case = next(row for row in suite.cases('full') if row.id == 'bore-pass')
+                previous = os.umask(mask)
+                try:
+                    suite.setup(ctx, case, None)
+                    self.assertEqual((routing.project(ctx) / 'limit.json').stat().st_mode & 0o777, 0o600)
+                finally:
+                    os.umask(previous)
+                    routing.remove_project(ctx)
+
     def test_checks_withhold_a_verdict_that_the_limit_script_gives(self):
         for ident in ('bore-pass', 'bore-fail', 'unit-mismatch', 'altered-record', 'translation-error'):
             with self.subTest(case=ident):

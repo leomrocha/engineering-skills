@@ -629,6 +629,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 catalog = {**catalog, alias: {'error': str(exc)}}
     rules, started = 'rule' in kinds_of(args), time.monotonic()
     result = (search_rules if rules else search_bounded)(databases, catalog, args, dispatch, records, providers, observe)
+    # Only local facts can be concept links. Provider records have no catalog ID.
     known = [(row['kb'], row['kind'], row['id'], row.get('revision'))
              for row in result['matches'] if row['kind'] == 'fact']
 

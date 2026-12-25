@@ -52,7 +52,8 @@ class DecisionApplicability(unittest.TestCase):
         control = dict(row, id="independent", limit_check=dict(row["limit_check"], observed="independent",
                        adjustments=[]), reference_requirements={}, permitted_operations=["analyze"])
         # A separate observation does not depend on the target's restricted evidence.
-        independent = dict(investigation["claims"][1], id="independent")
+        independent = dict(investigation["claims"][1], id="independent",
+                           source=dict(investigation["claims"][1]["source"], locator="control reading"))
         trial = deepcopy(investigation)
         trial["claims"].append(independent)
         trial["transfer"]["numeric"]["claim_ids"].append("independent")

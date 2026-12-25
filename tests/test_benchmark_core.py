@@ -183,7 +183,12 @@ class Statistics(unittest.TestCase):
         low, high = statistics.wilson(8, 10)
         self.assertAlmostEqual(low, 0.49016, 4)
         self.assertAlmostEqual(high, 0.94331, 4)
-        self.assertEqual(statistics.wilson(0, 10)[0], 0)
+        for total in (1, 3, 10, 1000000):
+            with self.subTest(total=total):
+                self.assertEqual(statistics.wilson(0, total)[0], 0)
+                self.assertEqual(statistics.wilson(total, total)[1], 1)
+                self.assertGreater(statistics.wilson(0, total)[1], 0)
+                self.assertLess(statistics.wilson(total, total)[0], 1)
         self.assertIsNone(statistics.wilson(0, 0))
 
     def test_bootstrap_needs_five_groups_and_repeats_with_its_seed(self):

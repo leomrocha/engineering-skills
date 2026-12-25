@@ -728,6 +728,7 @@ class GoalRecords(unittest.TestCase):
     def test_a_goal_choice_and_a_reused_receipt_name_the_other_possibility(self):
         source = self.project / "choice.json"
         source.write_text(json.dumps(dict(count=2)))
+        source.chmod(0o600)
         evidence = [dict(kind="project", path="choice.json", sha256=digest(source.read_bytes()), field="count", value=2)]
         self.goals.goal("G", [self.ref("left"), self.ref("right", value=3)], checks=[
             dict(id="c", request_id="left", check_id="result", kind="effect", expected=2)],

@@ -295,7 +295,13 @@ class OpenPoints(unittest.TestCase):
                     "figure", "flags", "excluded_alternatives", "open_alternatives", "conflict"}
         for field in sorted(reporting.DELIVERY_FIELDS - internal):
             with self.subTest(field=field):
-                self.assertIn("Mark 71", render(delivery=[item(**{field: "Mark 71"})])["markdown"])
+                row = item(**{field: "Mark 71"})
+                if field == "terms":
+                    row[field] = [dict(original="Mark 71", translation="Reference", source="Glossary")]
+                elif field == "correction_steps":
+                    row = example(CASES[0])["delivery"][0]
+                    row[field] = [dict(operation="Mark 71", reason="Identify the record.")]
+                self.assertIn("Mark 71", render(delivery=[row])["markdown"])
 
     def test_an_open_result_or_partial_evidence_gives_review_and_a_sentence(self):
         for fields, sentence in ((dict(verdict="UNKNOWN", evidence_status="incomplete"), "the check gives no result"),

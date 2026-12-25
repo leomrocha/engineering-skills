@@ -53,7 +53,7 @@ REASONS = {
     'unknown_schema': 'no reader knows the schema',
     'no_relation': 'the store has no table or column for this count',
     'needs_exact': 'fast mode reads row counts only; exact mode gives this count',
-    'no_date': 'the request gives no date (--as-of), and this count needs one',
+    'no_date_in_question': 'the request gives no date (--as-of), and this count needs one',
     'budget': 'the time budget ended; run the store again with a larger --seconds or without it',
     'interrupted': 'the operator stopped the observation',
     'no_record': 'the store holds no record that gives this value',
@@ -649,7 +649,7 @@ def read_metric(reader, item, mode, approximate):
         return dict(rows=[dict(key=key, value=found[key]) for key in sorted(found)], status='exact')
     relation, where = reader.expand(item.relation), reader.expand(item.where)
     if reader.as_of is None and ':as_of' in item.where + (item.by or ''):
-        raise StoreError('no_date')
+        raise StoreError('no_date_in_question')
     if plain(item):
         return row_count(reader, relation.strip('"').replace('""', '"'), approximate and mode == 'fast')
     if mode != 'exact':

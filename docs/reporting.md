@@ -335,6 +335,10 @@ An occurrence can name one `figure` or provide an ordered list such as `[{"name"
 
 For a fixed requirement such as a displayed unit, supply `required_literals=["5 bar"]` on the expected check. For an illustration use `required_images={"panel.png": image_sha256}` with an approved local filename and its digest. Use `evidence_revision` to check a specific source revision against the performed record. After independent notifications the caller reads both saved documents and checks the declared values and inline image references. See each branch's `publication_gaps`. A missing value, missing illustration, changed file or unresolved project choice prevents comparison. These checks cover simple Markdown syntax and file integrity. For technical interpretation, visual content or another medium, pass `review_document(path, revision, scope)` returning a list of issues. Leave free prose to that review so an equivalent paraphrase can pass.
 
+For a short request, load the applicable project duties independently of the investigator. Pass them to `investigate_and_compare` as `scope_baseline=dict(request_id=request["request_id"], work_revision=revision, source_revision="procedure-7", expected_checks=duties)`. Supply a nonempty list in the same format as the request checks. The caller must verify the procedure revision and access rights before use. The comparison combines these duties with explicit checks before investigation. It rejects a different request or work revision, duplicate IDs within a list and differing definitions for one ID. Correct the inputs and retry. Without a baseline only the supplied checks apply.
+
+The receipt gives the baseline digest and source revision. The pipeline groups reasons by check identity and criterion and includes the required evidence when supplied as text. Inspect `coverage_gaps` in the saved findings for each individual reason.
+
 The caller records `expected_checks` before inspection. The investigation returns the same ID, target, criterion, work revision and supporting evidence for each check. A defect counts as a completed check. A missing measurement leaves the affected decision open. For example, an alarm test can run successfully and show that the alarm failed to trip.
 
 ```python
@@ -367,3 +371,39 @@ Include an evidence item's `origin` or `use` to distinguish an observation, meas
 Give each reference a title, author or issuer, edition or revision, date and permitted link where available. Use a top-level `sources` list for additional material such as figure credits. Each entry can supply the same metadata, `locator` and a brief `use`. The renderer also accepts existing text references. Supply only permitted material. The reporter cannot recover missing fields from the original documents. Check each attribution against the original before publication.
 
 When rendering a stored job without explicit questions, the report uses its prepared functional questions and distinct follow-up questions. It checks each against the job's evidence receipts. If a required receipt lacks evidence, inspect the affected question and retrieve the source through the authorized investigation before rendering again.
+
+### Choose navigation, terminology and correction detail
+
+For a project that forbids HTML anchors, set `markdown_only=True` in the selected presentation. The renderer keeps subject names in the result table, links numbered citations to **Sources** and links each calculation reference to **Calculations**. Other presentations retain direct links to individual findings and locators. Review user-supplied Markdown separately. The option controls the anchors the renderer generates.
+
+Give each occurrence its applicable terms and operations. For example, a maintenance report can include the following details.
+
+```python
+row["terms"] = [dict(original="Dichtung", translation="seal", source="Parts list, item 7")]
+row["correction_steps"] = [
+    dict(operation="Inspect the seat", reason="Debris can prevent contact.",
+         check="Check the entire perimeter for debris."),
+    dict(operation="Fit the seal", reason="The seal closes the leak path."),
+]
+```
+
+Include `transliteration` when the reader needs it. Supply the translation reference in `sources` or the finding evidence too. The writer copies the supplied language. It never infers a translation. The renderer shows numbered operations only for a supported proposal within the permitted scope. Missing evidence, a conflicting observation or a restriction on advice prevents the proposal. Each optional list needs printable text in all required fields. For an invalid list, inspect the affected occurrence in `gaps`, repair the input and rerun. The report retains the original records and other findings.
+
+
+### Check evidence where the reader needs it
+
+For a project with an agreed heading, add `required_sections=[dict(heading="Pressure test", literals=["25 kPa", "inlet"])]` to an independent criterion before investigation. The check looks for one exact Markdown heading and the specified text beneath it, including subordinate headings. Another section, a link destination, a fenced code example or a comment cannot supply the evidence. Use the project review callback to evaluate meaning or allow different wording. Inspect each writer's `publication_gaps` and the common `shared_publication_gaps` before trusting agreement. Correct the missing evidence at its source and publish to a new revision directory.
+
+The pipeline records drafting and publication durations separately. The comparison records review time and the overlap between writers in seconds. Use total elapsed time for wall time. These intervals include nested operations.
+
+Pin `subject` on a criterion when the finding must preserve a specific subject. Supply `finding_evidence_digest` from the independent reviewed evidence list using `harness.state.digest` to detect substitution in the finding itself. The check record and the finding can carry different evidence sets. Review each against its own source. A missing finding cannot satisfy either pin.
+
+For repeated observations with an identical procedure, select `shared_method=True` to print the function, requirement, common verification and explicit scope once before the observations. A different condition, scope, permission, source or check restores local descriptions. Each observation keeps its own subject, result and evidence.
+
+### Reconcile the investigation with the project inventory
+
+When a caller supplies `scope_baseline`, keep its full investigation before passing the results to the comparison. The comparison records each duty's origin in `duty_sources`. It isolates duplicate identities and records outside the combined inventory. Empty nested placeholders supply no evidence. It also isolates a finding if its region, role, source or permitted operations differ from any bound duty. Both writers receive the remaining rows and a scope warning. The receipt identifies each isolated record by collection, position, digest and reason. Verify the scope change against the project instructions before creating a new revision. A discovered hazard warrants a separate review even when the current request excludes action.
+
+Use separate check IDs for distinct observations. Several checks may identify one shared finding via `finding_id`. Each check must agree with the shared finding. If one duty needs different findings, record distinct checks for each interface under the same source and occurrence. An added finding never expands authority. Without a project baseline the comparison retains the existing partial-list behavior.
+
+The pipeline excludes its own generated coverage warnings when it checks required report text. A warning that names a missing subject cannot replace the finding.
