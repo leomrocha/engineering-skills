@@ -87,3 +87,19 @@ The local session-start verification used Codex CLI `0.179.0` and a loopback-onl
 | Direct adapter | Adapter output verified | Does not establish host delivery |
 
 The project-owned SessionStart hook is the preferred route for the current Engineering Skills installation. This preference does not change the host delivery statuses above. Verify delivery from a request containing the router text and expected digest. The local handler itself makes zero model requests.
+
+## Pi observations on 2026-12-25
+
+Pi `0.75.5`, Node `26.4.0`, macOS. The host had its own home, configuration and session folder, and the option `--offline`. The model answers came from a synthetic server on 127.0.0.1. `tests/test_pi_execution.py` and `benchmarks/pi_execution.py` repeat the observations.
+
+| Subject | Static check | Simulated run | Real host |
+|---|---|---|---|
+| Tools of the action service | The contract gives the name and the schema of each tool. | Tool calls to the service without Pi | Pi sends the 8 tools to the model and runs an inspection, 3 calculations and a recovered request. |
+| Conditional context | None | `eng_sk hook` without Pi | The outgoing request holds the context after its prompt. Ordinary conversation holds none. |
+| Trust of a project runtime | None | None | No approval: no code of the project runtime ran. Approval: one run only. The RPC mode asks the user. |
+| Trust of `.pi/extensions` and `.agents/skills` | None | None | Pi `0.75.5` loads both without a question. `--no-extensions --no-skills` stops both. |
+| States, calls and cost in the view | None | Invented session files | Complete, cut, refused, stopped and waiting prompts |
+| Model selection | None | None | 2 synthetic models. The view names the model of each request. |
+| Real model, another Pi version, Linux, the terminal screen of Pi | None | None | Not run |
+
+The row for Pi `0.84.4` above comes from another computer. Its project trust is not verified with this extension.

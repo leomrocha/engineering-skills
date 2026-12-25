@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import action_mcp, components, operations, policy
+from harness import action_mcp, components, interface, operations, policy
 from harness.cli import control, prompt_hook
 from harness.state import Store
 
@@ -279,11 +279,11 @@ class ComponentControls(unittest.TestCase):
                 action_mcp.serve(self.store)
                 run.assert_called_once_with(self.store, "job", resume=False, via_mcp=True)
         replies = self.replies(output)
-        self.assertEqual(len(replies[2]["result"]["tools"]), 6)
+        self.assertEqual([tool["name"] for tool in replies[2]["result"]["tools"]], list(interface.tools()))
         self.assertEqual(replies[3]["result"], {})
         self.assertEqual(replies[4]["result"]["tools"], [])
         self.assertIn("disabled", replies[5]["error"]["message"])
-        self.assertEqual(len(replies[6]["result"]["tools"]), 6)
+        self.assertEqual([tool["name"] for tool in replies[6]["result"]["tools"]], list(interface.tools()))
         self.assertEqual(replies[7]["result"]["structuredContent"], {"status": "VERIFIED"})
 
     def test_action_connection_answers_after_a_line_with_too_many_levels(self):

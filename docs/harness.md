@@ -112,7 +112,7 @@ reply = interface.call(store, "status", {"request_id": "REQUEST_ID"})
 stopped = interface.failed("status", reply)
 ```
 
-`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A reply of an operation `procedure.*` gives exit code 0 and `interface.failed` false, also when it shows a request with the status `BLOCKED`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
+`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A reply of an operation `procedure.*` gives exit code 0 and `interface.failed` false, also when it shows a request with the status `BLOCKED`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. A tool can state its own `effect`, `summary` and `authorization` in `interfaces.action_service`. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
 
 An exact call needs no search. A caller that knows the goal only searches first:
 
@@ -124,6 +124,8 @@ An exact call needs no search. A caller that knows the goal only searches first:
 | `recall` with the source `tasks` | Journal |
 | `recall` with the source `documents` or `helpers` | Journal, project files and the stored words of these files |
 | `recall` with the source `knowledge` | Knowledge bases |
+
+The action service gives both searches as tools that only read. `eng_sk_recall` takes the inputs of `recall`. `eng_sk_procedure_find` takes the inputs of `procedure.find` and stores no search: `search` is `null` for a goal without a stored search, and `next` names the tool and the cursor. The terminal command stores the search. A recall of documents or helpers fills the stored words below the cache folder of the user. No match gives a permission.
 
 Find the operation with `procedure.find` or with the recall of procedures, then make the exact call. No first call needs the source `knowledge` to find an operation.
 
@@ -836,6 +838,21 @@ The operator selects a deployment ID for each caller. Existing registrations sta
 Benchmark scoring opens the original SQLite file in read-only mode. The same read transaction supplies the schema, all stored table rows, committed write-ahead log changes, graph export and code measurements. The result records the schema and logical row digests and the date of the assessment. The run profile identifies the original path. The reader closes its transaction on success or error. This route creates zero database copies.
 
 Use `kb/benchmark.py rescore RUN_DIR` with the original input. For a moved or changed original supply `--source FILE` with the matching historical revision. A different schema or row digest leaves earlier scores intact. Preserve source revisions separately when historical replay requires them. The reader also supports existing run snapshots. Agent builds and synthetic control fixtures originate from source inputs.
+
+## Run a task through Pi
+
+The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) gives the model the tools of the action service and the context of the prompt hook. Four states stay separate, and no state follows from another one:
+
+| State | Evidence |
+|---|---|
+| Queued | The extension recorded the prompt, or the session holds the user message. |
+| Run completed | The last answer of the prompt has `stopReason: stop`. The exit code of Pi is no evidence: `--mode json` gives exit code 0 after a cut answer. |
+| Session settled | Pi ended the session with no run and no waiting prompt. |
+| Engineering outcome verified | The journal of the project gives `VERIFIED` for the request now. A text of the model and a reply in the session are no evidence. |
+
+`python installers/multiclient/adapter/pi_view.py SESSION_FILE` shows these states for each prompt, with the instructions, the models, the calls and the cost. Run it in the project folder. It reads the session file and the journal, starts no service, writes no file and calls no model. A digest and a length stand in place of each prompt, each text before a call and each error text. `--with-text` adds these texts for the reader at the terminal: keep that output out of shared files.
+
+`calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each part that the file does not hold.
 
 ## Host limits
 

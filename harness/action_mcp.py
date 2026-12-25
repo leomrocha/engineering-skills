@@ -7,18 +7,7 @@ from .state import require
 
 
 def serve(store):
-    tools = [
-        dict(
-            name=name,
-            description="Engineering job " + operation + " in the operator journal.",
-            inputSchema=interface.tool_schema(operation),
-            annotations=dict(
-                readOnlyHint=interface.find(operation).get("effect") == "read",
-                openWorldHint=False,
-            ),
-        )
-        for name, operation in interface.tools().items()
-    ]
+    tools = interface.tool_list()
     initialized = ready = False
     for line in sys.stdin:
         ident = None

@@ -97,8 +97,8 @@ def cases(project):
     code, _ = project.terminal("status", "ended")
     error, _ = project.service("eng_sk_status", request_id="ended")
     yield "claim of an ended process", f"exit code {code}, isError {error}", (code, error) == (1, True)
-    _, reply = project.service("eng_sk_recall", text="shim")
-    yield "operation without a tool", reply["reason"], "eng_sk recall" in reply["reason"]
+    _, reply = project.service("eng_sk_prepare")
+    yield "operation without a tool", reply["reason"], "eng_sk prepare" in reply["reason"]
     _, reply = project.service("eng_sk_status")
     yield "tool call without the request ID", reply["reason"], "request_id" in reply["reason"]
     reply = project.library("execute", operation="status", data=dict(request_id="view", input={}))
