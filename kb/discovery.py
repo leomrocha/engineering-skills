@@ -924,10 +924,13 @@ def _extract_records(entry, source_list, batch, source_kind):
         return [{'locator': f'{member}:{number}', 'row_locator': f'{member}:{number}',
                  'content': line, 'text_status': 'extracted_text', 'evidence': evidence}
                 for number, line in enumerate(text.splitlines(), 1) if line.strip()], evidence
-    if source_path.suffix.lower() in {'.txt', '.text', '.dat', '.tab', '.tabs'} and (shape := table_shape(source_path)):
+    # The key "data_table": false of the source list says that the file is reading text.
+    if (entry.get('data_table') is not False and source_path.suffix.lower() in {'.txt', '.text', '.dat', '.tab', '.tabs'}
+            and (shape := table_shape(source_path))):
         return None, {'method': 'table-shape', 'status': 'partial', 'source_sha256': _digest(source_path),
                       'reason': f'this file is a data table ({shape}), so it gives no text page; load its rows with '
-                                'kb/table_import.py'}
+                                'kb/table_import.py, or set "data_table": false in its line of the source list when it '
+                                'is reading text'}
     one_entry['path'] = str(source_path)
     one_entry.pop('extraction', None)
     _atomic_write(one_list, _json(one_entry) + '\n')
@@ -1863,9 +1866,27 @@ class _Folds(dict):
 FOLDS = _Folds()
 
 
+class _ByteFolds(dict):
+    """The same form for the UTF-8 bytes of a character outside ASCII."""
+    def __missing__(self, raw):
+        value = self[raw] = FOLDS[ord(raw.decode('utf-8', 'surrogatepass'))].encode('utf-8', 'surrogatepass')
+        return value
+
+
+BYTE_FOLDS = _ByteFolds()
+OUTSIDE_ASCII = re.compile(rb'[\xc2-\xf4][\x80-\xbf]+')
+FOLD_BYTES = 100_000    # characters; a longer text with few characters outside ASCII takes the form of its bytes
+
+
 def _fold(text):
     """Return the text in casefold without diacritics."""
-    return text.lower() if text.isascii() else text.translate(FOLDS)
+    if text.isascii():
+        return text.lower()
+    if len(text) > FOLD_BYTES:
+        raw = text.encode('utf-8', 'surrogatepass')
+        if len(raw) < 1.2 * len(text):
+            return OUTSIDE_ASCII.sub(lambda match: BYTE_FOLDS[match[0]], raw.lower()).decode('utf-8', 'surrogatepass')
+    return text.translate(FOLDS)
 
 
 def _folded(text):
@@ -2640,6 +2661,12 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
         value['content'] = content[text_offset:end]
         records.append(value)
     has_more = offset + len(records) < total
+    absent = {}
+    if not total and (record_id is not None or page is not None):
+        name = f'record {record_id}' if record_id is not None else f'page {page}'
+        absent = {'status': 'record-missing', 'reason': (
+            f'this edition of the source is present and holds no {name}; a new load can give other records, for example '
+            'the parts of a long text; the call without record_id and page lists the present records')}
     parts = {**shorten(selected, 'metadata'), **shorten(selected, 'evidence')}
     return {**parts,
             'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],
@@ -2647,7 +2674,7 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
             'text_status': selected['text_status'], 'ocr_status': selected['ocr_status'],
             'metadata': selected['metadata'], 'evidence': selected['evidence'], 'records': records,
             'status': selected['discovery_status'], 'has_more': has_more, 'total': total,
-            'next_offset': offset + len(records) if has_more else None}
+            'next_offset': offset + len(records) if has_more else None, **absent}
 
 
 def _evidence_object(value):
