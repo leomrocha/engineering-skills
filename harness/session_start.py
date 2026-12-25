@@ -38,6 +38,62 @@ def invalid_constant(_):
     raise ValueError("invalid JSON value")
 
 
+# The client documentation gives this number of characters for the text of one hook.
+SESSION_TEXT = 10_000
+RECORDED = "Recorded work of this project: "
+NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel a task only when the user asks for it "
+                 "in this session.")
+
+
+def recorded_work(directory, limit=SESSION_TEXT):
+    """Return the recorded work of a project for a new or a compacted context, in at most `limit` characters, or an empty text.
+
+    The text names open tasks, each different cause of a failure and the counterexamples. It gives no permission. The function
+    writes nothing.
+    """
+    try:
+        from . import operations
+
+        binding = project_binding(directory)
+        store = Store(binding.parent.parent if binding else directory)
+        state = store.snapshot()
+        if not permission(store, state):
+            return ""
+        found = operations.session_records(store, state)
+    except Exception as error:
+        # A session starts with each kind of journal, also with an unreadable one.
+        try:
+            reason = operations.safe_failure(error)["reason"]
+        except NameError:
+            reason = "A required registered component is unavailable."
+        return f"{RECORDED}unavailable: {reason}"
+    lists = {name: found.pop(name) for name in ("unfinished", "failures", "counterexamples", "other_sessions_next")}
+    if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"]):
+        return ""
+    shown = {name: [] for name in lists}
+
+    def written():
+        value = dict(found, next="eng_sk recall", **{name: rows for name, rows in shown.items() if rows}, **{
+            f"{name}_omitted": len(rows) - len(shown[name]) for name, rows in lists.items() if len(shown[name]) < len(rows)})
+        return f"{RECORDED}{json.dumps(value, ensure_ascii=False)}\n{NO_PERMISSION}"
+
+    # One row of each list in turn: a long list of one kind leaves room for a rare record of another kind.
+    waiting = {name: iter(rows) for name, rows in lists.items()}
+    while waiting:
+        for name in list(waiting):
+            row = next(waiting[name], None)
+            if row is None:
+                del waiting[name]
+                continue
+            shown[name].append({key: operations.shortened(value) if isinstance(value, str) and key != "command" else value
+                                for key, value in row.items()})
+            if len(written()) > limit:
+                shown[name].pop()
+                del waiting[name]
+    text = written()
+    return text if len(text) <= limit else ""
+
+
 def parse_event(raw):
     event = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
     require(type(event) is dict and event.get("hook_event_name") == EVENT and event.get("source") in SOURCES,

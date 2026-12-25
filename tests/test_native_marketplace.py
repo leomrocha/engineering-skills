@@ -151,7 +151,8 @@ class NativeMarketplace(unittest.TestCase):
                     self.assertIn('session_start.py', command)
                     # The shell runs the command string of hooks.json, as Claude Code does.
                     output = subprocess.run(['/bin/sh', '-c', command], check=True, capture_output=True, text=True,
-                                            env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin))).stdout
+                                            env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin),
+                                                     XDG_STATE_HOME=str(work / 'empty-state'))).stdout
                     context = json.loads(output)['hookSpecificOutput']
                     self.assertEqual(context['hookEventName'], 'SessionStart')
                     self.assertEqual(context['additionalContext'],
