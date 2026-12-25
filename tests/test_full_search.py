@@ -200,5 +200,48 @@ class FirstCheck(FileCase):
             self.assertTrue(reply['page']['snapshot'])
 
 
+class SampleFile(FileCase):
+    """The mark of a sample file in a project without storage.json, through the server command."""
+
+    def replies(self, call, alias):
+        yield 'list', next(row for row in call('list_kbs') if row['kb'] == alias)
+        yield 'compact list', call('list_kbs', detail='references', aliases=[alias])['aliases'][0]
+        for term in ('client', 'zeppelin'):
+            for args in ({}, {'detail': 'references'}, {'page_size': 5}, {'kinds': ['rule']}):
+                yield (term, args), call('search_kbs', term=term, sources=[alias], **args)['sources'][0]
+        yield 'autocomplete', call('search_autocomplete', term='cli', sources=[alias])['sources'][0]
+        for name, args in (('statements', dict(term='zeppelin')), ('statement_source', dict(id='st-pool')), ('fact_record', dict(id='fact-pool')),
+                           ('impact', dict(kind='passage', id='psg-pool')), ('impact', dict(kind='passage', id='psg-pool', detail='references'))):
+            yield (name, args), call(name, kb=alias, **args)
+
+    def test_a_found_sample_names_its_file_in_each_reply(self):
+        knowledge_base(self.project.root / 'kb/mini-pumps.sqlite3', 'software', SOFTWARE)
+        with self.project.session() as call:
+            alias, = [row['kb'] for row in call('list_kbs') if row['kb'].startswith('project.mini-pumps')]
+            for name, reply in self.replies(call, alias):
+                with self.subTest(name=name):
+                    self.assertEqual(reply['subset'], mcp_catalog.SAMPLE.format(file='kb/mini-pumps.sqlite3'))
+            for name, reply in self.replies(call, 'other'):
+                with self.subTest(name=name):
+                    self.assertNotIn('subset', reply)
+
+    def test_a_copy_of_the_sample_under_another_name_is_a_sample(self):
+        knowledge_base(self.project.sample, 'software', SOFTWARE[:1])
+        self.other.write_bytes(self.project.sample.read_bytes())
+        with self.project.session() as call:
+            rows = {row['kb']: row.get('subset') for row in call('list_kbs')}
+            self.assertEqual(rows['other'], mcp_catalog.SAMPLE.format(file='other.sqlite3'))
+            canonical = mcp_catalog.SUBSET.format(file='kb/software-engineering/mini-ontology.sqlite3')
+            self.assertEqual(rows['software-engineering'], canonical)
+            self.assertEqual(call('search_kbs', term='zeppelin', sources=['software-engineering'])['sources'][0]['subset'], canonical)
+            self.assertIsNone(rows['bench'])
+
+    def test_a_sample_out_of_the_project_shows_no_host_path(self):
+        knowledge_base(self.project.home / 'mini-shared.sqlite3', 'software', SOFTWARE[:1])
+        self.files(shared=str(self.project.home / 'mini-shared.sqlite3'))
+        state, = self.project.call('search_kbs', dict(term='zeppelin', sources=['shared']))['sources']
+        self.assertEqual(state['subset'], mcp_catalog.SAMPLE.format(file='mini-shared.sqlite3'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -256,7 +256,7 @@ SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
     'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason',
-    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy',
+    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 

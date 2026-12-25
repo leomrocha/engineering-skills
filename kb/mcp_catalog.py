@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from collection_store import Storage, StoreFault, open_collection, refusal_cause, storage_file
+from collection_store import Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
@@ -720,6 +720,8 @@ def read_annotation_extensions(config):
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 SUBSET = ('{file} is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
           'not show that the complete knowledge base has no record.')
+SAMPLE = ('{file} is a sample file: it holds a part of the records of a complete knowledge base. An empty result does not show '
+          'that the complete knowledge base has no record.')
 
 
 def mini_file(path):
@@ -956,6 +958,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
     canonical, paths, extensions, discoveries, _ = metadata
     catalog = {}
     connections = {}
+    samples = [mini_file(data_root / rel) for rel in canonical.values()] if data_root else []
     identities = {row['_identity']: alias for alias, row in (opened or {}).items() if '_identity' in row}
     for alias, path in paths.items():
         if selected is not None and alias not in selected:
@@ -1029,6 +1032,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             info.update(layers=layers, tools=ops, _identity=identity)
             if alias in canonical and not offline and path == mini_file(data_root / canonical[alias]):
                 info['subset'] = SUBSET.format(file=path.relative_to(data_root).as_posix())
+            elif is_sample(path, samples):
+                name = path.relative_to(project).as_posix() if project is not None and path.is_relative_to(project) else path.name
+                info['subset'] = SAMPLE.format(file=name)
         except OSError as exc:
             info.update(error='cannot access designated KB file', tools=[])
             if copy is not None:
@@ -1109,18 +1115,18 @@ def unavailable_action(reason):
 
 
 def published_copy(info, databases):
-    """{'copy': ...} for the reply about one alias, or {} for a project without a storage setting."""
-    copy = (info or {}).get('_copy')
+    """The keys on the copy for the reply about one alias: copy for a project with a storage setting, and subset for a sample file."""
+    copy, named = (info or {}).get('_copy'), {'subset': info['subset']} if 'subset' in (info or {}) else {}
     if copy is None:
-        return {}
+        return named
     db = databases.get(info['kb'])
     if db is None:
-        return {'copy': copy.public()}
+        return {'copy': copy.public(), **named}
     from catalog_search import catalog_revision
     try:
-        return {'copy': copy.public(catalog_revision(db, info)[0])}
+        return {'copy': copy.public(catalog_revision(db, info)[0]), **named}
     except ValueError:
-        return {'copy': copy.public()}      # another file replaced the open one
+        return {'copy': copy.public(), **named}     # another file replaced the open one
 
 
 def storage_report(config, data_root, project, *, kb=None, check=False):
@@ -1178,8 +1184,7 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
             kinds.extend(kind for tool, kind in (('media_record', 'media'), ('discovery_record', 'discovery'))
                          if tool in tools)
             rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
-                             revision=revision, impact_kinds=impact_kinds(info), **published_copy(info, databases),
-                             **({'subset': info['subset']} if 'subset' in info else {})))
+                             revision=revision, impact_kinds=impact_kinds(info), **published_copy(info, databases)))
         elif info is not None and '_server' in info:
             rows.append(dict(kb=alias, availability='available', kinds=info['_server'].kinds(), revision=info['_server'].token,
                              tools=[*info['tools'], *(['fact_record'] if 'facts' in info['tools'] else [])], impact_kinds=[],
