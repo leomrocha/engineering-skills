@@ -84,6 +84,45 @@ class DatesOfAQuestion(unittest.TestCase):
             ontology.use_as_of(db, day)
             self.assertEqual(db.execute("SELECT count(*) FROM current_fact WHERE predicate='ex:c'").fetchone()[0], count, day)
 
+    GUARD = rule('guard', [['?v', 'rdf:type', 'ex:Vessel']], ['?v', 'ex:needs', 'ex:Guard'], [[['?v', 'ex:exempt', 'ex:Yes']]])
+    VESSEL, EXEMPT = ('ex:v1', 'rdf:type', 'ex:Vessel'), ('ex:v1', 'ex:exempt', 'ex:Yes')
+    TEN = dict(valid_from='2010-01-01', valid_until='2015-01-01')
+
+    def test_an_ended_exception_takes_its_days_from_a_question_without_a_date(self):
+        db, known = (base([self.GUARD], [(self.VESSEL, {}), (self.EXEMPT, self.TEN)]) for _ in range(2))
+        outside, held = [[None, '2010-01-01'], ['2015-01-01', None]], 'ex:v1 ex:needs ex:Guard holds before 2010-01-01 and from 2015-01-01'
+        result = consult.consult(base([self.GUARD], [(self.EXEMPT, self.TEN)]), [seen('o1', *self.VESSEL)])
+        self.assertEqual([r['triple'] for r in result['conclusions']], [['ex:v1', 'ex:needs', 'ex:Guard']])
+        limited, = result['limited_by_exceptions']
+        self.assertEqual((limited['periods'], [(r['triple'], r['periods']) for r in limited['exceptions']]),
+                         (outside, [(list(self.EXEMPT), [['2010-01-01', '2015-01-01']])]))
+        self.assertEqual([r['triple'] for r in result['dated']], [list(self.EXEMPT)])
+        self.assertIn(held, result['note'])
+        with consult.Case(known, None, proofs=True) as case:
+            answer = explain.answer(case, ['ex:v1', 'ex:needs', 'ex:Guard'])
+        self.assertEqual((answer['status'], len(answer['limited_by_exceptions'])), ('holds', 1))
+        self.assertIn(held, explain.as_text(answer))
+        summary = reasoning.reason(db, None)
+        self.assertEqual((summary['derived'], summary['limited_by_exceptions'][0]['periods']), (1, outside))
+        self.assertIn(held, summary['note'])
+        # The same knowledge without the exemption holds on every day, and no text names an exception.
+        result = consult.consult(base([self.GUARD]), [seen('o1', *self.VESSEL)])
+        self.assertEqual((len(result['conclusions']), result['limited_by_exceptions'], result['note']), (1, [], 'The question names no date.'))
+
+    def test_an_exception_on_every_day_of_the_proof_gives_no_conclusion(self):
+        for vessel, exempt, apart in (({}, {}, 0), (dict(valid_from='2011-01-01', valid_until='2014-01-01'), self.TEN, 1)):
+            with self.subTest(exempt=exempt):
+                summary = reasoning.reason(base([self.GUARD], [(self.VESSEL, vessel), (self.EXEMPT, exempt)]), None)
+                self.assertEqual((summary['derived'], summary['periods_apart_total'], summary['limited_by_exceptions']), (0, apart, []))
+                if apart:
+                    self.assertEqual([r['triple'] for r in summary['periods_apart'][0]['exceptions']], [list(self.EXEMPT)])
+                    self.assertIn('an exception covers each of their days', summary['note'])
+
+    def test_a_vessel_after_the_exemption_needs_the_guard_on_each_of_its_days(self):
+        db = base([self.GUARD], [(self.VESSEL, dict(valid_from='2020-01-01')), (self.EXEMPT, self.TEN)])
+        self.assertEqual(reasoning.reason(db, None)['derived'], 1)
+        self.assertEqual(db.execute("SELECT valid_from,valid_until FROM kb_fact WHERE predicate='ex:needs'").fetchall(), [('2020-01-01', None)])
+
     def test_a_date_that_is_no_calendar_date_decides_nothing_and_is_named(self):
         for text in ('2026-9-1', '01/09/2026', 'next year', '2026-13-01', '2026-02-30'):
             with self.subTest(text=text):
@@ -124,6 +163,21 @@ class DisputesAndConditions(unittest.TestCase):
         with consult.Case(base([ACCEPT, REJECT], stored), AS_OF, proofs=True) as case:
             text = explain.as_text(explain.answer(case, ['ex:part', 'ex:verdict', 'ex:Accept']))
         self.assertIn('temperature 20 degC', text)
+
+    def test_each_statement_of_a_value_has_its_conditions(self):
+        one = ('ex:strength', 'rdf:type', 'owl:FunctionalProperty')
+        for temperatures, conflicts in ((('20 degC', '30 degC'), 0), (('20 degC', '60 degC'), 1), (('20 degC', None), 1)):
+            with self.subTest(temperatures=temperatures):
+                db = base([], [(one, {})])
+                for value, temperature, passage in ((5, temperatures[0], P), (5, temperatures[1], 'psg:TEST-OD101-S3'), (7, '60 degC', P)):
+                    ontology.load(db, dict(facts=[dict(dict(triple=['ex:part', 'ex:strength', str(value)], passage_id=passage), **number(value),
+                                                       **(at(temperature) if temperature else {}))]))
+                summary = reasoning.reason(db, AS_OF)
+                self.assertEqual((len(summary['value_conflicts']), len(summary['condition_differences'])), (conflicts, 1 - conflicts))
+                if not conflicts:
+                    self.assertEqual({v['value']: {k: sorted(x) if isinstance(x, list) else x for k, x in v['conditions'].items()}
+                                      for v in summary['condition_differences'][0]['values']},
+                                     {'5': {'temperature': ['20 degC', '30 degC']}, '7': {'temperature': '60 degC'}})
 
     def test_one_conclusion_from_two_conditions_is_mixed(self):
         pair = rule('pair', [['?p', 'ex:strength', '?s', 'literal'], ['?p', 'ex:mass', '?m', 'literal']], ['?p', 'ex:state', 'ex:Known'])

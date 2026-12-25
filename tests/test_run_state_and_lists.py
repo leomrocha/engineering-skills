@@ -201,6 +201,31 @@ class RunState(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE predicate='ex:may'").fetchone(), (0,))
 
+    def test_a_withdrawn_ended_statement_makes_a_run_without_a_date_stale(self):
+        ended_type = facts(('ex:c1', TYPE, 'ex:Crane'))[0] | dict(valid_from='2010-01-01', valid_until='2015-01-01')
+        db = base([self.PERMIT], [((*ended_type['triple'],), {k: ended_type[k] for k in ('valid_from', 'valid_until')})])
+        reasoning.reason(db, None)
+        db.commit()
+        goal = reasoning.fact_id('ex:c1', 'ex:may', 'ex:Lift')
+        self.assertEqual((reasoning.changed_since_run(db)['state'], reasoning.ProofReader(db).derivation(goal)['freshness']), ('current', 'current'))
+        premise = reasoning.fact_id('ex:c1', TYPE, 'ex:Crane')
+        with db:
+            ontology.end_support(db, premise, P, '2026-12-20')
+        change, trace = reasoning.changed_since_run(db), reasoning.ProofReader(db).derivation(goal)
+        self.assertEqual((change['state'], change['reasons']), ('stale', ['the assertions differ from the assertions of the run']))
+        self.assertEqual((trace['as_of'], trace['freshness'], trace['mismatches']),
+                         (None, 'stale', [dict(reason='premise withdrawn', premise_fact_id=premise)]))
+        self.assertEqual(reasoning.reason(db, None)['derived'], 0)
+
+    def test_a_run_of_an_earlier_evaluation_names_the_two_versions(self):
+        db = base([self.PERMIT], [(('ex:c1', TYPE, 'ex:Crane'), {})])
+        reasoning.reason(db, AS_OF)
+        with db:
+            db.execute('UPDATE kb_reasoning_run SET rule_digest=?', (reasoning.rule_digest(db, reasoning.active_rules(db, AS_OF), 3),))
+        change = reasoning.changed_since_run(db)
+        self.assertEqual(change['state'], 'stale')
+        self.assertIn(f'used version 3 of the evaluation of the rules. The present version is {reasoning.EVALUATION}', change['reasons'][0])
+
     def test_a_merge_with_an_exception_names_the_stale_conclusions(self):
         self.cli('reason', '--as-of', AS_OF)
         other = self.folder / 'other.sqlite3'

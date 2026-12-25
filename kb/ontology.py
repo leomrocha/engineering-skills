@@ -161,11 +161,13 @@ MODES = ('init', 'load', 'update', 'overwrite', 'read')
 class OntologyConnection(sqlite3.Connection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
     that a load skipped because a row with the same key exists. closed_statements: the stored statements with an end that
-    a record without an end repeated. archive_copy: the path of the archive copy that
+    a record without an end repeated. skipped_dates: the records whose dates a stored statement did not take, with both
+    dates. archive_copy: the path of the archive copy that
     mode 'overwrite' wrote, else None."""
     write_mode = None
     skipped = None
     closed_statements = None
+    skipped_dates = None
     archive_copy = None
 
 
@@ -1578,13 +1580,14 @@ def _support_row(db, fact_id, passage_id):
                       'ORDER BY rowid', (fact_id, passage_id)).fetchone() if has_support_table(db) else None
 
 
-def held_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, exact=False):
+def held_support(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None, exact=False, renewed=True):
     """The stored statement of a passage that a record repeats, or None: the record is then a further statement.
 
-    A statement with another declared applicability is a further one. One with an equal start is the stored one. Another
-    one is the stored one when the intervals share a day; a withdrawn statement takes each record. exact: only a
-    statement with equal dates and equal applicability is the stored one."""
-    applies, found = reasoning.applicability(annotations), []
+    A statement with another declared applicability is a further one. One with equal dates or an equal start is the stored
+    one. Another one is the stored one when the intervals share a day; a withdrawn statement takes each record. exact: only
+    a statement with equal dates and equal applicability is the stored one. renewed: a record with an end is a further
+    statement when it holds a day that no active statement of the passage holds. A record without an end names no such day."""
+    applies, found, days = reasoning.applicability(annotations), [], []
     start, end = reasoning.readable(valid_from), reasoning.readable(valid_until)
     for held in reasoning.fact_supports(db, fact_id):
         if held['passage_id'] != passage_id:
@@ -1597,12 +1600,20 @@ def held_support(db, fact_id, passage_id, valid_from=None, valid_until=None, ann
         if applies and other and applies != other:
             continue
         first, last = reasoning.readable(held['valid_from']), reasoning.readable(held['valid_until'])
+        if held['status'] == 'active':
+            days.append((first, last))
         if held['valid_from'] == valid_from:
-            found.append((0, held))
+            found.append((0 if held['valid_until'] == valid_until else 1, held))
         elif held['status'] == 'withdrawn' or (first is None or end is None or first < end) and (
                 last is None or start is None or start < last):
-            found.append((1, held))
-    return min(found, key=lambda row: row[0])[1] if found else None
+            found.append((2, held))
+    held = min(found, key=lambda row: row[0])[1] if found else None
+    if held and renewed and end and all(row['status'] == 'active' for _, row in found) and all(
+            text is None or reasoning.readable(text) for text in (valid_from, held['valid_from'], held['valid_until'])):
+        # An absent start is no statement on the days before the stored start.
+        if reasoning.without((((start or reasoning.readable(held['valid_from'])), end),), days):
+            return None
+    return held
 
 
 def keep_first_support(db, fact_id):
@@ -1705,7 +1716,7 @@ def _load_fact(db, fact_id, terms, record):
         elif mode == 'load':
             _skip(db, 'kb_fact')
         return
-    repeated = held_support(db, fact_id, passage, *dates)
+    repeated = held_support(db, fact_id, passage, *dates, renewed=mode != 'update')
     if repeated is None and mode != 'update' or repeated is None and not any(
             s['passage_id'] == passage for s in reasoning.fact_supports(db, fact_id)):
         add_support(db, fact_id, passage, *dates, status=status or 'active')
@@ -1717,6 +1728,13 @@ def _load_fact(db, fact_id, terms, record):
             and mode != 'update' and getattr(db, 'closed_statements', None) is not None:
         db.closed_statements.append(dict(fact_id=fact_id, passage_id=passage, valid_from=repeated['valid_from'],
                                          valid_until=repeated['valid_until']))
+    other = repeated and mode != 'update' and (dates[1] or repeated['valid_until'] is None) and [name for name, date in (('valid_from', dates[0]), ('valid_until', dates[1]))
+                                               if date is not None and repeated[name] != date and (name, repeated[name]) != ('valid_until', None)]
+    if other and getattr(db, 'skipped_dates', None) is not None:
+        db.skipped_dates.append(dict(
+            fact_id=fact_id, passage_id=passage, status=repeated['status'],
+            stored=dict(valid_from=repeated['valid_from'], valid_until=repeated['valid_until']),
+            record=dict(valid_from=dates[0], valid_until=dates[1])))
     key = repeated['support_key'] if repeated else ''
     held = _support_row(db, fact_id, passage) and (repeated['status'] if repeated else 'active',)
     if held is None and passage == stored[1]:
@@ -1974,7 +1992,7 @@ def load(db, data, sources=None):
         sources = folder_source_languages(db)
     create(db, sources)
     if isinstance(db, OntologyConnection):
-        db.skipped, db.closed_statements = {}, []
+        db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
     before = counts(db)
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -1995,6 +2013,8 @@ def load(db, data, sources=None):
         result['skipped'] = dict(db.skipped)
         if db.closed_statements:
             result['closed_statements'] = list(db.closed_statements)
+        if db.skipped_dates:
+            result['skipped_dates'] = list(db.skipped_dates)
     return result
 
 
@@ -2173,7 +2193,7 @@ class RecordLoader:
             raise ValueError('the load file holds no JSON object')
         db = self.db
         if isinstance(db, OntologyConnection):
-            db.skipped, db.closed_statements = {}, []
+            db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
         items, left = [], []
         for field in RECORD_LISTS:
             records = data.get(field) or ()
@@ -2216,8 +2236,9 @@ class RecordLoader:
             lines = self._lines(left, source_id, file)
         if error_log is not None and lines:
             append_lines(error_log, lines)
+        dates = {name: rows for name in ('closed_statements', 'skipped_dates') if (rows := getattr(db, name, None))}
         return dict(loaded=loaded, stored=stored, refused=[x for x in lines if not x['waiting']],
-                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks)
+                    waiting=[x for x in lines if x['waiting']], changed_marks=changed_marks, **dates)
 
     def _lines(self, left, source_id, file):
         refused = {record[OWN_KEYS[field]] for field, record, _ in left if field in OWN_KEYS

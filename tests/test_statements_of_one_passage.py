@@ -50,6 +50,20 @@ class Statements(Facts):
                 self.assertEqual([self.current(day) for day in ('2012-01-01', '2017-01-01', '2021-01-01')],
                                  [[('PA', '2010-01-01', '2015-01-01')], [], [('PA', '2020-01-01', None)]])
 
+    def test_a_later_end_from_the_same_start_is_a_further_statement(self):
+        self.store(fact('PA', valid_from='2010-01-01', valid_until='2015-01-01'))
+        reply = self.store(fact('PA', valid_from='2010-01-01', valid_until='2020-01-01'))
+        self.assertNotIn('skipped_dates', reply)
+        self.assertEqual({r[3] for r in self.rows_of()}, {'2015-01-01', '2020-01-01'})
+        self.assertEqual(len(self.current('2018-01-01')), 1)
+
+    def test_the_reply_names_the_dates_that_a_stored_statement_does_not_take(self):
+        self.store(fact('PA', valid_from='2010-01-01', valid_until='2020-01-01'))
+        reply = self.store(fact('PA', valid_from='2014-01-01', valid_until='2020-01-01'))
+        row, = reply['skipped_dates']
+        self.assertEqual((row['passage_id'], row['stored']['valid_from'], row['record']['valid_from']), ('PA', '2010-01-01', '2014-01-01'))
+        self.assertEqual(len(self.rows_of()), 1)
+
     def test_a_repeated_load_adds_nothing(self):
         records = fact('PA', valid_from='2010-01-01', valid_until='2015-01-01'), fact('PA', valid_from='2020-01-01'), fact('PA', valid_from='2015-01-01', valid_until='2016-01-01')
         self.store(*records)

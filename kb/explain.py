@@ -24,6 +24,7 @@ answer        status holds, contested or does_not_hold.
                         question with a date.
               as_of     null for a question without a date. Each assertion and each rule then counts, the ended ones too,
                         and note says it. A premise pair whose dates do not meet gives no derivation (periods_apart).
+                        limited_by_exceptions names the conclusions that hold only outside the days of an exception.
               conditions  of a derivation: the declared conditions of the assertions below it, for each key the different
                         values. conditions_state MIXED: one condition has two values there.
               supports  of a fact: each statement of it, when several exist, with its dates and its validity (harness/flags.py). Each one
@@ -491,14 +492,17 @@ def answer(case, goal, today=None):
     part = why(case, goal) if holds else why_not(case, goal)
     facts = part.get('facts', {})
     rules = {(row['rule_id'], row['version']) for fact in facts.values() for row in fact['derivations']}
-    dated = case.dated_rows(facts, rules)
+    limited = reasoning.limited_by_exceptions(case.db, case.run, facts)
+    unread = [row for row in reasoning.unread_exception_dates(case.db, case.run)
+              if next(rule[5] for rule in case.every if (rule[0], rule[1]) == (row['rule_id'], row['version'])) in (None, goal[1])]
+    dated = case.dated_rows(set(facts) | case.below(fact['fact_id'] for row in limited for fact in row['exceptions']), rules)
     apart = [row for row in reasoning.periods_apart(case.db, case.run) if row['triple'] == goal] if case.run.apart else []
     used = set(facts).union(*(row['premises'] for row in part.get('why_not', ())))
     result = dict(dict(goal=goal, as_of=case.as_of, why=[], why_not=[], facts={}, claims=[], outside_dates=[], source_documents=0,
                        original_documents=0, search_incomplete=False, final_decision='owner'), **part,
-                  dated=dated, ended=consult.ended_on(dated, today) if case.as_of is not None else [], periods_apart=apart,
-                  invalid_dates=[row for row in reasoning.invalid_dates(case.db) if row['fact_id'] in used],
-                  note=consult.date_note(case.as_of, dated, apart), inactive_rules=_inactive_rules(case, goal),
+                  dated=dated, ended=consult.ended_on(dated, today) if case.as_of is not None else [], periods_apart=apart, limited_by_exceptions=limited,
+                  unread_exception_dates=unread, invalid_dates=[row for row in reasoning.invalid_dates(case.db) if row['fact_id'] in used],
+                  note=consult.date_note(case.as_of, dated, apart, limited, unread), inactive_rules=_inactive_rules(case, goal),
                   stored=_stored(case, goal, holds))
     return dict(result, sources=_publications(case.db, _passages_of(result)))
 

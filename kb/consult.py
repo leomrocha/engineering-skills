@@ -37,7 +37,11 @@ Result (JSON):
                  (harness/flags.py). An observation of the task supports its own fact.
   ended          the rows of dated whose valid_until is not after today, for a question with a date
   periods_apart  the proofs that give no conclusion because the dates of their facts do not meet, for a question without a
-                 date. as_of is then null, and each fact and each rule counts, the ended ones too.
+                 date. as_of is then null, and each fact and each rule counts, the ended ones too. exceptions names the
+                 facts of an exception that covers each day of the proof.
+  limited_by_exceptions  the conclusions of a question without a date that hold only on the days outside an exception:
+                 triple, periods (the days on which the conclusion holds) and exceptions with their periods
+  unread_exception_dates  the hand-written rules that read an exception with dates as a fact of every day
   invalid_dates  the used assertions with a date that is no calendar date. The date decides nothing.
   unread_values  observations with a value that a rule reads as a number and that is none: id, value, datatype, rules, reason
   earlier_versions  the rules that run in an earlier version, because their newer version ended or was withdrawn.
@@ -119,7 +123,7 @@ def annotations_of(rows):
     if stated == [None]:
         return None
     return json.dumps(dict(applicability=stated[0]) if len(stated) == 1 else
-                      dict(applicability_of_statements=[value for value in stated if value]), ensure_ascii=False)
+                      dict(applicability_of_statements=[value or {} for value in stated]), ensure_ascii=False)
 
 
 class Trial:
@@ -481,8 +485,9 @@ def ended_on(rows, today):
     return [row for row in rows if reasoning.readable(row['valid_until']) and row['valid_until'] <= today]
 
 
-def date_note(as_of, dated, apart=()):
-    """The open points of the dates as text, or None: the question without a date, and each used record outside its dates."""
+def date_note(as_of, dated, apart=(), limited=(), unread=()):
+    """The open points of the dates as text, or None: the question without a date, the used records with dates, and the
+    proofs that lose days (reasoning.periods_apart, limited_by_exceptions, unread_exception_dates)."""
     parts = []
     if as_of is None:
         parts.append('The question names no date.')
@@ -491,8 +496,7 @@ def date_note(as_of, dated, apart=()):
                               f"end {row['valid_until'] or 'not stated'}" for row in dated[:3])
             parts.append(f'{len(dated)} used facts and rules have a start or an end date, so their validity for this question is unknown'
                          f' ({first}{"; the list dated holds the others" if len(dated) > 3 else ""}).')
-        if apart:
-            parts.append(f'{len(apart)} proofs give no conclusion, because the dates of their facts do not meet (periods_apart).')
+        parts += reasoning.dates_note(apart, limited) + reasoning.unread_exception_note(unread)
     return ' '.join(parts) or None
 
 
@@ -511,9 +515,12 @@ def _dated_of(case, chosen, shown, others, rules):
         proofs = case.proofs_of(fid)
         for premises, rule_id, version in proofs if case.as_of is None else [chosen.get(fid) or proofs[0]]:
             rules.setdefault((rule_id, version), set()).add(fid)
-            for premise in premises:
+            # An exception that takes days from the proof is a used fact too.
+            _, groups = case.run.limits.get((rule_id, version, json.dumps(premises, separators=(',', ':'), ensure_ascii=False)), ((), ()))
+            used = [*premises, *(fact for group in groups for fact in group)]
+            for premise in used:
                 users.setdefault(premise, set()).add(fid)
-            todo += premises
+            todo += used
     rows = case.dated_rows(facts, rules)
     for row in rows:
         above, todo = set(), [row['fact_id']] if 'fact_id' in row else list(rules[row['rule_id'], row['version']])
@@ -617,6 +624,8 @@ def consult(db, observations, as_of=None, today=None):
         others += [fid for row in questions + stored_open for fid in row['met']]
         dated, used = _dated_of(case, chosen, shown, others, {(row['rule_id'], row['version']) for row in questions + stored_open})
         apart = reasoning.periods_apart(db, run, used | set(support)) if run.apart else []
+        limited = reasoning.limited_by_exceptions(db, run, used)
+        unread_dates = reasoning.unread_exception_dates(db, run)
         invalid = [row for row in reasoning.invalid_dates(db) if row['fact_id'] in used and row['fact_id'] not in own]
         unread = _unread_values(rules, patterns, observations)
         earlier = reasoning.earlier_versions(db, case.as_of, case.every)
@@ -632,7 +641,8 @@ def consult(db, observations, as_of=None, today=None):
                 conclusions_total=len(conclusions), checks=checks, questions=questions,
                 questions_total=len(questions), stored_open=stored_open, **lists, unread_values=unread, not_comparable=not_comparable, contradictions=contradictions, possible_identities=identities, withdrawn=withdrawn,
                 left_out=sorted(left_out), ended=ended_on(dated, today) if as_of is not None else [], dated=dated, periods_apart=apart,
-                invalid_dates=invalid, earlier_versions=earlier, note=date_note(as_of, dated, apart), final_decision='owner', unused_fields=[
+                limited_by_exceptions=limited, unread_exception_dates=unread_dates, invalid_dates=invalid, earlier_versions=earlier,
+                note=date_note(as_of, dated, apart, limited, unread_dates), final_decision='owner', unused_fields=[
                     dict(id=row['id'], fields={key: value for key, value in row.items() if key not in FIELDS})
                     for _, rows in observations.values() for row in rows if set(row) - FIELDS])
 

@@ -14,7 +14,8 @@ result depends on the facts and the rules only, and not on the join order of the
 
 Without a date. as_of None stands for a question without a date. Every fact and every rule takes part, the ended ones
 too, and each one keeps its dates. The period of a conclusion is the common part of the dates of its premises and of its
-rule. Premises whose dates do not meet give no conclusion, and Evaluation.apart names them.
+rule, without the days on which a fact meets an exception of the rule. Premises whose dates do not meet give no conclusion, and
+Evaluation.apart names them. Evaluation.limits names the facts of each exception that takes days from a proof.
 """
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -30,7 +31,7 @@ MAX_ROUNDS = 10000
 MANY = 20  # a join starts at the new facts unless another pattern has this many times fewer facts
 # Version of the evaluation. It enters the digest of a run (reasoning.rule_digest). A change that can give another
 # conclusion or another proof raises it, so that a run of the earlier evaluation counts as stale.
-EVALUATION = 3
+EVALUATION = 4
 READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, 'SQLITE_RECURSIVE', 33)}
 SAME = 'owl:sameAs'
 VIOLATION = 'kb:violates'
@@ -132,6 +133,16 @@ def joined(intervals):
         else:
             result.append((start, end))
     return tuple(result)
+
+
+def without(period, other):
+    """The part of period outside the period other. An empty tuple: other covers period."""
+    gaps, start, open_ = [], None, True
+    for first, last in joined(other):
+        if first is not None:
+            gaps.append((start, first))
+        start, open_ = last, last is not None
+    return common(period, gaps + [(start, None)] if open_ else gaps)
 
 
 def has_supports(db):
@@ -285,7 +296,9 @@ def _literal(value):
 
 
 def _compile(body, head, negated=(), filters=()):
-    """The parts of the SELECT of a pattern: (columns, conditions). Pattern i of body has the alias t<i>.
+    """The parts of the SELECT of a pattern: (columns, conditions, exceptions). Pattern i of body has the alias t<i>.
+
+    Pattern j of the exception group g has the alias n<g>_<j>, and exceptions holds the pair (tables, condition) of each group.
 
     body: list of [s, p, o], [s, p, o, kind] or [s, p, o, literal, datatype]; head: [s, p, o] or [s, p, o, kind];
     negated: list of pattern groups; each group becomes one NOT EXISTS (an exception);
@@ -372,7 +385,7 @@ def _compile(body, head, negated=(), filters=()):
     for term, alias in uses:
         if term in entity_vars:
             where.append(f"{alias}.object_kind='entity'")
-    body_entities = set(entity_vars)
+    body_entities, exceptions = set(entity_vars), []
     for g, group in enumerate(negated):
         inner_scope, inner_where = dict(binding), []
         for term, alias in scan(group, f'n{g}_', inner_scope, inner_where):
@@ -380,7 +393,7 @@ def _compile(body, head, negated=(), filters=()):
                 inner_where.append(f"{alias}.object_kind='entity'")
         entity_vars.intersection_update(body_entities)
         tables = ','.join(f'active_fact n{g}_{j}' for j in range(len(group)))
-        where.append(f'NOT EXISTS(SELECT 1 FROM {tables} WHERE {" AND ".join(inner_where) or "1"})')
+        exceptions.append((tables, ' AND '.join(inner_where) or '1'))
     out = [binding[x][0] if _is_var(x) else _literal(x) for x in head[:3]]
     datatype = language = 'NULL'
     if len(head) == 4:
@@ -394,12 +407,18 @@ def _compile(body, head, negated=(), filters=()):
         out_kind = "'entity'"
     premises = ','.join(f't{i}.fact_id' for i in range(len(body)))
     return (f'{out[0]} AS subject,{out[1]} AS predicate,{out[2]} AS object,{out_kind} AS object_kind,'
-            f'json_array({premises}) AS premises,{datatype} AS datatype,{language} AS language', where)
+            f'json_array({premises}) AS premises,{datatype} AS datatype,{language} AS language', where, exceptions)
+
+
+def _absent(exceptions):
+    """The conditions that no exception group is met."""
+    return [f'NOT EXISTS(SELECT 1 FROM {tables} WHERE {condition})' for tables, condition in exceptions]
 
 
 def compile_pattern(body, head, negated=(), filters=()):
     """Compile triple patterns into one SELECT over active_fact. _compile describes the arguments."""
-    columns, where = _compile(body, head, negated, filters)
+    columns, where, exceptions = _compile(body, head, negated, filters)
+    where = where + _absent(exceptions)
     tables = ','.join(f'active_fact t{i}' for i in range(len(body)))
     return f'SELECT DISTINCT {columns} FROM {tables} WHERE {" AND ".join(where) or "1"}'
 
@@ -455,12 +474,12 @@ def open_facts(db, as_of, derived='1=0', later='1=0'):
             (SELECT s.passage_id,s.valid_from,s.valid_until,s.annotations FROM main.src_fact_passage s WHERE {interval}
              ORDER BY s.valid_from,s.passage_id LIMIT 1) WHERE origin='asserted' AND NOT ({valid})""")
     if supports:
-        # A fact that its passages state for different conditions has no single condition: a comparison with another
-        # value then finds the conflict, and reasoning.statement_conditions reads each condition.
+        # A fact that its passages state for different conditions has no single condition: reasoning.statement_conditions
+        # reads each one, and an empty object is a statement without conditions.
         now = f"SELECT fact_id,json_extract(annotations,'$.applicability') AS stated FROM main.src_fact_passage s WHERE status='active' AND {valid_at(as_of, 's.')}"
         db.execute(f"""UPDATE temp.active_fact AS f SET annotations=json_set(json_remove(coalesce(annotations,'{{}}'),'$.applicability'),
-              '$.applicability_of_statements',(SELECT json_group_array(json(stated)) FROM (SELECT DISTINCT stated FROM ({now})
-                WHERE fact_id=f.fact_id AND stated IS NOT NULL)))
+              '$.applicability_of_statements',(SELECT json_group_array(json(stated)) FROM (SELECT DISTINCT coalesce(stated,'{{}}') AS stated FROM ({now})
+                WHERE fact_id=f.fact_id)))
             WHERE origin='asserted' AND fact_id IN (SELECT fact_id FROM ({now}) GROUP BY fact_id HAVING count(DISTINCT coalesce(stated,''))>1)""")
     list_tables(db)
     names = ','.join(map(_literal, LIST_PREDICATES))
@@ -500,7 +519,8 @@ class _Rule:
         self.rule_id, self.version, _, self.stratum, _, self.head_predicate, self.sql = rule
         self.seen, self.body, self.period = seen, None, period
         if pattern:
-            self.columns, self.where = _compile(**pattern)
+            self.columns, self.always, self.exceptions = _compile(**pattern)
+            self.where = self.always + _absent(self.exceptions)
             self.conclusion = re.sub(r'json_array\([^()]*\) AS premises', "'[]' AS premises", self.columns)
             # A term is None for a variable.
             self.body = [tuple(None if _is_var(term) else term for term in triple[:3]) for triple in pattern['body']]
@@ -538,14 +558,15 @@ class Evaluation:
 
     periods and rule_periods serve a question without a date: {fact ID: period} (fact_periods) and {(rule ID, version):
     period}. periods then also receives the period of each conclusion with a date. apart holds each proof whose dates do
-    not meet: {(rule ID, version, premises as JSON text): terms of the conclusion}. Without these arguments no date counts.
+    not meet: {(rule ID, version, premises as JSON text): terms of the conclusion}. limits holds the exceptions that take
+    days from a proof, under the same key: (terms of the conclusion, [[fact IDs of one met exception]]). Without these arguments no date counts.
     """
 
     def __init__(self, db, rules, identity='hold', blocked=(), seen=0, read_all=(), other_proof=None, periods=None,
                  rule_periods=None):
         self.db, self.identity, self.blocked, self.other_proof = db, identity, blocked, other_proof
         patterns = patterns_of(db, rules)
-        self.periods, self.apart, self.widened = periods or {}, {}, False
+        self.periods, self.apart, self.limits, self.widened = periods or {}, {}, {}, False
         spans = rule_periods or {}
         self.dated = bool(self.periods or any(period != ALWAYS for period in spans.values()))
         self.rules = [_Rule(rule, patterns.get((rule[0], rule[1])), 0 if rule[0] in read_all else seen,
@@ -611,7 +632,7 @@ class Evaluation:
         size = len(self.known) if key is None else self.count.get(key, 0)
         return min(size, 1 + size // 100) if triple[0] is not None else size
 
-    def _select(self, rule, start, new=None, earlier=()):
+    def _select(self, rule, start, new=None, earlier=(), where=None):
         """The SELECT that joins from pattern start to the other patterns, the patterns with bound terms first.
 
         Pattern new reads the new facts only, and each pattern of earlier reads the other facts, so that no combination
@@ -624,12 +645,12 @@ class Evaluation:
             order.append(best)
             bound |= rule.names[best]
         tables = ' CROSS JOIN '.join(f'active_fact t{i}' for i in order)
-        where = ([] if new is None else [f't{new}.rowid>?1', *(f't{i}.rowid<=?1' for i in earlier)]) + rule.where
+        where = ([] if new is None else [f't{new}.rowid>?1', *(f't{i}.rowid<=?1' for i in earlier)]) + (where or rule.where)
         brief = self.brief and not self.dated  # the period of a conclusion needs the premises
         return f'SELECT {"DISTINCT " + rule.conclusion if brief else rule.columns} FROM {tables} WHERE {" AND ".join(where) or "1"}'
 
-    def _found(self, rule):
-        """The rows of one rule that use a fact above rule.seen."""
+    def _found(self, rule, where=None):
+        """The rows of one rule that use a fact above rule.seen. where: other conditions than rule.where."""
         if rule.body is None:
             if any(name not in self.count for name in rule.needs):
                 return []
@@ -640,7 +661,7 @@ class Evaluation:
         if not all(sizes):
             return []
         if not rule.seen:
-            return self.db.execute(self._select(rule, sizes.index(min(sizes)))).fetchall()
+            return self.db.execute(self._select(rule, sizes.index(min(sizes)), where=where)).fetchall()
         rows, earlier = [], []
         for i, triple in enumerate(rule.body):
             key = self._key(triple)
@@ -648,14 +669,33 @@ class Evaluation:
                 # A pattern with few facts, for example the declaration of a property, comes before many new facts.
                 small = sizes.index(min(sizes))
                 start = small if sizes[small] * MANY < min(sizes[i], self.last - rule.seen) else i
-                rows += self.db.execute(self._select(rule, start, i, earlier), (rule.seen,)).fetchall()
+                rows += self.db.execute(self._select(rule, start, i, earlier, where), (rule.seen,)).fetchall()
                 earlier.append(i)
         return rows
+
+    def _dated_exceptions(self, rule):
+        """The rows of one rule whose exception a fact meets, for a question without a date: the exception can hold on other
+        days than the premises. _dates takes the days of the exception from the proof."""
+        if not self.dated or rule.body is None or not rule.exceptions:
+            return []
+        return self._found(rule, [*rule.always, f"NOT ({' AND '.join(_absent(rule.exceptions))})"])
+
+    def _met_exceptions(self, rule, premises):
+        """The fact IDs of each met exception of one proof."""
+        body = ' CROSS JOIN '.join(f'active_fact t{i}' for i in range(len(premises)))
+        proof = [f't{i}.fact_id=?{i + 1}' for i in range(len(premises))]
+        found = []
+        for tables, condition in rule.exceptions:
+            names = ','.join(name.split()[1] + '.fact_id' for name in tables.split(','))
+            found += [json.loads(row[0]) for row in self.db.execute(
+                f"SELECT json_array({names}) FROM {body} CROSS JOIN {tables.replace(',', ' CROSS JOIN ')} "
+                f"WHERE {' AND '.join([*proof, *rule.always, condition])} ORDER BY 1", premises)]
+        return found
 
     def rows(self, rule):
         """The conclusions of one rule as {fact ID: (terms, premises as JSON text)}, the first proof in text order."""
         found, ids, head = {}, self.ids, rule.head_predicate
-        for row in self._found(rule):
+        for row in (*self._found(rule), *self._dated_exceptions(rule)):
             premises = row[4]
             terms = row[:4] + (row[5:7] if len(row) == 7 else (None, None))
             if None in terms[:3]:
@@ -681,10 +721,24 @@ class Evaluation:
     def _dates(self, rule, fid, terms, premises):
         """False when the dates of one proof do not meet. Else the period of the conclusion takes the period of the proof."""
         period = rule.period
-        for premise in json.loads(premises):
+        used = json.loads(premises)
+        for premise in used:
             period = common(period, self.period(premise))
+        key, limits = (rule.rule_id, rule.version, premises), []
+        for facts in self._met_exceptions(rule, used) if period and rule.body is not None and rule.exceptions else ():
+            days = ALWAYS
+            for fact in facts:
+                days = common(days, self.period(fact))
+            if days == ALWAYS:
+                return False  # the exception holds on every day, as in a question with a date
+            if common(period, days):
+                limits.append((facts, days))
+        for _, days in limits:
+            period = without(period, days)
+        if limits:
+            self.limits[key] = terms, [facts for facts, _ in limits]
         if not period:
-            self.apart.setdefault((rule.rule_id, rule.version, premises), terms)
+            self.apart.setdefault(key, terms)
             return False
         if fid not in self.known and fid not in self.periods:
             self.periods[fid] = period
@@ -748,10 +802,11 @@ class Evaluation:
         lost = {}
         for rule in self.rules:
             if rule.rule_id in rule_ids:
-                seen, rule.seen = rule.seen, 0
+                seen, rule.seen, limits = rule.seen, 0, dict(self.limits)
                 now = self.rows(rule)
                 rule.seen = seen
                 count = sum(row[7:9] == (rule.rule_id, rule.version) and fid not in now for fid, row in self.new.items())
+                count += sum(limits.get(key) != row for key, row in self.limits.items())  # a later exception takes days
                 if count:
                     lost[rule.rule_id] = count
         return lost
