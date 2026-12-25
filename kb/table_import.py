@@ -47,7 +47,7 @@ W3C Recommendation 2015-12-17, https://www.w3.org/TR/tabular-metadata/) and adds
   kb:source_sha256  the SHA-256 of the source edition (the key source_sha256 of manifest.json)
   tables            one entry per table of the row file: url (the table name of the row file) and tableSchema.
   tableSchema       columns (a list), aboutUrl (optional URI template of the entity of a row, for example
-                    "icd:{code}") and kb:kind (optional kind of the kb_entity row, default class).
+                    "icd:{code}") and kb:kind (optional kind of the kb_entity row; section Missing information).
   column            titles (the column name of the row file, a text or a list of texts), name (optional name of the
                     column in a URI template; default: the first title), kb:field, and the CSVW keys propertyUrl,
                     valueUrl, lang and datatype where the field uses them.
@@ -55,16 +55,35 @@ Field (kb:field) of a column:
   code        the code of the row. A table with a field other than ignore has one code column. The entity of the
               row: aboutUrl with the values of the row, else ID:CODE.
   label       a lexical form of the meaning of the entity. The first label of a language is canonical.
-  definition  a definition of the meaning. A meaning has one definition for each language; the first one wins.
+  definition  a definition of the meaning. A meaning has one definition for each language. Rows with different
+              definitions of one language give one meaning for each of them (Staging.meanings), and the error document
+              names the texts and the rows.
   example     an example of the meaning (skos:example).
-  parent      the code of a parent entity: the fact [ENTITY, propertyUrl or rdfs:subClassOf, PARENT]. PARENT:
-              valueUrl with the values of the row, else the entity rule of the code with the parent code.
+  parent      the code of a parent entity: the fact [ENTITY, propertyUrl, PARENT]. PARENT: valueUrl with the values
+              of the row, else the entity rule of the code with the parent code. Without propertyUrl the predicate is
+              kb:parent: the source names a parent and states no relation (section Missing information).
   fact        the fact [ENTITY, propertyUrl, VALUE]. With valueUrl the object is an entity: valueUrl with the values
               of the row. Else the object is a literal with the datatype of the column and the tag of lang.
-  annotation  one key of the JSON column kb_fact.annotations of each fact of the row: propertyUrl, else the title.
+  annotation  one key of the JSON column kb_fact.annotations of each fact of the row: propertyUrl, else the title. A
+              propertyUrl kb:NAME with a public key NAME of kb/annotation_schema.py gives the key NAME (annotation_key).
   ignore      no record.
 An IRI of aboutUrl, propertyUrl or valueUrl becomes a prefixed name for a namespace of kb_namespace or of
-kb/ontology.py NAMESPACES (kb/rdfimport.py compact). A column of a row without a column of the map gives no record.
+kb/ontology.py NAMESPACES (kb/rdfimport.py compact). A column of a row without a column of the map gives no record
+and one line of the error document for its table.
+
+Missing information. The import keeps each present value and names each absent one: one line of the error document and
+one row of src_review_gap of the edition (finding_json: step import, gap_id and reason). A later import that gives the
+absent value sets the column resolution of the row. Values of gap_id:
+  row_without_record     a row that gives no record, for example a row without a code. Its passage holds the text of
+                         the row (row_text) in the column summary, so a search finds it.
+  value_without_record   a parent column or a fact column whose template has no value. The other columns of the row
+                         give their records.
+  columns_without_rule   the columns of a table with a value and without a column of the map, with their counts.
+  parent_without_relation  a parent column without propertyUrl.
+  entity_without_kind    the entities without a kind: no kb:kind in the map, or no subject_type or object_type that
+                         ENTITY_KINDS holds. The column kb_entity.kind takes no empty value: a stored entity keeps
+                         its kind, and a new entity gets the column value class.
+  annotation_not_public  an annotation key that the public reply does not show.
 
 SSSOM mapping record (mapping_record). Each mapping record of an SSSOM/TSV row or of an SSSOM/RDF mapping node gives
 one fact. The slots of the record follow kb/sssom.py MappingSet.slots (multi-valued slots, numbers, propagation of
@@ -81,14 +100,14 @@ the slots of the mapping set, mapping_set_id).
                   record, and the reasoning steps would use it.
   entities        the entity of each side with an ID other than sssom:NoTermFound: its prefixed name; kb_entity.iri
                   gets the IRI of the prefix map of the set (curie_map, the built-in prefixes of SSSOM). Kind:
-                  subject_type or object_type (ENTITY_KINDS), else class. subject_label and object_label become
-                  lexical forms of the meaning of the entity, with the language rule below.
+                  subject_type or object_type (ENTITY_KINDS; without one, section Missing information).
+                  subject_label and object_label become lexical forms of the meaning of the entity, with the language rule below.
   repeated triple two records of the import that give one fact (for example two records of one pair with two
                   record_id values, or two negated mappings of one pair): kb_fact holds one fact per triple, and its
                   annotations hold the JSON object {"records": [ANNOTATIONS, ...]} with the annotations of each record,
                   in the order of their JSON text (merge_annotations).
   errors          a record without predicate_id, without the ID of an entity side or without a text of a literal side,
-                  and a record with no entity on either side, fails (one line of the error document).
+                  and a record with no entity on either side, fails (section Missing information, row_without_record).
 
 Language of a label, a definition and an example: the lang of the map column (or the tag of the column name of a
 fixed schema), else the key language of the entry of the source list, else und. The code never sets en as a
@@ -118,6 +137,7 @@ import sys
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import annotation_schema  # noqa: E402
 import error_document  # noqa: E402
 import extract  # noqa: E402
 import ontology  # noqa: E402
@@ -126,6 +146,7 @@ import sssom  # noqa: E402
 from rdfimport import _as_of, _merge_empty_definitions  # noqa: E402
 from reasoning import fact_id  # noqa: E402
 from relational import identity  # noqa: E402
+import row_write  # noqa: E402
 
 KB_IRI = ontology.NAMESPACES['kb']
 CONTEXT = ['http://www.w3.org/ns/csvw', {'dc': 'http://purl.org/dc/terms/', 'kb': KB_IRI}]
@@ -143,7 +164,7 @@ SSSOM_COLUMNS = ('subject_id', 'predicate_id', 'object_id')
 SSSOM_RECORD = 'kb:sssom_mapping'  # predicate of a mapping record without a direct triple (module text, SSSOM)
 SSSOM_LABELS = ('subject_label', 'object_label')
 RECORDS = 'records'  # key of the annotations of a fact of two or more records (merge_annotations)
-# Kind of the kb_entity row of an SSSOM side by its subject_type or object_type; another type gives class.
+# Kind of the kb_entity row of an SSSOM side by its subject_type or object_type; another type gives no kind.
 ENTITY_KINDS = {'owl class': 'class', 'rdfs class': 'class', 'owl object property': 'object_property',
                 'owl data property': 'datatype_property', 'owl annotation property': 'annotation_property',
                 'owl named individual': 'individual', 'skos concept': 'concept', 'rdfs datatype': 'datatype',
@@ -157,6 +178,9 @@ SAMPLE_ROWS = 5  # rows of each table in the input of the map agent (map_input)
 BATCH_ROWS = 10000  # records of one kb/ontology.py load call of import_source (module text, Memory)
 SECTION_LOCATOR = 'whole document'
 TEMPLATE = re.compile(r'\{([^{}]+)\}')
+PARENT = 'kb:parent'  # predicate of a parent column without propertyUrl
+PUBLIC_ANNOTATIONS = annotation_schema.PUBLIC_COMMON_ANNOTATION_KEYS | annotation_schema.PUBLIC_LEGACY_ANNOTATION_KEYS
+ROW_EFFECT = ('The row gives a passage with its text, and no entity, label, definition or fact')
 
 
 class RowError(ValueError):
@@ -256,8 +280,8 @@ def read_map(path):
         schema = table.get('tableSchema')
         if not isinstance(schema, dict) or not isinstance(schema.get('columns'), list):
             raise ValueError(f"table {table['url']}: no tableSchema with a list columns")
-        kind = schema.get('kb:kind', 'class')
-        if kind not in ontology.KIND_CLASS:
+        kind = schema.get('kb:kind')
+        if kind is not None and kind not in ontology.KIND_CLASS:
             raise ValueError(f"table {table['url']}: kb:kind {kind!r}: give one of {', '.join(ontology.KIND_CLASS)}")
         codes = 0
         for column in schema['columns']:
@@ -331,9 +355,21 @@ def _locator_keys(row):
     return keys if isinstance(keys, dict) else {}
 
 
+def row_text(columns):
+    """The text "COLUMN: VALUE; ..." of the pairs columns of one row, in the order of the row file."""
+    return '; '.join(f'{column}: {value}' for column, value in columns)
+
+
+def annotation_key(name):
+    """The key of the column kb_fact.annotations for the prefixed name name: kb:NAME of a public key NAME gives
+    NAME."""
+    return name[3:] if name.startswith('kb:') and name[3:] in PUBLIC_ANNOTATIONS else name
+
+
 def _record(entity, kind='class', iri=None):
+    """kind: None when the source states no kind of the entity."""
     return dict(entity=entity, iri=iri, kind=kind, labels=[], definitions=[], examples=[], facts=[],
-                annotations={}, extra=[])
+                annotations={}, extra=[], errors=[])
 
 
 def _literal(record, predicate, value, language=None, datatype=None):
@@ -346,6 +382,14 @@ def _link(record, predicate, entity):
                                 datatype=None, language=None))
 
 
+NOTES = {
+    'columns_without_rule': 'columns without a rule in the map: {names}. These values are in no record',
+    'parent_without_relation': 'parent columns without propertyUrl in the map: {names}. The relation is unknown: the '
+                               'facts of these columns hold the predicate ' + PARENT + ', and no fact states a subclass',
+    'annotation_not_public': 'annotation keys or values that the public reply does not show: {names}. The column '
+                             'kb_fact.annotations holds them'}
+
+
 class Rules:
     """The prefixes of the names of a source: kb_namespace and kb/ontology.py NAMESPACES."""
 
@@ -355,6 +399,18 @@ class Rules:
         self.literal_language = language
         self.prefixes = dict(ontology.NAMESPACES, **prefixes)
         self.mapping_sets = {}  # {table: kb/sssom.py MappingSet} of an SSSOM/TSV source
+        self.notes = OrderedDict()  # {(gap_id, table, name): [count of values, first locator]} of the module text
+
+    def note(self, gap_id, table, name, locator):
+        self.notes.setdefault((gap_id, table, name), [0, locator])[0] += 1
+
+    def gaps(self):
+        """The gaps of the notes as (gap_id, locator, reason), one for each table and kind of note."""
+        tables = OrderedDict()
+        for (gap_id, table, name), (count, locator) in self.notes.items():
+            tables.setdefault((gap_id, table), []).append(f'{name} ({count} values, first row {locator})')
+        for (gap_id, table), names in tables.items():
+            yield gap_id, f'table {table}', NOTES[gap_id].format(names=', '.join(names))
 
     def name(self, value):
         """(entity_id, iri) of a name: an IRI gets its prefixed name and keeps the IRI; another text is the
@@ -465,7 +521,7 @@ def mapping_record(rules, mapping_set, values):
     for entity, iri, side in ((subject, subject_iri, 'subject'), (other, other_iri, 'object')):
         if entity is None:
             continue
-        record = _record(entity, ENTITY_KINDS.get(slots.get(f'{side}_type'), 'class'), iri)
+        record = _record(entity, ENTITY_KINDS.get(slots.get(f'{side}_type')), iri)
         if slots.get(f'{side}_label'):
             record['labels'].append((str(slots[f'{side}_label']), rules.language))
         records.append(record)
@@ -528,7 +584,8 @@ class MapRules:
     def __init__(self, table):
         schema = table['tableSchema']
         self.about = schema.get('aboutUrl')
-        self.kind = schema.get('kb:kind', 'class')
+        self.name = table['url']
+        self.kind = schema.get('kb:kind')
         self.columns = {}
         self.names = {}
         self.code = None
@@ -562,41 +619,59 @@ class MapRules:
         for title, value in by_title.items():
             column = self.columns.get(title)
             if column is None:
+                if value:
+                    rules.note('columns_without_rule', self.name, title, row['locator'])
                 continue
-            field = column['kb:field']
-            language = column.get('lang') or rules.language
-            if field == 'label':
-                record['labels'].append((value, language))
-            elif field == 'definition':
-                record['definitions'].append((value, language))
-            elif field == 'example':
-                record['examples'].append((value, language))
-            elif field == 'parent':
-                if column.get('valueUrl'):
-                    parent = rules.name(expand(column['valueUrl'], values))[0]
-                elif self.about:
-                    name = column.get('name') or _titles(column)[0]
-                    code_name = self.code.get('name') or _titles(self.code)[0]
-                    parent = rules.name(expand(self.about, dict(values, **{code_name: value, name: value})))[0]
-                else:
-                    parent = rules.code_entity(value)
-                _link(record, rules.name(column.get('propertyUrl') or 'rdfs:subClassOf')[0], parent)
-            elif field == 'fact':
-                predicate = rules.name(column['propertyUrl'])[0]
-                if column.get('valueUrl'):
-                    _link(record, predicate, rules.name(expand(column['valueUrl'], values))[0])
-                else:
-                    datatype = _datatype(column)
-                    _literal(record, predicate, value, None if datatype else
-                             column.get('lang') or rules.literal_language, datatype)
-            elif field == 'annotation':
-                record['annotations'][rules.name(column['propertyUrl'])[0] if column.get('propertyUrl')
-                                      else title] = value
+            try:
+                self._column(rules, record, column, title, value, values, row['locator'])
+            except RowError as error:
+                record['errors'].append(f'column {title}: {error}. The value "{value}" of the column gives no fact, and '
+                                        'the other columns of the row give their records')
         return record
+
+    def _column(self, rules, record, column, title, value, values, locator):
+        """Write the value of one column of the row into record. RowError for a template without a value."""
+        field = column['kb:field']
+        language = column.get('lang') or rules.language
+        if field == 'label':
+            record['labels'].append((value, language))
+        elif field == 'definition':
+            record['definitions'].append((value, language))
+        elif field == 'example':
+            record['examples'].append((value, language))
+        elif field == 'parent':
+            if column.get('valueUrl'):
+                parent = rules.name(expand(column['valueUrl'], values))[0]
+            elif self.about:
+                name = column.get('name') or _titles(column)[0]
+                code_name = self.code.get('name') or _titles(self.code)[0]
+                parent = rules.name(expand(self.about, dict(values, **{code_name: value, name: value})))[0]
+            else:
+                parent = rules.code_entity(value)
+            if not column.get('propertyUrl'):
+                rules.note('parent_without_relation', self.name, title, locator)
+            _link(record, rules.name(column.get('propertyUrl') or PARENT)[0], parent)
+        elif field == 'fact':
+            predicate = rules.name(column['propertyUrl'])[0]
+            if column.get('valueUrl'):
+                _link(record, predicate, rules.name(expand(column['valueUrl'], values))[0])
+            else:
+                datatype = _datatype(column)
+                _literal(record, predicate, value, None if datatype else
+                         column.get('lang') or rules.literal_language, datatype)
+        elif field == 'annotation':
+            name = rules.name(column['propertyUrl'])[0] if column.get('propertyUrl') else title
+            key = annotation_key(name)
+            if record['annotations'].get(key, value) != value:
+                key = name if name not in record['annotations'] else title
+            record['annotations'][key] = value
+            if key not in PUBLIC_ANNOTATIONS or not annotation_schema.public_annotations({key: value}):
+                rules.note('annotation_not_public', self.name, key, locator)
 
 
 STAGING = (
-    'CREATE TEMP TABLE import_passage(ord INTEGER PRIMARY KEY, passage_id TEXT UNIQUE, locator TEXT)',
+    'CREATE TEMP TABLE import_passage(ord INTEGER PRIMARY KEY, passage_id TEXT UNIQUE, locator TEXT, summary TEXT)',
+    'CREATE TEMP TABLE import_gap(ord INTEGER PRIMARY KEY, gap_key TEXT UNIQUE, gap_id TEXT, locator TEXT, reason TEXT)',
     'CREATE TEMP TABLE import_entity(ord INTEGER PRIMARY KEY, entity_id TEXT UNIQUE, iri TEXT, kind TEXT)',
     'CREATE TEMP TABLE import_fact(ord INTEGER PRIMARY KEY, fact_id TEXT UNIQUE, record TEXT)',
     'CREATE TEMP TABLE import_word(ord INTEGER PRIMARY KEY, entity_id TEXT, field TEXT, text TEXT, language TEXT, '
@@ -632,9 +707,10 @@ class Staging:
         for sql in STAGING:
             connection.execute(sql)
 
-    def passage(self, locator):
+    def passage(self, locator, summary=None):
         pid = identity('psg', self.section_id, locator)
-        self.db.execute('INSERT OR IGNORE INTO import_passage(passage_id,locator) VALUES (?,?)', (pid, locator))
+        self.db.execute('INSERT OR IGNORE INTO import_passage(passage_id,locator,summary) VALUES (?,?,?)',
+                        (pid, locator, summary))
         return pid
 
     def add(self, record, passage_id):
@@ -643,8 +719,10 @@ class Staging:
         entity = record['entity']
         self.db.execute('INSERT OR IGNORE INTO import_entity(entity_id,iri,kind) VALUES (?,?,?)',
                         (entity, record['iri'], record['kind']))
-        if record['iri']:
-            self.db.execute('UPDATE import_entity SET iri=? WHERE entity_id=? AND iri IS NULL', (record['iri'], entity))
+        for column in ('iri', 'kind'):
+            if record[column]:
+                self.db.execute(f'UPDATE import_entity SET {column}=? WHERE entity_id=? AND {column} IS NULL',
+                                (record[column], entity))
         words = [('label', text, language) for text, language in record['labels']]
         words += [('definition', text, language) for text, language in record['definitions']]
         words += [('example', text, language) for text, language in record['examples']]
@@ -682,50 +760,132 @@ class Staging:
             last = rows[-1][0]
             yield [row[1:] for row in rows]
 
-    def meaning(self, entity):
-        """(meaning, forms) of the words of entity: one meaning per entity with a label, a definition or an example.
-        A meaning has one definition for each language; the first one wins."""
-        definitions, labels, examples, first = OrderedDict(), [], [], None
+    def meanings(self, entity):
+        """(meanings, forms, disagreements) of the words of entity. An entity with a label, a definition or an example
+        has one meaning, and one more meaning for each row whose definition of a language differs from the definition
+        of the earlier rows. Each meaning has the labels of the entity. An example goes to the meaning of its row, else
+        to the first meaning. disagreements: (language, text, passage ID, first text, first passage ID) of each
+        definition that differs from the first definition of its language."""
+        groups, first_of, labels, examples, first = [], OrderedDict(), [], [], None
+        rows = OrderedDict()  # passage ID -> one {language: text} for each position of a language in the row
         for field, text, language, passage_id in self.db.execute(
                 'SELECT field,text,language,passage_id FROM import_word WHERE entity_id=? ORDER BY ord', (entity,)):
             first = first or passage_id
             if field == 'definition':
-                definitions.setdefault(language, (text, passage_id))
+                sets = rows.setdefault(passage_id, [])
+                target = next((s for s in sets if s.get(language, text) == text), None)
+                if target is None:
+                    target = {}
+                    sets.append(target)
+                target[language] = text
+                first_of.setdefault(language, (text, passage_id))
             elif field == 'label':
                 labels.append((text, language, passage_id))
-            elif (text, language) not in examples:
-                examples.append((text, language))
-        values = [{'@value': text, '@language': language} for language, (text, _) in definitions.items()]
-        text = values[0]['@value'] if values else ''
-        passage = next(iter(definitions.values()))[1] if values else first
-        mid = identity('mean', entity, self.domain_id, text)
-        meaning = dict(meaning_id=mid, entity_id=entity, domain_id=self.domain_id, definition=text,
-                       definitions=values, authority='domain_passage', passage_id=passage)
-        if examples:
-            meaning['examples'] = [{'@value': value, '@language': language} for value, language in examples]
-        forms, canonical, seen = [], set(), set()
-        for written, language, passage_id in labels:
-            if (written, language) in seen:
-                continue
-            seen.add((written, language))
-            form_type = ontology._form_type(written, language in canonical)
-            if form_type == 'canonical':
-                canonical.add(language)
-            forms.append(dict(meaning_id=mid, written_form=written, language=language, passage_id=passage_id,
-                              form_type=form_type))
-        return meaning, forms
+            else:
+                examples.append((text, language, passage_id))
+        disagreements, seen_texts = [], set()
+        for passage_id, sets in rows.items():
+            for texts in sets:
+                group = next((g for g in groups if all(g['texts'].get(lang, (text,))[0] == text
+                                                       for lang, text in texts.items())), None)
+                if group is None:
+                    group = dict(texts=OrderedDict(), rows=set())
+                    groups.append(group)
+                group['rows'].add(passage_id)
+                for language, text in texts.items():
+                    group['texts'].setdefault(language, (text, passage_id))
+                    if text != first_of[language][0] and (language, text) not in seen_texts:
+                        seen_texts.add((language, text))
+                        disagreements.append((language, text, passage_id, *first_of[language]))
+        groups = groups or [dict(texts={}, rows=set())]
+        meanings, forms, ids = [], [], set()
+        for number, group in enumerate(groups):
+            values = [{'@value': text, '@language': language} for language, (text, _) in group['texts'].items()]
+            text = values[0]['@value'] if values else ''
+            passage = next(iter(group['texts'].values()))[1] if values else first
+            mid = identity('mean', entity, self.domain_id, text)
+            if mid in ids:  # an earlier meaning starts with the same text in another language
+                mid = identity('mean', entity, self.domain_id, *(part for v in values for part in v.values()))
+            ids.add(mid)
+            meaning = dict(meaning_id=mid, entity_id=entity, domain_id=self.domain_id, definition=text,
+                           definitions=values, authority='domain_passage', passage_id=passage)
+            own = OrderedDict(((value, language), None) for value, language, row in examples if row in group['rows'] or
+                              number == 0 and not any(row in g['rows'] for g in groups))
+            if own:
+                meaning['examples'] = [{'@value': value, '@language': language} for value, language in own]
+            meanings.append(meaning)
+            canonical, seen = set(), set()
+            for written, language, passage_id in labels:
+                if (written, language) in seen:
+                    continue
+                seen.add((written, language))
+                form_type = ontology._form_type(written, language in canonical)
+                if form_type == 'canonical':
+                    canonical.add(language)
+                forms.append(dict(meaning_id=mid, written_form=written, language=language, passage_id=passage_id,
+                                  form_type=form_type))
+        return meanings, forms, disagreements
 
-    def meaning_pages(self):
-        """Pages of (meanings, forms) of the entities with words, BATCH_ROWS entities per page."""
+    def meaning_pages(self, disagreements=None):
+        """Pages of (meanings, forms) of the entities with words, BATCH_ROWS entities per page. disagreements: a list
+        that takes (locator, reason) of each definition that differs from an earlier definition of its entity."""
         for page in self.pages('import_entity', 'entity_id'):
             entities = [entity for entity, in page if self.db.execute(
                 'SELECT 1 FROM import_word WHERE entity_id=? LIMIT 1', (entity,)).fetchone()]
             meanings, forms = [], []
             for entity in entities:
-                meaning, entity_forms = self.meaning(entity)
-                meanings.append(meaning)
+                given, entity_forms, differ = self.meanings(entity)
+                meanings += given
                 forms += entity_forms
+                if disagreements is not None:
+                    for language, text, passage, first, first_passage in differ:
+                        where, first_where = (self.db.execute('SELECT locator FROM import_passage WHERE passage_id=?',
+                                                              (p,)).fetchone()[0] for p in (passage, first_passage))
+                        disagreements.append((where, f'two definitions of {entity} in the language {language} disagree: '
+                                                     f'"{first}" from {first_where}, "{text}" from {where}. The '
+                                                     'knowledge base holds one meaning for each definition'))
             yield meanings, forms
+
+
+def _import_gaps(db, edition):
+    """The rows of src_review_gap of edition that a code import wrote: (gap_key, gap_id, locator, resolution)."""
+    if not ontology._columns(db, 'src_review_gap'):
+        return []
+    return db.execute("SELECT gap_key,gap_id,locator,resolution FROM src_review_gap WHERE edition_id=? AND "
+                      "json_extract(finding_json,'$.step')='import'", (edition,)).fetchall()
+
+
+def write_gaps(db, edition, source_id, source_sha256, review_sha256, totals):
+    """Write the staged gaps (import_gap) as rows of src_review_gap, and set the resolution of each stored gap of a
+    code import of the edition that this import gives no more. A gap that comes back is open again. Result: the count
+    of the staged gaps."""
+    stored = {key: resolution for key, _, _, resolution in _import_gaps(db, edition)}
+    count = db.execute('SELECT count(*) FROM import_gap').fetchone()[0]
+    ordinal = (db.execute('SELECT max(ordinal) FROM src_review_gap WHERE edition_id=? AND source_sha256=? AND '
+                          'review_sha256=?', (edition, source_sha256, review_sha256)).fetchone()[0] if stored else None)
+    ordinal, last = -1 if ordinal is None else ordinal, 0
+    while rows := db.execute('SELECT ord,gap_key,gap_id,locator,reason FROM import_gap WHERE ord>? ORDER BY ord LIMIT ?',
+                             (last, BATCH_ROWS)).fetchall():
+        last, gaps = rows[-1][0], []
+        for _, key, gap_id, locator, reason in rows:
+            if key not in stored:
+                ordinal += 1
+                gaps.append(dict(gap_key=key, edition_id=edition, source_id=source_id, source_sha256=source_sha256,
+                                 review_sha256=review_sha256, ordinal=ordinal, gap_id=gap_id, locator=locator,
+                                 finding_json=json.dumps(dict(step='import', gap_id=gap_id, reason=reason),
+                                                         ensure_ascii=False)))
+        _load(db, dict(review_gaps=gaps), totals)
+    given = {key for key, in db.execute('SELECT gap_key FROM import_gap')}
+    text = f'a later import of the source gives no such gap: source SHA-256 {source_sha256}, rules SHA-256 {review_sha256}'
+    changes = [(key, None if key in given else text) for key, resolution in stored.items()
+               if (resolution is None) != (key in given)]
+    if changes:
+        db.commit()
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            for key, resolution in changes:
+                row_write.write(db, 'src_review_gap', changes=dict(resolution=resolution), where='gap_key=?', params=(key,))
+    return count
 
 
 def _content(db, table, where, params):
@@ -847,8 +1007,10 @@ def withdraw_stale_forms(db, section_id):
 def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schema):
     """Import the row file of the manifest entry entry into the database db_path (module text). source_entry: the
     entry of the source list (key language). schema: the result of source_schema (a fixed schema or map). The
-    caller writes the section row sec:ID. Result: dict(rows, failed, entities, meanings, forms, facts, inserted,
-    closed). ValueError for a map with a status that blocks the import (map_blocks) or another source_sha256: no row
+    caller writes the section row sec:ID. Result: dict(rows, failed, failed_values, entities, meanings, forms, facts,
+    inserted, closed, changed_annotations, disagreements, gaps): failed counts the rows without a record,
+    failed_values the values without a record, disagreements the definitions that differ from an earlier one, and gaps
+    the rows of src_review_gap of this import. ValueError for a map with a status that blocks the import (map_blocks) or another source_sha256: no row
     goes into the database. The lines of the error document of an earlier import of the source go away first."""
     source_id = entry['id']
     clear_errors(out, 'import', source_id)
@@ -878,7 +1040,7 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
                                   for name in tables}
         for row in extract.read_row_file(Path(out) / entry['rows']):
             if row['table'] in failed_tables:
-                yield row['locator'], RowError(failed_tables[row['table']])
+                yield row['locator'], RowError(failed_tables[row['table']]), row['columns']
                 continue
             try:
                 if schema == 'map':
@@ -887,9 +1049,11 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
                     record = FIXED[schema](rules, row, tables[row['table']]['columns'])
             except RowError as error:
                 record = error
-            yield row['locator'], record
+            yield row['locator'], record, row['columns']
 
-    return _import(db_path, out, entry, language, domain_id, records)
+    review = map_path(kb_folder, source_id) if schema == 'map' else Path(__file__)
+    return _import(db_path, out, entry, language, domain_id, records, extract.sha256_file(review),
+                   [name for name, rule in table_rules.items() if rule.used and rule.kind is None])
 
 
 def filled_columns(out, entry):
@@ -923,10 +1087,12 @@ def import_sssom_rdf(db_path, out, entry, source_entry, source_path, domain_id):
                 record = mapping_record(rules, mapping_set, values)
             except RowError as error:
                 record = error
-            yield rdf_locator(source_path, number), record
+            yield rdf_locator(source_path, number), record, [
+                (key, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str))
+                for key, value in values.items()]
 
     try:
-        result = _import(db_path, out, entry, language, domain_id, records)
+        result = _import(db_path, out, entry, language, domain_id, records, extract.sha256_file(Path(__file__)))
     finally:
         mappings.close()
     result['skipped_triples'] = mappings.other_triples
@@ -938,32 +1104,65 @@ def import_sssom_rdf(db_path, out, entry, source_entry, source_path, domain_id):
     return result
 
 
-def _import(db_path, out, entry, language, domain_id, records):
-    """The load of the records of one source (module text, Memory and New import). records(rules): an iterator of
-    (locator, record), with record a record dict, None (no record) or a RowError (one line of the error document).
-    Result: as import_source."""
+def _import(db_path, out, entry, language, domain_id, records, review_sha256, tables_without_kind=()):
+    """The load of the records of one source (module text, Memory, New import and Missing information).
+    records(rules): an iterator of (locator, record, columns), with record a record dict, None (no record) or a
+    RowError, and columns the (column, value) pairs of the row. review_sha256: the SHA-256 of the rules of the import
+    (the map file, else this module). tables_without_kind: the tables of the map without kb:kind. Result: as
+    import_source."""
     source_id = entry['id']
     section_id = 'sec:' + source_id
     as_of = _as_of(db_path)
-    totals, failed = {}, 0
+    totals, failed, failed_values = {}, 0, 0
     with closing(ontology.open_db(db_path, 'load')) as connection:
         prefixes = dict(connection.execute('SELECT prefix,iri FROM kb_namespace'))
-        if not connection.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
+        edition = connection.execute('SELECT edition_id FROM document_section WHERE section_id=?',
+                                     (section_id,)).fetchone()
+        if not edition:
             raise ValueError(f'no document_section {section_id}: write the section row before the import')
+        edition = edition[0]
         ontology.add_support_table(connection)
         rules = Rules(source_id, language, prefixes)
         staging = Staging(connection, section_id, domain_id)
         failures, count = [], 0
-        for locator, record in records(rules):
+        # The passages whose summary an earlier import wrote: the summary follows the present text of the row.
+        texts = {locator for _, gap_id, locator, _ in _import_gaps(connection, edition) if gap_id == 'row_without_record'}
+
+        def gap(gap_id, locator, reason):
+            failures.append((locator, reason))
+            connection.execute('INSERT OR IGNORE INTO import_gap(gap_key,gap_id,locator,reason) VALUES (?,?,?,?)', (
+                identity('gap', source_id, entry['source_sha256'], review_sha256, gap_id, locator, reason), gap_id,
+                locator, reason))
+
+        for locator, record, columns in records(rules):
             count += 1
             if isinstance(record, RowError):
-                failures.append((locator, str(record)))
+                failed += 1
+                staging.passage(locator, row_text(columns))
+                gap('row_without_record', locator, f'{record}. {ROW_EFFECT}')
             elif record is not None:
-                staging.add(record, staging.passage(locator))
+                staging.add(record, staging.passage(locator, row_text(columns) if locator in texts else None))
+                for reason in record['errors']:
+                    failed_values += 1
+                    gap('value_without_record', locator, reason)
             if len(failures) >= BATCH_ROWS:
-                failed += append_errors(out, 'import', source_id, failures)
-                failures = []
-        failed += append_errors(out, 'import', source_id, failures)
+                append_errors(out, 'import', source_id, failures)
+                failures.clear()
+        for gap_id, locator, reason in rules.gaps():
+            gap(gap_id, locator, reason)
+        # A stored entity keeps its kind. The column takes no empty value for a new entity.
+        unknown = [entity for entity, kind in connection.execute(
+            'SELECT i.entity_id,k.kind FROM import_entity i LEFT JOIN kb_entity k USING(entity_id) WHERE i.kind IS NULL '
+            'ORDER BY i.ord') if kind in (None, 'class')]
+        connection.execute("UPDATE import_entity SET kind=coalesce((SELECT k.kind FROM kb_entity k WHERE "
+                           "k.entity_id=import_entity.entity_id),'class') WHERE kind IS NULL")
+        if unknown:
+            cause = (f"the map states no kb:kind for {', '.join(tables_without_kind)}" if tables_without_kind else
+                     'the source states no subject_type or object_type that gives a kind')
+            gap('entity_without_kind', 'kb_entity.kind',
+                f'the kind of {len(unknown)} entities is unknown, for example {unknown[0]}: {cause}. The column '
+                'kb_entity.kind takes no empty value and holds class for them')
+        append_errors(out, 'import', source_id, failures)
         # The meaning IDs of the new import, then the records of an earlier import that the new import gives no more.
         ontology.use_as_of(connection, as_of)
         meanings_given = forms_given = 0
@@ -971,9 +1170,19 @@ def _import(db_path, out, entry, language, domain_id, records):
             connection.executemany('INSERT OR IGNORE INTO import_meaning VALUES (?)', [(m['meaning_id'],)
                                                                                        for m in meanings])
         closed = close_stale(connection, section_id, as_of, totals)
-        for page in staging.pages('import_passage', 'passage_id,locator'):
-            _load(connection, dict(passages=[dict(passage_id=pid, section_id=section_id, ordinal=0, locator=locator)
-                                             for pid, locator in page]), totals)
+        for page in staging.pages('import_passage', 'passage_id,locator,summary'):
+            _load(connection, dict(passages=[dict(passage_id=pid, section_id=section_id, ordinal=0, locator=locator,
+                                                  summary=summary) for pid, locator, summary in page]), totals)
+        if texts:
+            changed = connection.execute(
+                'SELECT i.summary,i.passage_id FROM import_passage i JOIN src_source_passage p USING(passage_id) '
+                'WHERE i.summary IS NOT NULL AND p.summary<>i.summary').fetchall()
+            connection.commit()
+            with connection:
+                connection.execute('BEGIN IMMEDIATE')
+                for summary, pid in changed:
+                    row_write.write(connection, 'src_source_passage', changes=dict(summary=summary),
+                                    where='passage_id=?', params=(pid,))
         for page in staging.pages('import_entity', 'entity_id,iri,kind'):
             _load(connection, dict(entities=[dict(entity_id=e, iri=iri, kind=kind) for e, iri, kind in page]), totals)
         changed = []
@@ -986,7 +1195,8 @@ def _import(db_path, out, entry, language, domain_id, records):
             changed += update_annotations(connection, section_id, [(f, json.loads(record)) for f, record in page
                                                                    if f in stored])
         failed_changes = append_errors(out, 'import', source_id, changed)
-        for meanings, forms in staging.meaning_pages():
+        disagreements = []
+        for meanings, forms in staging.meaning_pages(disagreements):
             meanings_given += len(meanings)
             forms_given += len(forms)
             ids = [m['meaning_id'] for m in meanings]
@@ -1005,11 +1215,13 @@ def _import(db_path, out, entry, language, domain_id, records):
                 for meaning in held:
                     ontology.merge_meaning_values(connection, meaning)
         withdrawn = withdraw_stale_forms(connection, section_id)
+        append_errors(out, 'import', source_id, disagreements)
+        gaps = write_gaps(connection, edition, source_id, entry['source_sha256'], review_sha256, totals)
         entities = connection.execute('SELECT count(*) FROM import_entity').fetchone()[0]
         facts = connection.execute('SELECT count(*) FROM import_fact').fetchone()[0]
-    return dict(rows=count, failed=failed, entities=entities, meanings=meanings_given, forms=forms_given, facts=facts,
+    return dict(rows=count, failed=failed, failed_values=failed_values, entities=entities, meanings=meanings_given, forms=forms_given, facts=facts,
                 inserted=totals, closed=dict(facts=closed[0], meanings=closed[1], forms=withdrawn),
-                changed_annotations=failed_changes)
+                changed_annotations=failed_changes, disagreements=len(disagreements), gaps=gaps)
 
 
 def update_annotations(db, section_id, facts):

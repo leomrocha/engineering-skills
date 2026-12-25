@@ -54,6 +54,10 @@ MIXED_TTL = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n'
 class SssomImportTest(unittest.TestCase):
     """One fixture file through kb/extract.py and kb/table_import.py into a new knowledge base."""
 
+    def errors(self):
+        """The error lines without the line of the entities without a kind."""
+        return [line for line in table_import.read_errors(self.out) if line['record'] != 'kb_entity.kind']
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -176,7 +180,7 @@ class SssomImportTest(unittest.TestCase):
         self.assertEqual([(item['record_id'], item['mapping_justification'])
                           for item in annotations[table_import.RECORDS]],
                          [('RI:0000002', 'semapv:LexicalMatching'), ('RI:0000003', 'semapv:ManualMappingCuration')])
-        self.assertEqual(table_import.read_errors(self.out), [])
+        self.assertEqual(self.errors(), [])
 
     def test_two_negated_mappings_of_one_pair_keep_both_records(self):
         text = (TSV_HEAD + 'subject_id\tpredicate_id\tpredicate_modifier\tobject_id\tmapping_justification\n'
@@ -207,7 +211,8 @@ class SssomImportTest(unittest.TestCase):
                 'A:3\t\t\tskos:exactMatch\tB:3\t\t\n')
         result = self.run_import('e.sssom.tsv', text)
         self.assertEqual((result['rows'], result['failed']), (4, 3))
-        reasons = {error['record'].split(' ')[-1]: error['reason'] for error in table_import.read_errors(self.out)}
+        reasons = {error['record'].split(' ')[-1]: error['reason'].removesuffix('. ' + table_import.ROW_EFFECT)
+                   for error in self.errors()}
         self.assertEqual(reasons, {
             '{"row":1}': 'a mapping with a literal or sssom:NoTermFound on each side: no entity for the fact',
             '{"row":2}': 'no value of the column predicate_id',
@@ -222,19 +227,19 @@ class SssomImportTest(unittest.TestCase):
         result = self.run_import(name, TSV_HEAD + row.format('0.95'))
         self.assertEqual(result['changed_annotations'], 1)
         self.assertEqual(self.facts()[('A:1', 'skos:exactMatch', 'B:1', 'entity')]['confidence'], 0.95)
-        [error] = table_import.read_errors(self.out)
+        [error] = self.errors()
         self.assertEqual(error['record'], name + ' {"row":1}')
         self.assertIn('fact A:1 skos:exactMatch B:1: the new import gives other annotations', error['reason'])
         self.assertIn('"confidence":0.7', error['reason'])
         result = self.run_import(name, TSV_HEAD + row.format('0.95'))
         self.assertEqual(result['changed_annotations'], 0)
-        self.assertEqual(table_import.read_errors(self.out), [])
+        self.assertEqual(self.errors(), [])
 
     def test_rdf_triples_outside_the_mapping_set_give_one_line_of_the_error_document(self):
         result = self.run_import('mixed.ttl', MIXED_TTL)
         self.assertEqual((result['rows'], result['failed'], result['skipped_triples']), (1, 0, 2))
         self.assertEqual(list(self.facts()), [('A:1', 'skos:exactMatch', 'B:1', 'entity')])
-        [error] = table_import.read_errors(self.out)
+        [error] = self.errors()
         self.assertEqual(error['record'], 'mixed.ttl')
         self.assertTrue(error['reason'].startswith('2 triples outside the SSSOM mapping set nodes'))
 
