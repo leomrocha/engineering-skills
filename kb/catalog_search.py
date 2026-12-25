@@ -26,7 +26,7 @@ from external_sources import PROVIDERS, query_edition
 from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
-from search_index import LANGUAGE_TAG, WORD, _normalize, _open_layers, language_condition, register_normalized
+from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, _open_layers, language_condition, register_normalized
 import search_recovery
 from settings import count_limit
 
@@ -540,6 +540,16 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
     result.update(detail='references', sources=[reference_state(row) for row in states],
                   linked=[], links=[], link_expansion='deferred')
     result.pop('link_page', None)
+    if result.get('absent_words') and wire_limit is not None:
+        # The statements take at most half of the reply, so that the matches keep a place.
+        from resource_mcp import result_bytes
+        words = result['absent_words']
+        least, most = 0, len(words) + 1
+        while most - least > 1:
+            middle = (least + most) // 2
+            least, most = (middle, most) if result_bytes(words[:middle]) <= wire_limit / 2 else (least, middle)
+        if least < len(words):
+            result.update(absent_words=words[:least], absent_words_total=len(words))
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
@@ -776,6 +786,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     if not args['_requested'] and 'sources' not in args:
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
+    if result.get('absent_words'):
+        result['absent_words'] = [absent_word(row, asked, result['matches']) for row in result['absent_words']]
     from mcp_catalog import published_copy
     for state in result['sources']:
         state.update(published_copy(catalog.get(state['kb']), databases))
@@ -784,6 +796,26 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         return result
     return excerpts.add_excerpts(compact_search_result(dict(result), wire_limit, asked), databases, result['matches'], asked, wire_limit,
                                  lambda limit: compact_search_result(dict(result), limit, asked))
+
+
+# The arguments that name a place in one reply. A call with another search text starts at the first match.
+PLACES = ('offset', 'snapshot', 'link_offset', 'related_offset', 'recovery_offset')
+
+
+def absent_word(row, args, matches):
+    """The statement on one word of the request that no searched source holds, with the call for its similar word."""
+    word, similar = row['word'], row.get('suggestion')
+    text = f"No record of {', '.join(row['sources'])} holds the word \"{word}\"."
+    if row['spelled_in']:
+        text += f" The source {', '.join(row['spelled_in'])} holds it, so the word has a correct spelling."
+    if similar:
+        text += f" The similar word \"{similar['word']}\" gives {similar['documents']} matches, and next_call searches it."
+        similar = dict(similar, next_call=dict(tool='search_kbs', arguments={**{
+            name: value for name, value in args.items() if name not in PLACES and not name.startswith('_') and (name, value) != ('mode', 'typo')},
+            'term': similar['word']}))
+    if any(match.get('match_explanation', {}).get('corrected') for match in matches):
+        text += ' A match with match_explanation.corrected holds the corrected text and not the typed text.'
+    return dict(word=word, sources=row['sources'], text=text, spelled_in=row['spelled_in'], **({'suggestion': similar} if similar else {}))
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
@@ -1782,7 +1814,12 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
 
+    files=args.get('_files') or {}      # alias -> file of each configured local source
     word_holders={}         # (alias, word) -> the answer of word_held
+    spellings={}            # word -> the alias of a configured source that holds it, or None
+    def spelled(word,late):
+        if word not in spellings: spellings[word]=search_recovery.spelled({alias:path for alias,path in files.items() if alias not in selected},word,late)
+        return spellings[word]
     def word_held(other,word,late,step_end):
         """True when a searched source holds a word, False when it does not, and None without a complete answer."""
         info=catalog.get(other,{});ask=dict(term=word,mode='auto',_cancel_event=cancel_event)
@@ -1808,8 +1845,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return held
 
     def other_versions(alias):
-        """The other sources of the request with their versions. A correction depends on their words."""
-        return [[other,args.get('_versions',{}).get(other)] for other in selected if other!=alias]
+        """The other sources of the request with their versions. A correction depends on their words, and on the word index of
+        each configured file."""
+        return [*([other,args.get('_versions',{}).get(other)] for other in selected if other!=alias),
+                *([other,_file_revision(index) if (index:=_cache_path(path)).is_file() else None] for other,path in files.items())]
 
     def search_source(db,alias,info):
         """Return the ranking and the state of one source."""
@@ -1881,6 +1920,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         lexical,hits,lexical_state,word_rules=[],None,dict(kb=alias,index='skipped',count=0,has_more=False),{}
         corrected,fixed=None,None       # the state of the correction, and the matches of the corrected text
         compared=False                  # True when the reply depends on the words of the other sources
+        similar={}                      # typed word with a correct spelling -> the nearest word of this source
         def whole(rules):
             """The keys of the word rules that say: the record holds each word of the text."""
             return {key for key,rule in rules.items() if rule not in {ANY,ANY_BEGINNING}}
@@ -1892,8 +1932,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             now=time.monotonic();step_end=now+max(0,source_deadline[0]-now)/4
             late=lambda:source_stopped() or time.monotonic()>=step_end
             partly,absent,unsure=None,{},[]
-            def elsewhere(word):
-                """True when another searched source holds the word, so the word is no typing error."""
+            def searched_elsewhere(word):
+                """True when another searched source holds the word or gives no complete answer."""
                 nonlocal compared
                 compared=True
                 silent=[]
@@ -1906,6 +1946,16 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     if word_holders[other,word] is None: silent.append((other,word))
                 unsure.extend(silent)
                 return bool(silent)
+            def elsewhere(word):
+                """True when another source holds the word, so the word is no typing error. The mode typo asks for similar words, so
+                it reads the searched sources only."""
+                if searched_elsewhere(word): return True
+                if mode=='typo' or not spelled(word,late): return False
+                if word not in similar:
+                    similar[word]=None
+                    with limited([db],late): found=search_recovery.corrected_words(db,word,late)
+                    if found: similar[word]=found[1].get(word)
+                return True
             def undecided():
                 """The state of a request whose words another searched source did not judge."""
                 other,word=unsure[0]
@@ -1959,7 +2009,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 partly=partly or value(rows,page_rows)
             # Records with some of the corrected words follow only when the typed text gives no record at all.
             if partly and mode!='typo' and not lexical and not (match and match['rows']) and (partly[1][0] or partly[1][3]) and not any(
-                    elsewhere(word) for word in dict.fromkeys(re.findall(r'[^\W_]+',term)) if _normalize(word) not in QUESTION_WORDS):
+                    searched_elsewhere(word) for word in dict.fromkeys(re.findall(r'[^\W_]+',term)) if _normalize(word) not in QUESTION_WORDS):
                 corrected,fixed=partly
             elif unsure: corrected=undecided()
         def join():
@@ -2156,6 +2206,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if corrected:
             late_words=corrected.pop('_stopped',False)
             state['corrected']=corrected;ranking.corrected={key for key,place in first.items() if place}
+        nearest_words={**((corrected or {}).get('words') or {}),**{word:other for word,other in similar.items() if other}}
+        if nearest_words: state['_similar']=nearest_words
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
                      _compared=compared,
@@ -2257,6 +2309,40 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return dict(sources=states,identities=[(alias,*row[4]) for alias,ranking in rankings.items() for row in ranking.order])
     if deadline<math.inf:
         deadline=time.monotonic()+LINK_SECONDS          # the records and the links of the page have their own time
+    similar={}
+    for state in states:
+        for word,other in state.pop('_similar',{}).items(): similar.setdefault(word,{})[state['kb']]=other
+    def absent_words():
+        """The words of the request that no searched source holds, each with a similar word of these sources."""
+        if mode not in {'auto','hybrid','typo'} or not term.strip() or any(
+                rule not in {ANY,ANY_BEGINNING} for ranking in rankings.values() for rule in getattr(ranking,'word_rules',{}).values()) and not similar:
+            return []
+        now=time.monotonic();step_end=now+(SOURCE_SECONDS if deadline==math.inf else max(0,deadline-now))/4
+        late=lambda:stopped() or time.monotonic()>=step_end
+        result=[]
+        for word in dict.fromkeys(WORD.findall(term.replace('\0',' '))):
+            if _normalize(word) in QUESTION_WORDS or UNSPACED_SCRIPT.search(word): continue
+            for alias in selected:
+                if word_holders.get((alias,word)) is None:
+                    try: word_holders[alias,word]=word_held(alias,word,late,step_end)
+                    except (OSError,ValueError,KeyError,sqlite3.Error): word_holders[alias,word]=None
+                if word_holders[alias,word] is not False: break         # the source holds the word, or it gave no complete answer
+            else:
+                row=dict(word=word,sources=[alias for alias in selected if alias in rankings or alias in PROVIDERS],spelled_in=list(filter(None,[spelled(word,late)])))
+                if not row['sources']: continue
+                counts={}
+                for other in dict.fromkeys(similar.get(word,{}).values()):
+                    left=max(0,step_end-time.monotonic())
+                    found=search_bounded(databases,catalog,{**{name:value for name,value in args.items() if name not in (
+                        'offset','link_offset','role_text')},'term':other,'mode':'auto','_identities':True,'_typed':True,'_seconds':left},
+                        dispatch,records,None,None)
+                    counts[other]=len(found['identities'])
+                if counts:
+                    best=max(counts,key=lambda other:(counts[other],other))
+                    row['suggestion']=dict(word=best,documents=counts[best])
+                result.append(row)
+        return result
+    absent=absent_words()
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.
     local=sum(map(len,rankings.values()));total=local+len(provider_rows)       # the provider records stand last
     # The matches with an exact quantity of all sources come before the other matches of all sources.
@@ -2434,7 +2520,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                 'The language "und" selects them.')))
         if action:
             state['action']=action
-    result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
+    result=dict(**({'absent_words':absent} if absent else {}),requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
                           next_offset=offset+shown if has_more else None))

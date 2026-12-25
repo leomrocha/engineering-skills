@@ -4,7 +4,7 @@ search_kbs and the list tools of kb/mcp_catalog.py call recover() for a request 
 present search (catalog_search.search_bounded) with other arguments. The module holds no index and writes nothing. A
 recovered record is no match of the request: it has the step that found it, the stored form or link, and its limit.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import chain
 import json
 import re
@@ -16,7 +16,7 @@ from catalog_ranking import UNSPACED_SCRIPT
 from discovery import QUESTION_WORDS, _uppercase_form, _words, expand_query, form_entities, form_runs, word_runs
 from external_sources import PROVIDERS
 from file_cache import file_value
-from search_index import _edit_distance_one_transposition, _letters, _normalize, _open_layers, register_normalized
+from search_index import INDEX_VERSION, _cache_path, _edit_distance_one_transposition, _letters, _normalize, _open_layers, register_normalized
 from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -152,6 +152,28 @@ def holds_word(source, word, stopped):
         return None if count is None else count > 0
     finally:
         index.close()
+
+
+def spelled(files, word, stopped=lambda: False):
+    """The first alias of files (alias -> path) whose word index holds a word, or None.
+
+    The function reads the word index of each file and opens no knowledge base. A file without an index of the present
+    version gives no answer. The word index holds no private record."""
+    word = _normalize(word)
+    for alias, path in files.items():
+        if stopped():
+            return None
+        try:
+            index = _cache_path(path)
+            if not path.is_file() or not index.is_file() or any(index.with_name(index.name + end).exists() for end in ('-wal', '-shm')):
+                continue
+            with closing(sqlite3.connect(index.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+                if (db.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or (None,))[0] == INDEX_VERSION and db.execute(
+                        'SELECT 1 FROM search_term WHERE term=?', (word,)).fetchone():
+                    return alias
+        except (OSError, sqlite3.Error):
+            continue
+    return None
 
 
 def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word: False):

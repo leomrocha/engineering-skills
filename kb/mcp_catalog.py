@@ -108,7 +108,9 @@ CATALOG_TOOLS = {
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
                    'With detail references, excerpt gives the text of a match around the words of term; excerpt_total counts the '
                    'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
-                   'A word that no searched source holds gets the nearest stored word: corrected in the source state names it, '
+                   'absent_words stands before matches and names each word of term that no searched source holds, with the similar '
+                   'stored word in suggestion, its count and its call. '
+                   'A word that no configured source holds gets the nearest stored word: corrected in the source state names it, '
                    'match_explanation.corrected marks its matches, and mode phrase searches the typed text only. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
                    'and stand outside the matches, each with its source and the reason of the relation. '
@@ -1642,6 +1644,10 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
         local_models.warm(local_files)
 
+        def word_files(paths, plan):
+            """The configured local files whose word index can say that a word has a correct spelling. The search opens none of them."""
+            return {alias: path for alias, path in paths.items() if path is not None and (not plan or plan.routes[alias].local)}
+
         def compact_dispatch(name, args, observe, started, until):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
@@ -1706,7 +1712,8 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
                 operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
-                result = operation(scoped_readers, name, waited(args, started, until))
+                given = waited(args, started, until)
+                result = operation(scoped_readers, name, dict(given, _files=word_files(paths, plan)) if name == 'search_kbs' else given)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(scoped_catalog.get(args['kb']), scoped_readers))
                 if compact_permission() != permitted:
@@ -1736,7 +1743,10 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             if compact or 'source_revision' in args:
                 return compact_dispatch(name, args, observe, started, until)
             with current(called_aliases(name, args), again=name == 'list_kbs', until=until) as (entries, readers, permitted):
-                result = full_dispatch(entries, readers, permitted, name, waited(args, started, until), observe)
+                given = waited(args, started, until)
+                if name == 'search_kbs':
+                    given = dict(given, _files=word_files(metadata[1], storage))
+                result = full_dispatch(entries, readers, permitted, name, given, observe)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(entries.get(args['kb']), readers))
                 return result
