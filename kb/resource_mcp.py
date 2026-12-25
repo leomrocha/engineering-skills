@@ -58,8 +58,10 @@ CASE_TOOLS = {
                      'that use it (used_by): it is no current evidence. Without as_of each stored record counts, dated lists the '
                      'used records with a start or an end date, and note says that the question names no date. '
                      'The call runs the rules again and never reads a stored '
-                     'conclusion. Continue with page.next_offset and '
-                     'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
+                     'conclusion. limited_by_exceptions names each conclusion that holds only on the days outside an exception, '
+                     'and unread_exception_dates each hand-written rule that reads an exception with dates as a fact of every day. '
+                     'A page holds a part of conclusions, questions and withdrawn; each other list is complete in every page. '
+                     'Continue with page.next_offset and page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                      'decides. Call answer_goal for the reasons of one statement.',
                      'observations as_of limit offset snapshot', 'observations'),
 }
