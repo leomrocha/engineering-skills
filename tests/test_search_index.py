@@ -1,7 +1,9 @@
 """Exercise the explicit FTS5 sidecar writer and bounded read-only search path."""
+from contextlib import closing
 import os
 import json
 from pathlib import Path
+import random
 import sqlite3
 import sys
 import tempfile
@@ -15,7 +17,7 @@ from catalog_search import search_kbs
 from mcp_catalog import catalog_dispatch, capabilities, records
 from mcp_catalog import CATALOG_TOOLS
 from resource_mcp import tools_list, validate_arguments
-from search_index import build_index, search
+from search_index import _edit_distance_one_transposition, build_index, near_terms, search
 
 
 def make_source(path):
@@ -126,6 +128,32 @@ class SearchIndexTests(unittest.TestCase):
         for term in ('xxxring','be','motorcycle'):
             with self.subTest(term=term):
                 self.assertEqual(search(self.db,'fixture',dict(term=term,mode='typo',page_size=10))[0],[])
+
+    def test_the_walk_through_the_sorted_terms_finds_each_near_term(self):
+        chance=random.Random(3)
+        for letters in ('ab','abcdefgh','a\u00e9\u8a9e\ud7ff\ue000\U0010ffff'):
+            def word(longest): return ''.join(chance.choice(letters) for _ in range(chance.randint(1,longest)))
+            terms=sorted({word(7) for _ in range(300)})
+            with closing(sqlite3.connect(':memory:')) as db:
+                db.execute('CREATE TABLE search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL)')
+                db.executemany('INSERT INTO search_term VALUES(?,1)',[(term,) for term in terms])
+                for typed in [word(9) for _ in range(20)]:
+                    for maximum in range(4):
+                        with self.subTest(typed=ascii(typed),maximum=maximum):
+                            distances=[(term,_edit_distance_one_transposition(typed,term)) for term in terms]
+                            self.assertEqual(list(near_terms(db,typed,maximum)),[pair for pair in distances if pair[1]<=maximum])
+
+    def test_the_walk_reads_a_small_part_of_a_large_vocabulary_and_stops_on_request(self):
+        reads=[]
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL)')
+            db.executemany('INSERT INTO search_term VALUES(?,1)',[(f'{number:06d}',) for number in range(100000)])
+            db.set_trace_callback(reads.append)
+            self.assertEqual(len(list(near_terms(db,'054321',1))),1+5*9+4)      # itself, a replaced digit after the first 0, an exchange after it
+            self.assertLess(len(reads),1000)
+            reads.clear()
+            list(near_terms(db,'054321',2,lambda: True))
+            self.assertLess(len(reads),300)
 
     def test_object_entity_forms_are_indexed_for_fact_search(self):
         rows,state=search(self.db,'fixture',dict(term='渡りあご工法',mode='exact',language='ja',page_size=10))

@@ -85,7 +85,7 @@ The `mode` field accepts:
 - `prefix`: match query-token prefixes.
 - `substring`: match indexed three-character substrings. A shorter term scans the stored text of the index.
 - `wildcard`: apply `*` and `?` within terms after the trigram index narrows candidates. A pattern without a run of three literal characters scans the stored text of the index.
-- `typo`: find vocabulary terms within one edit for query words up to five characters and within two edits for longer query words, then rank document candidates with BM25. The search compares each query word with the whole vocabulary and keeps every term with the smallest distance. Loose matching can return false positives. With the search index ready, this mode also searches the corrected words of "Corrected words" in the page records.
+- `typo`: find vocabulary terms within one edit for query words up to five characters and within two edits for longer query words, then rank document candidates with BM25. The search covers the whole vocabulary and keeps every term with the smallest distance. It reads the sorted terms and passes over each beginning that is too far from the query word (`near_terms` in `kb/search_index.py`): in a vocabulary of 14 million terms, a word took 0.02 to 0.7 seconds. Loose matching can return false positives. With the search index ready, this mode also searches the corrected words of "Corrected words" in the page records.
 
 ### Corrected words
 
