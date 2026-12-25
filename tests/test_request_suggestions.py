@@ -171,7 +171,9 @@ class HookTests(unittest.TestCase):
         for part in ("mechanical-engineer", "Question type: cause", "grants no permission", "The owner decides"):
             self.assertIn(part, text)
         self.assertNotIn(prompt, text)
-        self.assertLess(operations.hook_size(reply), 700)
+        work, suggestion = text.split("\n", 1)
+        self.assertTrue(work.startswith("Work instructions: "))
+        self.assertLess(operations.hook_size(operations.hook_context(suggestion)), 700)
 
     def test_hook_switch_removes_the_suggestion(self):
         cli.control(self.store, "/eng_sk_hook off")
