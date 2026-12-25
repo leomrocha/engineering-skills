@@ -78,6 +78,12 @@ class RunnerTests(unittest.TestCase):
                             '        self.assertNotIn(str(Path(scripts.package.__file__).parent), sys.path)\n')
         self.run_suite(code=0)
 
+    def test_a_module_imports_the_module_of_the_same_name_in_tests(self):
+        path = self.module('run_tests', '    def test_a(self): self.assertEqual(RUNNER.name, "run_tests.py")\n')
+        path.write_text(f'import sys\nsys.path.insert(0, {str(ROOT / "tests")!r})\nfrom test_run_tests import RUNNER\n'
+                        + path.read_text())
+        self.assertIn('1 modules, 1 tests, 0 problems', self.run_suite(code=0))
+
     def test_no_test_and_an_absent_path_are_no_success(self):
         self.assertIn('No test ran', self.run_suite(code=1))
         self.assertIn('no test file or folder', self.run_suite(code=2, paths=[self.folder / 'gone']))
