@@ -149,14 +149,22 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
    - `fact`: the fields `fact_id`, `subject`, `predicate`, `object`, `alias` (each written form of its entities) and `annotations` (the public values, in the order of their names).
 
-   The server cannot report an absent row of this table: a search then finds the record by its other texts only. A writer changes `revision` in the transaction of its change.
+   A search takes its candidates from this table. The records, the order, the counts and the word corrections come from the tables of the records, so a text of a hidden record changes no reply. The server cannot report an absent row of this table: a search then misses the record when no other text holds a word of the request. A writer changes `revision` in the transaction of its change.
 
    A reader role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A writer role needs `CREATE` on the database, and it owns the schema of the profile with its tables. A call sends the words of its search to this server.
+
+   Row rules of the server (row-level security) hide single records. A hidden record gives no match, count, suggestion or rank. A link, a proof step or a rule that points to it is absent, and the proof of a derived fact then holds `incomplete` without the ID. A stored column of a visible record stays as it is, for example `passage_id` of a fact: hide the record to hide the column. The reply names the freshness of a derived fact `unknown` for such a role.
 
 
 6. **Check the limits.**
 
-   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record` and `search_kbs`. Each other tool refuses and names these tools. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
+   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record`, `meanings`, `impact`, `find_rules`, `answer_goal`, `consult_case`, `search_kbs` and `search_autocomplete`, with the replies of its file. A tool needs its tables: a collection without rules gives no `find_rules`. The tools of resources, page records, media records and private notes refuse and name the tools that work. A search names the kinds of the collection that it does not read in `kinds_not_supported`.
+
+   The knowledge server holds the visible records of a collection in its memory, and it writes none to the disk. A table arrives at its first use. The records stay for the next calls, until the revision or a right changes. With a row rule, each call reads its tables again. The first search counts the words of each visible record: 9 s for 300,000 records on one computer, and 0.4 s for the next search. A call whose time ends keeps the finished part, and the same call continues it. `time_limit` 0 sets no limit.
+
+   Search by meaning is off by default, as for a file (`eng_sk vectors on`). It needs the extension `vector` in the database, the vectors of `kb/collection_load.py vectors`, and the model of the knowledge base on this computer. The server compares each stored vector (`method`: `exact`). Without one of them the source names the cause, and the word search answers. The rules of `find_rules` have no vectors on a server, so their order uses the words.
+
+   `python -B benchmarks/server_search.py` compares a file and a server with invented records. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
 
    A runtime of an earlier version does not read `storage.json`. It answers from the files.
 
@@ -196,9 +204,9 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/ingest_loop.py --kb new-notes --work work --source-list work/sources.jsonl --error-log work/errors.jsonl --once
    ```
 
-   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. No tool searches these vectors on the server.
+   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. `search_kbs` compares these vectors in the modes `semantic` and `hybrid`.
 
-   The server computes no rules. The derived facts are those of the last run on a file.
+   The server stores no new conclusion. The stored derived facts are those of the last run on a file. `answer_goal` and `consult_case` run the rules again for one call.
 
    Each of these commands has an operation ID in its reply: `--operation-id ID`, or a new one. The server stores the ID with the change. When the answer of the server is lost, the command reads this receipt and gives `settled`. Without a connection it ends with the exit code 2 and `state`: `open` means that the result is unknown, and `not_started` means that the command wrote nothing. A command keeps no input for a later write.
 

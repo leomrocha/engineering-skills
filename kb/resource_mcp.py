@@ -241,13 +241,14 @@ def case_query(db, name, args, revision, today=None):
     if limit < 1 or offset < 0:
         raise ValueError('limit must be positive and offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    if before is None or not file:
+    copy = getattr(db, 'case', None)         # the working copy of a server collection gives its own connection
+    if before is None or not (file or copy):
         raise ValueError('database revision unavailable, repeat the call')
     request = {key: value for key, value in args.items() if key not in ('limit', 'offset', 'snapshot')}
     snapshot = _token([name, dict(request, as_of=day), today if day else None, before])      # ended compares with today
     if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
         raise ValueError(f'missing or stale {name} snapshot, restart at offset 0 without snapshot')
-    with closing(open_collection(file, 'case')) as own:
+    with copy() if copy else closing(open_collection(file, 'case')) as own:
         if name == 'answer_goal':
             with consult.Case(own, day, args.get('observations') or None, proofs=True) as case:
                 result = explain.answer(case, args['triple'], today)

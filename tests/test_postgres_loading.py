@@ -384,9 +384,8 @@ class Search(LoadCase):
         for (name, args), one, reply in zip(calls, file, replies):
             with self.subTest(name=name, args=args):
                 self.assertEqual(reply['copy']['name'], 'postgresql')
-                absent = set(reply['absent_fields'])
-                plain = lambda rows: [{key: value for key, value in row.items() if key not in absent} for row in (rows if isinstance(rows, list) else [rows])]
-                self.assertEqual(plain(one), plain(reply['result']))
+                self.assertNotIn('absent_fields', reply)
+                self.assertEqual(one, reply['result'])
 
 
 class Writer(LoadCase):
