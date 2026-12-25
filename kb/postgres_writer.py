@@ -125,6 +125,17 @@ def quoted(name):
     return sql.Identifier(name)
 
 
+def parameter_form(query):
+    """The query for a call with values: the driver reads a percent sign in a quoted name as the start of a parameter mark."""
+    from psycopg import sql
+    if isinstance(query, sql.Composed):
+        return sql.Composed(parameter_form(part) for part in query)
+    if isinstance(query, sql.Identifier):
+        text = query.as_string(None)
+        return sql.SQL(text.replace('%', '%%')) if '%' in text else query
+    return query
+
+
 def form(text, *values, **names):
     from psycopg import sql
     return sql.SQL(text).format(*values, **names)
@@ -209,6 +220,49 @@ def table_forms(schema, table):
                  'EXECUTE FUNCTION {0}.kb_guard()', quoted(schema), quoted(table['name']))], left
 
 
+def create_table(session, table):
+    """Create one record table in the transaction of the caller. A condition that the server cannot compute with the types of
+    the columns stays out with the other conditions of its table, and absent_checks names them."""
+    session.run('SAVEPOINT new_table')
+    try:
+        for statement in table_forms(session.schema, table)[0]:
+            session.send(statement)
+    except driver().Error as error:
+        if not table['checks'] or error.sqlstate not in ('42883', '42804', '42725', '22P02'):
+            raise session.fault(error) from None
+        session.run('ROLLBACK TO new_table')
+        for statement in table_forms(session.schema, dict(table, checks=[]))[0]:
+            session.run(statement)
+    session.run('RELEASE new_table')
+
+
+def absent_checks(session, tables):
+    """The conditions of the tables that the server does not test."""
+    held = {row['name'] for row in session.run('SELECT o.conname::text AS name FROM pg_constraint o JOIN pg_namespace n ON n.oid=o.connamespace '
+                                               "WHERE n.nspname=%s AND o.contype='c'", [session.schema])}
+    return [dict(name=table['name'], kind='check', reason='the server has no form for this condition: ' + text) for table in tables.values()
+            for name, (kind, text) in constraint_names(table).items() if kind == 'check' and name not in held]
+
+
+def same_types(session, tables):
+    """True when each column on the server has the type that the values of the file need."""
+    held = {(row['name'], row['field']): row['type'] for row in session.run(
+        'SELECT c.relname::text AS name,a.attname::text AS field,format_type(a.atttypid,NULL) AS type FROM pg_class c '
+        'JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid WHERE n.nspname=%s AND a.attnum>0', [session.schema])}
+    cut = sqlite_forms.server_name
+    return all(held.get((cut(name), cut(column['name']))) == column['kind'] for name, table in tables.items() for column in table['columns'])
+
+
+def next_rowid(session, table):
+    """The number that the next row without a rowid gets, or None for the start value of a new table."""
+    name, end = form('{}.{}', quoted(session.schema), quoted(table['name'])), 2**63 - 1
+    last = session.one(form('SELECT max(rowid) FROM {}', name))
+    if last == end:         # SQLite then takes a free number. Here it is the first one after the last gap
+        last = session.one(form('SELECT max(rowid) FROM (SELECT rowid,lead(rowid) OVER (ORDER BY rowid) AS next FROM {}) r '
+                                'WHERE next::numeric-rowid>1', name))
+    return int(last) + 1 if last is not None and last > 0 else None
+
+
 def reference_forms(schema, table):
     """The references of a table. NOT VALID keeps a stored row without its target, and a later write needs the target."""
     from psycopg import sql
@@ -226,7 +280,7 @@ def note_columns(table):
 def note_form(schema, table):
     from psycopg import sql
     return form('CREATE TRIGGER kb_note AFTER INSERT OR UPDATE OR DELETE ON {0}.{1} FOR EACH ROW EXECUTE FUNCTION {0}.kb_note({2})',
-                quoted(schema), quoted(table['name']), sql.SQL(',').join(map(sql.Literal, note_columns(table))))
+                quoted(schema), quoted(table['name']), sql.SQL(',').join(sql.Literal(sqlite_forms.server_name(name)) for name in note_columns(table)))
 
 
 def plain_index(schema, tables, statement):
@@ -292,6 +346,8 @@ class WriteSession(Session):
         if self.broken is not None:
             raise self.broken
         self.requests += 1
+        if values is not None:
+            query = parameter_form(query)
         cursor = self.db.cursor(row_factory=rows) if rows else self.db.cursor()
         try:
             with self.watch() as ended:
@@ -484,6 +540,8 @@ def value_cause(kind, value):
         return 'type'
     if kind == 'text' and '\0' in value:
         return 'nul'
+    if kind == 'double precision' and isinstance(value, int) and int(float(value)) != value:
+        return 'type'
     return 'type' if kind == 'bigint' and not -2**63 <= value < 2**63 else None
 
 
@@ -807,7 +865,8 @@ class ServerConnection:
     # The tables
 
     def read_layout(self):
-        self.origin = self.session.run('SELECT kind,name,content,position,table_name FROM kb_origin ORDER BY position')
+        self.origin = self.session.run('SELECT kind,name,content,position,table_name,xmin::text AS change FROM kb_origin ORDER BY position')
+        self.layout_mark = hashlib.md5(' '.join(row['change'] for row in sorted(self.origin, key=lambda row: (row['kind'], row['name']))).encode()).hexdigest()
         self.tables = {row['name']: dict(sqlite_forms.parse_table(row['content']), name=row['name']) for row in self.origin if row['kind'] == 'table'}
         sqlite_forms.resolve(self.tables)
         self.views = {row['name']: row['content'] for row in self.origin if row['kind'] == 'view'}
@@ -929,6 +988,9 @@ class ServerConnection:
         self.session.begin()
         self.in_transaction = True
         try:
+            # Another process can have changed the tables before this transaction got the lock.
+            if self.session.one('SELECT md5(string_agg(xmin::text,\' \' ORDER BY kind COLLATE "C",name COLLATE "C")) FROM kb_origin') != self.layout_mark:
+                self.read_layout()
             state = self.session.run('SELECT writer,generation,revision FROM kb_state')[0]
             if state['writer'] == 'postgresql':
                 if str(state['generation']) != str(self.session.generation):
@@ -961,8 +1023,9 @@ class ServerConnection:
             return self.control(word, sql)
         query, first = self.translate(sql)
         change = first not in ('select', 'with')
-        if change:
+        if change and not self.in_transaction:
             self.start()
+            query, _ = self.translate(sql)
         found = self.send(query, self.named(values), sql=sql)
         if change:
             self.total_changes += max(found.rowcount, 0)
@@ -991,7 +1054,9 @@ class ServerConnection:
         query, first = self.translate(sql)
         if first in ('select', 'with'):
             raise sqlite3.ProgrammingError('executemany takes a statement that changes rows')
-        self.start()
+        if not self.in_transaction:
+            self.start()
+            query, _ = self.translate(sql)
         found = self.send(query, rows, many=True, sql=sql)
         self.total_changes += max(found.rowcount, 0)
         return found
@@ -1083,7 +1148,9 @@ class ServerConnection:
 
         The server keeps the text of a word index and of a trigger for an export, and runs none of them.
 
-        A table that needs a change of its stored rows stops the command with the name of the step."""
+        A table that needs a change of its stored rows stops the command with the name of the step. The transaction begins
+        before the comparison of the tables, so two processes do not add the same table."""
+        self.start()
         texts = [script] if script else [(ROOT / file).read_text() for file in ('schema.sql', 'ontology.sql')]
         statements, wanted = [text for part in texts for text in sqlite_forms.script(part)], {}
         for text in statements:

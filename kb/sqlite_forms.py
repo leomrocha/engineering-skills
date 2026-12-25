@@ -22,6 +22,9 @@ KEYWORDS = set('''select from where and or not in exists as on using join left i
     all except intersect values into set insert update delete with recursive distinct case when then else end is null between like glob escape
     over partition desc asc nulls first last conflict do nothing cast default true false rows range unbounded preceding current row replace
     ignore'''.split())
+# Names of the columns that PostgreSQL gives to each table, and the length of a name on the server in bytes.
+SYSTEM_COLUMNS = {'tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'ctid'}
+NAME_BYTES = 63
 CLAUSE_ENDS = {'limit', 'offset', 'union', 'except', 'intersect', 'returning'}
 
 
@@ -125,6 +128,33 @@ def value_kind(declared):
     if any(part in text for part in ('REAL', 'FLOA', 'DOUB')):
         return 'double precision'
     return 'bigint'
+
+
+def server_name(name):
+    """The name as PostgreSQL stores it: the server cuts a longer name."""
+    return name.encode()[:NAME_BYTES].decode(errors='ignore')
+
+
+def name_fault(name, columns, tables):
+    """The reason for which the server cannot hold a table with these names beside the tables, or None."""
+    cut = [server_name(column) for column in columns]
+    if server_name(name) in map(server_name, tables):
+        return f'another table has the same first {NAME_BYTES} bytes of its name, and the server holds no more'
+    if len(set(cut)) < len(cut):
+        return f'two columns have the same first {NAME_BYTES} bytes of their name, and the server holds no more'
+    taken = sorted(SYSTEM_COLUMNS & set(cut))
+    return f"the server uses the column name {', '.join(taken)} for itself" if taken else None
+
+
+def stored_kind(source, name, column):
+    """The type of the server for the values of a column. SQLite keeps whole numbers, fractions and texts in a column with
+    a declared type such as DECIMAL, NUMERIC or DATE (affinity NUMERIC), so the stored values give the type."""
+    if column['kind'] != 'bigint' or 'INT' in column['declared'].upper():
+        return column['kind']
+    counts = dict(source.execute(f"SELECT typeof({lite(column['name'])}),count(*) FROM {lite(name)} GROUP BY 1").fetchall())
+    if counts.get('text', 0) > counts.get('integer', 0) + counts.get('real', 0):
+        return 'text'
+    return 'double precision' if counts.get('real') else 'bigint'
 
 
 def parse_table(sql):
@@ -295,9 +325,15 @@ def layout(source):
                         raise refused(sql)
                     if table['rowid'] and any(column['name'].lower() == 'rowid' for column in table['columns']):
                         raise refused(f'{name}: a column has the name rowid')
+                    fault = name_fault(name, [column['name'] for column in table['columns']], tables)
                 except (sqlite3.NotSupportedError, StopIteration) as error:
                     left.append(dict(name=name, kind='table', reason=str(error) or 'the statement of the table has an unknown form'))
                     continue
+                if fault:
+                    left.append(dict(name=name, kind='table', reason=fault))
+                    continue
+                for column in table['columns']:
+                    column['kind'] = stored_kind(source, name, column)
                 tables[name] = dict(table, name=name)
         elif kind in ('view', 'trigger'):
             left.append(dict(name=name, kind=kind, reason='the file keeps it, and an export writes it again; the server does not run it'))
@@ -320,7 +356,7 @@ def resolve(tables):
                 other.setdefault('referenced', []).append(unique)
             else:
                 left.append(dict(name=f"{table['name']}.{','.join(columns)}", kind='reference', reason=(
-                    f'the table {parent} is absent or has no key with these columns')))
+                    f'the table {parent} is absent, or it has no key with these columns and types')))
         table['references'] = kept
         for column in table['columns']:
             if column['default'] is not None and not re.fullmatch(r"'(?:[^']|'')*'|[-+]? ?[\d.]+|(?i:null)", column['default']):

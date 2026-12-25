@@ -63,7 +63,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
 - `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. Test: `DirectWrites`.
 - `vectors`: stored vectors of a file. State: `works` for the load; no tool searches them. Test: `Vectors`.
-- `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`. Test: `DirectWrites`.
+- `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`, also for two loops with their own work folders at one time. Test: `DirectWrites`.
 
 Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.
 

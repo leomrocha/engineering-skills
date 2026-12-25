@@ -59,6 +59,26 @@ class Layout(unittest.TestCase):
         with self.assertRaises(sqlite3.NotSupportedError):
             tables_of('CREATE TABLE t(a INTEGER, b INTEGER GENERATED ALWAYS AS (a + 1))')
 
+    def test_the_stored_values_give_the_type_of_a_column_without_a_fixed_type(self):
+        for values, kind in ((['1', '2'], 'bigint'), (['1', '2.5'], 'double precision'), (["'2026-01-01'", 'NULL'], 'text'), (['NULL'], 'bigint'),
+                             (["'x'", '1', '0.5'], 'double precision')):
+            with self.subTest(values), closing(sqlite3.connect(':memory:')) as db:
+                db.execute('CREATE TABLE "a%"("one %" DECIMAL(10,2), whole INTEGER, note TEXT)')
+                db.executemany('INSERT INTO "a%"("one %",whole) VALUES(?,1)', [db.execute('SELECT ' + value).fetchone() for value in values])
+                self.assertEqual([column['kind'] for column in sqlite_forms.layout(db)[0]['a%']['columns']], [kind, 'bigint', 'text'])
+
+    def test_a_table_whose_names_the_server_cannot_hold_is_named(self):
+        accent = 'é' * 31       # 62 bytes
+        for text, words in ((f'CREATE TABLE t({accent}ab TEXT, {accent}ac TEXT)', 'two columns'), ('CREATE TABLE t(a TEXT, xmin TEXT)', 'column name xmin'),
+                            (f'CREATE TABLE {accent}ab(a TEXT); CREATE TABLE {accent}ac(a TEXT)', 'another table')):
+            with self.subTest(words), closing(sqlite3.connect(':memory:')) as db:
+                db.executescript(text)
+                left = sqlite_forms.layout(db)[1]
+                self.assertEqual([(row['kind'], words in row['reason']) for row in left], [('table', True)])
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute(f'CREATE TABLE t({accent}a TEXT, {accent}b TEXT, {accent[:-1]}c TEXT)')
+            self.assertEqual(sqlite_forms.layout(db)[1], [])
+
     def test_a_new_column_stands_before_the_conditions_of_the_table(self):
         for text in ('CREATE TABLE t(a TEXT, b TEXT, UNIQUE(a, b))', 'CREATE TABLE t(a TEXT, b TEXT)', "CREATE TABLE t(a TEXT DEFAULT ',)', b TEXT CHECK(b<>'x'))"):
             with self.subTest(text), closing(sqlite3.connect(':memory:')) as one, closing(sqlite3.connect(':memory:')) as other:
@@ -176,6 +196,11 @@ class Marker(FileCase):
             db.rollback()
             ontology.load(db, FACT)
             self.assertEqual(db.execute('SELECT count(*) FROM kb_fact').fetchone(), (7,))
+
+    def test_the_status_of_an_open_change_names_no_writer_without_the_server(self):
+        self.marker(state='switching', generation=3, earlier_generation=2)
+        reply = self.command('status')
+        self.assertEqual((reply['writer'], reply['generation'], reply['change_of_writer']), (None, 2, 'switching'))
 
     def test_states_and_forms_of_the_marker(self):
         for changes, words in ((dict(state='switching'), 'did not end'), (dict(version=2), 'unreadable'), (dict(writer='other'), 'unreadable'),

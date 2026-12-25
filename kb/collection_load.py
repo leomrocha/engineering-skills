@@ -14,8 +14,9 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
   status           writer, generation, revision, staged copy and refused records
 
 stage, switch, create and vectors show the plan and write nothing without --save. Exit 0: complete. Exit 1: complete, with
-refused, waiting or different records. Exit 2: a fault, with {"error", "cause"} on stderr. No text names a host, a user, a
-database or a password. kb/RESOURCES.md, section "Choose the storage of a project", describes the tables and the files.
+refused, waiting or different records. Exit 2: a fault, with {"error", "cause"} on stderr. No text names a host, a user or
+role, a database or a password: readers names profiles of the user file. kb/RESOURCES.md, section "Choose the storage of a
+project", describes the tables and the files.
 """
 import argparse
 from contextlib import closing, contextmanager
@@ -92,15 +93,17 @@ def present(session, name, schema=None):
 
 
 def prepare(session):
-    """Create the schema of the profile and its two lists when they are absent."""
+    """Create the schema of the profile and its two lists when they are absent. One process at a time looks and creates."""
     from postgres_writer import form, quoted
     schema = session.profile['schema']
+    session.run('SELECT pg_advisory_lock(hashtextextended(%s, 0))', [f'prepare {schema}'])
     if not session.one('SELECT 1 FROM pg_namespace WHERE nspname=%s', [schema]):
         session.run(form('CREATE SCHEMA {}', quoted(schema)))
     for name, columns in (('kb_collection', 'collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text'),
                           ('kb_copy', 'schema_name text PRIMARY KEY, collection_id text NOT NULL, state text NOT NULL')):
         if not present(session, name):
             session.run(form('CREATE TABLE {} (' + columns + ')', qualified(session, name)))
+    session.run('SELECT pg_advisory_unlock(hashtextextended(%s, 0))', [f'prepare {schema}'])
 
 
 def copies(session):
@@ -191,9 +194,15 @@ def broken_references(run, tables):
 
 
 def origin_rows(db, path, tables):
-    """The rows (kind, name, content, position, table) of kb_origin: what an export needs beside the records."""
-    kinds = {name: 'virtual' for name, table in tables.items() if table['copied_index']}
-    rows = [(kinds.get(name, 'virtual' if re.match(r'(?i)CREATE\s+VIRTUAL', sql) else kind), name, sql, place, owner) for place, (kind, name, owner, sql) in
+    """The rows (kind, name, content, position, table) of kb_origin: what an export needs beside the records.
+
+    uncopied is the kind of a table that the server does not hold: SQLite writes it itself, or it has no form."""
+    def kind_of(kind, name, sql):
+        if re.match(r'(?i)CREATE\s+VIRTUAL', sql) or name in tables and tables[name]['copied_index']:
+            return 'virtual'
+        return 'uncopied' if kind == 'table' and name not in tables else kind
+
+    rows = [(kind_of(kind, name, sql), name, sql, place, owner) for place, (kind, name, owner, sql) in
             enumerate(db.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid"), 1)
             if name not in shadow_tables(db)]
     rows.append(('pragma', 'user_version', str(db.execute('PRAGMA user_version').fetchone()[0]), 0, None))
@@ -216,9 +225,59 @@ def write_origin(session, rows):
 
 def same_layout(session, rows):
     """True when the staged copy has the tables of the file."""
-    text = lambda found: sorted((kind, name, content) for kind, name, content in found if kind in ('table', 'virtual', 'index'))
+    text = lambda found: sorted((kind, name, content) for kind, name, content in found if kind in ('table', 'uncopied', 'virtual', 'index'))
     return text((row['kind'], row['name'], row['content']) for row in session.run('SELECT kind,name,content FROM kb_origin')) == text(
         row[:3] for row in rows)
+
+
+def attachments(db, tables, path, media_root=None):
+    """The files that records name: {table or list: {named, present, absent, not_tested}} and the records without a file.
+
+    A path of a media reference is tested below media_root only, without a step out of it. A path of sources.jsonl belongs to
+    the folder of the list. The call moves no file, and it names the record and not the path."""
+    from media_access import open_scoped_media
+    counts, without = {}, []
+
+    def note(place, ident, test):
+        row = counts.setdefault(place, dict(named=0, present=0, absent=0, not_tested=0))
+        row['named'] += 1
+        try:
+            state, reason = test()
+        except (OSError, ValueError) as error:
+            state, reason = 'absent', 'no readable file below the media root' if isinstance(error, OSError) else str(error)
+        row[state] += 1
+        if state == 'absent':
+            without.append(dict(place=place, record_id=ident, reason=reason))
+
+    def media(name):
+        if media_root is None:
+            return 'not_tested', None
+        handle, _ = open_scoped_media(media_root, name)
+        os.close(handle)
+        return 'present', None
+
+    columns = {column['name'] for column in tables['media_reference']['columns']} if 'media_reference' in tables else set()
+    if {'media_reference_id', 'local_path', 'metadata_json'} <= columns:
+        from postgres_writer import read_rows
+        for ident, name in read_rows(db, "SELECT media_reference_id,coalesce(local_path,CASE WHEN json_valid(metadata_json) THEN "
+                                         "json_extract(metadata_json,'$.image_file') END) FROM media_reference ORDER BY 1"):
+            if name is not None:
+                note('media_reference', ident, lambda: media(name))
+    listing = path.with_name('sources.jsonl')
+    if listing.is_file():
+        for number, line in enumerate(listing.read_text(encoding='utf-8').splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+                ident, name = str(entry.get('id') or f'line {number}'), entry.get('path')
+            except (ValueError, AttributeError):
+                note('sources.jsonl', f'line {number}', lambda: ('absent', 'the line is no JSON object'))
+                continue
+            if name:
+                note('sources.jsonl', ident, lambda: ('present', None) if (path.parent / str(name)).is_file() else (
+                    'absent', 'no file at the path of the entry'))
+    return dict(counts=counts, without_file=without)
 
 
 def error_lines(path, refusals):
@@ -229,7 +288,7 @@ def error_lines(path, refusals):
                              error=f"{row['cause']}: {row['reason']}", record=json.loads(row['record']), waiting=False, status='refused') for row in refusals])
 
 
-def planned_stage(target, db, tables, left):
+def planned_stage(target, db, tables, left, files):
     from postgres_writer import TableSource, checked_rows
     counts = {}
     for name, table in tables.items():
@@ -239,16 +298,16 @@ def planned_stage(target, db, tables, left):
         counts[name] = dict(rows=total, loaded=0, refused=refused)
     return dict(kb=target.kb, collection=target.collection, status='planned', saved=False, tables=counts, batches=dict(written=0, unchanged=0),
                 refused=sum(row['refused'] for row in counts.values()),
-                broken_references=broken_references(lambda sql: db.execute(sql).fetchone()[0], tables), not_copied=left)
+                broken_references=broken_references(lambda sql: db.execute(sql).fetchone()[0], tables), not_copied=left, attachments=files)
 
 
-def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, save=False):
+def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, media_root=None, save=False):
     import postgres_writer as writer
     with open_source(path) as db:
         tables, left = read_layout(db)
-        origin = origin_rows(db, path, tables)
+        origin, files = origin_rows(db, path, tables), attachments(db, tables, path, media_root)
         if not save:
-            return planned_stage(target, db, tables, left)
+            return planned_stage(target, db, tables, left, files)
         with closing(session_of(target)) as session:
             if not session.one('SELECT pg_try_advisory_lock(hashtextextended(%s, 0))', [f"stage {session.profile['schema']} {target.collection}"]):
                 raise StoreFault('server', 'another stage of this collection runs now')
@@ -259,7 +318,7 @@ def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, save=False):
             if old is not None:
                 session.enter(old['schema_name'])
             # The layout is the one of the file, or the stage begins again with new tables.
-            if old is None or not same_layout(session, origin):
+            if old is None or not same_layout(session, origin) or not writer.same_types(session, tables):
                 with session.transaction():
                     if old is not None:
                         session.run(writer.form('DROP SCHEMA {} CASCADE', writer.quoted(old['schema_name'])))
@@ -267,10 +326,9 @@ def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, save=False):
                     new_schema(session, 'staged')
                     session.run("INSERT INTO kb_state VALUES(%s,'sqlite',0,'')", [target.collection])
                     for table in tables.values():
-                        for statement in writer.table_forms(session.schema, table)[0]:
-                            session.run(statement)
+                        writer.create_table(session, table)
                     write_origin(session, origin)
-            left += [row for table in tables.values() for row in writer.table_forms(session.schema, table)[1]]
+            left += writer.absent_checks(session, tables)
             session.generation = 'stage-0'
             counts, batches = writer.copy_batches(db, session, tables, batch_rows, None if error_log is None else lambda rows: error_lines(error_log, rows))
             with session.unlimited():
@@ -279,7 +337,7 @@ def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, save=False):
                 broken = broken_references(session.one, tables)
             refused = refused_count(session)
     return dict(kb=target.kb, collection=target.collection, status='complete', saved=True, tables=counts, batches=batches, refused=refused,
-                broken_references=broken, not_copied=left + missing_indexes(tables, origin),
+                broken_references=broken, not_copied=left + missing_indexes(tables, origin), attachments=files,
                 **({'refused_records': 'the table kb_refused of the server holds each refused record; --error-log FILE writes them into a file'} if refused else {}))
 
 
@@ -292,6 +350,7 @@ def missing_indexes(tables, origin):
 def finish_stage(session, tables, origin):
     """Write the search texts and the plain indexes of a staged copy, and mark it complete."""
     import postgres_writer as writer
+    from sqlite_forms import server_name
     db = writer.ServerConnection(session)
     with session.transaction():
         write_origin(session, origin)
@@ -301,9 +360,10 @@ def finish_stage(session, tables, origin):
         session.run('CREATE INDEX kb_search_text_record ON kb_search_text(kind, id)')
         held = {row['name'] for row in session.run('SELECT indexname::text AS name FROM pg_indexes WHERE schemaname=%s', [session.schema])}
         for kind, name, sql, _, _ in origin:
-            index = writer.plain_index(session.schema, tables, sql) if kind == 'index' and name not in held else None
+            index = writer.plain_index(session.schema, tables, sql) if kind == 'index' and server_name(name) not in held else None
             if index is not None:
                 session.run(index)
+                held.add(server_name(name))
         session.run("UPDATE kb_state SET revision='0.0'")
     session.run('ANALYZE')
 
@@ -388,6 +448,9 @@ def compare_searches(target, path, copy, differences, refused):
     """The searches of the list tools on both stores, with words of the records of the file."""
     import mcp_catalog
     from postgres_store import Collection
+    from postgres_writer import tools_of
+    # The lists that lose a record with a refused one: its own list, and the list of the records of a refused source.
+    shorter = {tool for name in refused for tool in tools_of(name).split()}
     compared = different = unread = 0
     with closing(store.open_collection(path)) as file, closing(Collection(target.profile(), target.collection, staged=copy['schema_name'])) as server:
         file.text_factory = lambda raw: raw.decode(errors='replace')     # a text that is no UTF-8 stands in a refused record
@@ -411,11 +474,28 @@ def compare_searches(target, path, copy, differences, refused):
                     continue
                 other = [row[ident] for row in server.listed(tool, args)]
                 compared += 1
-                # A refused record, or a record of a refused source, stands in the file only.
-                if one != other and not (refused and set(other) <= set(one)):
+                if one != other and not (tool in shorter and rest_of_list(
+                        lambda offset: [row[ident] for row in mcp_catalog.records(file, tool, dict(args, limit=STEP, offset=offset))], other)):
                     different += 1
                     differences.append(f'{tool}: the search for {term!r} gives {len(one)} records of the file and {len(other)} records of the server')
     return dict(compared=compared, different=different, **({'stopped_on_the_file': unread} if unread else {}))
+
+
+STEP = 2_000
+
+
+def rest_of_list(page, wanted):
+    """True when the list of the file without some records gives the IDs of wanted in the same order. page(offset): STEP IDs of
+    the file. A refused record stands in the file only, so a page of the server also holds records of a later page of the file."""
+    place = offset = 0
+    while place < len(wanted):
+        found = page(offset)
+        for ident in found:
+            place += place < len(wanted) and ident == wanted[place]
+        if len(found) < STEP:
+            break
+        offset += STEP
+    return place == len(wanted)
 
 
 # Files of a change of the writer
@@ -490,9 +570,9 @@ def grant(session, roles):
     from postgres_writer import PRIVATE_TABLES, form, quoted
     schema, names = session.schema, session.run('SELECT c.relname::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace '
                                                 "WHERE n.nspname=%s AND c.relkind='r'", [session.schema])
-    for role in roles:
+    for number, role in enumerate(roles, 1):
         if not session.one('SELECT 1 FROM pg_roles WHERE rolname=%s', [role]):
-            raise StoreFault('permission', f'the server has no role {role} for --grant')
+            raise StoreFault('permission', f'the server has no role with the name of --grant number {number}')
         for other in (session.profile['schema'], schema):
             session.run(form('GRANT USAGE ON SCHEMA {} TO {}', quoted(other), quoted(role)))
         session.run(form('GRANT SELECT ON {} TO {}', qualified(session, 'kb_collection'), quoted(role)))
@@ -501,11 +581,17 @@ def grant(session, roles):
                 session.run(form('GRANT SELECT ON {}.{} TO {}', quoted(schema), quoted(row['name']), quoted(role)))
 
 
-def readers(session):
-    """The login roles that can read the collection, without the roles that read each table and without the identity of this profile."""
-    return [row['name'] for row in session.run(
+def readers(session, profiles):
+    """The login roles that can read the collection, without the roles that read each table and without the identity of this profile.
+
+    readers holds the profiles of the user file with such a role, and other_readers counts the further roles: no text names a role."""
+    roles = {row['name'] for row in session.run(
         "SELECT rolname::text AS name FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND rolname<>session_user AND has_schema_privilege(oid, %s, 'USAGE') "
-        "AND has_table_privilege(oid, (quote_ident(%s) || '.kb_search_text')::regclass, 'SELECT') ORDER BY 1", [session.schema, session.schema])]
+        "AND has_table_privilege(oid, (quote_ident(%s) || '.kb_search_text')::regclass, 'SELECT')", [session.schema, session.schema])}
+    place = lambda profile: [profile[name] for name in ('host', 'port', 'database')]
+    named = {name: profile['user'] for name, profile in (profiles if isinstance(profiles, dict) else {}).items()
+             if isinstance(profile, dict) and profile['user'] in roles and place(profile) == place(session.profile)}
+    return dict(readers=sorted(named), other_readers=len(roles - set(named.values())))
 
 
 def activate(session, tables, generation, roles):
@@ -515,10 +601,10 @@ def activate(session, tables, generation, roles):
         for statement in (*writer.reference_forms(session.schema, table), writer.note_form(session.schema, table)):
             session.run(statement)
         if table['rowid']:
-            name = writer.form('{}.{}', writer.quoted(session.schema), writer.quoted(table['name']))
-            last = session.one(writer.form('SELECT max(rowid) FROM {}', name))
-            if last is not None and last > 0:
-                session.run(writer.form('ALTER TABLE {} ALTER COLUMN rowid RESTART WITH ' + str(int(last) + 1), name))
+            number = writer.next_rowid(session, table)
+            if number is not None:
+                session.run(writer.form(f'ALTER TABLE {{}}.{{}} ALTER COLUMN rowid RESTART WITH {number}', writer.quoted(session.schema),
+                                        writer.quoted(table['name'])))
     session.run("UPDATE kb_state SET writer='postgresql', generation=%s, revision=%s", [generation, f'{generation}.0'])
     session.run(writer.form("UPDATE {} SET state='active' WHERE schema_name=%s", qualified(session, 'kb_copy')), [session.schema])
     session.run(writer.form('INSERT INTO {} VALUES(%s,%s,%s,NULL)', qualified(session, 'kb_collection')), [session.collection, session.schema, f'{generation}.0'])
@@ -547,7 +633,7 @@ def finish_switch(target, path, row, marker, route, reader):
 
 def switched(target, session, row, path, saved=True, **more):
     return dict(kb=target.kb, collection=target.collection, status='switched' if saved else 'planned', writer='postgresql', generation=row['generation'],
-                revision=row['revision'], fallback=str(path) if path else None, refused=refused_count(session), readers=readers(session), saved=saved, **more)
+                revision=row['revision'], fallback=str(path) if path else None, refused=refused_count(session), **readers(session, target.storage.profiles), saved=saved, **more)
 
 
 def switch_to_server(target, args):
@@ -676,9 +762,10 @@ def export(target, to):
             raise StoreFault('writer', 'the server is not the writer of this collection, so it gives no present state')
         session.enter(row['schema_name'])
         original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
+        remove_parts(path)
         if path.is_symlink() or path.exists() or store.writer_file(path).exists():
             receipt, marker = read_receipt(path), store.read_writer(path)
-            if (hashlib.sha256(str(path.resolve()).encode()).hexdigest() == original or path.is_symlink() or not path.is_file()
+            if (hashlib.sha256(str(path.resolve()).encode()).hexdigest() == original or path.is_symlink() or path.exists() and not path.is_file()
                     or receipt is None or receipt.get('collection') != target.collection
                     or marker is not None and ('file_mode' in marker or marker['writer'] == 'sqlite')):
                 raise StoreFault('receipt', f'{path.name} exists and is no export of this collection: name another file')
@@ -699,10 +786,34 @@ def export(target, to):
         finally:
             for file in (part, Path(f'{part}-journal'), store.receipt_file(part)):
                 file.unlink(missing_ok=True)
-        for side in session.run("SELECT name,content FROM kb_origin WHERE kind='file' AND name<>'original'"):
-            if not path.with_name(side['name']).exists():
-                path.with_name(side['name']).write_text(side['content'], encoding='utf-8')
-    return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored)
+        kept = []
+        for row in session.run("SELECT name,content FROM kb_origin WHERE kind='file' AND name<>'original' ORDER BY name"):
+            side = path.with_name(row['name'])
+            if not os.path.lexists(side):
+                side.write_text(row['content'], encoding='utf-8')
+            elif not side.is_file() or side.read_bytes() != row['content'].encode():
+                kept.append(row['name'])
+    return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored,
+                kept_files=kept, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
+                                                          'exported file read them: name a folder of its own when they belong to another knowledge base'} if kept else {}))
+
+
+def remove_parts(path):
+    """Remove the temporary files that an ended export to this path left."""
+    for file in path.parent.glob('.*.part*') if path.parent.is_dir() else ():
+        found = re.fullmatch(rf'\.{{1,2}}{re.escape(path.name)}(?:\.writer\.json)?\.(\d+)\.part(?:-journal|\.copy\.json(?:\.\d+\.part)?)?', file.name)
+        if found and not running(int(found[1])):
+            file.unlink(missing_ok=True)
+
+
+def running(process):
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError):
+        pass
+    return True
 
 
 def write_file(session, path):
@@ -950,6 +1061,8 @@ def create(target, args):
         kinds = [(re.match(r'(?i)CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|VIEW)\s+(\w+)(?:\s+ON\s+(\w+))?', text), text) for text in texts]
         origin = [(found[1].lower(), found[2], text, place, found[3] or found[2]) for place, (found, text) in enumerate(kinds, 1) if found]
         with session.transaction():
+            if active_copy(session) is not None:
+                raise StoreFault('writer', f'another command made the collection {target.collection} during this call')
             new_schema(session, 'active')
             session.run('INSERT INTO kb_state VALUES(%s,%s,%s,%s)', [target.collection, 'postgresql', generation, f'{generation}.0'])
             writer.install(session, tables, tables, [row[2] for row in origin if row[0] == 'index'])
@@ -963,7 +1076,7 @@ def create(target, args):
         ontology.create(db, {})
         save_route(target, server_entry(target, None, 'postgresql', None))
         return dict(kb=target.kb, collection=target.collection, status='created', writer='postgresql', generation=generation,
-                    revision=session.one('SELECT revision FROM kb_state'), readers=readers(session), saved=True)
+                    revision=session.one('SELECT revision FROM kb_state'), **readers(session, target.storage.profiles), saved=True)
 
 
 def vectors(target, args):
@@ -1026,8 +1139,10 @@ def status(target, args):
         pass
     marker = store.read_writer(path) if path else None
     receipt = read_receipt(path) if path else None
-    result = dict(kb=target.kb, collection=target.collection, writer=marker['writer'] if marker else 'sqlite' if path else None,
-                  generation=marker['generation'] if marker else 0, revision=None, staged=None, refused=0, changed_file=None, schemas=[],
+    # During an open change only the server knows the writer.
+    opened = marker is not None and marker['state'] == 'switching'
+    result = dict(kb=target.kb, collection=target.collection, writer=None if opened else marker['writer'] if marker else 'sqlite' if path else None,
+                  generation=marker.get('earlier_generation', 0) if opened else marker['generation'] if marker else 0, revision=None, staged=None, refused=0, changed_file=None, schemas=[],
                   file=str(path) if path else None, change_of_writer=marker['state'] if marker else None)
     if receipt is not None and receipt.get('collection') == target.collection and marker is not None and marker['writer'] == 'postgresql':
         result['changed_file'] = receipt.get('bytes') != path.stat().st_size or 'sha256' in receipt and receipt['sha256'] != file_sha256(path)
@@ -1039,6 +1154,8 @@ def status(target, args):
         active, staged = active_copy(session), next((row for row in rows if row['state'] == 'staged'), None)
         if active is not None:
             result.update(writer='postgresql', generation=active['generation'], revision=active['revision'])
+        elif opened:
+            result['writer'] = 'sqlite'
         if staged is not None:
             result['staged'] = 'complete' if staged['revision'] else 'partial'
         chosen = active or staged
@@ -1048,7 +1165,7 @@ def status(target, args):
             if result['refused']:
                 result['refused_records'] = session.run('SELECT table_name,record_key,column_name,cause,reason,tools FROM kb_refused ORDER BY 1,2')
         if active is not None:
-            result['readers'] = readers(session)
+            result.update(readers(session, target.storage.profiles))
     return result
 
 
@@ -1083,7 +1200,8 @@ def command_parser():
     roles = ['--grant'], dict(action='append', default=[], metavar='ROLE', help='role that gets the right to read the records; repeatable')
     generation = ['--generation'], dict(type=natural, metavar='N', help='write only when the writer has this generation')
     command('stage', 'copy the file in batches', source, (['--batch-rows'], dict(type=natural, default=BATCH_ROWS, metavar='N', help=(
-        f'rows of one batch; default {BATCH_ROWS}, and 0 gives one batch for each table'))), log, save)
+        f'rows of one batch; default {BATCH_ROWS}, and 0 gives one batch for each table'))), log,
+            (['--media-root'], dict(type=Path, metavar='DIR', help='folder of the paths of the media references; without it the reply counts these paths and tests none')), save)
     command('compare', 'compare the file and the server', source)
     command('switch', 'change the writer', (['--to'], dict(required=True, choices=('postgresql', 'sqlite'))), source,
             (['--file'], dict(type=Path, help='exported file that becomes the writer; for --to sqlite')),
@@ -1106,7 +1224,7 @@ def run(args):
     """(reply, exit code) of one command."""
     target = Target(args)
     if args.action == 'stage':
-        reply = stage(target, target.file(args.source), batch_rows=args.batch_rows, error_log=args.error_log, save=args.save)
+        reply = stage(target, target.file(args.source), batch_rows=args.batch_rows, error_log=args.error_log, media_root=args.media_root, save=args.save)
         return reply, int(bool(reply['refused']))
     if args.action == 'compare':
         path = target.file(args.source)

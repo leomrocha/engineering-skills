@@ -166,11 +166,15 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    Exit code 0: complete. Exit code 1: complete, with refused, waiting or different records. Exit code 2: a fault, with `error` and `cause` on stderr.
 
-   A record that the server cannot hold stands in `kb_refused` with its cause (`nul`, `encoding`, `type`, `check` or `key`). `--error-log FILE` writes each refused record of a new batch as one JSON line. The other records load, and the change of the writer continues. A record without the target of a reference loads, and `broken_references` counts it. `not_copied` names each object without a server form.
+   A record that the server cannot hold stands in `kb_refused` with its cause (`nul`, `encoding`, `type`, `check` or `key`). `--error-log FILE` writes each refused record of a new batch as one JSON line. The other records load, and the change of the writer continues. A record without the target of a reference loads, and `broken_references` counts it.
 
-   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `readers` names each login role with this right.
+   `not_copied` names each object without a server form. The writer stays the file while a table stands in this list. The reasons for a table are a generated column, a virtual table of another module, a column name that the server uses itself, and two names with the same first 63 bytes. A column with a declared type such as `DECIMAL` or `DATE` gets the type of its stored values: whole numbers, fractions or texts.
 
-   After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call.
+   `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
+
+   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
+
+   After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
 
 
 8. **Load records into the present writer.**
@@ -197,6 +201,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/collection_load.py export --kb software-engineering --to copies/software.sqlite3
    uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --to sqlite --file copies/software.sqlite3 --save
    ```
+
+   An export writes `kb.json`, `checks.json` and `sources.jsonl` beside the file. A file of this name with another content stays, and `kept_files` names it. An interrupted export runs again with the same command.
 
    The original file keeps its earlier state and stays without a write permission. `storage.json` names the new file. The schema of the collection stays on the server with the state `retired`.
 

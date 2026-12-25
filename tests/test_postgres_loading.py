@@ -235,6 +235,97 @@ class Stage(LoadCase):
         self.assertEqual(records(self.exported()), records(self.file))
 
 
+    def test_a_refused_record_in_a_long_list_does_not_stop_the_switch(self):
+        """The list tools give 200 records in the comparison: a refused one moves a later record into the page of the server."""
+        for count, places in ((201, (3,)), (2500, (0, 150, 2499))):
+            with self.subTest(count):
+                project = self.new_project(f'n{count}')
+                with closing(sqlite3.connect(project.complete)) as db, db:
+                    db.executemany("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) VALUES(?,?,'states',?,'literal',"
+                                   "'asserted','psg-pool')", ((f'a{n:05}', f'part {n}', f'v{n}' + '\0' * (n in places)) for n in range(count)))
+                reply = self.command('switch', '--to', 'postgresql', '--save', project=project, code=1)
+                self.assertEqual((reply['status'], reply['refused'], reply['compared']['different']), ('switched', len(places), 0))
+
+    def test_a_missing_record_of_the_server_stays_a_difference(self):
+        import collection_load
+        file = [f'r{n}' for n in range(5000)]
+        page = lambda offset: file[offset:offset + collection_load.STEP]
+        self.assertTrue(collection_load.rest_of_list(page, [name for name in file if name != 'r3'][:200]))
+        for wrong in (['r2', 'r1'], ['r1', 'other'], file + ['r1']):
+            self.assertFalse(collection_load.rest_of_list(page, wrong))
+        # A refused record of a table that no list reads explains no shorter list.
+        self.change('CREATE TABLE own(a TEXT)', "INSERT INTO own VALUES('a'||char(0))")
+        self.command('stage', '--save', code=1)
+        schema = self.schema()
+        self.sql("SET engineering_skills.generation='stage-0'")
+        self.sql(f"DELETE FROM {schema}.kb_fact WHERE fact_id='fact-b'")
+        self.assertIn('facts: the search', ' '.join(self.command('compare', code=1)['differences']))
+
+    def test_tables_that_the_server_cannot_hold_stop_no_other_table(self):
+        long = 'c' * 70
+        self.change('CREATE TABLE gen(a INTEGER, b INTEGER GENERATED ALWAYS AS (a+1))', f'CREATE TABLE cut({long}1 TEXT, {long}2 TEXT)',
+                    f'CREATE TABLE {long}1(a TEXT)', f'CREATE TABLE {long}2(a TEXT)', 'CREATE TABLE own(ctid TEXT)')
+        reply = self.command('stage', '--save')
+        self.assertEqual({row['name'] for row in reply['not_copied'] if row['kind'] == 'table'}, {'gen', 'cut', f'{long}2', 'own'})
+        self.assertEqual(self.command('stage', '--save')['batches']['written'], 0)
+        self.assertEqual(self.command('compare')['status'], 'equal')
+        fault = self.switch(code=2)
+        self.assertEqual((fault['cause'], 'gen' in fault['error']), ('schema', True))
+
+    def test_values_and_names_of_other_programs_load_and_return(self):
+        long = 'long_' * 15
+        self.change('CREATE TABLE "my % tab"("a%s" TEXT PRIMARY KEY, "100%" REAL)', "INSERT INTO \"my % tab\" VALUES('x%',1.5),('y',NULL)",
+                    'CREATE TABLE price(id INTEGER PRIMARY KEY AUTOINCREMENT, price DECIMAL(10,2) CHECK(price>0), day DATE CHECK(day>0), big NUMERIC UNIQUE, whole NUMERIC)',
+                    "INSERT INTO price VALUES(1,12.5,'2026-01-01',9007199254740993,1),(2,13,NULL,2,2)",
+                    'CREATE TABLE last(id INTEGER PRIMARY KEY, v TEXT)', "INSERT INTO last VALUES(-5,'m'),(7,'z'),(9223372036854775807,'max')",
+                    f'CREATE TABLE names({long} TEXT)', f'CREATE INDEX {long}index ON names({long})', 'ANALYZE')
+        self.assertEqual(self.command('stage', '--save')['refused'], 0)
+        self.change("INSERT INTO names VALUES('more')")
+        reply = self.command('stage', '--save')
+        self.assertIn(('price', 'check'), {(row['name'], row['kind']) for row in reply['not_copied']})
+        # A fraction in a column of whole numbers begins the copy again with another type.
+        self.change('UPDATE price SET whole=0.25 WHERE id=1')
+        self.assertEqual(self.command('stage', '--save')['refused'], 0)
+        self.assertEqual(self.command('compare')['differences'], [])
+        self.assertEqual(self.switch()['status'], 'switched')
+        self.sql("SET engineering_skills.generation='1'")
+        self.sql("SET engineering_skills.revision='1.9'")
+        self.assertEqual(self.sql(f"INSERT INTO {self.schema()}.last(id,v) VALUES(8,'next') RETURNING rowid"), [(8,)])
+        self.sql(f'DELETE FROM {self.schema()}.last WHERE id=8')
+        path = self.exported()
+        self.assertEqual(records(path), records(self.file))
+
+    def test_a_whole_number_that_a_fraction_type_cannot_hold_is_refused(self):
+        self.change('CREATE TABLE price(v NUMERIC)', 'INSERT INTO price VALUES(9007199254740993),(0.5)')
+        self.assertEqual(self.command('stage', '--save', code=1)['refused'], 1)
+        self.assertEqual(self.switch(code=1)['status'], 'switched')
+        self.assertEqual(records(self.exported()), records(self.file))
+
+    def test_the_files_that_records_name_are_counted_and_the_absent_ones_named(self):
+        import media_reference
+        root = self.folder / 'media'
+        (root / 'a').mkdir(parents=True)
+        (root / 'a/one.png').write_bytes(b'x')
+        with closing(ontology.open_db(self.file, 'load')) as db, db:
+            for name in ('a/one.png', 'a/none.png', None):
+                media_reference.add_reference(db, dict(provider='other', record_id=str(name), revision='1', canonical_uri='https://example.org/x', media_type='image',
+                                                       mime_type='image/png', title='t', observed_at='2026-01-01T00:00:00Z', passage_id='psg-b',
+                                                       **({'local_path': name} if name else {})), root)
+            db.execute("INSERT INTO media_reference SELECT 'out',provider,'out',revision,canonical_uri,media_uri,source_page_uri,media_type,mime_type,title,language,"
+                       "duration_ms,creator,license_name,license_uri,attribution,observed_at,source_statement_id,passage_id,'../'||local_path,locator_json,"
+                       "metadata_json,NULL,NULL FROM media_reference WHERE local_path='a/one.png'")
+        self.file.with_name('here.pdf').write_text('x')
+        self.file.with_name('sources.jsonl').write_text('{"id":"S1","path":"here.pdf"}\n{"id":"S2","path":"gone.pdf"}\n{"id":"S3"}\n')
+        reply = self.command('stage')['attachments']
+        self.assertEqual(reply['counts'], {'media_reference': dict(named=3, present=0, absent=0, not_tested=3),
+                                           'sources.jsonl': dict(named=2, present=1, absent=1, not_tested=0)})
+        reply = self.command('stage', '--media-root', str(root), '--save')['attachments']
+        self.assertEqual(reply['counts']['media_reference'], dict(named=3, present=1, absent=2, not_tested=0))
+        self.assertEqual({row['record_id'] for row in reply['without_file'] if row['place'] == 'sources.jsonl'}, {'S2'})
+        self.assertIn('out', {row['record_id'] for row in reply['without_file']})
+        self.assertNotIn(str(self.folder), json.dumps(reply))
+
+
 class Search(LoadCase):
     def test_each_kind_of_direct_write_keeps_the_search_texts(self):
         """The server after a load, against the texts of kb/search_index.py for the file with the same change."""
@@ -371,6 +462,17 @@ class Writer(LoadCase):
         self.assertEqual(json.loads(marker.read_text())['state'], 'done')
         self.assertEqual(json.loads(self.project.settings.read_text())['collections'][KB]['route'], 'postgresql')
 
+    def test_the_status_of_a_switch_that_ended_before_the_server_changed(self):
+        import collection_load
+        self.command('stage', '--save')
+        collection_load.write_marker(self.file, KB, 'postgresql', 1, 'switching', file_mode=0o644, earlier_generation=0)
+        reply = self.command('status')
+        self.assertEqual((reply['writer'], reply['generation'], reply['change_of_writer']), ('sqlite', 0, 'switching'))
+        self.switch()
+        collection_load.write_marker(self.file, KB, 'postgresql', 1, 'switching', file_mode=0o644, earlier_generation=0)
+        reply = self.command('status')
+        self.assertEqual((reply['writer'], reply['generation']), ('postgresql', 1))
+
     def test_the_file_answers_as_offline_copy_during_an_outage(self):
         self.switch('--route', 'postgresql-or-offline-copy')
         relay = fixture.Relay((self.server.host, self.server.port))
@@ -405,7 +507,14 @@ class Writer(LoadCase):
         import psycopg
         self.assertEqual(self.switch()['readers'], [])
         schema = self.schema()
-        self.assertEqual(self.switch('--grant', self.reader)['readers'], [self.reader])
+        reply = self.switch('--grant', self.reader)
+        self.assertEqual((reply['readers'], reply['other_readers']), (['readers'], 0))
+        other = self.server.role('other')
+        reply = self.switch('--grant', other)
+        self.assertEqual((reply['readers'], reply['other_readers']), (['readers'], 1))
+        for text in (json.dumps(reply), json.dumps(self.command('status')), json.dumps(self.switch('--grant', 'es_no_such_role', code=2))):
+            for name in (self.reader, other, self.writer, 'es_no_such_role'):
+                self.assertNotIn(name, text)
         with psycopg.connect(host=self.server.host, port=self.server.port, dbname=self.server.database, user=self.reader, password=self.server.word,
                              sslmode='disable', autocommit=True) as db:
             self.assertEqual(db.execute(f'SELECT count(*) FROM {schema}.source_statement').fetchone(), (6,))
@@ -469,6 +578,39 @@ class WayBack(LoadCase):
         reply = self.command('switch', '--to', 'sqlite', '--file', str(path), '--save')
         self.assertEqual((reply['writer'], reply['generation']), ('sqlite', 2))
         self.assertEqual(self.command('load', self.give(LATER), code=1)['copy'], 'complete_file')
+
+    def test_an_export_that_ended_between_its_files_runs_again(self):
+        self.switch()
+        code = ('import sys,os; sys.path.insert(0, sys.argv[1]); import collection_load as c; real=os.replace\n'
+                'def replace(a, b):\n    real(a, b)\n    if str(b).endswith(sys.argv[2]): os._exit(9)\n'
+                'c.os.replace=replace; c.main(sys.argv[3:])')
+        for step in ('.copy.json', '.writer.json'):
+            for earlier in (False, True):
+                with self.subTest(step, earlier=earlier):
+                    path = self.folder / 'out' / f'e{step[1:5]}{earlier}.sqlite3'
+                    if earlier:
+                        self.command('export', '--to', str(path))
+                    done = subprocess.run([sys.executable, '-B', '-c', code, str(fixture.ROOT / 'kb'), step, 'export', '--kb', KB, '--profile', 'team',
+                                           *self.project.places(), '--to', str(path)], cwd=self.project.root, env=self.project.environment(**DRIVER))
+                    self.assertEqual((done.returncode, path.exists()), (9, earlier))
+                    other = path.with_name(f'.{path.name}.{os.getpid()}.part')
+                    other.write_text('an export that runs')
+                    self.assertEqual(self.command('export', '--to', str(path))['status'], 'complete')
+                    self.assertEqual([file for file in path.parent.glob('.*') if path.name in file.name], [other])
+                    self.assertEqual(records(path), records(self.file))
+        self.assertEqual(self.command('switch', '--to', 'sqlite', '--file', str(path), '--save')['writer'], 'sqlite')
+
+    def test_an_export_names_the_files_that_it_keeps(self):
+        self.file.with_name('kb.json').write_text('{"domain":"one"}')
+        self.file.with_name('checks.json').write_text('{}')
+        self.switch()
+        out = self.folder / 'out'
+        out.mkdir()
+        (out / 'kb.json').write_text('{"domain":"another"}')
+        reply = self.command('export', '--to', str(out / 'e.sqlite3'))
+        self.assertEqual((reply['kept_files'], 'folder of its own' in reply['kept_files_reason']), (['kb.json'], True))
+        self.assertEqual([(out / name).read_text() for name in ('kb.json', 'checks.json')], ['{"domain":"another"}', '{}'])
+        self.assertEqual(self.command('export', '--to', str(self.folder / 'new/e.sqlite3'))['kept_files'], [])
 
     def test_an_export_replaces_no_other_file(self):
         self.switch()
@@ -572,6 +714,46 @@ class DirectWrites(LoadCase):
         revision = self.command('status')['revision']
         self.assertEqual(self.both(*args)['revision'], revision)
 
+    def test_a_connection_that_opened_before_another_added_a_table(self):
+        """Both connections read the tables before the first one adds them, as two loops that start at one time."""
+        import discovery
+        import postgres_writer
+        script = discovery.SCHEMA.read_text(encoding='utf-8')
+        with closing(postgres_writer.ServerConnection(Search.session(self))) as one, closing(postgres_writer.ServerConnection(Search.session(self))) as two:
+            for db in (one, two):
+                with db:
+                    db.update_layer(script)
+                db.execute("INSERT INTO kb_namespace(prefix,iri) VALUES(?,?)", (f'p{id(db)}', f'urn:{id(db)}'))
+                db.commit()
+                self.assertIn('discovery_record', db.names)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM {self.schema()}.kb_origin WHERE name='discovery_record'"), [(1,)])
+
+    def test_two_first_loops_at_one_time(self):
+        import test_ingest_loop as inputs
+        running = []
+        for number in range(2):
+            work, name = self.folder / f'work{number}', f'L{number}'
+            for part in ('pages', 'records'):
+                (work / part).mkdir(parents=True)
+            listing = work / 'sources.jsonl'
+            listing.write_text(json.dumps(dict(id=name, path='s.pdf', title='Title', publisher='Issuer', edition='1', url='https://example.org/',
+                                               language='en', sha256=inputs.SHA)) + '\n')
+            (work / f'pages/{name}.jsonl').write_text(json.dumps(inputs.page(name)) + '\n')
+            data = inputs.records(name, entity=f'ex:Gear{number}', label=f'gear {number}', facts=[(f'ex:Gear{number}', 'rdfs:subClassOf', 'ex:Retry')])
+            for row in data['meanings']:
+                row['domain_id'] = 'd'
+            (work / f'records/{name}.records.json').write_text(json.dumps(data))
+            (work / f'records/{name}.done').touch()
+            running.append(subprocess.Popen(
+                [sys.executable, '-B', str(fixture.ROOT / 'kb/ingest_loop.py'), '--kb', KB, *self.project.places(), '--work', str(work), '--source-list',
+                 str(listing), '--error-log', str(work / 'errors.jsonl'), '--once'], cwd=self.project.root, env=self.project.environment(**DRIVER), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+        for process in running:
+            _, error = process.communicate(timeout=100)
+            self.assertEqual(process.returncode, 0, error)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM {self.schema()}.kb_fact WHERE subject IN ('ex:Gear0','ex:Gear1') AND object='ex:Retry'"), [(2,)])
+        self.assertEqual(self.command('compare', '--from', str(self.exported()))['status'], 'equal')
+
     def test_the_loop_of_the_source_batches(self):
         import test_ingest_loop as inputs
         for number, project in enumerate((self.project, self.other)):
@@ -622,6 +804,22 @@ class NewCollection(LoadCase):
         path = self.exported('fresh.sqlite3', project)
         with closing(ontology.open_db(path, 'read')) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM kb_fact').fetchone(), (1,))
+
+    def test_first_commands_of_two_collections_at_one_time(self):
+        projects = []
+        for number in range(3):
+            project = fixture.Project(self.folder / f'p{number}')
+            self.team(project)
+            projects.append(subprocess.Popen(
+                [sys.executable, '-B', str(fixture.ROOT / 'kb/collection_load.py'), 'create', '--kb', f'fresh{number // 2}', '--profile', 'team', *project.places(),
+                 '--save'], cwd=project.root, env=project.environment(**DRIVER), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+        codes = []
+        for process in projects:
+            _, error = process.communicate(timeout=100)
+            codes.append(process.returncode)
+            if process.returncode:
+                self.assertEqual(json.loads(error)['cause'], 'writer')
+        self.assertEqual(sorted(codes), [0, 0, 2])
 
     def test_a_knowledge_base_with_a_file_gets_no_empty_collection(self):
         self.assertEqual(self.command('create', '--save', code=2)['cause'], 'writer')
