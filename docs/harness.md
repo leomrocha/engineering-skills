@@ -326,8 +326,9 @@ eng_sk recall "the function that reads the value of an energy meter" --source he
 The reply gives the best references first:
 
 1. A line or a function that names an identifier of the request, such as `M-20`. Another number after the same word is no match.
-2. A passage that holds words of the request. It holds two words with one third of the weight of the request words that the files hold, or one word with this weight when the files hold no rarer word of the request. A word has a greater weight when fewer passages hold it. The headings above a passage, the first row of its table and its path count too.
-3. Test data after the project files of the same group, with `origin: "test data"`. A file is test data when a folder of its path has a word such as `test`, `fixtures` or `benchmark` in its name, a program lies below this folder, and no project document reaches the file through links.
+2. A passage that holds words of the request. First stand the passages that hold two words with one third of the weight of the request words that the files hold, or one word with this weight when the files hold no rarer word of the request. A word has a greater weight when fewer passages hold it. The headings above a passage, the first row of its table and its path count too.
+3. Each other passage with a word of the request, after all others. Its match reason ends with `it holds few words of the request`, and `few_words` in `sources` gives their count inside `total`. A word that is only an action or a number gives no match.
+4. Test data after the project files of the same group, with `origin: "test data"`. A file is test data when a folder of its path has a word such as `test`, `fixtures` or `benchmark` in its name, a program lies below this folder, and no project document reaches the file through links.
 
 `reference.id` names the file and the first line, and `locator` gives the lines. `finding` holds the complete passage up to 600 characters. For a longer passage it holds the 600 characters around the sentence with the greatest weight, and `finding_characters` gives the length of the passage. Read the lines in the file for the complete text. For a function, `finding` gives the signature and the first sentence of the docstring.
 

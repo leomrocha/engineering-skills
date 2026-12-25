@@ -106,13 +106,25 @@ class DocumentTests(PassageProject):
         self.put("tools/lift.py", "def hook_load():\n    '''Return the load of the crane hook.'''\n")
         self.assertEqual(self.ids("estimate the maximum tonnage of a crane hook", source="helpers"), ["tools/lift.py#L1"])
 
-    def test_two_common_words_below_one_third_of_the_weight_give_no_match(self):
+    def test_two_common_words_below_one_third_of_the_weight_come_after_the_others(self):
         for number in range(30):
             self.put(f"log/n{number}.md", f"The pump and the valve run in shift {number}.\n")
         self.put("docs/seal.md", "The pump and the valve need a graphite gasket with a copper ring.\n")
         question = "graphite gasket with a copper ring for the pump and the valve"
-        self.assertEqual(self.ids(question), ["docs/seal.md#L1"])
-        self.assertEqual(len(self.ids("the pump and the valve")), 31)
+        page = self.ask(question, "--limit", "all")
+        first, *rest = page["references"]
+        self.assertEqual((first["reference"]["id"], first["match"]["reason"].count(passages.FEW_WORDS)), ("docs/seal.md#L1", 0))
+        self.assertEqual((page["total"], len(rest), self.state(page, "documents")["few_words"]), (31, 30, 30))
+        self.assertTrue(all(row["match"]["reason"].endswith(passages.FEW_WORDS) for row in rest))
+        page = self.ask("the pump and the valve", "--limit", "all")
+        self.assertEqual((page["total"], self.state(page, "documents").get("few_words")), (31, None))
+
+    def test_one_common_word_of_a_request_still_gives_its_passage(self):
+        self.put("docs/rules.md", "# Rules\n\nNever use sudo on this computer.\n")
+        for number in range(30):
+            self.put(f"notes/n{number}.md", f"# Note {number}\n\nThe assistant can obtain privileges on day {number}.\n")
+        page = self.ask("Can the assistant obtain superuser privileges via sudo?", "--limit", "all")
+        self.assertIn("docs/rules.md#L3", [row["reference"]["id"] for row in page["references"]])
 
     def test_a_named_file_stands_before_a_shorter_passage_of_another_file(self):
         self.put("docs/two.md", "The rotor needs balance.\n")

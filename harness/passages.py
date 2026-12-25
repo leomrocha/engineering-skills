@@ -361,18 +361,21 @@ class Passages:
         return [word for word in dict.fromkeys(found) if len(word) > 1 or word.isdecimal() or not word.isascii()]
 
 
+FEW_WORDS = "it holds few words of the request"
+
+
 class Hit:
     """One passage that agrees with a request."""
 
-    def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None):
+    def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None, few=False):
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
-        self.pin, self.exclusion = index.files[name]["sha256"], None
+        self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
 
     def order(self):
         # "stable 2" is similar to "table 2": a line that agrees by spelling only stands after the exact names.
         rank = self.match["rank"] + 3 * ("similar spelling only" in self.match["reason"]) if self.named else 0
-        return not self.named, self.name in self.index.tests, rank, -self.score, self.name, self.first
+        return not self.named, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first
 
     def passage(self):
         """Return the text of the passage from its file."""
@@ -396,8 +399,9 @@ def search(index, ask):
     """Return the hits of one request in their order, and the words of the request that no passage holds.
 
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
-    Then come the passages by their words. A passage agrees when it holds two words of the request with one third of the
+    Then come the passages by their words. First stands a passage that holds two words of the request with one third of the
     weight of all its words that the files hold, or one word with this weight when the files hold no rarer word of the request.
+    Each other passage with a word of the request comes after these, and its reason names the few words.
     A word that no passage holds removes no passage: the caller names it. One of the words is no action and no number. The
     weight of a word grows when fewer passages hold it. On 36 questions with a known
     answer, one third keeps the same answers in the first 40 hits as no minimum, with 180 in place of 299 passages of a
@@ -489,13 +493,16 @@ def search(index, ask):
                 best = min((match for _, match in matches), key=lambda match: match["rank"])
                 hits.append(Hit(index, name, 1, 1, best, score=score, named=best["rank"] <= 2, row=[*row[:5], [label for label, _ in matches]]))
             continue
-        if not subjects & held.keys() or weight * 3 < present or len(both) == 1 and weight < rarest:
+        if not subjects & held.keys():
             continue
+        few = weight * 3 < present or len(both) == 1 and weight < rarest
         terms = [word for word in words if word in both]
         reason = "the passage holds " + ", ".join(terms)
         if close := [f"{word} ({', '.join(sorted(agreed[word][0]))})" for word in terms if agreed[word][1]]:
             reason += "; similar spelling only: " + ", ".join(close)
-        hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row,
+        if few:
+            reason += "; " + FEW_WORDS
+        hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few,
                   weights={other: weights[word] for other, names in wanted.items() for word in names})
         if request.identifiers and other_number(request, row[5] if len(row) > 4 else hit.passage()):
             continue

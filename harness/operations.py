@@ -11765,6 +11765,8 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
             row["shown"] = given[name]
         if name in absent:
             row["absent_words"] = absent[name]
+        if few := sum(found["hit"].few for found in matches.get(name, ()) if "hit" in found):
+            row["few_words"] = few
     receipt = digest([store.key, store.session, operation, task, digest(text), names, snapshot, required,
                       [row["reference"] for row in (*head, *tail)], pins])
     repeat = text if text is None or len(text) <= MAX_HOOK_BYTES and "\0" not in text else "-"

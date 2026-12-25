@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -91,7 +92,15 @@ class ReconstructionRouteTests(unittest.TestCase):
                 self.assertEqual(route["intent"], "audit")
                 self.assertIn("Leave the model unchanged", route["constraints"])
                 # Earlier work of another operation on the same object is found. Other owners stay hidden.
-                self.assertEqual({r["reference"]["id"] for r in route["recall"]}, {"original", "purpose"})
+                # A task that does not fit in the size limit of the hook stands behind the named command.
+                found = {r["reference"]["id"] for r in route["recall"]}
+                self.assertLessEqual({"original"}, found)
+                if found != {"original", "purpose"}:
+                    self.assertTrue(route["more_references"])
+                    _, _, text, *options = shlex.split(route["recall_next"])
+                    self.assertEqual(options[::2], ["--operation"])
+                    page = operations.recall_page(self.store, state, text, operation=options[1])
+                    self.assertEqual({r["reference"]["id"] for r in page["references"]}, {"original", "purpose"})
                 self.assertNotIn("ELIGIBLE", {r["eligibility"] for r in route["recall"]})
                 self.assertEqual(route.pop("digest"), digest(route))
                 self.assertNotIn("recall", self.route("Audit " + query + "1."))
