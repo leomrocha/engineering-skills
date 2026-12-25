@@ -45,7 +45,7 @@ COUNTS = {'documents': 'source_document', 'editions': 'document_edition', 'secti
 STATEMENT_TEXTS = ('statement_id', 'alias', 'subject')
 UNSENDABLE = re.compile('[\0\ud800-\udfff]')
 ENVIRONMENT = threading.Lock()
-# The complete working copies that one process keeps for its next calls. A copy of a role with a row rule ends with its call.
+# The working copies that one process keeps for its next calls. With a row rule, each call compares the visible rows on the server first.
 COPIES_KEPT = 20
 COPIES = OrderedDict()
 COPIES_LOCK = threading.Lock()
@@ -382,6 +382,15 @@ class Collection:
     def requests(self):
         return self.session.requests
 
+    def visible(self):
+        """The count and two sums over the visible rows of each table with a row rule and of each view. Equal values and an equal revision
+        mean equal rows, so a working copy of an earlier call can answer."""
+        from postgres_writer import OWN_TABLES
+        tables = sorted(self.limited & self.fields.keys() - set(OWN_TABLES))
+        query = ("SELECT '{}' AS name, count(*)::text AS count, sum(hashtextextended(r::text, 0))::text AS first, "
+                 'sum(hashtextextended(r::text, 1))::text AS second FROM {} r')
+        return self.session.run(' UNION ALL '.join(query.format(name.replace("'", "''"), named(name)) for name in tables) + ' ORDER BY 1') if tables else []
+
     def close(self):
         if self.database is not None:
             self.database.leave()
@@ -544,17 +553,19 @@ class WorkingCopy(sqlite3.Connection):
 
     A table arrives at the first statement that names it. The functions that read a file then read this connection. word_index holds
     the functions of kb/search_index.py for the search candidates of the server. limited: a row rule or an absent right can hide a
-    record. Such a copy serves one call, because a row rule can change without a new revision of the collection. A row of a link table
+    record. A row rule can change without a new revision of the collection, so Collection.visible decides on the next use of such a copy. A row of a link table
     that points to a hidden record is absent, and cut_proofs holds the facts whose proof lost a step in this way."""
 
     @classmethod
     def of(cls, collection, place):
-        key = json.dumps([collection.owner, str(place)], sort_keys=True)
+        key = json.dumps([collection.owner, collection.visible(), str(place)], sort_keys=True)
         with COPIES_LOCK:
             copy = COPIES.pop(key, None)
         if copy is None:
             copy = sqlite3.connect(':memory:', factory=cls, check_same_thread=False)
             copy.prepare(collection, place)
+        elif SEARCH_TABLE in collection.limited:
+            copy.parts = set()          # the next search asks for its candidates again
         copy.key, copy.collection = key, collection
         return copy
 
@@ -591,13 +602,13 @@ class WorkingCopy(sqlite3.Connection):
 
     @property
     def keep(self):
-        """True when a later call can use a value of this copy."""
+        """True when the token alone tells that a later call can use a value of this copy."""
         return not self.limited and bool(self.collection.revision)
 
     def leave(self):
         """End the use of this copy in one call."""
         self.stop = None
-        if self.keep and not self.in_transaction:
+        if self.collection.revision and not self.in_transaction:
             self.collection = None
             with COPIES_LOCK:
                 COPIES[self.key] = self

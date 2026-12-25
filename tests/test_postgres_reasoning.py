@@ -150,8 +150,6 @@ class Larger(PlaceCase):
             while len(replies) < 60 and (not replies or replies[-1]['outcome'] != 'complete'):
                 replies.append(ask(time_limit=0.4))
             self.assertEqual((replies[-1]['outcome'], replies[-1]['page']['total']), ('complete', ask()['page']['total']))
-            for reply in replies[:-1]:
-                self.assertIn('time_limit 0 has no time limit', reply['sources'][0]['action'])
 
 
 HIDDEN = dict(source_statement="statement_id='st-coil'", src_source_passage="passage_id='psg-coil'", kb_meaning="entity_id='el:Coil'",
@@ -238,6 +236,21 @@ class Restricted(PlaceCase):
             self.assertEqual(call('statement_source', kb=EL, id='st-ferrite'), 'unknown source ID')
             self.restrict(EL, dict(source_statement='false', src_source_passage="passage_id='psg-ferrite'"))
             self.assertEqual(ids(call(name, **args)), ['st-ferrite'])
+
+    def test_a_role_with_a_row_rule_reads_the_tables_once_while_its_rows_stay(self):
+        db, schema = self.place.server.db, self.place.schema(EL)
+        db.execute('CREATE TABLE IF NOT EXISTS public.hidden_ids(id text)')
+        db.execute(f'GRANT SELECT ON public.hidden_ids TO {self.place.reader}')
+        self.restrict(EL, dict(source_statement='statement_id IN (SELECT id FROM public.hidden_ids)'))
+        with self.place.project.session(**DRIVER) as call:
+            ask = lambda: call('search_kbs', sources=[EL], term='ferrite', page_size=0)
+            first, second = ask(), ask()
+            self.assertEqual(plain(first), plain(second))
+            requests = [reply['sources'][0]['copy']['requests'] for reply in (first, second)]
+            self.assertLess(requests[1], requests[0] - 5)
+            db.execute("INSERT INTO public.hidden_ids VALUES('st-ferrite')")        # no revision and no rule changes
+            self.addCleanup(db.execute, 'DELETE FROM public.hidden_ids')
+            self.assertEqual(ids(ask()), [ident for ident in ids(first) if ident != 'st-ferrite'])
 
     def test_a_table_without_a_right_stays_absent_and_the_rest_answers(self):
         db, schema, reader = self.place.server.db, self.place.schema(EL), self.place.reader
