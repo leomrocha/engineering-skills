@@ -125,7 +125,7 @@ sequenceDiagram
     end
 ```
 
-A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue. Each decision of the launcher enters the journal before its effect, and no later step changes the record. The open points of an earlier request stay in each later record and in the report.
+A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue. The same write check applies to the handoff of an effect to another program: the launcher refuses the handoff when a goal protects its target file. Each decision of the launcher enters the journal before its effect, and no later step changes the record. The open points of an earlier request stay in each later record and in the report.
 
 ## 4. Project memory and recall
 

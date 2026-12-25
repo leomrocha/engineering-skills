@@ -659,6 +659,7 @@ class StageDecisions(unittest.TestCase):
                         handoff_id=handoff,
                         current=True,
                         binding_verified=True,
+                        effects_without_value_check=[kind],
                     ),
                 )
                 self.assertEqual(self.cli("stage-result", receipt), bound)

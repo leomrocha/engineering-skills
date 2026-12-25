@@ -198,7 +198,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    When an active goal blocks the request, the launcher reports `INTERRUPTED`. Run `eng_sk resume REQUEST_ID` after the goal permits it. After a failed journal write (`quarantine_cause` is `journal_write`) the steps stay usable.
 
-   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. When the launcher refuses the request now, for example for a disabled skill, `state` is `withheld`, `reason` names the cause and the row holds no result. The command runs nothing.
+   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. A step that is `to_run` names in `differs` what differs from the newest stored run of the operation: `input.PATH`, `needs.STEP` for a step that also runs, or `procedure` for a changed file or output. An empty `differs` has the reason `no stored result`. When the launcher refuses the request now, for example for a disabled skill, `state` is `withheld`, `reason` names the cause and the row holds no result. The command runs nothing.
 
    After a failure, `failed_step` names the step in `id` and its state in `condition`. `evidence` holds the values that the step read, the request and digest of each result that it used, and the complete message. `completed` and `not_started` list the other steps. `cause` gives the recovery:
 

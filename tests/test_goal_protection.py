@@ -1,9 +1,12 @@
 """Synthetic unit tests for cross-request active-goal write protection."""
 
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 
-from harness.goal_protection import write_conflicts
+from harness.goal_protection import same_entry, write_conflicts
 
 
 class GoalProtectionTests(unittest.TestCase):
@@ -122,6 +125,29 @@ class GoalProtectionTests(unittest.TestCase):
             goal = dict(self.goal, decision_choices=[{"preserve_artifact": {
                 "path": path, "sha256": "a" * 64}}])
             self.assertEqual(write_conflicts(self.store, self.state(goal), self.job), [])
+
+    def test_same_entry_compares_files_and_absent_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "a.json").write_text("1")
+            (root / "b.json").write_text("1")
+            (root / "link").symlink_to(root / "a.json")
+            for first, second, same in (("a.json", "a.json", True), ("a.json", "b.json", False), ("a.json", "link", True),
+                                        ("x/../a.json", "a.json", True), ("a.json", "absent.json", False),
+                                        ("Absent.json", "absent.json", True), ("caf\u00e9", "cafe\u0301", True), ("c", "d", False)):
+                with self.subTest(first=first, second=second):
+                    self.assertEqual(same_entry(root / first, root / second), same)
+            # The file system decides for a present file with another letter case.
+            other = root / "A.json"
+            self.assertEqual(same_entry(root / "a.json", other), other.exists() and os.path.samefile(other, root / "a.json"))
+
+    def test_effect_target_is_a_write_without_a_known_digest(self):
+        goal = dict(self.goal, targets=[{"id": "config", "artifact_path": "config/result.json", "output_digest": "a" * 64}])
+        for target, count in (({"output_target": "config/result.json"}, 1), ({"output_target": "config/other.json"}, 0),
+                              ({"document_id": "editor", "revision": 1}, 0)):
+            with self.subTest(target=target):
+                rows = write_conflicts(self.store, self.state(goal), self.job, effect=dict(effect_id="e1", target=target))
+                self.assertEqual(len(rows), count)
 
 
 if __name__ == "__main__":
