@@ -293,7 +293,7 @@ class WorkflowUsageTests(unittest.TestCase):
                 for name in ("route timing", "route response size"):
                     self.assertEqual(name in result["missing_coverage"], known < len(times))
                 self.assertNotIn("route events", result["missing_coverage"])
-        self.assertIn("en", result["interactions"]["signal_languages"])
+        self.assertEqual(result["interactions"]["signal_languages"], ["en", "fr"])
 
     def test_conflicting_entries_in_another_scope_do_not_suppress_local_evidence(self):
         for i, (project, session) in enumerate([("other", "session-a"), ("project-a", "other"),

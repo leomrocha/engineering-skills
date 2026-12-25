@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import operations, registry
 from .policy import resolve
-from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, require, text
+from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, printable, require, text
 
 # The isolated worker imports only the frozen evaluator. All resource content is data.
 RUNNER = b"""import json
@@ -205,7 +205,7 @@ def project_documents(project, retrieval):
     for labels in (procedures, references):
         require(isinstance(labels, list) and all(text(label) for label in labels),
                 "project headings must be a list of labels")
-    pending = deque((root / text(name), None, "") for name in indexes)
+    pending = deque((root / text(name, strict=True), None, "") for name in indexes)
     documents, gaps, seen, unread = [], [], set(), []
     while pending:
         path, origin, fragment = pending.popleft()
@@ -452,7 +452,7 @@ def cad_package(manifest_path):
 
 def stage_cad(store, operation, manifest_path):
     readers, read, manifest_digest, descriptor_digest = cad_package(manifest_path)
-    name = text(operation).removeprefix("cad-")
+    name = text(operation, strict=True).removeprefix("cad-")
     if operation != "cad-" + name or name not in readers:
         raise CADReaderGap(
             "MISSING_ALGORITHM", "unknown CAD registry operation: " + operation
@@ -944,7 +944,7 @@ def equality(name, value):
         try:
             json.loads(value)
         except ValueError:
-            if value == value.strip() and value.isprintable() and value:
+            if value == value.strip() and printable(value) and value:
                 return f"{name} = {value}"
     return f"{name} = {json.dumps(value, ensure_ascii=False, sort_keys=True)}"
 

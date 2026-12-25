@@ -93,11 +93,11 @@ def validate(state, group, record):
     for field, kind in types.items():
         value = record[field]
         if kind == "text":
-            text(value)
+            text(value, strict=True)
         elif kind == "positive integer":
             require(type(value) is int and value > 0, f"invalid {field}")
         else:
-            require(type(value) is list and value and all(text(x) for x in value), f"supply {field}")
+            require(type(value) is list and value and all(text(x, strict=True) for x in value), f"supply {field}")
     if group == "providers":
         require(
             record["protocol"]

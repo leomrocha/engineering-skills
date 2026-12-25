@@ -2,7 +2,8 @@
 
 import hashlib
 import json
-import unicodedata
+
+from .state import printable
 
 
 INSTRUCTIONS = (
@@ -13,11 +14,6 @@ INSTRUCTIONS = (
     "The renderer inserts the exact observation and explanation."
 )
 CONNECTORS = (" ", ". ", ", so ")
-
-
-def printable(value):
-    """True for a text without control characters and line breaks. Each space of Unicode counts as printable."""
-    return type(value) is str and all(char.isprintable() or unicodedata.category(char) == "Zs" for char in value)
 
 
 def _canonical(value):

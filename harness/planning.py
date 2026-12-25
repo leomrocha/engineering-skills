@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .commands import slash
-from .state import digest, functional_context, require, text
+from .state import condition_text, digest, functional_context, require, text
 
 VERSION = 1
 COMMAND = slash("plan")
@@ -25,7 +25,7 @@ KINDS = {
 
 def identifiers(values):
     require(type(values) is list, "expected an array of identifiers")
-    result = [text(value) for value in values]
+    result = [text(value, strict=True) for value in values]
     require(len(set(result)) == len(result), "duplicate identifier")
     return result
 
@@ -37,7 +37,7 @@ def records(values):
     )
     result = {}
     for value in values:
-        key = text(value["id"])
+        key = text(value["id"], strict=True)
         require(key not in result, f"duplicate identifier {key}")
         result[key] = value
     return result
@@ -241,7 +241,7 @@ def stage_record(raw, request):
         require(type(write) is dict and "path" in write
                 and not write.keys() - {"path", "previous_digest", "output_digest"},
                 "invalid stage write scope")
-        require(relative(write["path"]).suffix == ".json", "stage output must be JSON")
+        relative(write["path"], "stage output", (".json",))
         for key in ("previous_digest", "output_digest"):
             if write.get(key) is not None:
                 sha256(write[key])
@@ -262,7 +262,7 @@ def require_review(stages, targets, route, request):
     policy = request.get("review")
     if route["outcome"] != request["intended_result"] or not policy:
         return targets
-    ident = text(policy["id"])
+    ident = text(policy["id"], strict=True)
     roles = identifiers(policy["reviewer_roles"])
     require(roles, "review requires named reviewer roles")
     existing = stages.get(ident)
@@ -457,7 +457,7 @@ def route_record(raw, request, evidence, common, mandatory, *, original_purpose=
 
 
 def revise(edit, available, raw_routes, request, evidence, common, mandatory, *, store=None, state=None):
-    key = text(edit["route_id"])
+    key = text(edit["route_id"], strict=True)
     original = available[key]
     require(original["revision"] == edit["previous_revision"], "stale route revision")
     require(
@@ -538,7 +538,7 @@ def procedure_routes(request, evidence):
     for ident, pin in evidence.items():
         if "procedure" in pin:
             procedure = dict(pin["procedure"])
-            key = text(procedure.setdefault("id", ident))
+            key = text(procedure.setdefault("id", ident), strict=True)
             require(key not in procedures, f"duplicate procedure {key}")
             procedure["source_refs"] = list(
                 dict.fromkeys([ident, *procedure.get("source_refs", [])])
@@ -654,7 +654,7 @@ def procedure_routes(request, evidence):
 def criterion_records(values):
     """Accept a criterion as a string or as a record with an id. The name lower_cost states a goal and the direction lower."""
     require(type(values) is list, "expected an array of criteria")
-    rows = [dict(id=text(value)) if isinstance(value, str) else dict(value) for value in values]
+    rows = [dict(id=text(value, strict=True)) if isinstance(value, str) else dict(value) for value in values]
     for row in records(rows).values():
         if row["id"] == "lower_cost":
             row["direction"] = "lower"
@@ -784,7 +784,7 @@ def plan(request, *, store=None, state=None):
     requested_context = {**request.get("conditions", {}),
                          **{key: request[key] for key in ("function", "occurrence", "interface")
                             if key in request}}
-    required_conditions = set()
+    required_conditions, differing = set(), []
     for ident, pin in evidence.items():
         # Conditions only describe the current planning request when their pin
         # applies to its revision, purpose, scope and explicit occurrence.
@@ -792,7 +792,7 @@ def plan(request, *, store=None, state=None):
             continue
         if pin.get("artifact_revision", request["revision"]) != request["revision"]:
             continue
-        if pin.get("purpose", request["purpose"]) != request["purpose"]:
+        if not purpose_applies(pin, request["purpose"], request["purpose"]):
             continue
         if request.get("scope") is not None and pin.get("scope", request["scope"]) != request["scope"]:
             continue
@@ -804,8 +804,12 @@ def plan(request, *, store=None, state=None):
             declared = {**declared, **procedure["conditions"]}
         declared = {**declared, **{key: pin[key] for key in ("function", "occurrence", "interface")
                                    if key in pin}}
-        if any(key in requested_context and not same_condition(requested_context[key], value)
-               for key, value in declared.items()):
+        other = [dict(field=key, value=value, source=f"evidence.{ident}") for key, value in declared.items()
+                 if key in requested_context and not same_condition(requested_context[key], value)]
+        if other:
+            # A record of another object says nothing about this one. A record of this object at another condition does.
+            if not {row["field"] for row in other} & {"function", "occurrence", "interface"}:
+                differing += other
             continue
         if any(key not in requested_context for key in ("occurrence",) if key in declared):
             continue
@@ -813,7 +817,7 @@ def plan(request, *, store=None, state=None):
             required_conditions.update(procedure["conditions"])
         context_sources.append((f"evidence.{ident}", {"conditions": pin.get("conditions", {})}))
     functional = functional_context({"conditions": requested_context, "input": {}},
-                                    context_sources, required_conditions)
+                                    context_sources, required_conditions, differing)
     request["conditions"] = {**requested_context, **functional["conditions"]}
     generated, unavailable = procedure_routes(request, evidence)
     for proposal in generated:
@@ -865,6 +869,11 @@ def plan(request, *, store=None, state=None):
         seen.setdefault(key, route["id"])
         alternatives.append(route)
     groups, recommendation = compare(request, alternatives, unavailable)
+    if functional["competing"]:
+        # The plan keeps each possible result and names the difference beside it.
+        recommendation = dict(recommendation, reason=recommendation["reason"] + "".join(
+            f" The values of {name} differ: " + ", ".join(f"{condition_text(row['value'])} ({row['source']})" for row in rows) + "."
+            for name, rows in functional["competing"].items()))
     proposal = (
         None
         if alternatives
@@ -916,7 +925,7 @@ def case_request(project, value):
     if type(value) is dict and value.keys() == {"case"}:
         value = value["case"]
     if type(value) is str:
-        relative = Path(text(value))
+        relative = Path(text(value, strict=True))
         path = (project / relative).resolve()
         require(
             not relative.is_absolute()

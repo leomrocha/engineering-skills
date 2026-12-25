@@ -658,6 +658,28 @@ class Planning(unittest.TestCase):
                     "a": "route operating conditions differ",
                     "b": "Procedure context " + ("missing" if requested is None else "different") + " load"})
 
+    def test_evidence_of_another_condition_stands_beside_the_request(self):
+        rows = [stage("measure", "Measure the gap", "Clearance finding", observations=["source"])]
+
+        def planned(declared, **fields):
+            return plan(case([route("a", "local_check", "Clearance finding", rows)], conditions=dict(temperature=20), evidence=[
+                dict(id="source", revision="S1", applicable=True), dict(id="hot", revision=1, applicable=True, conditions=declared, **fields)]))
+
+        result = planned(dict(temperature=80))
+        self.assertEqual([row["value"] for row in result["functional_context"]["competing"]["temperature"]], [20, 80])
+        self.assertIn("The values of temperature differ: 20 (request.conditions), 80 (evidence.hot).", result["recommendation"]["reason"])
+        self.assertEqual([row["id"] for row in result["alternatives"]], ["a"])
+        self.assertIn("80 (unit not stated) (evidence.hot)",
+                      planned(dict(temperature=dict(value=80, unit=None)))["recommendation"]["reason"])
+        for same in (planned(dict(temperature=20.0)), planned({}), planned(dict(temperature=80), purpose="another purpose")):
+            self.assertEqual(same["functional_context"]["competing"], {})
+        self.assertEqual(planned(dict(temperature=[80]))["functional_context"]["competing"]["temperature"][1]["value"], [80])
+
+    def test_a_stage_output_path_names_its_purpose_and_the_rule(self):
+        row = dict(stage("measure", "Measure the gap", "Clearance finding"), write=dict(path="out.yaml"))
+        result = plan(case([route("a", "local_check", "Clearance finding", [row])]))
+        self.assertEqual(result["unavailable"][0]["prerequisite"], "stage output out.yaml: the launcher accepts .json files only")
+
     def test_chain_of_any_length_gives_a_plan(self):
         rows = [stage(f"s{index}", "Step", "Clearance finding" if index == 3000 else "part",
                       prerequisites=[f"s{index - 1}"] if index else []) for index in range(3001)]

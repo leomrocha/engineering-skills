@@ -181,7 +181,7 @@ def report(store, state, *, request_id=None, goal_id=None):
                          "categories": dict(categories),
                          "peak_severity": max((row["severity"] for row in interactions
                                                 if type(row.get("severity")) is int), default="UNKNOWN"),
-                         "signal_languages": list(getattr(incidents, "SIGNAL_LANGUAGES", ("en",)))},
+                         "signal_languages": list(incidents.SIGNAL_LANGUAGES)},
         "submissions": len(submissions),
         "routes": {"count": len(route_rows), "outcomes": dict(route_outcomes),
                    "response_bytes": _total(response_bytes, route_rows), "observed_bytes": _known(response_bytes),

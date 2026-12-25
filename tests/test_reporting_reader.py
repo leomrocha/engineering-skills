@@ -254,6 +254,21 @@ class OpenPoints(unittest.TestCase):
             self.assertIn(line, result["markdown"])
         self.assertNotIn("someone", result["markdown"])
 
+    def test_a_profile_is_no_path_and_an_access_value_stays_out(self):
+        result = render(delivery=[item(steel="Profile: HEA 200", note_1="api_token=abc", auth=dict(client_secret="hunter2"),
+                                       link="file:///data/x", access_token="q9")])
+        for line in ("- steel: Profile: HEA 200 (Bracket A)", "- note_1: [withheld] (Bracket A)", "- auth: [withheld] (Bracket A)",
+                     "- link: [withheld] (Bracket A)", "- access_token: [withheld] (Bracket A)"):
+            self.assertIn(line, result["markdown"])
+        self.assertEqual(reporting._claim_place(dict(title="Steel profile: HEA", locator="p. 3")), "Steel profile: HEA, p. 3")
+        self.assertEqual(reporting._claim_place(dict(title="Steel profile: HEA")), "Steel profile: HEA, locator unavailable")
+
+    def test_a_quotation_and_the_request_keep_their_words(self):
+        asked = "Why is the load provisional?"
+        text, gaps = reporting.plain_wording(f'{asked} The standard says "the value remains provisional". The load is provisional.', (asked, None))
+        self.assertEqual(text, f'{asked} The standard says "the value remains provisional". The load is still open.')
+        self.assertEqual([gap["sentence"] for gap in gaps], ["The load is provisional."])
+
     def test_each_renderer_names_an_unknown_field(self):
         step = dict(operation="Inspect", location="x", unit="welds", done=["a"], population=["a"], denominator="welds")
         side = dict(tool="A", owner="o", locator="l1", value=2, input="i", operation="Bend", format="f", stage="s",

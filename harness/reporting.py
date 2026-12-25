@@ -13,14 +13,19 @@ import runpy
 
 from . import flags, operations  # operations puts kb/ on the import path
 from .decision_memory import summary as decision_summary, warning_text
-from .drafting import printable
 import lineage
 import units
-from .state import digest, require, text as identifier
+from .state import ACCESS_VALUE, condition_text, digest, printable, require
+from .state import text as supplied_text
 
 # An absolute path, a file address, a drive path or a network path.
-PRIVATE_PATH = re.compile(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|file:|(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\", re.I)
-PRIVATE_VALUE = re.compile(PRIVATE_PATH.pattern + r"|[?&](?:q|query|token|key)=|bearer\s+", re.I)
+PRIVATE_PATH = re.compile(r"(?:^|[^A-Za-z0-9])/(?:home|Users|private|tmp|mnt|var|etc|root)/|\bfile:\S|(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\", re.I)
+PRIVATE_VALUE = re.compile(PRIVATE_PATH.pattern + r"|[?&](?:q|query|token|key)=|" + ACCESS_VALUE.pattern, re.I)
+
+
+def identifier(value):
+    """Return an ID. It holds no special space, so two IDs that look equal are equal."""
+    return supplied_text(value, strict=True)
 
 
 def text(value):
@@ -1104,9 +1109,11 @@ def planning(data):
             )
         )
     functional = result["functional_context"]
-    lines = [f"- {name}: " + ", ".join(f"{row['value']} ({row['source']})" for row in rows)
+    lines = [f"- {name}: " + ", ".join(f"{condition_text(row['value'])} ({row['source']})" for row in rows)
              for name, rows in functional["competing"].items()]
     lines += [f"- {name}: no source states a value" for name in functional["missing"] if name not in functional["competing"]]
+    lines += [f"- {row['field']}: the value of {row['source']} has an unsupported type, and the plan does not use it"
+              for row in functional.get("unread", ())]
     if lines:
         blocks.append("**Conditions with different values or without a value**\n\n" + "\n".join(lines))
     for unavailable in result["unavailable"]:
@@ -1424,10 +1431,10 @@ def unplaced(record, fields, path=""):
     return found
 
 
-def public_value(value):
+def public_value(value, field=""):
     """A supplied value as one line of text. A value with a path or an access value stays out of the text."""
     shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-    return "[withheld]" if PRIVATE_VALUE.search(shown) else " ".join(shown.split())
+    return "[withheld]" if PRIVATE_VALUE.search(shown) or ACCESS_VALUE.search(f"{field}: {shown}") else " ".join(shown.split())
 
 
 def at(record, field):
@@ -2578,19 +2585,25 @@ def _record_data(section, store):
 
 
 PROVISIONAL = re.compile(r"\b(is|are|remains?|stays?)\s+provisional\b", re.I)
-QUOTED = re.compile(r"(“[^”]*”|`[^`]*`|^> .*$)", re.M)
+QUOTATION = r"“[^”]*”|«[^»]*»|\"[^\"\n]*\"|`[^`]*`|^> .*$"
 
 
-def plain_wording(markdown):
-    """Say in plain words that an item is open. Quotations keep their words. Return the text and one gap for each sentence."""
+def plain_wording(markdown, kept=()):
+    """Say in plain words that an item is open. Quotations and the `kept` texts of the user keep their words.
+
+    Return the text and one gap for each sentence.
+    """
+    own = sorted({value for value in kept if isinstance(value, str) and PROVISIONAL.search(value)}, key=len, reverse=True)
+    quoted = re.compile("(" + "|".join([*map(re.escape, own), QUOTATION]) + ")", re.M)
+
     def plain(part):
         return PROVISIONAL.sub(lambda found: ("are" if found[1].casefold() in {"are", "remain", "stay"} else "is") + " still open", part)
 
     found = [sentence.strip() for line in markdown.splitlines() for sentence in re.split(r"(?<=[.!?])\s+", line)
-             if PROVISIONAL.search(QUOTED.sub("", sentence))]
+             if PROVISIONAL.search(quoted.sub("", sentence))]
     if not found:
         return markdown, []
-    parts = QUOTED.split(markdown)  # each odd part is a quotation
+    parts = quoted.split(markdown)  # each odd part is a quotation
     return ("".join(part if index % 2 else plain(part) for index, part in enumerate(parts)),
             [dict(section="wording", kind="unsupported qualification", sentence=sentence,
                   reason=f"The record states an open item: {plain(sentence)}") for sentence in dict.fromkeys(found)])
@@ -2615,7 +2628,7 @@ def _open_points(gaps, fields):
     blocks = ["## Open points\n\n" + "\n".join(lines)] if lines else []
     if fields:
         blocks.append("## Supplied fields without a place in this report\n\n" + "\n".join(
-            f"- {row['field']}: {public_value(row['value'])} ({row['record']})" for row in fields))
+            f"- {row['field']}: {public_value(row['value'], row['field'])} ({row['record']})" for row in fields))
     return "\n\n".join(blocks)
 
 
@@ -2871,7 +2884,8 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         decided = decision_summary(store, state, request_id, operations.PRIVATE_TEXT)
         note = [f"Recorded decisions: {decided['total']}. The complete chain to each source: `{decided['command']}`."]
         markdown = "\n\n".join(filter(None, (markdown, *note, *map(warning_text, decided["warnings"]))))
-    markdown, wording = plain_wording(markdown)
+    markdown, wording = plain_wording(markdown, (
+        original_request, *(row.get("question") for row in (questions if isinstance(questions, list) else ()) if isinstance(row, dict))))
     errors += wording
     draft = None
     if absent:

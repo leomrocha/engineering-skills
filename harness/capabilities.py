@@ -292,7 +292,7 @@ def select(candidates, *, stage=None, owner=None, modeling=False):
 def evidence_pin(pin):
     require(type(pin) is dict and set(pin) <= {"id", "revision", "sha256"} and "id" in pin,
             "invalid evidence pin")
-    text(pin["id"])
+    text(pin["id"], strict=True)
     revision = pin.get("revision")
     checksum = pin.get("sha256")
     require(revision is None or type(revision) is int or (type(revision) is str and revision.strip()),

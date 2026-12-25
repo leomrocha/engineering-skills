@@ -490,6 +490,33 @@ class GuardTests(unittest.TestCase):
             dict(value=80, source="request.conditions"), dict(value=20, source="evidence.E1")]}))
         self.assertEqual(state_module.functional_context(request)["competing"], {})
 
+    def test_conditions_with_one_quantity_agree_and_an_unread_value_has_a_name(self):
+        force = lambda value, unit: dict(value=value, unit=unit)
+
+        def context(first, second):
+            return state_module.functional_context({"conditions": {"load": first}}, [("evidence.E1", {"conditions": {"load": second}})])
+
+        for first, second, agree in ((20, 20.0, True), (force(5, "kN"), force(5000, "N"), True), (force(5, "kN"), force(9, "kN"), False),
+                                     (force(5, "kN"), force(5, None), False), (True, 1, False), ("20", 20, False)):
+            with self.subTest(first=first, second=second):
+                found = context(first, second)
+                self.assertEqual((found["conditions"], list(found["competing"])), ({"load": first}, []) if agree else ({}, ["load"]))
+                self.assertNotIn("unread", found)
+        found = context(5, [5, 6])
+        self.assertEqual((found["conditions"], found["unread"]),
+                         ({"load": 5}, [dict(field="load", source="evidence.E1", reason="unsupported value type")]))
+
+    def test_a_no_break_space_is_text_and_no_part_of_an_id(self):
+        for value in ("10\u202f000 N", "Quel d\u00e9bit\u00a0?"):
+            self.assertEqual(state_module.text(value), value)
+            with self.assertRaises(ValueError):
+                state_module.text(value, strict=True)
+        for value in ("a\nb", "a\u200bb", "\u00a0", "", None, 3):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                state_module.text(value)
+        with self.assertRaisesRegex(ValueError, "expected text"):
+            self.conversion("job\u00a01")
+
     def test_a_failure_of_the_host_is_not_reused_and_the_messages_of_a_procedure_stay_with_the_job(self):
         entry = self.project / "fixture-conversion.py"
         entry.write_text('import json, sys\nsys.stderr.write("warning: extrapolated")\nprint(json.dumps({"result": 2}))\n')

@@ -118,7 +118,7 @@ An absent field does not remove an occurrence. The text of the item names each a
 
 `delivery.open_items` lists each target item with the verdict `UNKNOWN`, `OPEN`, `CONFLICT`, `INCONCLUSIVE` or `UNDETERMINED`, or with an `evidence_status` other than `complete`. One sentence of the item says so, and the status is `REVIEW`. An excluded or deferred item does not change the status.
 
-The report names each supplied field that it does not place, for example `safety_factor: 2.1 (Bracket A)`, under **Supplied fields without a place in this report** and in `unplaced`. The status is then `REVIEW`. This check covers occurrence records, the data of a section, the observations of an inspection and an investigation. The text leaves these known fields out by design: `id`, `identity`, `evidence_status`, `administration`, `verdict`, `scope_role`, `point_verdict`, `permitted_operations`, `question`, `question_type` and `reference_requirements` of an occurrence, `claim_id`, `permitted_use`, `reference` and `unit` of an evidence item, `next_action` of a missing fact, and the claim IDs, `calculated_detail`, `travel`, `feasible` and `supported` of an alternative. The JSON view holds all of them.
+The report names each supplied field that it does not place, for example `safety_factor: 2.1 (Bracket A)`, under **Supplied fields without a place in this report** and in `unplaced`. A value with a private path or an access value, for example `api_token=...`, shows as `[withheld]` in the text. The status is then `REVIEW`. This check covers occurrence records, the data of a section, the observations of an inspection and an investigation. The text leaves these known fields out by design: `id`, `identity`, `evidence_status`, `administration`, `verdict`, `scope_role`, `point_verdict`, `permitted_operations`, `question`, `question_type` and `reference_requirements` of an occurrence, `claim_id`, `permitted_use`, `reference` and `unit` of an evidence item, `next_action` of a missing fact, and the claim IDs, `calculated_detail`, `travel`, `feasible` and `supported` of an alternative. The JSON view holds all of them.
 
 The reporter distinguishes permission to recommend changes from permission to perform them. Supply `region`, `scope_source` and `permitted_operations` per occurrence. Identify the source with a locator and revision or digest. Include both `analyze` and `advise` to request recommendations, even for a protected boundary. An explicit scope without both operations suppresses recommendations. For older records without either `permitted_operations` or `scope_source`, only `scope_role` equal to `target` permits recommendations. Reporting never changes the reviewed object.
 
@@ -152,7 +152,7 @@ A proposal requires a defect (`FAIL`), complete evidence, at least one source it
 
 A report without `request_id` or `original_request` still gives its result. The text names the absent field, and `draft` is empty because the language review needs both.
 
-A record can call an item provisional. The report keeps the sentence with its numbers and says `is still open` in place of these words. The gap `wording` holds the original sentence in `sentence`. A quotation keeps its words.
+A record can call an item provisional. The report keeps the sentence with its numbers and says `is still open` in place of these words. The gap `wording` holds the original sentence in `sentence`. A quotation, also in straight quotation marks, and the request of the user keep their words.
 
 ## Pipeline example
 

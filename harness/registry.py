@@ -63,7 +63,7 @@ def host():
 
 def relative(name, purpose="dependency", suffixes=(".json", ".py")):
     """Return a path inside the project. A refusal names the purpose, the value and the rule."""
-    path = Path(text(name))
+    path = Path(text(name, strict=True))
     for broken, rule in (
             (path.is_absolute(), "the path is absolute, and the launcher reads paths relative to the project"),
             (".." in path.parts, "the path leaves the project with .."),
@@ -232,6 +232,8 @@ def valid(value, kind):
     import resource_model
 
     try:
+        if kind == "number" and type(value) is int:
+            float(value)  # A procedure calculates with floats. A larger integer has no float.
         return resource_model.valid(value, kind)
     except OverflowError:
         return False
@@ -378,7 +380,7 @@ def invoke(snapshot, data):
 
 
 def field(record, path):
-    for key in text(path).split("."):
+    for key in text(path, strict=True).split("."):
         record = record[key]
     return record
 

@@ -44,12 +44,24 @@ def digest(value):
     ).hexdigest()
 
 
-def text(value):
-    require(
-        isinstance(value, str) and value.strip() and value.isprintable(),
-        "expected text",
-    )
+def printable(value):
+    """True for a text without control characters and line breaks. Each space of Unicode counts as printable."""
+    return type(value) is str and all(char.isprintable() or unicodedata.category(char) == "Zs" for char in value)
+
+
+def text(value, strict=False):
+    """Return a text without control characters. An ID, a path or another key is strict: it holds no special space."""
+    require(isinstance(value, str) and value.strip() and (value.isprintable() if strict else printable(value)),
+            "expected text")
     return value
+
+
+# The name of an access value with its value, for example `api_key=...`, `"client_secret": "..."` or `Authorization: Basic ...`.
+ACCESS_VALUE = re.compile(
+    r"(?:token|pass(?:word|wd|phrase)|\bpwd|(?:db|user)_?pass|mot de passe|secret|credentials?|bearer"
+    r"|(?:api|access|private|secret|auth|encryption|signing)[ _-]?key)[\\\"']*\s*[=:]\s*[\\\"']*[^\s\\\"',;]"
+    r"|\b(?:proxy-)?authorization[\\\"']*\s*[=:]\s*[\\\"']*(?:basic|bearer|digest|token)\s+\S|\bbearer\s+\S"
+    r"|\b(?:sk|pk|rk)-[a-z0-9_-]*[a-z0-9]{6}|\b(?:gh[opsu]|github_pat|glpat|xox[abprs])[_-][a-z0-9]{6}", re.I)
 
 
 def private(path):
@@ -130,7 +142,7 @@ def publication_matches(path, receipt):
 
 
 def publish_candidate(path, receipt):
-    name = Path(text(receipt["candidate"]))
+    name = Path(text(receipt["candidate"], strict=True))
     require(name.name == str(name) and name.name.startswith(".eng-sk-") and name.suffix == ".pending",
             "invalid prepared publication locator")
     candidate = path.with_name(name.name)
@@ -199,7 +211,7 @@ class Store:
         self.project = Path(project).resolve(strict=True) if project is not None else project_root()
         require(self.project.is_dir(), "choose a project directory")
         if session is not None:
-            text(session)
+            text(session, strict=True)
         self.actor = str(os.getuid())
         self.session = session
         self.key = digest([self.actor, str(self.project)])
@@ -337,12 +349,24 @@ def recall_scope(data, *, purpose=None, stage=None, revision=None):
     return result
 
 
+def condition_text(value):
+    """The value of a condition as text. A quantity shows its unit, and an absent unit has a name."""
+    if type(value) is dict and value.keys() == {"value", "unit"}:
+        return f"{value['value']} {value['unit'] or '(unit not stated)'}"
+    return str(value)
+
+
 def functional_context(request, sources=(), required=(), differing=()):
     """Compose explicit functional conditions and source conflicts without inference.
 
     `differing` holds rows with `field`, `value` and `source` of records that serve another condition. The request keeps
-    its value, and `competing` names both values with their sources.
+    its value, and `competing` names both values with their sources. Two values agree when they are the same number or
+    the same quantity: 20 and 20.0, or 5 kN and 5000 N. `unread` names each value that is no text, number, truth value
+    or object with `value` and `unit`.
     """
+    from . import operations  # noqa: F401  the import puts the folder kb/ on the module path
+    from units import equal_values
+
     identity_keys = {"function", "occurrence", "interface"}
     request_conditions = request.get("conditions", {})
     keys = set(required) | identity_keys
@@ -352,7 +376,7 @@ def functional_context(request, sources=(), required=(), differing=()):
         if isinstance(values, dict) and isinstance(values.get("conditions"), dict):
             keys.update(values["conditions"])
     keys = tuple(sorted(keys))
-    candidates = {key: [] for key in keys}
+    candidates, unread = {key: [] for key in keys}, []
     for label, values in [("request.conditions", request.get("conditions", {})),
                           ("request.input", request.get("input", {})), *sources]:
         if not isinstance(values, dict):
@@ -360,21 +384,23 @@ def functional_context(request, sources=(), required=(), differing=()):
         nested = values.get("conditions") if isinstance(values.get("conditions"), dict) else {}
         for key in keys:
             value = values.get(key, nested.get(key))
-            if value is not None and type(value) in (str, int, float, bool):
+            if type(value) in (str, int, float, bool) or type(value) is dict and value.keys() == {"value", "unit"}:
                 candidates[key].append(dict(value=value, source=label))
+            elif value is not None:
+                unread.append(dict(field=key, source=label, reason="unsupported value type"))
     conditions, competing, references = {}, {}, []
     for key, rows in candidates.items():
-        distinct = {encode(row["value"]) for row in rows}
-        if len(distinct) == 1:
+        if rows and all(equal_values(rows[0]["value"], row["value"]) for row in rows[1:]):
             conditions[key] = rows[0]["value"]
             references.extend(dict(field=key, source=row["source"]) for row in rows)
-        elif len(distinct) > 1:
+        elif rows:
             competing[key] = rows
     for row in differing:
         key = row["field"]
         competing.setdefault(key, list(candidates.get(key, ()))).append(dict(value=row["value"], source=row["source"]))
     missing = sorted(key for key in required if key not in conditions)
-    return dict(conditions=conditions, sources=references, competing=competing, missing=missing)
+    return dict(conditions=conditions, sources=references, competing=competing, missing=missing,
+                **(dict(unread=unread) if unread else {}))
 
 
 def recall_metadata(value, keys):
