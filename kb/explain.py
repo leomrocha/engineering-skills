@@ -26,7 +26,8 @@ answer        status holds, contested or does_not_hold.
                         and note says it. A premise pair whose dates do not meet gives no derivation (periods_apart).
               conditions  of a derivation: the declared conditions of the assertions below it, for each key the different
                         values. conditions_state MIXED: one condition has two values there.
-              supports  of a fact: each passage that states it, when several do. Every active one counts as a document.
+              supports  of a fact: each statement of it, when several exist, with its dates and its validity (harness/flags.py). Each one
+                        that holds at as_of counts as a document.
               inactive_rules  the pattern rules that can conclude the goal and that did not run because of their status,
                         dates or version. They give no conclusion and no reason.
               stored    the state of the goal in the last stored run: as_of, holds, and agrees with this answer. The
@@ -156,6 +157,7 @@ class _Texts:
             supports = [s for s in reasoning.fact_supports(self.case.db, fid) if s['status'] == 'active']
             if len(supports) > 1:
                 row['supports'] = [dict({key: value for key, value in s.items() if value is not None and key not in ('annotations', 'support_key')},
+                                        validity=consult.validity(s, self.case.as_of)['validity'],
                                         **(dict(applicability=reasoning.applicability(s['annotations'])) if reasoning.applicability(s['annotations']) else {}))
                                    for s in supports]
         note = self.case.db.execute('SELECT annotations FROM active_fact WHERE fact_id=?', (fid,)).fetchone()
@@ -268,7 +270,8 @@ def why(case, goal):
     claims = _claims(case, texts, shown)
     disputed = {value['fact_id'] for row in claims for value in row['values']}
     contested = disputed and not any(root in heights(case, proofs, disputed)[0] and root not in disputed for root in roots)
-    passages = {row.get('passage_id') for fact in shown.values() for row in (fact, *fact.get('supports', ()), *fact['derivations'])}
+    passages = {row.get('passage_id') for fact in shown.values() for row in (fact, *fact['derivations'], *(
+        s for s in fact.get('supports', ()) if s['validity'] not in ('EXPIRED', 'NOT_YET_VALID')))}
     documents = _documents(case.db, passages)
     return dict(status='contested' if contested else 'holds', fact_ids=roots,
                 why=[dict(row, fact_id=fid) for fid in roots for row in shown[fid]['derivations']],

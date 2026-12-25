@@ -84,6 +84,13 @@ class Statements(Facts):
                 self.assertEqual((sorted(v['object'] for v in conflicts[0]['values']), reply['why'][0]['conditions_state']),
                                  (['5000', '7000'], 'MIXED'))
 
+    def test_an_answer_counts_the_documents_of_every_passage_of_a_fact(self):
+        self.store(fact('PA'), fact('PB'), fact('PC', valid_until='2020-01-01'))
+        for day, documents in ((None, ['A', 'B', 'C']), (DAY, ['A', 'B'])):
+            with self.subTest(day=day), closing(ontology.open_db(self.path)) as db, consult.Case(db, day, proofs=True) as case:
+                reply = explain.answer(case, ['ex:Crane', 'ex:limit', '5000'])
+                self.assertEqual((reply['documents'], reply['source_documents']), (documents, len(documents)))
+
     def test_a_record_without_an_end_opens_no_ended_statement_and_the_reply_names_it(self):
         self.store(fact('PA', valid_until='2015-01-01'))
         reply = self.store(fact('PA'))
