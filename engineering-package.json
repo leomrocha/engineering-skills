@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.41",
+  "version": "0.5.42",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "52adde02021381d99eb35867029ca51e03374c118d3f6a4430429d1b6265855c"
+    "sha256": "1e975617ae04c38c5eac781e5986aa63b389bb63930bbd23966fb8e6b442e626"
   },
   "files": [
     ".env.example",
@@ -2657,6 +2657,7 @@
     "tests/test_entity_links.py",
     "tests/test_links.py",
     "tests/test_local_models.py",
+    "tests/test_vector_models.py",
     "tests/test_extract.py",
     "tests/test_extract_inventory.py",
     "tests/test_software_engineering_skill.py",
@@ -2746,6 +2747,7 @@
     "tests/test_benchmark_core.py",
     "tests/test_benchmark_pages.py",
     "harness/local_models.py",
+    "harness/vector_models.py",
     "tests/test_incidents.py",
     "tests/test_engineering_format.py",
     "tests/test_skill_texts.py",
