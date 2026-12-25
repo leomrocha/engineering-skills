@@ -383,7 +383,7 @@ def read_provision(call, hit, spec, source_revision):
             args["edition_id"] = target["edition_id"]
         if target.get("page"):
             args["page"] = target["page"]
-        args.update(limit=1000, record_id=ident)
+        args.update(limit=0, record_id=ident)  # the complete text
     reply = call(None, tool, args)
     require(reply.get("kb", kb) == kb and reply.get("source_revision") == source_revision,
             "exact read lacks the matching source revision")
@@ -572,7 +572,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         receipt["alias_mapping"] = dict(requested=requested_kb, selected=kb, explicit=True)
     allowed = aliases.get(kb, {})
     if allowed.get("availability") != "available" or not allowed.get("revision"):
-        return dict(receipt, reason=f"source unavailable or unpinned: {kb}",
+        cause = source_cause(allowed)
+        return dict(receipt, reason=f"source unavailable or unpinned: {kb}" + (f": {cause}" if cause else ""),
                     next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=[kb])))
     seen = set()
     eligible = []
@@ -999,9 +1000,15 @@ def missing_lookup(result, reason):
     result["catalog_gaps"].append(reason)
 
 
+def source_cause(row):
+    """The cause that the server gives for an unavailable source, with the action that it names, or an empty text."""
+    return "; ".join(str(row[key]) for key in ("reason", "action") if row.get(key)) if row.get("reason") else ""
+
+
 def source_gap(name, aliases):
-    state = next((row.get("availability", "available") for row in aliases if row.get("kb") == name), "absent")
-    return (f"knowledge source {name}: {state}. The result uses no record of it. The field data_root of the catalogue "
+    row = next((row for row in aliases if row.get("kb") == name), dict(availability="absent"))
+    cause = source_cause(row)
+    return (f"knowledge source {name}: {row.get('availability', 'available')}{f' ({cause})' if cause else ''}. The result uses no record of it. The field data_root of the catalogue "
             "settings names the folder of the sources.")
 
 
@@ -1016,13 +1023,6 @@ def catalogue_evidence(call, contract, data, result, optional=False):
     result["aliases"] = aliases
     if isinstance(listed, dict):
         result["inventory_coverage"] = {"coverage": listed.get("coverage"), "page": listed.get("page")}
-    if len(lookup["sources"]) > 8:
-        result["search"].update(
-            diagnostic="explicit-local-alias-selection-required",
-            next_lookup=dict(tool="list_kbs", arguments=dict(detail="references", aliases=lookup["sources"])),
-        )
-        result.get("catalog_gaps", []).append("compact evidence requires at most eight explicitly authorized aliases")
-        return
     if "evidence_requirements" in contract:
         recall_required(call, contract, aliases, result)
         aliases = result["aliases"]
@@ -1031,7 +1031,8 @@ def catalogue_evidence(call, contract, data, result, optional=False):
     if retrieval:
         for alias in dict.fromkeys(lookup["sources"]):
             if alias not in known:
-                result["catalog_gaps"].append(f"unknown knowledge source: {alias}")
+                cause = source_cause(next((row for row in aliases if row["kb"] == alias), {}))
+                result["catalog_gaps"].append(f"{alias}: {cause}" if cause else f"unknown knowledge source: {alias}")
     else:
         require(lookup["sources"], "explicit local knowledge source required")
     available = dict(lookup, sources=[alias for alias in lookup["sources"] if alias in known])
@@ -1040,7 +1041,8 @@ def catalogue_evidence(call, contract, data, result, optional=False):
             if name not in known:
                 missing_lookup(result, source_gap(name, aliases))
     elif not retrieval and "evidence_requirements" not in contract and not available["sources"]:
-        raise ValueError("unknown or unavailable knowledge source")
+        raise ValueError("; ".join(f"{row['kb']}: {source_cause(row)}" for row in aliases if source_cause(row))
+                         or "unknown or unavailable knowledge source")
     if available["sources"] and (
         "evidence_requirements" not in contract and not contract.get("resource")
         or contract.get("require_search") or retrieval

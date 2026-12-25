@@ -1402,6 +1402,30 @@ class SourceRecallTests(RecallProject):
         state = self.source(page(), "knowledge")
         self.assertEqual((state["outcome"], state["total"]), ("unavailable", 0))
 
+    def test_a_provision_of_a_long_page_and_of_twelve_sources_is_complete(self):
+        names = [f"base{number:02}" for number in range(12)]
+        folder = self.knowledge(names, 1)
+        text = "dosing pump DP-3 " + "x" * 25_000 + " end"
+        with closing(sqlite3.connect(folder / "base11.sqlite3")) as db:
+            db.execute("UPDATE discovery_record SET content=?", (text,))
+            db.commit()
+        spec = dict(kb="base11", kind="discovery", record_id="d0", term="dosing pump DP-3")
+        found = operations.evidence(dict(aliases=names, term="dosing pump DP-3", source="S", evidence_requirements=dict(note=spec)), {}, store=self.store)
+        self.assertEqual(len(found["aliases"]), 12)
+        self.assertEqual(found["catalog_gaps"], [])
+        provision, = found["required_evidence"][0]["provisions"]
+        self.assertEqual(provision["content_sha256"], digest(text))
+
+    def test_an_unavailable_source_gives_the_cause_of_the_server(self):
+        self.knowledge(("first",), 1)
+        spec = dict(kb="gone", kind="discovery", record_id="d0", term="DP-3")
+        found = operations.evidence(dict(aliases=["first", "gone"], term="DP-3", source="S", evidence_requirements=dict(note=spec)), {}, store=self.store)
+        self.assertRegex(found["required_evidence"][0]["reason"], "^source unavailable or unpinned: gone: .+; .+")
+        required = operations.evidence(dict(aliases=["gone"], term="DP-3", source="S", require_search=True), {}, store=self.store)
+        self.assertRegex(" ".join(required["catalog_gaps"]), "^gone: .+; .+")
+        optional = operations.evidence(dict(aliases=["gone"], term="DP-3", source="S"), {}, store=self.store, procedure_revision="r1")
+        self.assertRegex(optional["catalog_gaps"][0], r"^knowledge source gone: [a-z_]+ \(.+; .+\)\. The result uses no record of it\.")
+
     def test_a_knowledge_record_that_cannot_be_read_keeps_its_place(self):
         self.knowledge(("first",), 30)
         self.put("notes.md", "Dosing pump DP-3\n" * 13)
