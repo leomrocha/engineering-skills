@@ -1269,6 +1269,7 @@ def selection_view(store, state, record, rows):
 
 def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None):
     """Search the stored procedures and the capabilities for a goal, and record the result in the private journal."""
+    require(goal is not None or search is not None, "give a goal or --search")
     state = store.snapshot()
     if search is None:
         request = search_request(goal, conditions, data, answers)

@@ -82,7 +82,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    eng_sk_procedure show shim-thickness
    eng_sk_procedure show shim-thickness --revision "$REVISION"
    ```
-   `catalogue` lists each stored revision, also an inactive or quarantined one, and each registered capability. Without `--limit` the reply holds every row. With more rows than the limit, `status` is `PARTIAL`, `total` gives the number of rows and `next` gives the command for the next page. A changed catalogue refuses an old cursor. Start again with the command in the message.
+   `catalogue` lists each stored revision, also an inactive or quarantined one, and each registered capability. Without `--limit`, or with `--limit all`, the reply holds every row. With more rows than the limit, `status` is `PARTIAL`, `total` gives the number of rows and `next` gives the command for the next page. A changed catalogue refuses an old cursor. Start again with the command in the message.
 
    `show` gives one record. Without `--revision` it gives the active revision or the only stored one. An ID that names a procedure and a capability needs `--kind`. `absent` lists the paths that nothing states, and `stated_in` names the origin of each stated field. `availability` keeps four facts apart: `stored`, `active`, `executable` and `applicable`. `executable` is `false` for a changed manifest, a quarantined revision, another host, an invalid definition, the harness off or a missing component, and `reason` names the cause. `applicable` is `not assessed`, because the catalogue has no request. `eng_sk_procedure find GOAL` assesses a goal, and `eng_sk_procedure inspect REQUEST_ID` assesses a stored request. A row in the catalogue gives no permission to run a procedure.
 

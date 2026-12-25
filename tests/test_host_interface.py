@@ -91,6 +91,18 @@ class Host(unittest.TestCase):
             code = cli.main(list(words))
         return code, json.loads(out.getvalue() or error.getvalue().splitlines()[-1])
 
+    def procedure(self, *words, data=None):
+        """Run eng_sk_procedure in this process."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import eng_sk_procedure
+
+        out, error = io.StringIO(), io.StringIO()
+        with (patch("sys.argv", ["eng_sk_procedure", *words]), patch("sys.stdin", io.StringIO(json.dumps(data))),
+              patch("sys.stdout", out), patch("sys.stderr", error)):
+            code = eng_sk_procedure.main()
+        return code, json.loads(out.getvalue() or error.getvalue())
+
     def service(self, *calls, method="tools/call"):
         lines = [dict(id=0, method="initialize"), dict(method="notifications/initialized")]
         lines += [dict(id=number, method=method, params=dict(name=name, arguments=given)) for number, (name, given) in enumerate(calls, 1)]
@@ -173,6 +185,100 @@ class SameOperationTests(Host):
         self.assertEqual(compact.keys(), self.call("summary", request_id="short").keys())
 
 
+class ProcedureCommandTests(Host):
+    def test_the_success_signal_is_equal_at_the_terminal_and_in_the_library(self):
+        for work in WORK[:2]:
+            self.install(work)
+        name = WORK[0][0]
+        self.call("execute", operation=name, data=self.request(WORK[0], "good"))
+        self.assertEqual(self.call("execute", operation="unknown-op", data=dict(request_id="blocked", input={}))["status"], "BLOCKED")
+        self.call("prepare", operation=name, data=self.request(WORK[0], "ended"))
+        self.end_claim("ended")
+        search = self.call("procedure.find", goal=WORK[0][7])["search"]
+        for action, given, words in (
+            ("inspect", dict(request_id="good"), ["good"]),
+            ("inspect", dict(request_id="blocked"), ["blocked"]),
+            ("inspect", dict(request_id="ended"), ["ended"]),
+            ("catalogue", dict(limit=1), ["--limit", "1"]),
+            ("show", dict(id=name), [name]),
+            ("find", dict(goal="zebra"), ["zebra"]),
+            ("find", dict(search=search), ["--search", search]),
+            ("searches", {}, []),
+            ("choose", dict(search=search, id=name, reason="fits"), [search, name, "--reason", "fits"]),
+        ):
+            with self.subTest(action, given=given):
+                reply = self.call("procedure." + action, **given)
+                code, terminal = self.procedure(action, *words)
+                self.assertEqual((code, interface.failed("procedure." + action, reply)), (0, False))
+                self.assertEqual(terminal.get("status"), reply.get("status"))
+        self.assertEqual(self.procedure("inspect", "blocked")[1]["status"], "BLOCKED")
+        code, reply = self.procedure("inspect", "nobody")
+        self.assertEqual((code, reply["reason"]), (2, self.refused("procedure.inspect", request_id="nobody")))
+
+    def test_each_count_accepts_all_and_a_number(self):
+        for work in WORK:
+            self.install(work)
+        given = {"procedure.catalogue": ({}, [], "procedures"), "procedure.find": (dict(goal="delay"), ["delay"], "candidates")}
+        counts = {name for name, row in interface.known().items() if name.startswith("procedure.")
+                  and any(item.get("type") == "count" for item in row["inputs"])}
+        self.assertEqual(counts, given.keys())
+        for name, (inputs, words, rows) in given.items():
+            for limit in ("all", 2):
+                with self.subTest(name, limit=limit):
+                    reply = self.call(name, limit=limit, **inputs)
+                    self.assertEqual(len(reply[rows]), reply["total"] if limit == "all" else 2)
+                    code, terminal = self.procedure(name.partition(".")[2], *words, "--limit", str(limit))
+                    self.assertEqual((code, terminal[rows], terminal["next"]), (0, read(reply[rows]), reply["next"]))
+            for limit in (0, -1, "x", 1.5, True):
+                self.assertEqual(self.refused(name, limit=limit, **inputs), "limit must be a positive number or all")
+        self.assertEqual(self.procedure("catalogue", "--limit", "0")[0], 2)
+        with self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+            self.procedure("catalogue", "--limit", "x")
+
+    def test_a_search_names_its_two_forms(self):
+        self.install(WORK[0])
+        search = self.call("procedure.find", goal="delay")["search"]
+        expected = "give a goal or --search"
+        self.assertEqual(interface.contract("procedure.find")["operations"][0]["one_of"], [["goal"], ["search"]])
+        for given, words, data in (({}, [], None), (dict(goal="a", search=search), ["a", "--search", search], None),
+                                   (dict(input={}), ["-"], dict(input={}))):
+            with self.subTest(given):
+                self.assertEqual(self.refused("procedure.find", **given), expected)
+                code, reply = self.procedure("find", *words, data=data)
+                self.assertEqual((code, reply["reason"]), (2, expected))
+        self.assertEqual(self.refused("procedure.find", goal=" "), "goal: expected text")
+        self.assertEqual(self.call("procedure.find", search=search)["search"], search)
+
+    def test_the_recall_withholds_a_private_text_of_the_author_only(self):
+        revision = self.install(WORK[0])
+
+        def stated(**texts):
+            with self.store.transaction() as state:
+                state["stages"][revision]["contract"].update(texts)
+            rows = self.call("recall", text=WORK[0][0], source=["procedures"], limit="all")["references"]
+            return next(row for row in rows if row["reference"]["id"] == WORK[0][0])
+
+        for source in ("/Users/somebody/private/note.md", "/opt/plant/note.md", "C:\\Users\\x\\note.txt", "password: hunter2", "../other/note.md"):
+            with self.subTest(source):
+                row = stated(source=source)
+                self.assertNotIn("procedure_source", row)
+                self.assertNotIn(source, json.dumps(row, ensure_ascii=False))
+                self.assertEqual((row["withheld"]["fields"], row["owner"], row["entry"]), (["procedure_source"], "author", "queue-delay.py"))
+                self.assertIn(f"show {WORK[0][0]} --revision {revision}", row["withheld"]["read"])
+        for source in ("Handbook, chapter 5", "docs/note.md", "https://example.org/a/note", "手順書 5", "Ratio 3/4"):
+            with self.subTest(source):
+                row = stated(source=source)
+                self.assertEqual(row["procedure_source"], source)
+                self.assertNotIn("withheld", row)
+        for source in (None, ""):
+            row = stated(source=source)
+            self.assertFalse({"procedure_source", "withheld"} & row.keys())
+        self.assertEqual(stated(source="Handbook", owner="password: hunter2")["withheld"]["fields"], ["owner"])
+        row = stated(owner="author", entry="token_count.py")
+        self.assertEqual((row["entry"], row["procedure_source"]), ("token_count.py", "Handbook"))
+        self.assertNotIn("withheld", row)
+
+
 class RefusalTests(Host):
     def test_an_ended_claim_gives_one_failure_signal(self):
         self.install(WORK[0])
@@ -241,6 +347,10 @@ class RefusalTests(Host):
         name = WORK[0][0]
         search = self.call("procedure.find", goal=WORK[0][7])["search"]
         self.call("prepare", operation=name, data=self.request(WORK[0], "wait"))
+        self.call("execute", operation="unknown-op", data=dict(request_id="blocked", input={}))
+        reader = patch.object(procedure, "cad_package", return_value=({"shaft": {}}, None, "a", "b"))
+        reader.start()
+        self.addCleanup(reader.stop)
         given = {
             "workflow-usage": {}, "stage": dict(data={}), "report": dict(data=dict(sections=[])), "plan": dict(data={}),
             "evaluate": dict(resource="a", revision=1, snapshot="b", scope="c", data=dict(facts={})), "route": dict(role="mechanical-engineer"),
@@ -249,11 +359,13 @@ class RefusalTests(Host):
             "prepare": dict(operation=name, data=self.request(WORK[0], "new")), "execute": dict(request_id="wait"), "recall": dict(text="queue"),
             "record": dict(data={}), "delegate": dict(data=dict(request="Audit the queue.", task="Read it.")),
             "procedure.inspect": dict(request_id="wait"), "procedure.find": dict(goal="queue"), "procedure.searches": {},
-            "procedure.choose": dict(search=search, id=name, reason="r"),
+            "procedure.choose": dict(search=search, id=name, reason="r"), "procedure.stage": dict(request_id="blocked", data={}),
+            "resume": dict(request_id="wait"), "stage-cad": dict(operation="cad-shaft", manifest="package.json"),
         }
         self.assertEqual(self.call("control", command="/eng_sk_harness off")["policy"]["harness"], False)
         stating = {key for key, row in interface.known().items() if any(item["reason"] == "harness off" for item in row["refusals"])}
-        self.assertLessEqual(stating, given.keys())
+        needing = {key for key, row in interface.known().items() if "The harness must be on" in row["authorization"]}
+        self.assertEqual((stating, needing), (given.keys(), given.keys()))
         for key, value in given.items():
             with self.subTest(key):
                 self.assertIn("harness off", self.refused(key, **value))

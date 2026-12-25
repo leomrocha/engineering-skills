@@ -129,7 +129,7 @@ def inputs(name, given, side="library"):
     if len(choices) > 1:
         held = given.keys() & {key for group in choices for key in group}
         if held not in [set(group) for group in choices]:
-            problems.append("give " + ", or ".join(" and ".join(group) for group in choices))
+            problems.append(row.get("one_of_reason") or "give " + ", or ".join(" and ".join(group) for group in choices))
     exclusive = {}
     for key in given:
         if key in accepted and "exclusive" in accepted[key]:
@@ -212,6 +212,8 @@ def contract(name=None):
 def failed(name, value):
     """True for a reply without a usable result. The terminal then gives exit code 1 and the action service isError."""
     status = value.get("status")
+    if name.startswith("procedure."):
+        return False  # Each reply reaches the goal of the command, also the reply on a blocked request.
     if name == "evaluate":
         return not value.get("applicable")
     if name == "delegate":
@@ -405,9 +407,10 @@ def _procedure(name, *places):
         from . import procedure
 
         given = dict(given)
+        if given.get("limit") == "all":
+            given["limit"] = None
         if name == "find":
             given["data"] = given.pop("input", None)
-            given["limit"] = None if given["limit"] == "all" else given["limit"]
         elif name == "catalogue":
             given["session"] = store.session
         return getattr(procedure, name)(store, *(given.pop(place) for place in places), **given)

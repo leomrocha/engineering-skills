@@ -86,7 +86,7 @@ The prompt hook previews writes, including exact submitted lines. Use the truste
 |---|---|
 | `effect` | `read` changes no record and no setting. `write` changes one. `run` starts a procedure, a model request or another program. |
 | `authorization` | The permission that the operation needs. |
-| `inputs`, `one_of` | Each input with its type, choices and default. `found_by` names the operations that find this value from a goal. `one_of` lists the groups of inputs, and a call gives one complete group. |
+| `inputs`, `one_of` | Each input with its type, choices and default. `found_by` names the operations that find this value from a goal. `one_of` lists the groups of inputs, and a call gives one complete group. `one_of_reason` holds the refusal when the row states its own text. |
 | `reply` | `fields` lists the fields of each successful reply, and `varies` states the others. |
 | `refusals` | The refusals of the operation. A policy, a component or a stage can refuse too, with its own reason. |
 | `reads` | The services and records that the operation opens. |
@@ -112,7 +112,7 @@ reply = interface.call(store, "status", {"request_id": "REQUEST_ID"})
 stopped = interface.failed("status", reply)
 ```
 
-`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
+`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A reply of an operation `procedure.*` gives exit code 0 and `interface.failed` false, also when it shows a request with the status `BLOCKED`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
 
 An exact call needs no search. A caller that knows the goal only searches first:
 
@@ -387,7 +387,7 @@ The reply gives the best references first:
 
 The first call reads each file. The words of the files stay in `$XDG_CACHE_HOME/engineering-skills/recall`, by default below `~/.cache`, in files that only the user can read. The next call reads the changed files only, and it reads each shown passage from its file again. You can delete this folder.
 
-`procedures` and `preferences` use the name comparison of the tasks. A stored procedure gives the source that its author states in `procedure_source`. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
+`procedures` and `preferences` use the name comparison of the tasks. A stored procedure gives the source that its author states in `procedure_source`. The recall withholds a text of the author that holds a path out of the project or a protected word. `withheld` then names the field and the reason, and `read` gives the command that shows the text. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
 
 The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
 

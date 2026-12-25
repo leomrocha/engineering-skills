@@ -765,6 +765,7 @@
       ],
       "reply": {"fields": ["revision", "cases"]},
       "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
         {"when": "the package has no reader for the operation", "reason": "unknown CAD registry operation: OPERATION"}
       ],
       "reads": ["journal", "policy", "procedure registry", "project files"],
@@ -1029,6 +1030,7 @@
       ],
       "reply": {"fields": ["request_id", "status"], "varies": "a job record holds further fields for its state"},
       "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
         {"when": "the request belongs to another session", "reason": "different session"},
         {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"},
         {"when": "the state permits no run", "reason": "the request cannot run in its current state STATUS: CAUSE"}
@@ -1132,6 +1134,7 @@
         {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the procedure"}
       ],
       "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
         {"when": "no request of the project has this ID", "reason": "prepared job unavailable"},
         {"when": "the request is not blocked", "reason": "use a blocked request"}
       ],
@@ -1197,10 +1200,12 @@
         {"name": "after", "type": "text", "required": false, "option": "--after"},
         {"name": "partial_after", "type": "text", "required": false, "option": "--partial-after"}
       ],
+      "one_of": [["goal"], ["search"]],
+      "one_of_reason": "give a goal or --search",
       "reply": {"fields": ["status", "search", "goal", "scope", "complete", "total", "matched", "candidates", "questions", "usable", "next"]},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
-        {"when": "goal and search are both present", "reason": "give a goal or --search"}
+        {"when": "goal and search are both present or both absent", "reason": "give a goal or --search"}
       ],
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
       "interfaces": {
@@ -1240,6 +1245,7 @@
         {"name": "reason", "type": "text", "required": true, "option": "--reason"}
       ],
       "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
         {"when": "no candidate of the search has this ID", "reason": "unknown procedure or capability ID"}
       ],
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
