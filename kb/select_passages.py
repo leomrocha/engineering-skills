@@ -31,7 +31,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pdf_pages  # noqa: E402
 
-LIMIT = 60_000
+LIMIT = 600_000
 EDGE = 3            # lines at the top and at the bottom of a page that can hold a header or a footer
 TERMS = 40          # terms of a source that count as its own terms
 
@@ -185,14 +185,14 @@ def select(rows, language='', frequency=None, sources=1, limit=LIMIT):
         (row, text, columns, layout), (score, reasons) = pages[number], scored[number]
         if not reasons or not text:
             dropped['no_mark'].append(row['page_number'])
-        elif size + len(text) + len(layout) > limit and (chosen or not limit):
+        elif limit is not None and size + len(text) + len(layout) > limit and (chosen or not limit):
             dropped['limit'].append(row['page_number'])
         else:
             passage = {**row, 'text': text[:limit], 'columns': columns, 'score': score, 'reasons': reasons}
             passage.pop('layout_text', None)
             if layout:
                 passage['layout_text'] = layout[:limit]
-            if len(text) > limit:
+            if limit is not None and len(text) > limit:
                 passage['truncated'] = True
             chosen[number] = passage
             size += len(passage['text']) + len(passage.get('layout_text', ''))
@@ -290,7 +290,8 @@ def main(argv=None):
     command.add_argument('--out', type=Path, required=True, help='folder for the SOURCE_ID.json selection files')
     command.add_argument('--languages', type=Path, help='output of detect_languages.py')
     command.add_argument('--duplicates', type=Path, help='output of find_duplicates.py; the skipped sources stay out')
-    command.add_argument('--limit', type=int, default=LIMIT, help='most characters per source')
+    command.add_argument('--limit', type=lambda value: None if value == 'all' else int(value), default=LIMIT,
+                         help='most characters per source, or all')
     command.add_argument('--all-kinds', action='store_true', help='also select from the sources that are no PDF')
     command.add_argument('--log', type=Path, help='default: logs/select-passages.jsonl beside OUT')
     command.add_argument('--jobs', type=int, default=os.cpu_count())

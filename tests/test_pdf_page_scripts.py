@@ -257,6 +257,12 @@ class PdfPagesTests(Folder):
         text = '\n'.join(f'{word}, {number}, {number + 4}' for number, word in enumerate(words, 11))
         self.assertEqual(pdf_pages.classify_text(text, 95, 100), 'index')
 
+    def test_a_page_number_beside_the_title_keeps_the_index(self):
+        lines = '\n'.join(f'CFG_{number}_VALUE, {number}\nunit_{number}.h, {number + 3}' for number in range(400, 415))
+        for title, kind in (('INDEX 1159', 'index'), ('1156 INDEX', 'index'), ('索引', 'index'), ('Index of price 12', 'body'), ('CONFIG 1159', 'body')):
+            with self.subTest(title=title):
+                self.assertEqual(pdf_pages.classify_text(f'{title}\n{lines}', 95, 100), kind)
+
     def test_a_kept_index_page_with_a_table_gets_the_kind_body(self):
         content = pdf_bytes(['A page of the widget manual with words'] * 5)
         _, rows = self.build(content)
@@ -442,6 +448,9 @@ class SelectPassagesTests(Folder):
         self.assertEqual(passages[0]['sha256'], rows[0]['sha256'])
         self.assertEqual(dropped, {'contents': [6], 'blank': [7], 'no_mark': [8]})
 
+    def test_the_default_limit_keeps_a_long_source(self):
+        self.assertGreaterEqual(select_passages.LIMIT, 600_000)
+
     def test_limit_keeps_the_best_pages_and_names_the_others(self):
         filler = ' plain words' * 20
         rows = [page(1, 'It should run.' + filler), page(2, 'A job is defined as a task. It means the work.' + filler),
@@ -449,6 +458,7 @@ class SelectPassagesTests(Folder):
         passages, dropped = select_passages.select(rows, limit=300)
         self.assertEqual([passage['page_number'] for passage in passages], [2])
         self.assertEqual(dropped['limit'], [1, 3])
+        self.assertEqual(select_passages.select(rows, limit=None)[1].get('limit', []), [])
 
     def test_heading_at_the_end_selects_the_next_page(self):
         rows = [page(1, 'one line\ntwo lines\nthree lines\n4.2 Widget Storage'), page(2, 'Dry rooms keep the parts.')]

@@ -65,8 +65,8 @@ CONTENTS_TITLE = re.compile(
     r'liste des (figures|tableaux)|inhalt(sverzeichnis)?|(abbildungs|tabellen)verzeichnis|[íi]ndice( general| geral)?|'
     r'tabla de contenidos?|contenidos?|sommario|indice generale|sum[áa]rio|lista de (figuras|tablas|tabelas))\s*$', re.I)
 INDEX_TITLE = re.compile(
-    r'^\s*((subject |general |author |alphabetical )?index|(stichwort|sach)(verzeichnis|register)|sachregister|'
-    r'index alphab[ée]tique|[íi]ndice (alfab[ée]tico|anal[íi]tico|remissivo|onom[áa]stico)|indice analitico)\s*$', re.I)
+    r'^\s*(\d{1,4}[\s|■•]+)?((subject |general |main |author |alphabetical )?index|索引|(stichwort|sach)(verzeichnis|register)|sachregister|'
+    r'index alphab[ée]tique|[íi]ndice (alfab[ée]tico|anal[íi]tico|remissivo|onom[áa]stico)|indice analitico)([\s|■•]+\d{1,4})?\s*$', re.I)
 CONTENTS_LINE = re.compile(r'(\.{3}|(\. ){3}|…|\s{3})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
 LEADER_LINE = re.compile(r'(\.{4}|(\. ){4}|…{2})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
 INDEX_LINE = re.compile(r'[^\d\s,][,\s]\s*\d{1,4}([-–]\d{1,4})?(\s*,\s*\d{1,4}([-–]\d{1,4})?)*$')
