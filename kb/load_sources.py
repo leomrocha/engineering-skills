@@ -83,6 +83,7 @@ KB_FILE = 'kb.json'
 MAP_ROOT = 'out'
 MAP_INDEX = 'spans/maps/_index.json'
 UNKNOWN = 'unknown'
+REFUSALS = 'complete_with_refusals'  # status of a batch whose import left out records
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
 
 
@@ -114,7 +115,8 @@ def _batch_manifest(root):
     manifest = json.loads(path.read_text(encoding='utf-8'))
     if manifest.get('schema') != 'engineering-skills-source-batch/1':
         raise ValueError('unsupported source batch schema')
-    if manifest.get('status') not in ('preparing', 'awaiting-pdf', 'prepared', 'ready', 'importing', 'complete'):
+    if manifest.get('status') not in ('preparing', 'awaiting-pdf', 'prepared', 'ready', 'importing', 'complete',
+                                      REFUSALS):
         raise ValueError('batch manifest has an unsupported status')
     if manifest.get('phase') not in ('preparing', 'pdf', 'prepared', 'source-loaded', 'records-loaded', 'complete'):
         raise ValueError('batch manifest has an unsupported import phase')
@@ -326,8 +328,10 @@ def _page_stages(out, manifest, records, media_rows, recovery_rejected):
 
 
 def _check_record_keys(records):
-    """Refuse a record that lacks a key which ontology.load reads. Each record runs through the loader on a new empty
-    database. Other errors depend on rows of the destination, and the import reports them."""
+    """The records that lack a key which ontology.load reads or break a constraint of one row: a list of
+    {list, index, record_id, field, error, waiting}. Each record runs through the loader on a new empty database.
+    Other errors depend on rows of the destination, and the import reports them."""
+    refused = []
     with tempfile.TemporaryDirectory() as folder:
         db = ontology.open_db(Path(folder) / 'check.sqlite3', 'init')
         try:
@@ -336,21 +340,54 @@ def _check_record_keys(records):
                 if field == 'namespaces':
                     continue
                 for index, record in enumerate(records.get(field, [])):
+                    name = None
                     try:
                         with db:
                             db.execute('BEGIN IMMEDIATE')
                             db.execute('PRAGMA defer_foreign_keys=ON')
                             ontology._load_record(db, field, dict(record), {})
                             db.rollback()
+                        continue
                     except KeyError as error:
-                        raise ValueError(f'records.{field}[{index}] lacks the key {error}') from error
+                        name, text = error.args[0], f'the record lacks the key {error}'
                     except sqlite3.IntegrityError as error:
-                        if str(error).startswith(('CHECK constraint', 'NOT NULL constraint')):
-                            raise ValueError(f'records.{field}[{index}]: {error}') from error
+                        if not str(error).startswith(('CHECK constraint', 'NOT NULL constraint')):
+                            continue
+                        text = str(error)
                     except (ValueError, TypeError, sqlite3.Error):
-                        pass
+                        continue
+                    refused.append(dict(list=field, index=index, record_id=ontology.RecordLoader._ident(field, record),
+                                        field=name, error=text, waiting=False))
         finally:
             db.close()
+    return refused
+
+
+def _refusal_text(refused):
+    """The refused records in words: the first ones with their error, and the count."""
+    shown = '; '.join(f"{'media.jsonl' if row['list'] == 'media' else 'records.' + row['list']}[{row['index']}]"
+                      f"{' ' + str(row['record_id']) if row['record_id'] else ''}: {row['error']}" for row in refused[:20])
+    more = f'; the key refused_records holds each of the {len(refused)} records' if len(refused) > 20 else ''
+    return f'{len(refused)} records stay out of the database. The other records load. {shown}{more}'
+
+
+def _digest(field, record):
+    return field + ':' + hashlib.sha256(_canonical_json(record).encode()).hexdigest()
+
+
+def _digests(records):
+    return {_digest(field, record) for field in ontology.RECORD_LISTS for record in ontology._records(records, field)}
+
+
+def _loaded_inputs(inputs, loaded):
+    """inputs with the records and media references whose digest is in loaded. loaded None: all of them."""
+    if loaded is None:
+        return inputs
+    loaded = set(loaded)
+    source, spans, section, data, media, media_root = inputs
+    chosen = {field: type(rows)(row for row in ontology._records(data, field) if _digest(field, row) in loaded)
+              for field, rows in data.items() if field in ontology.RECORD_LISTS}
+    return source, spans, section, chosen, [row for row in media if _digest('media', row) in loaded], media_root
 
 
 def _unsupported_errors(entry):
@@ -546,7 +583,8 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
             if current.get('page_ranges') != [[first, last]]:
                 raise ValueError('finish the current PDF selection and use extend-batch-pdf to widen its page range')
         return inspect_batch(root)
-    if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete'):
+    if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete',
+                                                                           REFUSALS):
         if pdf_pages:
             first, last = parse_pdf_pages(pdf_pages)
             import extract
@@ -627,10 +665,8 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
 
 
 def _refused_records(manifest):
-    """The recorded refusal of the pinned records by the loader, or None. ontology.load writes its records in one
-    transaction, so a refusal states that the destination holds the source rows and none of these records."""
-    if manifest.get('phase') != 'source-loaded':
-        return None
+    """The recorded refusal of records of the pinned records.json by an import, or None. The key records of the refusal
+    holds each refused record. A receipt of an earlier version has no such key: that import loaded no record."""
     pinned = manifest.get('artifact_sha256', {}).get('records')
     for target in manifest.get('import_paths', {}).values():
         refusal = manifest['import_targets'][target].get('records_refused')
@@ -639,14 +675,27 @@ def _refused_records(manifest):
     return None
 
 
-def _check_correction(manifest):
-    """Refuse corrected records while a destination of this batch can hold records of the pinned review."""
+def _check_correction(manifest, records):
+    """Refuse corrected records that change or lack a record which a destination holds."""
     states = [manifest['import_targets'][target] for target in manifest.get('import_paths', {}).values()]
-    if any(state['phase'] != 'source-loaded' for state in states):
-        raise ValueError('another destination holds the reviewed records: prepare a separate batch for the correction')
-    if not states or not all(state.get('records_refused') for state in states):
+    if not any(state.get('records_refused') for state in states):
         raise ValueError('no import recorded a refusal of the reviewed records: run import-batch with the reviewed '
                          'records.json before a correction')
+    given = _digests(records)
+    for state in states:
+        if 'loaded_records' in state:
+            held = {digest for digest in state['loaded_records'] if digest.split(':')[0] not in
+                    ('edition_evidence', 'review_gaps', 'media')}
+            if held - given:
+                lists = ', '.join(sorted({digest.split(':')[0] for digest in held - given}))
+                raise ValueError(f'the corrected records.json changes or lacks {len(held - given)} records that a '
+                                 f'destination holds, of the lists {lists}. A correction changes the refused records '
+                                 'only. A separate batch can hold another version of a loaded record.')
+        elif state['phase'] != 'source-loaded':
+            raise ValueError('another destination holds the reviewed records: prepare a separate batch for the correction')
+        elif not state.get('records_refused'):
+            raise ValueError('no import recorded a refusal of the reviewed records in one destination: run '
+                             'import-batch with the reviewed records.json before a correction')
 
 
 def inspect_batch(batch, *, corrected=False):
@@ -784,7 +833,11 @@ def inspect_batch(batch, *, corrected=False):
     refused = _refused_records(manifest)
     if refused:
         result['records_error'] = refused['error']
+        result['refused_records'] = refused.get('records', [])
         result['next_action'] = 'mark-batch-ready'
+    elif manifest.get('refused_records') and manifest['status'] in ('ready', 'importing'):
+        result['records_error'] = _refusal_text(manifest['refused_records'])
+        result['refused_records'] = manifest['refused_records']
     result['record_counts'] = _record_counts(records)
     result['unresolved_subjects'] = _unresolved_subjects(records)
     if coverage:
@@ -1244,11 +1297,9 @@ def mark_batch_ready(batch, media_root=None):
 def _mark_batch_ready(root, media_root):
     manifest = _batch_manifest(root)
     _batch_source(root, manifest)
-    if manifest.get('phase') not in ('prepared', 'source-loaded'):
+    corrected = manifest.get('phase') == 'source-loaded' or bool(_refused_records(manifest))
+    if manifest.get('phase') != 'prepared' and not corrected:
         raise ValueError('batch extraction must finish before curator review')
-    corrected = manifest['phase'] == 'source-loaded'
-    if corrected:
-        _check_correction(manifest)
     records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
     review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
     if not isinstance(records, dict) or not isinstance(review, dict):
@@ -1266,7 +1317,11 @@ def _mark_batch_ready(root, media_root):
     before_projection_passages = len(records.get('passages', []))
     _ensure_projection_passages(records, projected)
     _validate_record_shape(records)
-    _check_record_keys(records)
+    if corrected:
+        _check_correction(manifest, records)
+    refused_records = _check_record_keys(records)
+    if refused_records and len(refused_records) == sum(len(records.get(field, ())) for field in ontology.RECORD_LISTS):
+        raise ValueError(f'records.json holds no record that the import can load. {_refusal_text(refused_records)}')
     inspect_batch(root, corrected=corrected)
     out = root / manifest['out']
     extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
@@ -1327,7 +1382,10 @@ def _mark_batch_ready(root, media_root):
     if corrected and accepted != refused:
         manifest.setdefault('record_corrections', []).append({'refused_sha256': refused, 'records_sha256': accepted})
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
-    if not corrected:
+    manifest['refused_records'] = refused_records
+    if corrected:
+        manifest.update(status='importing', phase='source-loaded')
+    else:
         manifest['status'] = 'ready'
     _batch_write(root / 'batch.json', manifest)
     return inspect_batch(root)
@@ -1547,11 +1605,18 @@ def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
     return None if missing else hashes
 
 
-def _save_import_phase(root, manifest, target, destination, db, inputs):
-    hashes = _verify_contributions(db, manifest['phase'], inputs)
+def _save_import_phase(root, manifest, target, destination, db, inputs, loaded=None, refused=()):
+    """loaded: the digests of the records and media references that this import wrote or found. refused: the records
+    that it left out."""
+    hashes = _verify_contributions(db, manifest['phase'], _loaded_inputs(inputs, loaded))
     manifest.setdefault('import_paths', {})[destination] = target
     manifest.setdefault('import_targets', {})[target] = {
         'phase': manifest['phase'], 'status': manifest['status'], 'contributions': hashes}
+    if loaded is not None:
+        manifest['import_targets'][target]['loaded_records'] = sorted(loaded)
+    if refused:
+        manifest['import_targets'][target]['records_refused'] = {
+            'records_sha256': manifest['artifact_sha256']['records'], 'error': _refusal_text(refused), 'records': refused}
     _batch_write(root / 'batch.json', manifest)
 
 
@@ -1573,16 +1638,11 @@ def import_batch(batch, db_path, kb_revision, media_root=None, *, restore_missin
         return _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
 
 
-# Errors of a record that ontology.load refuses. Another error, for example a locked database, needs a retry only.
-RECORD_ERRORS = (ValueError, KeyError, TypeError, sqlite3.IntegrityError, sqlite3.InterfaceError,
-                 sqlite3.ProgrammingError)
-
-
 def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
     """Import one reviewed batch sequentially. Each committed phase resumes idempotently after interruption."""
     root = _batch_root(batch)
     manifest = _batch_manifest(root)
-    if manifest.get('status') not in ('ready', 'importing', 'complete'):
+    if manifest.get('status') not in ('ready', 'importing', 'complete', REFUSALS):
         raise ValueError('batch must pass read-only review and be marked ready before import')
     if kb_revision != manifest.get('kb_revision'):
         raise ValueError('coordinator KB revision does not match the batch provenance')
@@ -1592,7 +1652,8 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         manifest = _batch_manifest(root)
-        if manifest.get('status') not in ('ready', 'importing', 'complete') or manifest.get('kb_revision') != kb_revision:
+        if (manifest.get('status') not in ('ready', 'importing', 'complete', REFUSALS)
+                or manifest.get('kb_revision') != kb_revision):
             raise ValueError('batch state or coordinator revision changed before import')
         source_list, entries, digest = _batch_source(root, manifest)
         out = root / manifest['out']
@@ -1638,9 +1699,15 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                     if not saved and not restore_missing:
                         raise ValueError('target_invalid: legacy receipt lacks contribution hashes. '
                                          'Use --restore-missing to reapply the reviewed batch.')
-                    receipt = _verify_contributions(db, manifest['phase'], inputs, saved, restore_missing)
+                    receipt = _verify_contributions(db, manifest['phase'],
+                                                    _loaded_inputs(inputs, state.get('loaded_records')), saved,
+                                                    restore_missing)
                     if receipt is None or not saved:
                         manifest.update(phase='prepared', status='ready')
+                    elif (state.get('records_refused')
+                          or 'loaded_records' in state and _digests(records) - set(state['loaded_records'])):
+                        # Each record that the destination does not hold gets an attempt. The loaded records stay equal.
+                        manifest.update(phase='source-loaded', status='importing')
                 manual_passages = _validate_manual_passages(records, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
                 _validate_batch_records(records, db, entries[0]['id'], planned_passages)
@@ -1665,32 +1732,46 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                     # This attempt can commit the records, so the receipt drops the earlier refusal first.
                     _save_import_phase(root, manifest, target, destination, db, inputs)
                 evidence_differs = _keep_stored_evidence(db, ontology_records)
-                try:
-                    ontology.load(db, ontology_records, sources=sources)
-                except RECORD_ERRORS as error:
-                    manifest['import_targets'][target]['records_refused'] = {
-                        'records_sha256': manifest['artifact_sha256']['records'],
-                        'error': f'{type(error).__name__}: {error}'}
-                    _batch_write(root / 'batch.json', manifest)
-                    raise
+                report = ontology.RecordLoader(db, sources).load(ontology_records, source_id=entries[0]['id'])
+                # The loader keeps the record objects. A pair of namespaces is a new object: its prefix is the key.
+                left = {line['record_id'] if line['table'] == 'kb_namespace' else id(line['record']): line
+                        for line in report['refused'] + report['waiting']}
+                loaded, refused = [], []
+                for field in ontology.RECORD_LISTS:
+                    for index, record in enumerate(ontology._records(ontology_records, field) or ()):
+                        line = left.get(record[0] if field == 'namespaces' else id(record))
+                        if line is None:
+                            loaded.append(_digest(field, record))
+                        else:
+                            refused.append(dict(list=field, index=index, record_id=line['record_id'],
+                                                field=line['field'], error=line['error'], waiting=line['waiting']))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('ontology records violate foreign keys')
                 manifest['phase'] = 'records-loaded'
-                _save_import_phase(root, manifest, target, destination, db, inputs)
+                _save_import_phase(root, manifest, target, destination, db, inputs, loaded, refused)
             if manifest['phase'] == 'records-loaded':
                 import media_reference
+                receipt = manifest['import_targets'][manifest['import_paths'][destination]]
+                loaded = receipt.get('loaded_records')
+                refused = [row for row in (receipt.get('records_refused') or {}).get('records', [])
+                           if row['list'] != 'media']
                 with db:
                     db.execute('BEGIN IMMEDIATE')
-                    for media in media_rows:
+                    for index, media in enumerate(media_rows):
                         if media.get('passage_id') and not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
                                                                        (media['passage_id'],)).fetchone():
-                            raise ValueError(f"media reference passage {media['passage_id']} is not present in the KB")
+                            refused.append(dict(
+                                list='media', index=index, record_id=media.get('record_id'), field='passage_id',
+                                waiting=True, error=f"passage_id {media['passage_id']} is not stored"))
+                            continue
                         media_reference.add_reference(db, media, media_root)
+                        if loaded is not None:
+                            loaded.append(_digest('media', media))
                     if db.execute('PRAGMA foreign_key_check').fetchall():
                         raise ValueError('media references violate foreign keys')
                 manifest['phase'] = 'complete'
-                manifest['status'] = 'complete'
-                _save_import_phase(root, manifest, target, destination, db, inputs)
+                manifest['status'] = REFUSALS if refused else 'complete'
+                _save_import_phase(root, manifest, target, destination, db, inputs, loaded, refused)
             result = inspect_batch(root)
             result.update(status=manifest['status'], phase=manifest['phase'], import_target=target,
                           review_gap_count=len(provenance['review_gaps']))

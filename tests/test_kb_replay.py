@@ -499,7 +499,7 @@ class Replay(unittest.TestCase):
         for path in (target, independent):
             ontology.open_db(path, 'init').close()
         args = batch, target, 'revA'
-        with patch.object(ontology, 'load', side_effect=RuntimeError('interrupt')):
+        with patch.object(ontology.RecordLoader, 'load', side_effect=RuntimeError('interrupt')):
             with self.assertRaisesRegex(RuntimeError, 'interrupt'):
                 load_sources.import_batch(*args)
         with closing(self.connection(target)) as db:
