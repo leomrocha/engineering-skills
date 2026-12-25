@@ -27,7 +27,13 @@ The Markdown view writes successful sections to standard output and section erro
 
 ## Render a legacy Markdown template
 
-Run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" TEMPLATE RECORD.json` for an existing template record. From the source checkout, use `skills/engineering-format/render.py`. Use the keys shown by the selected template. Use `render.py report RECORD.json` for the typed report path through the same bound project report policy and visibility settings.
+Set `SKILL_DIR` to the directory containing the active `SKILL.md`. In the source checkout, `SKILL_DIR` is `skills/engineering-format`. Run `uv run --offline --no-sync python -B "$SKILL_DIR/render.py" TEMPLATE RECORD.json` for an existing template record. Use the keys shown by the selected template.
+
+The renderer renders a record that lacks a field. The text shows `(not supplied)` in place of the value. The section `Fields without a value in the record` names each absent field and the item that it affects, and standard error lists the same names. The section `Fields outside this template` shows each record field that the template does not name. The section `Notes on the record` names an evidence class outside the known classes. Add no value for an absent field.
+
+An execution status has the column names `Wave`, `Name`, `Tasks executed here`, `Model` and `Status`. Set the optional record field `language` to `fr` only when the user asks for French column names. For a language without a template, the renderer uses the English template and a note names the language.
+
+Use `render.py report RECORD.json` for the typed report path through the same bound project report policy and visibility settings. A copy of the skill without the package runs this path through `.engineering-skills/run.py` of the bound project. Without a bound project, the error names the command that binds one.
 
 ## Review the rendered record
 

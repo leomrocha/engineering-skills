@@ -17,10 +17,10 @@
    uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language
    ```
 
-4. Invoke `engineering-format` directly for a template. For a Codex CLI project, render an execution status record from the directory containing `record.json`:
+4. Invoke `engineering-format` directly for a template. Set `SKILL_DIR` to the installed directory of the skill, for example `$PROJECT_ROOT/.agents/skills/engineering-format` in a Codex CLI project. Render an execution status record from the directory containing `record.json`:
 
    ```sh
-   uv run python -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" execution-status record.json
+   uv run python -B "$SKILL_DIR/render.py" execution-status record.json
    ```
 
    ```json
@@ -40,7 +40,7 @@
    }
    ```
 
-   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Vague`, `Nom`, `Tâches exécutées ici`, `Modèle` and `Statut`. The table row contains `B6`, `Fixture gauge`, `Read gauge`, `Synthetic fixture` and `DONE`. The JSON record is preserved.
+   The renderer returns the heading `Execution Status`, five numbered fields and a table with the columns `Wave`, `Name`, `Tasks executed here`, `Model` and `Status`. The record field `language` with the value `fr` gives the column names `Vague`, `Nom`, `Tâches exécutées ici`, `Modèle` and `Statut`. An absent field stays absent: the text shows `(not supplied)`, and one section names each absent field and the item that it affects. The table row contains `B6`, `Fixture gauge`, `Read gauge`, `Synthetic fixture` and `DONE`. The JSON record is preserved.
 
 5. The outer skill performs one bounded review of the final wording and requested structure. Direct Format owns the review of its rendered revision. Format used inside Writing or Discussion supplies checks to the existing owner. The review record, when retained by the caller, identifies the request, review owner, exact output revision and disposition. It is an operator record. The drafting workflow has no automatic review log.
 

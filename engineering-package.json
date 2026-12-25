@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "87eefebd329b87986db128b74ebbbbf35789078c28d55c4cb00a91c7bd38ae35"
+    "sha256": "4daee347106d88be5f720e01b9672ec8dbe5aac6fc97445dd97d7ab9f8e458f9"
   },
   "files": [
     ".env",
@@ -2521,6 +2521,7 @@
     "skills/engineering-format/templates/decision.md",
     "skills/engineering-format/templates/evidence.md",
     "skills/engineering-format/templates/execution-status.md",
+    "skills/engineering-format/templates/fr/execution-status.md",
     "skills/engineering-format/templates/requirement.md",
     "skills/engineering-format/templates/verification.md",
     "skills/engineering-writing/SKILL.md",
@@ -2746,6 +2747,7 @@
     "tests/test_benchmark_pages.py",
     "harness/local_models.py",
     "tests/test_incidents.py",
+    "tests/test_engineering_format.py",
     "tests/test_execution_incidents.py",
     "tests/test_workflow_usage.py",
     "harness/incidents.py"

@@ -42,6 +42,6 @@ Scope — synthetic fixture comparison
 
 ## Execution-status handoff
 
-| Vague | Nom | Tâches exécutées ici | Modèle | Statut |
+| Wave | Name | Tasks executed here | Model | Status |
 |---|---|---|---|---|
 | 1 | fixture dimensional comparison | Receipt `fixture-measure-1`; stage `comparison`: `VERIFIED`; check `result_digest`: `VERIFIED`. | UNAVAILABLE | VERIFIED |
