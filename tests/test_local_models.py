@@ -353,6 +353,32 @@ class Process(Folders):
             time.sleep(.05)
         self.assertEqual(local_models.status()['process']['state'], 'stopped')
 
+    def ended(self, process):
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            try:
+                if os.waitpid(process, os.WNOHANG)[0]:
+                    return True
+            except ChildProcessError:
+                return True
+            time.sleep(.05)
+        return False
+
+    def test_a_process_without_its_cache_folder_ends_without_a_request(self):
+        with tempfile.TemporaryDirectory(prefix='a-long-folder-name-for-a-socket-in-the-temporary-directory-') as folder:
+            with patch.dict(os.environ, XDG_CACHE_HOME=folder):
+                local_models.request('warm', 20, wait=True, parts=[])
+                process, sockets = local_models.status()['process']['process'], local_models.socket_folder()
+                self.assertEqual(sockets.parent, Path('/tmp'))
+        self.assertTrue(self.ended(process), 'the process still runs')
+        self.assertFalse(sockets.exists())
+
+    def test_a_process_without_its_socket_ends_without_a_request(self):
+        local_models.request('warm', 20, wait=True, parts=[])
+        process = local_models.status()['process']['process']
+        local_models.socket_path('vectors').unlink()
+        self.assertTrue(self.ended(process), 'the process still runs')
+
 
 if __name__ == '__main__':
     unittest.main()

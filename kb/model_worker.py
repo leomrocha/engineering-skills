@@ -2,14 +2,15 @@
 
 harness/local_models.py starts this program, one process for each option, and sends it one JSON line for each request.
 The program loads a model at the first request that needs it and keeps it. It ends after IDLE_SECONDS without a request,
-when a caller of the same package copy has other code, or when its program file or its interpreter is absent. A caller of
-another package copy gets answers. At the socket of the earlier versions the program loads nothing and ends.
+or when a caller of the same package copy has other code. It also ends, without a request, when its program file, its
+interpreter, its cache folder or its socket is absent. A caller of another package copy gets answers. At the socket of the earlier versions the program loads nothing and ends.
 """
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
+import shutil
 import socketserver
 import sys
 import threading
@@ -22,6 +23,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 from harness import local_models
 
 IDLE_SECONDS = 8 * 3600
+# Seconds between two looks at the files that the program needs.
+LOOK_SECONDS = 5
 MAX_REQUEST = 1 << 20
 # Seconds until a part that did not load gets another attempt.
 RETRY_SECONDS = 30
@@ -76,10 +79,13 @@ class Worker:
         self.active = 0
         self.lock = threading.Lock()
         self.import_lock = threading.Lock()
+        # The cache folder can be absent at the start. Its nearest folder then stands for it.
+        cache = local_models.cache_folder()
+        self.home = next(folder for folder in (cache, *cache.parents) if folder.is_dir())
 
     def present(self):
-        """The program file and the interpreter exist. An upgrade or a deletion of a package copy removes them."""
-        return Path(__file__).is_file() and Path(sys.executable).is_file()
+        """The program file, the interpreter and the cache folder exist. An upgrade or a deletion removes them."""
+        return Path(__file__).is_file() and Path(sys.executable).is_file() and self.home.is_dir()
 
     def classifier(self):
         def make():
@@ -201,11 +207,14 @@ def main(path, idle=IDLE_SECONDS):
 
         def watch():
             while True:
-                time.sleep(min(5, idle / 4))
-                if not worker.active and time.monotonic() - worker.last > idle:
+                time.sleep(min(LOOK_SECONDS, idle / 4))
+                if not worker.active and (time.monotonic() - worker.last > idle or not worker.present()
+                                          or not path.exists()):
                     return server.end()
         threading.Thread(target=watch, daemon=True).start()
         server.serve_forever(poll_interval=0.1)
+    if not worker.home.is_dir() and path.parent.parent == Path('/tmp'):
+        shutil.rmtree(path.parent, ignore_errors=True)      # the socket folder of a long cache path that is gone
 
 
 if __name__ == '__main__':
