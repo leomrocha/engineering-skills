@@ -35,7 +35,8 @@ class RecallProject(unittest.TestCase):
         self.project = self.root / "project"
         self.project.mkdir()
         state_environment = patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state"),
-                                       HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"))
+                                       HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"),
+                                       XDG_CACHE_HOME=str(self.root / "cache"))
         state_environment.start()
         self.addCleanup(state_environment.stop)
         self.store = Store(self.project)
