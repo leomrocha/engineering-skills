@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import stat
 
+from .drafting import printable
 from .state import unique_object
 
 
@@ -132,7 +133,7 @@ def _safe_fields(fields):
             if not _valid_goal_revisions(value):
                 raise ValueError("invalid shared goal revisions")
         elif isinstance(value, str):
-            if any(not char.isprintable() for char in value):
+            if not printable(value):
                 raise ValueError("incident fields cannot contain control characters")
         elif value is not None and type(value) not in (int, bool, float):
             raise ValueError("invalid incident field value")

@@ -42,6 +42,13 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(rows[0]["session"], "session-a")
         self.assertEqual(rows[0]["project"], "project-a")
 
+    def test_a_no_break_space_stays_and_a_line_break_writes_no_event(self):
+        value = "10\u202f000 l/min\u00a0: refused"
+        self.assertIsNotNone(incidents.emit(self.store, "interaction.signal", reason=value))
+        self.assertIsNone(incidents.emit(self.store, "interaction.signal", reason="line 1\nline 2"))
+        rows, diagnostics = incidents.events(self.store)
+        self.assertEqual((diagnostics, [row["reason"] for row in rows]), ([], [value]))
+
     def test_reader_ignores_markdown_and_deduplicates_retry(self):
         event = dict(event_id="stable", project="project-a", session="session-a", kind="submission",
                      captured_at="first", source_event_id="host-1")
