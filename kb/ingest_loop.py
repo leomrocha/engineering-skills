@@ -41,8 +41,9 @@ checked/ID.earlier.json and checked/ID.loading.json. After the load of a correct
             that the file lacks gets the status withdrawn and valid_until.
   fact      a new fact with the subject, the predicate and the passage of a fact that the file lacks, or the same fact with
             another passage: the support of the earlier passage ends (src_fact_passage, status withdrawn). The fact gets
-            valid_until when no other passage supports it. It stays current while the passage of another source or
-            another passage of this source states it, and the log names that passage (note). hist_record_withdrawal keeps
+            valid_until when no other passage supports it. It stays current while the dates of a passage of another
+            source or of another passage of this source hold the present day, and the log names that passage (note). The
+            log also names a passage that states the fact from a later day (note). hist_record_withdrawal keeps
             each changed row. A new fact from another passage can be a statement of its own: both facts stay, and the log
             names the earlier one (note). A later file that holds an ended fact makes it current again.
   meaning   another definition or passage for the same meaning and entity: the earlier row goes to hist_record_withdrawal,
@@ -232,6 +233,8 @@ class Loop:
                 discovery._install_schema(self.db)
             ontology.add_link_tables(self.db)
             public_only(self.db)
+            with self.db:
+                ontology.settle_present(self.db)
             self.read_lists()
             self.identify_receipts(unidentified)
             self.loader = ontology.RecordLoader(self.db, self.languages, lambda e: self.meanings_of.get(e, ()))
@@ -1060,6 +1063,11 @@ class Loop:
             yield 'note', f'{source}: it stays with the passage {keeper}'
         else:
             yield 'replaced', f"the corrected fact {check_records.record_id('facts', corrected)} takes the place of this fact"
+            later = min(((s['valid_from'], s['passage_id']) for s in ontology.reasoning.fact_supports(self.db, ident)
+                         if s['status'] == 'active' and s['valid_from'] and s['valid_from'] > day
+                         and (s['valid_until'] is None or s['valid_until'] > s['valid_from'])), default=None)
+            if later:
+                yield 'note', f'the passage {later[1]} states this fact from {later[0]}'
             if ident in self.used_facts:
                 yield 'note', 'derived facts used the replaced fact: run kb/ontology.py reason again'
 

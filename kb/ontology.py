@@ -120,7 +120,7 @@ of the key 'review' of structure get the names 'review.NAME'.
 """
 import argparse
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -1371,31 +1371,45 @@ def _drop_trace(db, fact_id):
             write(db, table, delete=True, where='fact_id=?', params=(fact_id,))
 
 
-def _joined_dates(supports):
-    """(valid_from, valid_until) of the last interval of the supports, after the join of the intervals that overlap
-    or touch. None is an open end."""
-    last = None
+def present_day():
+    """The present UTC date as YYYY-MM-DD."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _holds(support, day):
+    """True when the dates of a support hold day."""
+    start, end = support['valid_from'], support['valid_until']
+    return (start is None or start <= day) and (end is None or end > day)
+
+
+def _joined_dates(supports, day):
+    """(valid_from, valid_until) of one interval of the supports, after the join of the intervals that overlap or touch:
+    the interval that holds day, else the next one after day, else the last one. None is an open end."""
+    joined = []
     for start, end in sorted(((s['valid_from'], s['valid_until']) for s in supports), key=lambda i: (i[0] is not None, i[0] or '')):
-        if last is None or last[1] is not None and start is not None and start > last[1]:
-            last = [start, end]
-        elif last[1] is not None:
-            last[1] = None if end is None else max(last[1], end)
-    return tuple(last)
+        if not joined or joined[-1][1] is not None and start is not None and start > joined[-1][1]:
+            joined.append([start, end])
+        elif joined[-1][1] is not None:
+            joined[-1][1] = None if end is None else max(joined[-1][1], end)
+    return tuple(next((i for i in joined if i[1] is None or i[1] > day), joined[-1]))
 
 
 def settle_fact(db, fact_id, times=None):
     """Write the passage, the dates and the annotations of an asserted fact from its supports, when a value differs.
 
-    The dates are those of the last interval of the active supports (_joined_dates). The passage stays when its support
-    reaches the end of that interval. Else the first support that reaches it gives the passage and the annotations.
+    The dates are those of the interval of the active supports that holds the present day, else of the next one, else of
+    the last one (_joined_dates). A support that holds the present day gives the passage and the annotations, and one
+    that also reaches the end of the interval comes first. Without a support that holds the present day, a support that
+    reaches the end gives them. Of equal supports the present passage stays.
     Without an active support the fact keeps its passage and gets the last valid_until. times: see row_write.write."""
     supports = reasoning.fact_supports(db, fact_id)
     if not supports:
         return
     active = [s for s in supports if s['status'] == 'active']
     if active:
-        start, end = _joined_dates(active)
-        keeper = next(s for s in active if s['valid_until'] == end)
+        day = present_day()
+        start, end = _joined_dates(active, day)
+        keeper = min(active, key=lambda s: (not _holds(s, day), s['valid_until'] != end))
     else:
         keeper = supports[0]
         start, end = keeper['valid_from'], max((s['valid_until'] for s in supports if s['valid_until']), default=None)
@@ -1405,6 +1419,19 @@ def settle_fact(db, fact_id, times=None):
         write(db, 'kb_fact', changes=values, where='fact_id=?', params=(fact_id,), times=times)
         if active:
             _drop_trace(db, fact_id)
+
+
+def settle_present(db):
+    """Settle each fact with an active support that holds the present day while the support of its passage in kb_fact
+    does not: the present day passed the end of one interval, or an earlier version wrote a later interval."""
+    if not has_support_table(db):
+        return
+    holds = "{0}.status='active' AND ({0}.valid_from IS NULL OR {0}.valid_from<=:day) AND ({0}.valid_until IS NULL OR {0}.valid_until>:day)"
+    for fact, in db.execute(f"""SELECT DISTINCT f.fact_id FROM {SUPPORT_TABLE} s JOIN kb_fact f USING(fact_id)
+            WHERE f.origin='asserted' AND {holds.format('s')} AND NOT EXISTS(SELECT 1 FROM {SUPPORT_TABLE} p
+              WHERE p.fact_id=f.fact_id AND p.passage_id=f.passage_id AND {holds.format('p')})""",
+                            dict(day=present_day())).fetchall():
+        settle_fact(db, fact)
 
 
 def _support_row(db, fact_id, passage_id):
@@ -1456,7 +1483,7 @@ def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, anno
 
 def end_support(db, fact_id, passage_id, day, status='withdrawn'):
     """End one support of a fact on day, then settle_fact. status withdrawn: the passage does not state the fact.
-    status active: the source gives the end. Return the passage that keeps the fact current after day, or None."""
+    status active: the source gives the end. Return the passage in kb_fact when the dates of the fact hold day, or None."""
     held = next((s for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id), None)
     if held is None:
         raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
@@ -1467,8 +1494,9 @@ def end_support(db, fact_id, passage_id, day, status='withdrawn'):
     else:
         change_support(db, fact_id, passage_id, dict(valid_until=until))
     supports = reasoning.fact_supports(db, fact_id)
-    ends = db.execute('SELECT valid_until FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()[0]
-    return supports[0]['passage_id'] if supports[0]['status'] == 'active' and (ends is None or ends > day) else None
+    dates = db.execute('SELECT valid_from,valid_until FROM kb_fact WHERE fact_id=?', (fact_id,)).fetchone()
+    return supports[0]['passage_id'] if supports[0]['status'] == 'active' and _holds(
+        dict(zip(('valid_from', 'valid_until'), dates)), day) else None
 
 
 def state_fact(db, fact_id, passage_id, valid_from=None, valid_until=None, annotations=None):
@@ -1764,6 +1792,7 @@ def load(db, data, sources=None):
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
+        settle_present(db)
         correction_index = _literal_correction_index(db) if data.get('facts') else {}
         for field in RECORD_LISTS:
             if field == 'decisions' and 'triage_rules' in data:
@@ -2071,6 +2100,8 @@ def append_lines(path, lines):
 
 def load_per_record(db, data, error_log, source_id=None, file=None, sources=None):
     """Command load --per-record (RecordLoader). Return the counts and the path of the error log."""
+    with db:
+        settle_present(db)
     result = RecordLoader(db, sources).load(data, error_log, source_id, file)
     return dict(loaded=result['loaded'], stored=result['stored'], refused=len(result['refused']),
                 waiting=len(result['waiting']), error_log=str(error_log))
@@ -4133,6 +4164,8 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'correct-literal':
             result = correct_asserted_literal(db, data)
         elif a.action == 'reason':
+            with db:
+                settle_present(db)
             result = reasoning.reason(db, as_of, leave_out_unstratified=True)
         elif a.action == 'explain':
             result = explain_command(a, db)
