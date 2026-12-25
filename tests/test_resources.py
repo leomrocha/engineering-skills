@@ -304,15 +304,80 @@ class Resources(unittest.TestCase):
         def check(key,facts,**extra):
             return self.cli('resources',db,'evaluate',data=dict(id=key,scope='fixture',facts=facts,**extra))
         self.assertEqual(check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2025-01-01')['outcome'],'PASS')
-        self.assertEqual(check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2031-01-01')['outcome'],'NOT_APPLICABLE')
+        ended=check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2031-01-01')
+        self.assertEqual((ended['outcome'],ended['validity'][0]['validity']),('PASS','EXPIRED'))
         self.assertEqual(check('DateCheck',{'start':'20230229','end':'20230229'})['outcome'],'FAIL')
         self.assertEqual(check('Interval',{'steps':{'value':6,'unit':'steps/h'}})['calculation']['value'],10)
         self.assertEqual(check('Interval',{'steps':{'value':0,'unit':'steps/h'}})['outcome'],'UNKNOWN')
         values={k:{'value':v,'unit':'mm'} for k,v in [('first',10),('second',12),('owner_limit',2)]}
         self.assertEqual(check('DiffCheck',values)['outcome'],'PASS')
-        self.assertEqual(check('DiffCheck',values,as_of='2026-01-01')['outcome'],'UNKNOWN')
+        undated=check('DiffCheck',values,as_of='2026-01-01')
+        self.assertEqual((undated['outcome'],undated['validity'][0]['validity']),('PASS','NO_DATE_IN_SOURCE'))
         values['owner_limit']['value']=1
         self.assertEqual(check('DiffCheck',values)['outcome'],'FAIL')
         for raw in ['{"id":"DateCheck","id":"Interval"}','{"id":"DateCheck","facts":{"x":NaN}}']:
             result=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,'evaluate'],input=raw,text=True,capture_output=True)
             self.assertNotEqual(result.returncode,0)
+
+    def test_no_date_and_no_withdrawn_source_hides_the_result(self):
+        """A load of 5 N or 20 N against 10 N, with each state of the dates of the resource and of its source."""
+        sources=[dict(id=key,issuer='Synthetic publisher',title='Synthetic limit',revision='Test A',type='software fixture',
+                      url='urn:fixture:limit',locator='Test section',claim='A fixture limit.',scope='fixture',limits='Test only.',
+                      status=status,acquisition='Synthetic',**more)
+                 for key,status,more in (('SYN-OLD','withdrawn',{}),('SYN-ALONE','withdrawn',{}),('SYN-NEW','active',dict(supersedes='SYN-OLD')))]
+        seed=self.folder/'limits.json';seed.write_text(json.dumps(dict(evidence=sources,rules=[])))
+        limit=dict(rev=1,scope='fixture',source='SYN-NEW',goal='check the load',kind='component',title='Load limit',
+                   checks=[dict(field='load',type='number',op='le',value=10,unit='N')])
+        rows=[dict(limit,id='Undated'),
+              dict(limit,id='Period',dates=dict(applicable_from='2015-01-01',applicable_until='2020-12-31')),
+              dict(limit,id='StartOnly',dates=dict(applicable_from='2015-01-01')),
+              dict(limit,id='OldSource',source='SYN-OLD'),dict(limit,id='AloneSource',source='SYN-ALONE'),
+              dict(limit,id='Doubled',kind='equation',checks=[],dates=dict(applicable_until='2020-12-31'),calculation=dict(
+                  op='product',factor=2,unit='N',output='double',inputs=[dict(field='load',unit='N')]))]
+        db=self.folder/'limits.db'
+        self.build(self.common,db,rows,'v2','v1',override=dict(source_seed_sha256=sha(seed.read_bytes())),source_seed=seed)
+        def load(key,value,**extra):
+            return self.cli('resources',db,'evaluate',data=dict(id=key,scope='fixture',facts={'load':dict(value=value,unit='N')},**extra))
+
+        for day,word in (('2018-06-01','VALID'),('2020-12-31','VALID'),('2023-01-01','EXPIRED'),('2012-01-01','NOT_YET_VALID'),(None,'NO_DATE_IN_QUESTION')):
+            for value,expected in ((5,'PASS'),(20,'FAIL')):
+                with self.subTest(day=day,value=value):
+                    found=load('Period',value,**({'as_of':day} if day else {}))
+                    self.assertEqual((found['outcome'],found['as_of'],[row['validity'] for row in found['validity']]),(expected,day,[word]))
+                    self.assertEqual((found['validity'][0]['start'],found['validity'][0]['last_valid_day']),('2015-01-01','2020-12-31'))
+                    for part in (f'Result: {expected}.',word,'2015-01-01','2020-12-31'):
+                        self.assertIn(part,found['text'])
+                    self.assertEqual(found['information'],'COMPLETE' if day else 'INCOMPLETE')
+                    self.assertEqual('The question names no date.' in found['text'],day is None)
+                    if expected=='PASS':        # the next action of a PASS names an open date
+                        self.assertEqual(word in found['next_action'],word!='VALID')
+        for day in ({},{'as_of':'2026-01-01'}):
+            found=load('Undated',20,**day)
+            self.assertEqual((found['outcome'],found['validity'][0]['validity'],found['missing_facts']),('FAIL','NO_DATE_IN_SOURCE',[]))
+            self.assertIn('the source gives no validity dates',found['text'])
+        found=load('StartOnly',5,as_of='2026-01-01')
+        self.assertEqual((found['outcome'],found['validity'][0]['validity'],found['date_applicability']),('PASS','VALID','inside'))
+        self.assertIn('the source gives no end date',found['text'])
+        found=load('Doubled',5,as_of='2026-01-01')
+        self.assertEqual((found['calculation']['value'],found['validity'][0]['validity']),(10,'EXPIRED'))
+        found=load('Period',5,as_of='last summer')
+        self.assertEqual((found['outcome'],found['information']),('PASS','INCOMPLETE'))
+        self.assertIn("'last summer' is no ISO date",found['text'])
+
+        for key,names in (('OldSource',['SYN-OLD','SYN-NEW']),('AloneSource',['SYN-ALONE'])):
+            passed,failed=load(key,5),load(key,20)
+            self.assertEqual((passed['outcome'],passed['result_with_withdrawn_records'],passed['information']),('UNKNOWN','PASS','INCOMPLETE'))
+            self.assertEqual((failed['outcome'],failed['result_with_withdrawn_records']),('FAIL','FAIL'))
+            self.assertEqual(passed['withdrawn_records'][0]['superseded_by'],names[1:])
+            for found in (passed,failed):
+                for part in ('is withdrawn',*names):
+                    self.assertIn(part,found['text'])
+            self.assertIn('is withdrawn',passed['next_action'])
+
+        found=self.cli('resources',db,'discover',data=dict(goal='check the load'))
+        self.assertEqual({hit['id']:hit['validity']['end'] for hit in found if 'validity' in hit},
+                         dict(Period='2020-12-31',StartOnly=None,Doubled='2020-12-31'))
+        found=self.cli('resources',db,'discover',data=dict(goal='check the load',as_of='2026-01-01'))
+        self.assertEqual({hit['id']:(hit['validity']['validity'],hit['date_applicability']) for hit in found},
+                         dict(Undated=('NO_DATE_IN_SOURCE','unknown'),Period=('EXPIRED','outside'),StartOnly=('VALID','inside'),
+                              OldSource=('NO_DATE_IN_SOURCE','unknown'),AloneSource=('NO_DATE_IN_SOURCE','unknown'),Doubled=('EXPIRED','outside')))

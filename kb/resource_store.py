@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import sys
 
 from resource_model import KINDS, OUTCOMES, valid
 from settings import count_limit
 from row_write import add_time_columns, content_columns, write
+sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 ROOT=Path(__file__).resolve().parent
 TABLES=('resource_revision','resource_dates','publication_dates','protocol_step','resource_checklist',
@@ -453,12 +455,14 @@ def rebuild_resource_index(db):
        FROM resource_revision r JOIN source_statement s USING(statement_id) ORDER BY r.resource_id,r.revision""")
 
 
-def applicability_dates(dates,day):
-    date.fromisoformat(day)
-    start,end=dates.get('applicable_from'),dates.get('applicable_until')
-    if (start and day<start) or (end and day>end):
-        return 'outside'
-    return 'inside' if start and end else 'unknown'
+# The field date_applicability of a reply, from the validity of harness/flags.py.
+DATE_APPLICABILITY=dict(VALID='inside',EXPIRED='outside',NOT_YET_VALID='outside',NO_DATE_IN_SOURCE='unknown')
+
+
+def superseded_by(db,statement):
+    """The IDs of the statements that supersede one statement."""
+    return [row[0] for row in db.execute("SELECT subject_id FROM statement_relationship WHERE predicate='supersedes' AND object_id=? "
+                                         'ORDER BY subject_id',(statement,))]
 
 
 class Hits(list):
@@ -480,6 +484,7 @@ def subject_words(text):
 def discover(db,args,all_words=True,any_word=True):
     """The resources that match the request. When no resource holds all words of a keyword search, the rows hold any subject
     word. all_words and any_word select the steps."""
+    from harness.flags import validity
     page={k:args[k] for k in ('limit','offset') if k in args}
     args={k:v for k,v in args.items() if k not in page}
     offset=page.get('offset',0)
@@ -509,9 +514,11 @@ def discover(db,args,all_words=True,any_word=True):
     for row in db.execute(sql+' ORDER BY '+('score,' if 'AS score' in sql else '')+'r.resource_id,r.revision LIMIT ? OFFSET ?',
                           (*values,-1 if limit is None else limit,offset)) if total else ():
         item=dict(row,match=name,selected_because=why)
-        if 'as_of' in args:
-            dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
-            item['date_applicability']=applicability_dates(dates,args['as_of'])
+        dates=dict(db.execute('SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?',(row['id'],row['rev'])).fetchone())
+        if args.get('as_of') or any(dates.values()):        # the row keeps its place and shows its dates
+            item['validity']=validity(dates,args.get('as_of') or None)
+            if args.get('as_of'):
+                item['date_applicability']=DATE_APPLICABILITY[item['validity']['validity']]
         hits.append(item)
     following=offset+len(hits)
     hits.search=dict(steps=ran,total=total,limit=limit or 0,offset=offset,next_offset=following if hits and following<total else None)

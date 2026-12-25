@@ -29,8 +29,9 @@ SCHEMAS={
            'to test facts against it.',
            'id rev snapshot','id'),
     'evaluate':('Evaluate the typed conditions of one resource against the supplied facts in memory. Return the '
-                'outcome, each comparison, the missing facts and the next action. Call it with a known resource ID and '
-                'scope. Call select to compare several candidates.',
+                'outcome, each comparison, the missing facts, the validity and the dates of the resource and of each rule, '
+                'and the next action. A date changes no outcome. A withdrawn rule or source gives UNKNOWN in place of PASS, '
+                'and text names it. Call it with a known resource ID and scope. Call select to compare several candidates.',
                 'id rev snapshot scope facts as_of','id'),
     'source':('Return the indexed paraphrase, the exact locator and the publication URL of the source statement of one '
               'resource. Call it with a known resource ID. Call get for the steps and the checklist of the resource.',
@@ -98,7 +99,8 @@ ARGUMENTS = {
     'subject': 'Subject name, subject ID or subject alias. Example: "Software engineering".',
     'snapshot': 'Resource snapshot ID that pins each revision. Example: "building-thermal-01".',
     'history': 'false returns only the last revision of each resource. Example: false.',
-    'as_of': 'Date in the form YYYY-MM-DD for the validity check. Example: "2026-12-20".',
+    'as_of': 'Date in the form YYYY-MM-DD for the validity check. A call without a date gets no date, and the reply gives the '
+             'start and end dates of the records. Example: "2026-12-20".',
     'facts': 'Typed observations by field name; a value or an object with value and unit. '
              'Example: {"available": true, "width": {"value": 25, "unit": "mm"}}.',
     'id': 'Resource ID. Example: "R-SEH-CHANGE-IMPACT".',

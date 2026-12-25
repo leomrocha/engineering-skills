@@ -1,7 +1,8 @@
 """Resolve immutable rule-backed resource dependencies and replay their original rules.
 
 With the ontology layer (ontology.sql), each replayed step also carries the source passage of its cited
-statement and the kb_inference_rule record of the case rule. An earlier builder used the table name inference_rule. A withdrawn case rule cannot be replayed.
+statement and the kb_inference_rule record of the case rule. An earlier builder used the table name inference_rule. A withdrawn case rule
+is replayed too: its step carries the status, and resources.decision gives no PASS with it.
 """
 from knowledge import infer
 from resource_store import require
@@ -37,13 +38,13 @@ def contract(db, resource):
     rules=[]
     for node in nodes:
         record=case_rule_record(db,node['rule_id'],node['version'])
-        require(record is None or record['status']=='active','withdrawn rule version: '+node['rule_id'])
         params=(node['rule_id'],node['version'])
         inputs=[r[0] for r in db.execute(
             'SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',params)]
         rules.append(dict(resource_id=node['resource_id'],resource_rev=node['revision'],id=node['rule_id'],
                           version=node['version'],scope=node['scope'],output=node['conclusion_predicate'],
-                          inputs=inputs,citation=node['cited_statement_id']))
+                          inputs=inputs,citation=node['cited_statement_id'],
+                          **{k:record and record[k] for k in ('status','valid_from','valid_until')}))
     outputs={rule['output'] for rule in rules}
     require(len(outputs)==len(rules) and len({r['id'] for r in rules})==len(rules),
             'ambiguous dependency rule versions')
@@ -80,6 +81,7 @@ def replay(db,resource,args):
                            (node['citation'],)).fetchone()
         step['citation'].update(dict(section))
         record=case_rule_record(db,node['id'],node['version'])
+        step['rule_record']=record
         if record is not None:
             step['citation']['passage_id']=record['passage_id']
     final=next(p for p in proof if p['rule']['id']==resource['rule']['id'])
