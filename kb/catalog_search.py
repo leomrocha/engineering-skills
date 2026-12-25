@@ -204,7 +204,7 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
-    'subject_words_omitted', 'rules', 'vectors',
+    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
@@ -842,6 +842,7 @@ class Ranking:
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
+        self.word_rules = {}        # key -> the word rule of the match
         self.lock = threading.Lock()
 
     def __len__(self):
@@ -948,8 +949,8 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
 
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Order every match, then read the records and the links of one page only."""
-    from discovery import describe_discoveries, match_discoveries, question_match
-    from search_index import Hits, bounded_fallback, match_keys, read_changes, validate_annotation_filters
+    from discovery import describe_discoveries, match_discoveries
+    from search_index import bounded_fallback, match_keys, read_changes, validate_annotation_filters
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
     if type(page_size) is not int or page_size<1:
@@ -1002,32 +1003,27 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     def word_matches(db,alias,local_args,question=False):
         """Return the ordered word matches, the Hits object of an index and the state."""
         # A question has words that no record holds together. The joined search takes any subject word at once; the mode
-        # auto takes any subject word when no record holds all words.
-        hits,state=(Hits(),None) if question else match_keys(db,alias,local_args,source_deadline[0],changes=True)
-        answered=state is not None and state.get('index') in {'ready','stale-with-changes'}
-        if question or (not hits.rows and answered and local_args.get('mode','auto')=='auto'
-                        and not local_args.get('annotation_filters') and '"' not in term):
-            found,question_state=match_keys(db,alias,{**local_args,'mode':'question'},source_deadline[0],changes=True)
-            if question or found.rows:
-                hits,state=found,dict(question_state,words='any subject word')
+        # auto takes any subject word when no earlier word rule finds a record.
+        if question: local_args={**local_args,'mode':'question'}
+        hits,state=match_keys(db,alias,local_args,source_deadline[0],changes=True)
         if state.get('index') not in {'ready','stale-with-changes','cancelled','deadline-exceeded'}:
             cause=state.get('index','unavailable')
             if local_args.get('annotation_filters'):
                 return [],None,dict(kb=alias,index=cause,outcome='incomplete',count=0,has_more=False,
-                                    reason='structured annotation filters require a ready search index')
-            rows,fallback=bounded_fallback(db,alias,local_args,source_deadline[0],cap=None)
+                                    reason='structured annotation filters require a ready search index'),{}
+            rows,fallback=bounded_fallback(db,alias,local_args,source_deadline[0])
             if fallback.get('reason'):
                 fallback['fallback_reason']=fallback['reason']
             fallback.update(index_cause=cause,reason=f'search index is {cause}; bounded read-only fallback used')
-            if local_args.get('mode','auto')=='auto' and '"' not in term:
-                words=question_match(None,term,set())[1]
-                if len(words)>1 and not source_stopped() and len(bounded_fallback(
-                        db,alias,{**local_args,'mode':'question'},source_deadline[0],cap=len(rows)+1)[0])>len(rows):
-                    fallback['subject_words_omitted']=words
             rows.sort(key=lambda row:(row['score'],row['kind'],str(row['id']),row.get('revision') or 0))
+            word_rules={record_key(row['kind'],row['id'],row.get('revision')):row['words'] for row in rows if 'words' in row}
             return ([(record_key(row['kind'],row['id'],row.get('revision')),row['score'],row['matches']) for row in rows],
-                    None,fallback)
-        return [(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state
+                    None,fallback,word_rules)
+        if language and language.casefold()!='und' and state.get('index') in {'ready','stale-with-changes'}:
+            unknown,_=match_keys(db,alias,{**local_args,'language':'und'},source_deadline[0],changes=True)
+            if unknown.rows: state['language_unknown']=len(unknown.rows)
+        return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
+                {record_key(*key):rule for key,rule in hits.rules.items()})
 
     def search_source(db,alias,info):
         """Return the ranking and the state of one source."""
@@ -1064,8 +1060,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             else:
                 if mode not in {'prefix','wildcard'}:
                     query=query.rstrip('* ') or query
-                match,discovery_state=match_discoveries(db,{**filters,'query':query,'mode':page_mode,
-                    '_cancel_event':cancel_event},source_deadline[0],catalog_order=True)
+                page_args={**filters,'query':query,'mode':page_mode,'_cancel_event':cancel_event}
+                match,discovery_state=match_discoveries(db,page_args,source_deadline[0],catalog_order=True)
+                if language and language.casefold()!='und' and match is not None:
+                    unknown,_=match_discoveries(db,{**page_args,'language':'und'},source_deadline[0],catalog_order=True)
+                    if unknown and unknown['rows']: discovery_state['language_unknown']=len(unknown['rows'])
         if discovery_state is not None:
             parts.append((discovery_state.get('index','unavailable'),
                           'complete' if discovery_state.get('outcome')=='complete' else 'incomplete'))
@@ -1085,10 +1084,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 reasons['bounded-private-scan']='private record content uses a bounded read-only scan'
         if annotation_filters and 'media' in word_kinds:
             skip('media-annotation-filter-unsupported','structured annotation filters apply to fact records')
-        lexical,hits,lexical_state=[],None,dict(kb=alias,index='skipped',count=0,has_more=False)
+        lexical,hits,lexical_state,word_rules=[],None,dict(kb=alias,index='skipped',count=0,has_more=False),{}
         if word_kinds and mode!='semantic':
             word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
-            lexical,hits,lexical_state=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
+            lexical,hits,lexical_state,word_rules=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
             if lexical_state.get('index_cause'):
                 causes.append(lexical_state['index_cause'])
                 if lexical_state.get('fallback_reason'):
@@ -1126,7 +1125,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
             ranking=rank_source(db,lexical,match,vectors,filters,private,WORD_WEIGHT if mode in {'semantic','hybrid'} else 1,
                                 exact)
-        ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip())
+        ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip(),rules={})
+        ranking.word_rules=word_rules
         ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None else lexical_state.get('index')
         names=[name for name,_ in parts]
         state=dict(kb=alias,index=names[0] if len(set(names))==1 else 'mixed' if names else 'ready',indexes=names)
@@ -1158,6 +1158,14 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                     *lexical_state.get('subject_words_omitted',())]))
         if omitted:
             state['subject_words_omitted']=omitted
+        word_counts={}
+        for part in (lexical_state,discovery_state or {}):
+            for rule,count in part.get('words',{}).items(): word_counts[rule]=word_counts.get(rule,0)+count
+        if word_counts:
+            state['words']=word_counts
+        unknown=sum(part.get('language_unknown',0) for part in (lexical_state,discovery_state or {}))
+        if unknown:
+            state['language_unknown']=unknown
         rules=count_rules(db)
         if rules!=0:
             state['rules']=rules
@@ -1283,6 +1291,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                      'SQLite FTS5 BM25' if ranking.index in {'ready','stale-with-changes'} else
                                                      'bounded read-only fallback'),
                                            'source_rank':local_rank}
+                word_rule=(ranking.word_rules.get(found) if kind!='discovery' else
+                           ranking.match.get('rules',{}).get(ranking.pages[ident][0]))
+                if word_rule:
+                    item['match_explanation']['words']=word_rule
                 notes=ranking.explained.get(found,(0,None))[1]
                 if notes is None and (wanted or kind=='fact'):
                     parts=[record.get(name) for name in ('subject','predicate','object')] if kind=='fact' else _texts(record)
@@ -1312,8 +1324,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 state['_repeatable']=False
         action=index_action(state)
         if state.get('subject_words_omitted'):
-            action=' '.join(filter(None,(action,'Records that hold only some of the subject words were not searched. '
-                                                'Search each word of subject_words_omitted in its own call.')))
+            action=' '.join(filter(None,(action,'Records that hold only some of the subject words are outside this result. '
+                                                'A call for each word of subject_words_omitted finds them.')))
+        if state.get('language_unknown'):
+            action=' '.join(filter(None,(action,f"{state['language_unknown']} further matches record no language. "
+                                                'The language "und" selects them.')))
         if action:
             state['action']=action
     result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,

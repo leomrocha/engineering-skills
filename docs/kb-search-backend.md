@@ -34,7 +34,7 @@ A knowledge base of 1.1 GB with 117,000 records and 9,131 changed records gave t
 
 The server process keeps values that need a full read of a table. `kb/file_cache.py` stores such a value for one database file until the device, inode, size or times of the file or of its write-ahead log change. `kb/discovery.py` keeps the words of the stored written forms and the meaning IDs of each entity this way. A connection with an open write transaction and a database in memory get no stored value.
 
-The first call for a file runs the full SQLite file check. When a file with a passed check changes and keeps its inode, `FileChecks` in `kb/mcp_catalog.py` runs the next full check on one thread beside the answers, and the call checks the schema only. A failed check refuses the next call with its reason. The call after that refusal runs the full check again.
+The first call for a file runs the full SQLite file check, except when a stored check of the same file exists. `kb/search_index.py build`, `kb/ontology.py load` and `reason`, and `kb/ingest_loop.py` run this check one time at their end and store the passed result in `$XDG_CACHE_HOME/engineering-skills/kb-checks` (default `~/.cache`). The reply key `file_checked` is true when the store holds a passed check of the file. A check that fails, or a cache folder without write access, gives `false` and one line on stderr, and the loaded records stay. When a file with a passed check changes and keeps its inode, `FileChecks` in `kb/mcp_catalog.py` runs the next full check on one thread beside the answers, and the call checks the schema only. A failed check refuses the next call with its reason. The call after that refusal runs the full check again.
 
 ## Search request fields
 
@@ -46,7 +46,7 @@ Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `
 
 The `mode` field accepts:
 
-- `auto`: all query tokens must match; a query surrounded by quotes uses phrase matching. When no record holds all tokens, records with any subject word of the query match, and the source state has `words="any subject word"`. Words that name no subject, for example `how` or `comment`, do not count.
+- `auto`: ordered word rules, see "Word rules". A query surrounded by quotes uses phrase matching.
 - `hybrid` and `semantic`: see `docs/kb-vector-search.md`. A query of three words or more without a mode uses `hybrid` when the operator turned vector search on.
 - `exact`: match an exact record identifier or authored term alias.
 - `phrase`: match the ordered phrase.
@@ -58,6 +58,23 @@ The `mode` field accepts:
 SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. Pages of documents (`discovery`) have an index in the source file with its own BM25 scale. The server joins the two lists of a source by their ranks: each list adds `1/(60+rank)` for a record (`joined_points` in `kb/catalog_ranking.py`). A contents page or an index page of a document gets a quarter of its points. The server compares no BM25 magnitudes of separate indexes. Sources alternate by the rank in each source. Ties sort by points, source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
 
 The `search_autocomplete` tool accepts `term`, optional `sources`, `limit` (no upper limit) and `offset`. It returns vocabulary-prefix suggestions, the state of each source index, and `page` with `total` and `next_offset`. `documents` adds the counts of the sources. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
+
+## Word rules
+
+The mode `auto` applies these rules in this order. A record keeps the first rule that it satisfies, and the records of an earlier rule come first:
+
+1. `all typed words`: the record holds each word of the query.
+2. `all subject words`: the record holds each word that names a subject. Words such as `how` or `comment` name none. This rule runs when the query holds such a word.
+3. `word beginnings`: the record holds, for each subject word of three letters or more, a word that begins with it. `requirement` finds `requirements`. A word that ends in `s` also matches its form without the last letter or the last two letters, when four letters remain: `requirements` finds `requirement`. A unit symbol and a word that ends in a digit stay whole words.
+4. `any subject word`: the record holds one of the subject words. This rule runs only when no earlier rule gives a record. In the other case, `subject_words_omitted` of the source state names the words when a record outside the result holds one of them.
+
+Pages of documents have their own rules: `record or source ID`, `typed text`, `other written form`, `subject words together`, `part of a word` and `any subject word`. The last one runs when the earlier rules give fewer than 10 pages.
+
+`words` in the state of a source gives each rule that ran with its count of records, also in the compact reply. `match_explanation.words` gives the rule of one match. A query with a quotation mark inside and a query without a subject word use the first rule only.
+
+A source without a usable index gives the same records with the same rules. The server then reads the search documents of the source itself.
+
+The filter `language` compares without case and takes the regions of a language: `en` also finds `en-US`. A record without a recorded language does not match, `language_unknown` of the source state counts these records, and the language `und` selects them. The filter `subject` ignores case and accents, and reads `%` and `_` as text. The filter `annotation_filters.unresolved` selects among the facts that record `unresolved` or `verification_status`.
 
 ## Quantities, sound marks and long terms
 

@@ -1734,6 +1734,9 @@ ADDED_FORMS = 40
 # Result tiers. A tier number divided by 4 is the lower bound of the score of its rows.
 # A contents or index page has a quarter of that score, so it follows each other row.
 EXACT_TIER, TYPED_TIER, FORM_TIER, SUBSTRING_TIER, QUESTION_TIER = 4, 3, 2, 1, 0
+# The word rule of a page, beside its tier.
+RECORD_RULE, TYPED_RULE, FORM_RULE, SUBJECT_RULE, PART_RULE, ANY_RULE = (
+    'record or source ID', 'typed text', 'other written form', 'subject words together', 'part of a word', 'any subject word')
 # A search with fewer rows than QUESTION_ROWS adds every row with any subject word of the question. Another search names
 # the words in subject_words_omitted when a row holds only some of them.
 QUESTION_ROWS = 10
@@ -1842,7 +1845,8 @@ def _match_query(query):
     prefix = query.endswith('*') and not query.endswith('**')
     body = query[:-1].strip() if prefix else query
     # The match stands between quotation marks, so a quotation mark of the text becomes a space.
-    body = body.replace('"', ' ').strip()
+    # SQLite reads the match up to its first NUL character.
+    body = body.replace('"', ' ').replace('\0', ' ').strip()
     if not any(char.isalnum() for char in body):
         raise ValueError('query must be plain text with an optional final prefix *')
     ngrams = _ngram_text(body)
@@ -1940,11 +1944,11 @@ def question_match(db, query, tables, as_of=None):
     """Return a full-text match for any subject word of a question, the subject words and the added written forms.
 
     A run of words of the question that is a stored written form adds the other forms of the same entity, for example the
-    English form of a French term. The match is '' for a question with fewer than two subject words.
+    English form of a French term. The match is '' for a text without a subject word.
     """
     sequence = _words(query).split()
     subject = [word for word in dict.fromkeys(sequence) if word not in QUESTION_WORDS]
-    if len(subject) < 2:
+    if not subject:
         return '', subject, []
     added, taken = [], set()
     if {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
@@ -2054,12 +2058,17 @@ def _record_filter(args):
     filters = ["r.rowid NOT IN (SELECT rowid FROM discovery_record WHERE discovery_status='excluded')"]
     params = []
     for key, column in (('source_id', 'r.source_id'), ('edition_id', 'r.edition_id'),
-                        ('kind', 'r.kind'), ('source_kind', 'r.source_kind'), ('language', 'r.language'),
+                        ('kind', 'r.kind'), ('source_kind', 'r.source_kind'),
                         ('discovery_status', 'r.discovery_status'), ('text_status', 'r.text_status')):
         value = args.get(key)
         if value is not None:
             filters.append(f'{column}=?')
             params.append(str(value))
+    if args.get('language') is not None:
+        from search_index import language_condition
+        condition, values = language_condition('lower(r.language)', str(args['language']))
+        filters.append(condition)
+        params += values
     return ' AND '.join(filters), params
 
 
@@ -2122,44 +2131,65 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             # text without such a page needs no comparison.
             return first_words is None or not first_words[place] or next(matching(first_words[place], '0.0'), None) is not None
 
-        def keep(rows, tier):
+        rules = {}      # row number -> name of the rule that gave the score
+        counts = {}     # rule -> 0 for each rule that ran
+
+        def keep(rows, tier, rule):
+            counts.setdefault(rule, 0)
             for rank, rowid, *identity in rows:
                 score = _score(tier, rank)
                 if rowid not in found or score > found[rowid][0]:
                     found[rowid] = (score, *identity)
+                    rules[rowid] = rule
 
         for row in db.execute(f"""SELECT {fields} FROM discovery_record r
                 WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}""",
                               (query, query, *params)):
             found[row[0]] = (_score(EXACT_TIER, 0.0), *row[1:])
-        if possible(0):
-            keep(matching(words), TYPED_TIER)
-        unspaced = bool(UNSPACED_SCRIPT.search(query))
-        if substring and not possible(1):
-            substring = ''
-        if substring and unspaced:
-            keep(matching(substring), TYPED_TIER)
+            rules[row[0]] = RECORD_RULE
         automatic = args.get('mode', 'auto') == 'auto' and not query.endswith('*')
-        groups = expand_query(db, query, tables) if automatic else []
-        plain, uppercase = _form_matches(groups)
-        for match in plain:
-            keep(matching(match), FORM_TIER)
-        for form in uppercase:
-            keep(matching(f'{WORD_COLUMNS} : "{_words(form)}"',
-                          condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)), FORM_TIER)
-        if substring and not unspaced:
-            # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
-            ranked = len(found) < SEARCH_LIMIT and ' ' not in query
-            keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER)
+
+        def search_text(text, words, substring, tier, rule):
+            """Find a text, its other written forms and the text as a part of a word. Return the groups of the forms."""
+            if words:
+                keep(matching(words), tier, rule)
+            unspaced = bool(UNSPACED_SCRIPT.search(text))
+            if substring and unspaced:
+                keep(matching(substring), tier, rule)
+            groups = expand_query(db, text, tables) if automatic else []
+            plain, uppercase = _form_matches(groups)
+            for match in plain:
+                keep(matching(match), FORM_TIER, FORM_RULE)
+            for form in uppercase:
+                keep(matching(f'{WORD_COLUMNS} : "{_words(form)}"',
+                              condition=' AND (instr(r.content,?)>0 OR instr(r.title,?)>0)', values=(form, form)),
+                     FORM_TIER, FORM_RULE)
+            if substring and not unspaced:
+                # BM25 of a run of character pairs is the most expensive step. It serves one word with few results.
+                ranked = len(found) < SEARCH_LIMIT and ' ' not in text
+                keep(matching(substring, BM25 if ranked else '0.0'), SUBSTRING_TIER, PART_RULE)
+            return groups
+
+        groups = search_text(query, words if possible(0) else '', substring if possible(1) else '', TYPED_TIER, TYPED_RULE)
         question = []
         omitted = []
         if automatic:
             match, subject, _ = question_match(db, query, set())
-            if len(found) < QUESTION_ROWS:
+            if subject and len(subject) < len(set(_words(query).split())) and '"' not in query:
+                # The words of a question that name no subject stand on few pages beside the subject.
+                together = ' '.join(subject)
+                parts = _match_query(together)
+                if first_words is not None:
+                    first = _match_query(' '.join(subject[:LONG_QUERY_WORDS]))
+                    parts = [part if part and first[place] and next(matching(first[place], '0.0'), None) else ''
+                             for place, part in enumerate(parts)]
+                known = {group['entity_id'] for group in groups}
+                groups += [group for group in search_text(together, *parts, FORM_TIER, SUBJECT_RULE)
+                           if group['entity_id'] not in known]
+            if match and len(found) < QUESTION_ROWS and (len(subject) > 1 or '"' in query):
                 question = subject
-                if match:
-                    keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER)
-            elif match and any(row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({match})', '0.0')):
+                keep(matching(f'{WORD_COLUMNS} : ({match})'), QUESTION_TIER, ANY_RULE)
+            elif len(subject) > 1 and any(row[1] not in found for row in matching(f'{WORD_COLUMNS} : ({match})', '0.0')):
                 omitted = subject
 
         order = ((lambda rowid: (-found[rowid][0], found[rowid][4])) if catalog_order else
@@ -2172,14 +2202,17 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
             if (digest not in shared or first_source.setdefault((digest, locator), source) == source
                     or score == 1.0):
                 rows.append((rowid, score, ident))
-        state = {'index': 'ready', 'count': len(rows), 'has_more': False, 'offset': 0, 'outcome': 'complete'}
+        for rowid, _, _ in rows:
+            counts[rules[rowid]] = counts.get(rules[rowid], 0) + 1
+        state = {'index': 'ready', 'count': len(rows), 'has_more': False, 'offset': 0, 'outcome': 'complete',
+                 'words': counts}
         if question:
             state['subject_words'] = question
         if omitted:
             state['subject_words_omitted'] = omitted
         if groups:
             state['added_forms'] = groups
-        return dict(rows=rows, groups=groups, question=question, query=query), state
+        return dict(rows=rows, groups=groups, question=question, query=query, rules=rules), state
 
     if not query:
         return dict(rows=[], groups=[], question=[], query=''), {
