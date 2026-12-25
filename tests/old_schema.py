@@ -2,11 +2,12 @@
 
 The old schema holds the tables without the prefix kb_ or src_ (source_document, source_statement,
 resource_revision, namespace, ...). kb/resources.py, kb/catalog.py, kb/knowledge.py and
-skills/knowledge-search/c4_review.py read these tables. No tracked file holds such a database.
-The caller gives the path of one file through the environment variable KB_TEST_DB.
+skills/knowledge-search/c4_review.py read these tables. The engineering database of a checkout holds them.
+The environment variable KB_TEST_DB names another file. An installed package holds no database.
 
-- OLD_SCHEMA_DB: the path of KB_TEST_DB, or None when the variable is unset or empty. A value that
-  names no file raises FileNotFoundError at import.
+- OLD_SCHEMA_DB: the path of KB_TEST_DB. When the variable is unset: RUNTIME_DATABASE of the repository, when this
+  file holds the tables. Else None. A value that names no file raises FileNotFoundError at import. The tests open
+  the file read-only.
 - needs_old_schema: a decorator. A test with it skips when OLD_SCHEMA_DB is None.
 - fixture_database(path): writes a small synthetic SQLite file with the table fixture (label TEXT).
 - RUNTIME_DATABASE: the path of the database inside a runtime folder of the package.
@@ -15,6 +16,7 @@ The caller gives the path of one file through the environment variable KB_TEST_D
   the synthetic fixture database when OLD_SCHEMA_DB is None.
 - build_runtime(folder): builds the package archive with scripts/package.py build and extracts it.
 """
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -27,14 +29,30 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_DATABASE = 'kb/engineering/engineering.sqlite3'
-SKIP_REASON = 'KB_TEST_DB is unset: no database file of the old schema'
+SKIP_REASON = f'KB_TEST_DB names no database, and {RUNTIME_DATABASE} of the checkout is absent or not selected'
 
 
-def given_database(environ=os.environ):
-    """Return the path of KB_TEST_DB, or None when the variable is unset or empty.
+def holds_old_schema(path):
+    """True when the file is a database with the tables source_statement and resource_revision."""
+    if not path.is_file():
+        return False
+    try:
+        with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            return db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' "
+                              "AND name IN ('source_statement','resource_revision')").fetchone()[0] == 2
+    except sqlite3.DatabaseError:
+        return False
 
-    A value that names no file raises FileNotFoundError: a wrong path gives an error, not a skip."""
+
+def given_database(environ=os.environ, root=ROOT):
+    """Return the path of KB_TEST_DB, or the database of the checkout when the variable is unset, or None.
+
+    An empty value selects no database. A value that names no file raises FileNotFoundError: a wrong path gives an
+    error, not a skip."""
     value = environ.get('KB_TEST_DB')
+    if value is None:
+        default = root / RUNTIME_DATABASE
+        return default.resolve() if holds_old_schema(default) else None
     if not value:
         return None
     path = Path(value)
@@ -96,5 +114,6 @@ def build_runtime(folder):
     with zipfile.ZipFile(archive) as package:
         package.extractall(runtime)
     archive.unlink()
+    archive.with_name(archive.name + '.sha256').unlink()
     return runtime.resolve()
 

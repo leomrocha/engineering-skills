@@ -118,6 +118,12 @@ Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for r
 
 [Bibliography and project inspirations](BIBLIOGRAPHY.md) · [Roadmap and direction](ROADMAP.md)
 
+In a checkout, this command runs each test module and names each failed test and each skipped test with its reason:
+
+```sh
+uv run python -B scripts/run_tests.py
+```
+
 Use [manual validation](MANUAL-VALIDATION.md) for the recorded arithmetic review and software benchmark checks. The [source register](SOURCE-REGISTER.md) identifies source material and attribution.
 
 ## License

@@ -1,20 +1,22 @@
-# Manual validation — Engineering Skills 0.5.23
+# Manual validation of an Engineering Skills package
 
 [Engineering Skills](README.md) › [Sources, validation and direction](DOCUMENTATION.md#sources-validation-and-direction)
 
-Development pauses at this checkpoint. Leo owns the decision to approve, request a correction, or revise the plan. Record that decision below.
+The project owner decides to approve, to request a correction or to revise the plan. The table at the end of this page records that decision.
 
 ## Install and test the offline package
 
-From a directory containing the downloaded ZIP, using Python 3 with SQLite FTS5:
+The archive holds no database. The check of the worked values needs `kb/engineering/engineering.sqlite3` of a checkout: `KB_TEST_DB` names this file, and the tests read it without a change. `VERSION` is the version in the name of the archive. Run these commands in a directory that contains the ZIP and its `.sha256` receipt, with Python 3.12 or later and SQLite FTS5:
 
 ```sh
-uv run python -m zipfile -t engineering-skills-0.5.23.zip
-uv run python -m zipfile -e engineering-skills-0.5.23.zip engineering-skills-0.5.23
-cd engineering-skills-0.5.23
-uv run python -B scripts/package.py route structural-engineer --mode local-retrieval
-uv run python -B -m unittest discover -s tests -p test_installed_structural_footing.py -v
+sha256sum -c engineering-skills-VERSION.zip.sha256
+uv run --offline --no-sync python -m zipfile -e engineering-skills-VERSION.zip engineering-skills-VERSION
+cd engineering-skills-VERSION
+uv run --offline --no-sync python -B scripts/package.py route structural-engineer --mode local-retrieval
+KB_TEST_DB=/absolute/checkout/kb/engineering/engineering.sqlite3 uv run --offline --no-sync python -B scripts/run_tests.py --fail-on-skip tests/engineering/test_installed_structural_footing.py
 ```
+
+The last command names the database that it used. It ends with code 0 when the test ran and passed. A failed test, a skipped test or an absent database gives another code, and the report names the cause.
 
 Inspect the package's independent expected values in the table below and compare to the actual calculation outputs. Read source edition, locator, applicability, calculation unit and missing facts beside each result. Use the synthetic cases under `kb/engineering/depth/structural-footing-b2/` and `structural-floor-members/`. A missing numeric input or incompatible unit must not produce a usable design result. An actual unidentified site falls outside the published B2 example. A local authority and adopted edition must be established separately.
 
@@ -33,7 +35,7 @@ The publisher prints 88.5 kN/m for the internal support reaction. The rounded in
 
 ## Reproduce the two local solver runs
 
-Test environment: Linux x86-64, Python 3.12.14, OpenSeesPy 3.8.0.0 (engine 3.8.0), LAMMPS Python wheel 2025.7.22.4.0 (engine 20250722), MPICH 5.0.2. Wheel hashes are in `benchmarks/wheel-SHA256SUMS`. Solver dependencies are optional and separately licensed. The ordinary installed skill tests use the bundled database offline.
+Test environment: Linux x86-64, Python 3.12.14, OpenSeesPy 3.8.0.0 (engine 3.8.0), LAMMPS Python wheel 2025.7.22.4.0 (engine 20250722), MPICH 5.0.2. Wheel hashes are in `benchmarks/wheel-SHA256SUMS`. Solver dependencies are optional and separately licensed.
 
 ```sh
 uv run python -B benchmarks/opensees_axial.py
@@ -46,7 +48,7 @@ The solver libraries `openseespy`, `lammps` and `mpich` belong to the solver ski
 2. The synthetic two-particle LAMMPS check uses reduced LJ units, separation 1.5σ, cutoff 2.5σ, zero steps, fixed nonperiodic box boundaries, and no tail or shift. Compare total pair energy against 4[(1/1.5)^12 − (1/1.5)^6] = −0.3203365942785745 ε. The check exercises a potential evaluation only.
 3. The ten software records cite documentation and example fixtures. The two executions above use independent synthetic inputs. Published benchmarks, offline case checks and runs of other solvers have separate status. Live chat, CAD integrations and production design qualification remain untested.
 
-## Record Leo’s review
+## Record the review of the project owner
 
 | Field | Record |
 |---|---|

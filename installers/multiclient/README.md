@@ -2,15 +2,15 @@
 
 [Engineering Skills](../../README.md) › [Setup and client controls](../../DOCUMENTATION.md#setup-and-client-controls)
 
-The Engineering Skills 0.5.24 controlled-language candidate 3 includes eight skills. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
+The `components` of [engineering-package.json](../../engineering-package.json) name the skills of a package. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
 
 ## Build the runtime
 
 From the repository root, build a packaged runtime in a separate directory. Keep the installation project, runtime build, and setup stage separate. The setup needs Python only. It needs no Node.js and no Skills CLI.
 
 ```sh
-uv run python scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip
-unzip -q /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip -d /path/to/engineering-skills-runtime
+uv run python scripts/package.py build /path/to/engineering-skills-VERSION.zip
+unzip -q /path/to/engineering-skills-VERSION.zip -d /path/to/engineering-skills-runtime
 ```
 
 The installer takes code from the runtime manifest. Engineering Writing is text-only. Engineering Format and Feature Tolerances use Python standard-library tools. Retrieval reads the designated checkout through the [project catalog](../../kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server). Keep project and private observations in separate files.
@@ -27,7 +27,7 @@ uv run python installers/multiclient/adapter/project_setup.py stage \
   --runtime /path/to/engineering-skills-runtime --skill engineering-discussion
 ```
 
-Omit `--skill` to install all eight skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime code digest. After approving the exact plan, use its ID:
+Omit `--skill` to install all skills of the package. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime code digest. After approving the exact plan, use its ID:
 
 ```sh
 uv run python installers/multiclient/adapter/project_setup.py apply \
@@ -129,4 +129,4 @@ uv run python -B -m unittest discover -s installers/multiclient/tests -v
 
 The fixtures exercise disposable projects. After integration, open a fresh opted-in project session with the selected client. Check a writing request with no data root, then enable the catalog and retrieve a cited record through each authorized alias. The file-layout checks cover the client targets in `adapter/clients.json`. A fresh session provides separate evidence for client discovery and tool use. They cover installation paths, reinstall after disable, project isolation, collisions, CRLF instruction preservation, update, rollback, and recovery. [Candidate design and manifest metadata](CANDIDATE.json) records the source version and pins.
 
-The installer metadata names the external candidate SHA-256 receipt alongside the archive. From the archive directory run `sha256sum -c engineering-skills-0.5.24-controlled-language-candidate.3.zip.sha256` before extracting. Earlier hashes are labeled in `CANDIDATE.json`.
+Each build writes a SHA-256 receipt beside the archive. From the archive directory run `sha256sum -c engineering-skills-VERSION.zip.sha256` before extracting. [CANDIDATE.json](CANDIDATE.json) names the archive and the receipt of the reviewed candidate. Earlier hashes are labeled in `CANDIDATE.json`.

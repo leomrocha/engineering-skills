@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -27,11 +28,25 @@ class OldSchemaHelperTests(unittest.TestCase):
 
     def test_given_database_names_only_an_existing_file(self):
         database = old_schema.fixture_database(self.work / 'given.sqlite3')
-        self.assertIsNone(old_schema.given_database({}))
+        self.assertIsNone(old_schema.given_database({}, self.work))
         self.assertIsNone(old_schema.given_database({'KB_TEST_DB': ''}))
         with self.assertRaises(FileNotFoundError):
             old_schema.given_database({'KB_TEST_DB': str(self.work / 'absent.sqlite3')})
         self.assertEqual(old_schema.given_database({'KB_TEST_DB': str(database)}), database.resolve())
+
+    def test_the_database_of_the_checkout_is_the_default(self):
+        path = self.work / old_schema.RUNTIME_DATABASE
+        old_schema.fixture_database(path)
+        self.assertIsNone(old_schema.given_database({}, self.work), 'the file holds other tables')
+        db = sqlite3.connect(path)
+        db.executescript('CREATE TABLE source_statement (id TEXT); CREATE TABLE resource_revision (id TEXT)')
+        db.close()
+        before = path.read_bytes()
+        self.assertEqual(old_schema.given_database({}, self.work), path.resolve())
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIsNone(old_schema.given_database({'KB_TEST_DB': ''}, self.work))
+        path.write_bytes(b'no database')
+        self.assertIsNone(old_schema.given_database({}, self.work))
 
     def test_fixture_database_holds_the_table_fixture(self):
         path = old_schema.fixture_database(self.work / 'a' / 'fixture.sqlite3')
@@ -53,7 +68,7 @@ class OldSchemaHelperTests(unittest.TestCase):
         files = json.loads((runtime / 'engineering-package.json').read_text())['files']
         self.assertEqual(files, ['engineering-package.json', old_schema.RUNTIME_DATABASE])
 
-    @unittest.skipIf(old_schema.OLD_SCHEMA_DB, 'KB_TEST_DB names a database file: the synthetic case does not apply')
+    @unittest.mock.patch.object(old_schema, 'OLD_SCHEMA_DB', None)
     def test_add_runtime_database_writes_the_synthetic_database_without_kb_test_db(self):
         runtime = self.runtime([])
         target = old_schema.add_runtime_database(runtime)
@@ -72,8 +87,8 @@ class OldDatabaseReaderTests(unittest.TestCase):
         self.assertFalse([name for name in files if name.endswith('engineering.sqlite3')])
 
     def test_tests_name_no_tracked_database_of_the_old_schema(self):
-        # A test takes a database of the old schema from KB_TEST_DB, or writes a synthetic database at the
-        # runtime path inside a temporary folder. No test opens the path of the repository.
+        # A test takes a database of the old schema from old_schema.OLD_SCHEMA_DB, or writes a synthetic database at
+        # the runtime path inside a temporary folder. No test names the path of the repository itself.
         listed = subprocess.run(['git', 'ls-files', '*.py'], cwd=ROOT, capture_output=True, text=True)
         if listed.returncode:
             self.skipTest('git ls-files is unavailable: ' + listed.stderr.strip())
