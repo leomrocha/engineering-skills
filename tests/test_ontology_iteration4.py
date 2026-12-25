@@ -453,16 +453,21 @@ class AsOfTests(unittest.TestCase):
         self.assertNotIn(['ex:Old'], shape['class_without_superclass']['items'])
         self.assertNotIn(['ex:Old'], ontology.closure(db)['entity_without_definition']['items'])
 
-    def test_a_check_without_an_as_of_date_stops(self):
+    def test_a_check_without_an_as_of_date_reads_each_record_and_names_the_dates(self):
         db = dated_layer()
         fresh = sqlite3.connect(':memory:')
         db.backup(fresh)
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            ontology.closure(fresh)
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            ontology.structure(fresh)
         with self.assertRaisesRegex(sqlite3.OperationalError, 'as_of_date'):
             fresh.execute('SELECT count(*) FROM current_fact').fetchone()
+        with self.assertRaisesRegex(ValueError, 'no as-of date'):
+            ontology.as_of_of(fresh)
+        ontology.closure(fresh)
+        shape = ontology.structure(fresh)
+        self.assertIn(['ex:Old'], shape['class_without_superclass']['items'])
+        self.assertIn('No date was given', shape['note'])
+        self.assertIn(('ex:Old', '2026-06-01'), {(row[1], row[3]) for row in shape['dated']['items']})
+        ontology.use_as_of(fresh, '2026-06-01')
+        self.assertNotIn('dated', ontology.structure(fresh))
         with self.assertRaisesRegex(ValueError, 'not a date'):
             ontology.use_as_of(fresh, '2026-6-1')
 
@@ -565,8 +570,9 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
                 self.assertEqual(out.returncode, 0, out.stderr)
                 return json.loads(defects.read_text())['lists']['class_without_superclass']
             out = run('structure', '--defects', str(defects))
-            self.assertEqual(out.returncode, 2)
-            self.assertIn('no as-of date', out.stderr)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn('No date was given', json.loads(out.stdout)['note'])
+            self.assertIsNone(json.loads(defects.read_text())['as_of'])
             checks = Path(tmp) / 'checks.json'
             for as_of, expected in (('2026-05-31', False), ('2026-06-01', True)):
                 checks.write_text(json.dumps(dict(as_of=as_of)))
@@ -575,7 +581,9 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             self.assertEqual(json.loads(run('reason').stdout)['as_of'], '2026-06-01')
             self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
             checks.write_text(json.dumps(dict(upper=[])))
-            self.assertIn('no key as_of', run('structure', '--defects', str(defects)).stderr)
+            self.assertIn('No date was given', json.loads(run('structure', '--defects', str(defects)).stdout)['note'])
+            summary = json.loads(run('reason').stdout)
+            self.assertEqual((summary['as_of'], 'No date was given' in summary['note']), (None, True))
 
 
 def decision(written_form, reason, **fields):
@@ -1485,6 +1493,15 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(options['rules_file'], str(rules.resolve()))
         self.assertEqual(options['nonstandard']['rules_file'],
                          dict(value=str(rules.resolve()), standard=str(self.folder.resolve() / 'triage_rules.json')))
+
+    def test_the_questions_of_another_date_name_the_conclusions_that_they_leave_out(self):
+        self.assertIsNone(ontology.gate(self.db, self.out, self.inputs)['derived']['cq']['derived_facts'])
+        self.write_checks(as_of='2031-01-01')
+        passages.use_checks(self.folder / 'checks.json')
+        note = ontology.gate(self.db, self.out, self.inputs)['derived']['cq']['derived_facts']
+        self.assertEqual((note['run_as_of'], note['as_of']), (AS_OF, '2031-01-01'))
+        self.assertGreater(note['count'], 0)
+        self.assertIn('date of the run', note['reason'])
 
     def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()

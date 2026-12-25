@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import sys
 import tempfile
@@ -323,16 +324,18 @@ class EmptyAndDefinedMeaningInTwoFiles(unittest.TestCase):
     """One file defines an entity, another file gives only its labels. In both import orders the knowledge base holds
     one current meaning of the entity: the defined meaning, with the labels of both files."""
 
-    def run_order(self, first, second):
+    def run_order(self, first, second, as_of='2026-12-01'):
         with tempfile.TemporaryDirectory() as d:
             db_path = schema_db(d)
+            if as_of:
+                (Path(d) / 'checks.json').write_text(json.dumps(dict(as_of=as_of)))
             paths = []
             for name, text in (first, second):
                 path = Path(d) / name
                 path.write_text(text)
                 paths.append(path)
             rdfimport.write(db_path, paths[0], 'S1')
-            rdfimport.write(db_path, paths[1], 'S2')
+            self.reply = rdfimport.write(db_path, paths[1], 'S2')
             db = sqlite3.connect(db_path)
             ontology.use_as_of(db, rdfimport._as_of(db_path))
             current = db.execute("SELECT definition_mark,definition FROM current_meaning "
@@ -355,6 +358,13 @@ class EmptyAndDefinedMeaningInTwoFiles(unittest.TestCase):
         self.assertEqual(current, [(None, 'A piece of a system.')])
         self.assertEqual(forms, [('Component', 'synonym'), ('Part', 'canonical')])
         self.assertEqual(closed, 1)
+
+    def test_a_folder_without_a_date_stores_no_end_date_and_names_the_open_record(self):
+        current, forms, closed = self.run_order(('b.ttl', TURTLE_LABEL), ('a.ttl', TURTLE_DEFINED), as_of=None)
+        self.assertEqual(sorted(text for _, text in current), ['', 'A piece of a system.'])
+        self.assertEqual({label for label, _ in forms}, {'Component', 'Part'})
+        self.assertEqual((closed, self.reply['as_of'], len(self.reply['left_open']['meanings'])), (0, None, 1))
+        self.assertIn('no key as_of', self.reply['left_open']['reason'])
 
 
 TURTLE_INDIVIDUAL = """@prefix ex: <http://example.org/> .

@@ -697,7 +697,8 @@ class Parsed:
                         self.entities[str(node)] = 'class'
         for prop in graph.objects(None, OWL.onProperty):
             if isinstance(prop, URIRef) and str(prop) not in self.entities:
-                self.entities[str(prop)] = 'object_property'
+                # The restriction shows a property. The file does not say if its values are entities or literals.
+                self.entities[str(prop)] = 'rdf_property'
         # A subject with the type owl:Thing, a class of the file or an IRI outside VOCABULARIES is an individual. Another
         # subject has no kind: it gets no kb_entity row, but its type facts and annotation facts stay, so the view
         # fact_unknown_term lists it, and counts() lists it in subjects_without_kind.
@@ -754,6 +755,9 @@ class Parsed:
             if p in (RDF.first, RDF.rest):
                 continue
             predicate = self.term_name(p)
+            if self.is_list(o) and p in ORDERED:
+                self.add_ordered(subject, predicate, o, node, seen)
+                continue
             objects = self.members(o) if self.is_list(o) else [o]
             for item in objects:
                 if item == RDF.nil:
@@ -761,6 +765,14 @@ class Parsed:
                 text, kind, datatype, language = self.term(item)
                 self.add_fact(subject, predicate, text, node, kind, datatype, language)
                 self.emit(item, seen)
+
+    def add_ordered(self, subject, predicate, head, node, seen=None):
+        """Facts of a list whose order counts: the node of the list, and rdf:_1, rdf:_2 and so on for its members."""
+        self.add_fact(subject, predicate, self.key(head), node)
+        for number, item in enumerate(self.members(head), 1):
+            text, kind, datatype, language = self.term(item)
+            self.add_fact(self.key(head), f'rdf:_{number}', text, node, kind, datatype, language)
+            self.emit(item, seen)
 
     # -- axioms and annotations
     def _axioms(self):
@@ -773,11 +785,7 @@ class Parsed:
                 if isinstance(s, URIRef) and (s, RDF.type, OWL.Ontology) in self.graph:
                     continue
                 if self.is_list(o) and predicate in ORDERED:
-                    self.add_fact(self.key(s), compact(predicate), self.key(o), s)
-                    for number, item in enumerate(self.members(o), 1):
-                        text, kind, datatype, language = self.term(item)
-                        self.add_fact(self.key(o), f'rdf:_{number}', text, s, kind, datatype, language)
-                        self.emit(item)
+                    self.add_ordered(self.key(s), compact(predicate), o, s)
                 elif self.is_list(o):
                     for item in self.members(o):
                         text, kind, datatype, language = self.term(item)
@@ -922,10 +930,15 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
                 forms=forms, facts=facts)
 
 
+def stated_as_of(db_path):
+    """As-of date of the merge of the meanings without definition: the key as_of of the checks.json of the KB folder of
+    db_path, or None without this key."""
+    return passages.checks_as_of(passages.kb_checks(db_path))
+
+
 def _as_of(db_path):
-    """As-of date of the merge of the meanings without definition: the key as_of of the checks.json of the KB folder of db_path, else
-    the date of today."""
-    return passages.checks_as_of(passages.kb_checks(db_path)) or date.today().isoformat()
+    """The date for kb/table_import.py, whose end dates need a value: stated_as_of, else the date of today."""
+    return stated_as_of(db_path) or date.today().isoformat()
 
 
 def _merge_empty_definitions(db, data, domain_id, as_of):
@@ -936,11 +949,13 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
     A new meaning without definition of an entity with a current meaning with a definition gets no row: its forms go
     to each current meaning with a definition of the entity. A new meaning with a definition takes the forms of each
     current meaning without definition of its entity, and that meaning gets valid_until = as_of. A form that a meaning holds already stays as it is; a second
-    canonical form of one language becomes a synonym."""
+    canonical form of one language becomes a synonym.
+    as_of None: no date. The open meanings (without valid_until) are compared, and no meaning gets an end date. Return the
+    IDs of the meanings that stay open for this reason."""
     ontology.use_as_of(db, as_of)
     current = defaultdict(list)
-    for mid, entity, empty in db.execute('SELECT meaning_id,entity_id,json_array_length(definitions)=0 AND definition=\'\' FROM current_meaning '
-                                         'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
+    for mid, entity, empty in db.execute('SELECT meaning_id,entity_id,json_array_length(definitions)=0 AND definition=\'\' FROM ' + (
+            'current_meaning WHERE' if as_of else 'kb_meaning WHERE valid_until IS NULL AND') + ' domain_id=? ORDER BY meaning_id', (domain_id,)):
         current[entity].append((mid, bool(empty)))
 
     def attach(mid, labels):
@@ -982,7 +997,7 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
                         'USING(form_id) WHERE mf.meaning_id=? ORDER BY f.language,f.written_form', (mid,)).fetchall())
                     closed.append(mid)
         kept.append(m)
-    for mid in closed:
+    for mid in closed if as_of else ():
         cursor = db.execute(f'SELECT {",".join(ontology.content_columns(db, "kb_meaning"))} FROM kb_meaning '
                             'WHERE meaning_id=?', (mid,))
         row = dict(zip([c[0] for c in cursor.description], cursor.fetchone()))
@@ -990,6 +1005,7 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
             row[key] = json.loads(row[key])
         kept.append(dict(row, valid_until=as_of))
     data['meanings'] = kept
+    return [] if as_of else closed
 
 
 def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False, language=None):
@@ -1030,8 +1046,8 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
         retag = _undetermined_forms(db, [f for f in data['forms'] if f['meaning_id'] in meanings])
         data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in meanings]
         data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in meanings]
-        as_of = _as_of(db_path)
-        _merge_empty_definitions(db, data, domain_id, as_of)
+        as_of = stated_as_of(db_path)
+        left_open = _merge_empty_definitions(db, data, domain_id, as_of)
         data['forms'] += [form for form, _ in retag]
         cited ={r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
         data['passages'] = [p for p in data['passages'] if p['passage_id'] in cited]
@@ -1039,10 +1055,15 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
         with db:
             db.execute('BEGIN IMMEDIATE')
             languages = sum(ontology.merge_meaning_values(db, m) for m in held)
-            forms = _withdraw_undetermined_forms(db, retag, as_of)
-            facts = _close_untagged_facts(db, tagged_facts, section_id, as_of)
+            # withdrawn_on is the day of the withdrawal itself.
+            forms = _withdraw_undetermined_forms(db, retag, as_of or date.today().isoformat())
+            open_facts = []
+            facts = _close_untagged_facts(db, tagged_facts, section_id, as_of, open_facts)
     finally:
         db.close()
+    if as_of is None:
+        result.update(as_of=None, left_open=dict(meanings=left_open, facts=open_facts, reason=(
+            'No date was given: checks.json holds no key as_of. These records have a replacement in this source, and no end date was stored.')))
     return dict(result, counts=counts, meanings_with_new_values=languages,
                 retagged=dict(forms=forms, facts=facts))
 
@@ -1079,17 +1100,21 @@ def _withdraw_undetermined_forms(db, retag, as_of):
     return count
 
 
-def _close_untagged_facts(db, facts, section_id, as_of):
+def _close_untagged_facts(db, facts, section_id, as_of, left_open=None):
     """Close (valid_until as_of) the support of each passage of section_id for a current asserted fact without a language
     that has the triple and the datatype of a fact of facts (the literal facts with the language of the source). A fact
     that a passage of another section states stays current. The caller holds the transaction. Return the count of facts
-    with a closed support."""
+    with a closed support. as_of None closes nothing, and left_open takes the IDs of the facts that stay open."""
     count = 0
     for f in facts:
         fact = ontology.reasoning.stored_fact_id(db, (*f['triple'], 'literal', f.get('datatype'), None))
         closed = [s['passage_id'] for s in ontology.reasoning.fact_supports(db, fact) if s['status'] == 'active'
                   and s['valid_until'] is None and db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=? AND '
                                                               'section_id=?', (s['passage_id'], section_id)).fetchone()] if fact else ()
+        if closed and as_of is None:
+            if left_open is not None:
+                left_open.append(fact)
+            continue
         for passage in closed:
             ontology.end_support(db, fact, passage, as_of, status='active')
         count += bool(closed)

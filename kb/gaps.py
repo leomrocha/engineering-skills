@@ -11,8 +11,9 @@ Kinds:
   failing_question    competency questions that fail in the last measure of the loop. measure_older_than_database
                       states that the database file changed after the measure: measure again before a change
   value_conflict      claims that disagree on a property with one value, from the last reasoning run
-  stale_reasoning     the stored derived facts come from another set of rules or from another version of the evaluation,
-                      or no run exists
+  stale_reasoning     the assertions, the rules, the evaluation or the date differ from those of the last run, or no run
+                      exists. The items name the facts, the rules and the withdrawals with a write time after the run.
+  invalid_date        assertions with a start or an end that is no calendar date, so the text decides nothing
   ungrounded_proof    derived facts whose stored proof does not end in asserted facts, for example a fact that is its own
                       premise
   faulty_rule         rules that the reasoner leaves out
@@ -37,6 +38,7 @@ KINDS = {
     'failing_question': 'a source, a record, a rule or a corrected query',
     'value_conflict': 'a decision of the owner between the claims, or a further source',
     'stale_reasoning': 'a run of ontology.py reason',
+    'invalid_date': 'the date of the source as YYYY-MM-DD',
     'ungrounded_proof': 'a run of ontology.py reason',
     'faulty_rule': 'a corrected rule',
     'failing_test': 'a change of code or of the test',
@@ -101,15 +103,24 @@ def _proofs(db, add):
 
 
 def _reasoning(db, add, as_of):
-    run = db.execute('SELECT as_of,rule_digest FROM kb_reasoning_run ORDER BY _created_at DESC LIMIT 1').fetchone()
-    date = as_of or (run and run[0])
-    if date is None:
-        return add('stale_reasoning', 1, ['no reasoning run'])
-    rules = reasoning.active_rules(db, date, ('owl2rl', 'kb'))
-    if run is None or date != run[0] or run[1] != reasoning.rule_digest(db, reasoning.active_rules(db, run[0], ('owl2rl', 'kb'))):
-        add('stale_reasoning', 1, ['no reasoning run' if run is None else f'run of {run[0]} differs in date or rules'])
+    """as_of: the date of the knowledge base (key as_of of checks.json), or None."""
+    change = reasoning.changed_since_run(db)
+    run_date = change['as_of']
+    if change['state'] == 'no run':
+        add('stale_reasoning', 1, ['no reasoning run'])
+        run_date = as_of
+    elif change['state'] == 'stale' or as_of and as_of != run_date:
+        items = [*change['facts'], *('{} {}'.format(*rule) for rule in change['rules']), *change['withdrawals']]
+        reasons = list(change['reasons'])
+        if as_of and as_of != run_date:
+            reasons.append(f"the run has {f'the date {run_date}' if run_date else 'no date'}, and the knowledge base the date {as_of}")
+        add('stale_reasoning', max(1, len(items)), items or reasons, reason='; '.join(reasons))
+    rules = reasoning.active_rules(db, as_of or run_date, ('owl2rl', 'kb'))
     excluded = reasoning.runnable_rules(db, rules)[1]
     add('faulty_rule', len(excluded), sorted(excluded))
+    invalid = db.execute("""SELECT fact_id FROM kb_fact WHERE origin='asserted' AND (date(valid_from) IS NOT valid_from
+                            OR date(valid_until) IS NOT valid_until) ORDER BY 1""").fetchall()
+    add('invalid_date', len(invalid), [row[0] for row in invalid])
 
 
 def _tables(db, add):

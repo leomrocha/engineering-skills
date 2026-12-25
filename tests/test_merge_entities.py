@@ -50,7 +50,8 @@ class MergeEntities(unittest.TestCase):
 
     def test_meanings_and_facts_move_and_the_history_keeps_the_earlier_rows(self):
         self.assertEqual(self.run_command([self.ITEM]),
-                         dict(merged=1, meanings=1, moved=2, withdrawn=1, rules=1, skipped=0, dry=False))
+                         dict(merged=1, meanings=1, moved=1, withdrawn=1, joined=0, self_facts=[['ex:PumpUnit', 'dcterms:relation', 'ex:Pump']],
+                              rules=1, skipped=0, dry=False))
         self.assertEqual(self.rows('SELECT DISTINCT entity_id FROM kb_meaning'), [('ex:Pump',)])
         self.assertEqual(self.rows("SELECT status,replaced_by,valid_until=date('now','localtime') FROM kb_entity "
                                    "WHERE entity_id='ex:PumpUnit'"),
@@ -59,7 +60,6 @@ class MergeEntities(unittest.TestCase):
         self.assertEqual([f[1:] for f in facts], [
             ('ex:Motor', 'dcterms:relation', 'ex:Pump', 'entity'),
             ('ex:Motor', 'rdfs:comment', 'ex:PumpUnit', 'literal'),
-            ('ex:Pump', 'dcterms:relation', 'ex:Pump', 'entity'),
             ('ex:Pump', 'rdfs:subClassOf', 'ex:Device', 'entity')])
         self.assertEqual(facts[0][0], reasoning.fact_id(*facts[0][1:]))
         self.assertEqual(self.rows("SELECT instr(body_pattern||body_sql,'PumpUnit'),instr(body_sql,'''ex:Pump''')>0 "

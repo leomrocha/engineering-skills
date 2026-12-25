@@ -10,6 +10,7 @@ cls-nothing1 and prp-ap (axiomatic triples without premises), dt-type1, dt-type2
 (they need the value spaces of the datatypes). See kb/ONTOLOGY.md.
 """
 from reasoning import VIOLATION
+from rule_evaluation import list_members as _members
 
 TITLE = 'OWL 2 Web Ontology Language Profiles (Second Edition)'
 URI = 'https://www.w3.org/TR/owl2-profiles/'
@@ -44,19 +45,6 @@ witness(s,p,o,decl,left_id,right_id,n) AS (
     row_number() OVER (PARTITION BY l.s,l.p,r.o ORDER BY l.o,l.id,r.id,tp.decl)
   FROM tp JOIN edge l ON l.p=tp.p JOIN edge r ON r.s=l.o AND r.p=l.p)
 SELECT s,p,o,'entity',json_array({lead}left_id,right_id) FROM witness WHERE n=1 ORDER BY s,p,o"""
-
-def _members(list_predicate):
-    """CTE: members of the RDF lists that are values of list_predicate, with the list facts walked."""
-    return f"""WITH RECURSIVE walk(c,owner,node,chain) AS (
-  SELECT o.subject,o.fact_id,o.object,json_array(o.fact_id) FROM active_fact o WHERE o.predicate='{list_predicate}' AND o.object_kind='entity'
-  UNION
-  SELECT w.c,w.owner,r.object,json_insert(w.chain,'$[#]',r.fact_id) FROM walk w JOIN active_fact r
-    ON r.subject=w.node AND r.predicate='rdf:rest' AND r.object_kind='entity'
-  WHERE r.object<>'rdf:nil' AND json_array_length(w.chain)<1000),
-member(c,owner,ci,chain) AS (SELECT w.c,w.owner,f.object,json_insert(w.chain,'$[#]',f.fact_id) FROM walk w JOIN active_fact f
-  ON f.subject=w.node AND f.predicate='rdf:first' AND f.object_kind='entity')
-"""
-
 
 def merge(*arrays):
     """SQL expression: one JSON array with the distinct elements of the given JSON array expressions."""
@@ -93,7 +81,7 @@ FROM member m JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.c AND 
 FROM member m JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.ci AND t.object_kind='entity' GROUP BY t.subject,m.c"""
     if name == 'cls-int1':
         return _members('owl:intersectionOf') + """, typed(x,c,owner,ci,fid) AS (SELECT DISTINCT t.subject,m.c,m.owner,m.ci,t.fact_id FROM member m
-  JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.ci AND t.object_kind='entity'),
+  JOIN closed USING(owner) JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.ci AND t.object_kind='entity'),
 hit(x,c,owner) AS (SELECT x,c,owner FROM typed y GROUP BY x,c,owner
   HAVING count(DISTINCT ci)=(SELECT count(DISTINCT ci) FROM member m2 WHERE m2.owner=y.owner))
 SELECT h.x,'rdf:type',h.c,'entity',(SELECT json_group_array(value) FROM (
@@ -114,22 +102,22 @@ SELECT h.x,'rdf:type',h.c,'entity',(SELECT json_group_array(value) FROM (
         return pair_sql(members, 'owl:AllDifferent', """JOIN active_fact f1 ON f1.subject=m1.ci AND f1.predicate='owl:sameAs' AND f1.object=m2.ci AND f1.object_kind='entity'
   JOIN active_fact f2 ON f2.fact_id=f1.fact_id""", 'm1.c').replace('{name}', f"'owl2rl:{name}'")
     if name == 'prp-spo2':
-        return _members('owl:propertyChainAxiom') + """, n(owner,c,len) AS (SELECT owner,c,count(*) FROM member GROUP BY owner),
+        return _members('owl:propertyChainAxiom') + """, n(owner,c,len) AS (SELECT DISTINCT m.owner,m.c,closed.len FROM member m JOIN closed USING(owner)),
 path(owner,start,node,k,prem) AS (
   SELECT m.owner,f.subject,f.object,0,json_array(f.fact_id) FROM member m
-    JOIN active_fact f ON f.predicate=m.ci AND f.object_kind='entity' WHERE json_array_length(m.chain)=2
+    JOIN n ON n.owner=m.owner JOIN active_fact f ON f.predicate=m.ci AND f.object_kind='entity' WHERE m.pos=0
   UNION
   SELECT p.owner,p.start,f.object,p.k+1,json_insert(p.prem,'$[#]',f.fact_id) FROM path p
-    JOIN member m ON m.owner=p.owner AND json_array_length(m.chain)=p.k+3
+    JOIN member m ON m.owner=p.owner AND m.pos=p.k+1
     JOIN active_fact f ON f.subject=p.node AND f.predicate=m.ci AND f.object_kind='entity')
 SELECT p.start,n.c,p.node,'entity',min((SELECT json_group_array(value) FROM (
   SELECT DISTINCT j.value FROM member mm, json_each(mm.chain) j WHERE mm.owner=p.owner
   UNION ALL SELECT value FROM json_each(p.prem))))
 FROM path p JOIN n ON n.owner=p.owner AND p.k=n.len-1 GROUP BY p.start,n.c,p.node"""
     if name == 'prp-key':
-        return _members('owl:hasKey') + """, n(owner,len) AS (SELECT owner,count(DISTINCT ci) FROM member GROUP BY owner),
+        return _members('owl:hasKey') + """, n(owner,len) AS (SELECT owner,count(DISTINCT ci) FROM member JOIN closed USING(owner) GROUP BY owner),
 pair(owner,c,x,y,ci,f1,f2) AS (SELECT m.owner,m.c,f1.subject,f2.subject,m.ci,min(f1.fact_id),min(f2.fact_id) FROM member m
-  JOIN active_fact f1 ON f1.predicate=m.ci
+  JOIN closed USING(owner) JOIN active_fact f1 ON f1.predicate=m.ci
   JOIN active_fact f2 ON f2.predicate=m.ci AND f2.object=f1.object AND f2.object_kind=f1.object_kind AND f2.subject<>f1.subject
   GROUP BY m.owner,m.c,f1.subject,f2.subject,m.ci),
 hit(owner,c,x,y) AS (SELECT owner,c,x,y FROM pair p GROUP BY owner,c,x,y
@@ -147,6 +135,11 @@ GROUP BY h.x,h.y"""
 
 def P(name, table, condition, action, body, head, filters=()):
     return dict(name=name, table=table, condition=condition, action=action, body=body, head=head, filters=list(filters))
+
+
+def number_is(value):
+    """The filters of a cardinality ?n that is the number value, in each numeric datatype."""
+    return [['?n', '>=', value], ['?n', '<=', value]]
 
 
 def S(name, table, condition, action, sql, head_predicate):
@@ -240,29 +233,29 @@ RULES = [
       [['?x', 'owl:hasValue', '?y'], ['?x', 'owl:onProperty', '?p'], ['?u', '?p', '?y']], ['?u', T, '?x']),
     P('cls-maxc1', 6, 'Restriction x allows no value for property p, u is an instance of x, and u has a value for p.',
       'Record an inconsistency on u.',
-      [['?x', 'owl:maxCardinality', '0', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y']],
-      violation('cls-maxc1', '?u')),
+      [['?x', 'owl:maxCardinality', '?n', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y']],
+      violation('cls-maxc1', '?u'), number_is(0)),
     P('cls-maxc2', 6, 'Restriction x allows at most one value for property p, u is an instance of x, and u has values y1 and y2 for p.',
       'y1 is the same as y2.',
-      [['?x', 'owl:maxCardinality', '1', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y1'],
-       ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
+      [['?x', 'owl:maxCardinality', '?n', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y1'],
+       ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2'], *number_is(1)]),
     P('cls-maxqc1', 6, 'Restriction x allows no value of class c for property p, u is an instance of x, and u has a value '
       'y of class c for p.', 'Record an inconsistency on u.',
-      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
-       ['?u', T, '?x'], ['?u', '?p', '?y'], ['?y', T, '?c']], violation('cls-maxqc1', '?u')),
+      [['?x', 'owl:maxQualifiedCardinality', '?n', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
+       ['?u', T, '?x'], ['?u', '?p', '?y'], ['?y', T, '?c']], violation('cls-maxqc1', '?u'), number_is(0)),
     P('cls-maxqc2', 6, 'Restriction x allows no value of any class for property p, u is an instance of x, and u has a '
       'value for p.', 'Record an inconsistency on u.',
-      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
-       ['?u', T, '?x'], ['?u', '?p', '?y']], violation('cls-maxqc2', '?u')),
+      [['?x', 'owl:maxQualifiedCardinality', '?n', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
+       ['?u', T, '?x'], ['?u', '?p', '?y']], violation('cls-maxqc2', '?u'), number_is(0)),
     P('cls-maxqc3', 6, 'Restriction x allows at most one value of class c for property p, u is an instance of x, and u has '
       'values y1 and y2 of class c for p.', 'y1 is the same as y2.',
-      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
+      [['?x', 'owl:maxQualifiedCardinality', '?n', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
        ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?y1', T, '?c'], ['?u', '?p', '?y2'], ['?y2', T, '?c']],
-      ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
+      ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2'], *number_is(1)]),
     P('cls-maxqc4', 6, 'Restriction x allows at most one value of any class for property p, u is an instance of x, and u '
       'has values y1 and y2 for p.', 'y1 is the same as y2.',
-      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
-       ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
+      [['?x', 'owl:maxQualifiedCardinality', '?n', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
+       ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2'], *number_is(1)]),
     S('cls-oo', 6, 'c is the enumeration of a list of individuals.', 'Each individual of the list is an instance of c.',
       list_sql('cls-oo'), T),
     P('cax-sco', 7, 'c1 is a subclass of c2, and x is an instance of c1.', 'x is an instance of c2.',

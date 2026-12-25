@@ -30,7 +30,8 @@ database keeps both. The passage of a kb_fact row without a row in src_fact_pass
 times of the kb_fact row, and rules 1 to 5 apply to it. update-kbs then writes the passage, the dates and the annotations
 of kb_fact from these rows (ontology.settle_fact), so these columns of kb_fact give no conflict. A package row whose fact
 or passage the user database does not hold stays out and counts as deleted_by_user. A user table that this merge creates
-holds no deleted row: each package row enters it.
+holds no deleted row: each package row enters it. The result key reasoning states that the last reasoning run is earlier
+than a changed assertion or rule.
 
 A package table that the user database does not hold: update-kbs creates it. A package
 column that a user table does not hold: update-kbs adds it. A package index or view that the user database does not
@@ -163,23 +164,24 @@ def _merge_supports(db, installed, next_time, now, result, created):
         return
     columns = content_columns(db, SUPPORTS)
     explicit = db.execute(f"SELECT 1 FROM {PACKAGE}.sqlite_schema WHERE name='{SUPPORTS}'").fetchone()
-    names = ','.join(columns)
+    given = content_columns(db, f'{PACKAGE}.{SUPPORTS}') if explicit else columns
+    names = ','.join(c if c in given else "''" for c in columns)
     rows = db.execute(f"SELECT {names},{','.join(TIME_COLUMNS)} FROM {PACKAGE}.{SUPPORTS}").fetchall() if explicit else []
     annotations = 'p.annotations' if 'annotations' in content_columns(db, f'{PACKAGE}.kb_fact') else 'NULL'
     times = ','.join('p.' + c for c in TIME_COLUMNS) if has_times(db, f'{PACKAGE}.kb_fact') else 'NULL,NULL'
     held = f' AND NOT EXISTS(SELECT 1 FROM {PACKAGE}.{SUPPORTS} s WHERE s.fact_id=p.fact_id AND s.passage_id=p.passage_id)'
     implicit = db.execute(
-        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},{times} FROM {PACKAGE}.kb_fact p "
+        f"SELECT p.fact_id,p.passage_id,'active',p.valid_from,p.valid_until,{annotations},'',{times} FROM {PACKAGE}.kb_fact p "
         f"WHERE p.origin='asserted' AND p.fact_id IN (SELECT fact_id FROM main.{SUPPORTS})"
         + (held if explicit else '')).fetchall()
     first = {row[:2] for row in implicit}
 
     def enters(key):
         if not db.execute('SELECT 1 FROM main.kb_fact f,main.src_source_passage p WHERE f.fact_id=? AND '
-                          "f.origin='asserted' AND p.passage_id=?", key).fetchone():
+                          "f.origin='asserted' AND p.passage_id=?", key[:2]).fetchone():
             return False
-        return True if created or key in first else None
-    _merge_table(db, SUPPORTS, installed, next_time, result, package=(columns, ['fact_id', 'passage_id'], rows + implicit),
+        return True if created or key[:2] in first else None
+    _merge_table(db, SUPPORTS, installed, next_time, result, package=(columns, ['fact_id', 'passage_id', 'support_key'], rows + implicit),
                  enters=enters)
     for fact in sorted(_settled_facts(db)):
         ontology.settle_fact(db, fact, (None, now))
@@ -321,6 +323,9 @@ def update(user_db, package_db, installed_at, output=None, now=None):
             result['time_columns_added'] = add_time_columns(db)
             result['created'], result['columns_added'] = _sync_schema(db)
             add_time_columns(db)
+            if db.execute(f"SELECT 1 FROM main.sqlite_schema WHERE name='{SUPPORTS}'").fetchone():
+                import ontology
+                ontology.add_support_table(db)
             created = _first_supports(db, result['created'])
             settled = _settled_facts(db) if created is not None else ()
             for table in time_tables(db, PACKAGE):
@@ -335,6 +340,9 @@ def update(user_db, package_db, installed_at, output=None, now=None):
         db.execute('DETACH DATABASE package')
         if _upgrade_marks(db):
             result['marks_upgrade'] = True
+        if db.execute("SELECT 1 FROM main.sqlite_schema WHERE name='kb_reasoning_run'").fetchone():
+            import reasoning
+            result.update(reasoning.run_note(db))
     except BaseException:
         db.close()
         if output is not None:

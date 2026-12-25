@@ -185,8 +185,10 @@ class Load(Facts):
     def test_reason_corrects_the_later_interval_of_an_earlier_version(self):
         self.load(fact('PA', valid_until='2990-01-01'), fact('PB', valid_from='2992-01-01'))
         self.execute("UPDATE kb_fact SET passage_id='PB',valid_from='2992-01-01',valid_until=NULL")
-        self.assertEqual(self.current(), [])
+        self.assertEqual(self.facts(), [('5000', 'PB', '2992-01-01', None)])
+        self.assertEqual(self.current(), [('5000', 'PA')])  # the view reads the interval of the date
         self.command('reason')
+        self.assertEqual(self.facts(), [('5000', 'PA', None, '2990-01-01')])
         self.assertEqual(self.current(), [('5000', 'PA')])
 
     def test_the_end_of_one_source_ends_its_own_support(self):
