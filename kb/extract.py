@@ -455,8 +455,8 @@ def _text_encoding(src, stated, _status):
         try:
             "".encode(stated)
             encoding = "utf-8-sig" if codecs.lookup(stated).name == "utf-8" else stated
-        except (LookupError, TypeError):
-            gaps.append(f"the source list states the encoding {stated!r}, and no decoder has this name")
+        except (LookupError, TypeError, UnicodeError):  # the codec undefined raises UnicodeError for each text
+            gaps.append(f"the source list states the encoding {stated!r}, and no decoder of this name reads text")
     try:
         with open(src, encoding=encoding or "utf-8-sig", newline="") as handle:
             while handle.read(1 << 20):
@@ -1145,10 +1145,11 @@ def _csv_records(src, separator, skip=0, stated=None, marks=None):
     block): number 0 for the first record, then 1 for the next record. A quoted field with a line break gives one
     record. The encoding comes from text_encoding.
     A record whose quotation marks break the rules of CSV keeps its data. A record in one line, or a record of more
-    than one line that has the cell count of the first record and that has a line without this count, stays one
+    than one line that has the cell count of the first record and whose later lines all have another count, stays one
     record. For each other record, the first line gives one record without quotation rules, and the next line starts
     the next record: a missing closing mark then takes no later row into its cell.
-    marks (a dict) takes the line numbers for the gaps of _csv_gaps: loose, open (with the cell count) and joined.
+    marks (a dict) takes the line numbers for the gaps of _csv_gaps: loose, open (with the cell count), after (the
+    lines after an open line, with their cell count, up to the next line with the count of a row) and joined.
     The limit of the size of a field is the size of the file."""
     limit = csv.field_size_limit()
     csv.field_size_limit(max(limit, Path(src).stat().st_size + 1))
@@ -1157,7 +1158,7 @@ def _csv_records(src, separator, skip=0, stated=None, marks=None):
         with _open_text(src, stated) as stream:
             for _ in range(skip):
                 stream.readline()
-            lines, start, number, width = _CsvLines(stream), skip + 1, 0, None
+            lines, start, number, width, after = _CsvLines(stream), skip + 1, 0, None, False
             reader = csv.reader(lines, delimiter=separator, strict=True)
             while True:
                 lines.taken.clear()
@@ -1171,17 +1172,22 @@ def _csv_records(src, separator, skip=0, stated=None, marks=None):
                 taken = list(lines.taken)
                 many = len(taken) > 1
                 counts = [len(_unquoted(line, separator)) for line in taken if line.strip()] if many else []
-                if broken and (fields is None or (many and (len(fields) != width or set(counts) == {width}))):
+                if broken and (fields is None or (many and (len(fields) != width or width in counts[1:]))):
                     fields = _unquoted(taken[0], separator)
                     lines.give_back(taken[1:])
                     taken = taken[:1]
                     marks.setdefault("open", []).append((start, len(fields)))
+                    after = True
                 elif broken:
-                    marks.setdefault("loose", []).extend(range(start, start + len(taken)))
+                    marks.setdefault("loose", []).append((start, start + len(taken) - 1))
                 elif many and width is not None and width > 1 and width in counts[1:]:
                     marks.setdefault("joined", []).append((start, start + len(taken) - 1))
                 if number == 0:
                     width = len(fields)
+                if after and not broken and fields:
+                    after = len(fields) != width
+                    if after:
+                        marks.setdefault("after", []).append((start, len(fields)))
                 yield number, fields
                 number += 1
                 start += len(taken)
@@ -1194,17 +1200,25 @@ def _csv_gaps(marks, width):
     gaps = []
     if marks.get("open"):
         lines = marks["open"]
-        text = ("a quotation mark opens a cell, and its closing mark is missing (lines: "
+        text = ("a quotation mark opens a cell, and no mark closes it by the rules of CSV (lines: "
                 f"{number_ranges([line for line, _ in lines])}); each of these lines gives one row that holds the "
                 "quotation marks as text")
         other = [f"line {line}: {count}" for line, count in lines if count != width]
         if other:
             text += (f"; the header has {width} cells, and these lines have another count, so their values can stand "
                      f"in a wrong column: {', '.join(other)}")
+        if marks.get("after"):
+            text += ("; the next lines also have another count, so they can be parts of the open cell, and the row file "
+                     f"holds each one as a row: {', '.join(f'line {line}: {count}' for line, count in marks['after'])}")
         gaps.append(text)
     if marks.get("loose"):
-        gaps.append("text follows a closing quotation mark inside a cell (lines: "
-                    f"{number_ranges(marks['loose'])}); the row file holds these cells without these quotation marks")
+        lines = [line for first, last in marks["loose"] for line in range(first, last + 1)]
+        text = ("text follows a closing quotation mark inside a cell (lines: "
+                f"{number_ranges(lines)}); the row file holds these cells without these quotation marks")
+        many = [f"{first}-{last}" for first, last in marks["loose"] if last > first]
+        if many:
+            text += f"; each of these line ranges gives one row: {', '.join(many)}"
+        gaps.append(text)
     if marks.get("joined"):
         gaps.append("a quoted cell holds more than one line, and a later line has the cell count of a row (lines: "
                     f"{', '.join(f'{first}-{last}' for first, last in marks['joined'])}); the row file holds each of "
@@ -1319,7 +1333,8 @@ def _sheet_tables(names, sheet_rows):
                              rows_of, columns))
         if formulas:
             gaps.append(f"sheet {name}: the file stores no result for the formulas in {', '.join(formulas)}; the row "
-                        "file holds the text of each formula of a data row, and the values of these cells are unknown")
+                        "file holds the text of each formula below the row of the column names, a formula in or above "
+                        "that row has no text there, and the values of these cells are unknown")
     return tables, gaps
 
 
@@ -1776,7 +1791,8 @@ def _json_object(pairs):
 
 
 class _JsonNumber(float):
-    """A JSON number with a fraction or an exponent, NaN, Infinity or -Infinity. text: the text of the source."""
+    """A JSON number with a fraction or an exponent, NaN, Infinity, -Infinity or a text of _json_integer. text: the text
+    of the source."""
     __slots__ = ("text",)
 
     def __new__(cls, text):
@@ -1787,6 +1803,16 @@ class _JsonNumber(float):
 
 LONE_SURROGATE = re.compile(r"\\\\|\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|"
                             r"\\(u[dD][89a-fA-F][0-9a-fA-F]{2})")
+
+
+def _json_integer(text):
+    """The integer of the JSON text text. An integer whose value does not give the text back, for example -0 or a text
+    above the digit limit of int(), gives a _JsonNumber with the text."""
+    try:
+        number = int(text)
+        return number if str(number) == text else _JsonNumber(text)
+    except ValueError:
+        return _JsonNumber(text)
 
 
 def read_json_source(src, stated=None):
@@ -1806,7 +1832,7 @@ def read_json_source(src, stated=None):
         return "\\\\" + match.group(1)
 
     data = json.loads(LONE_SURROGATE.sub(escaped, text), object_pairs_hook=_json_object, parse_constant=_JsonNumber,
-                      parse_float=_JsonNumber)
+                      parse_float=_JsonNumber, parse_int=_json_integer)
     if lines:
         gaps.append("an escape of half a surrogate pair names no character (lines: "
                     f"{number_ranges(sorted(set(lines)))}); the value holds the text of the escape, and the character is "
@@ -2003,7 +2029,8 @@ def _json_tables(src, parsed=NOT_PARSED, stated=None):
 
 
 # Revision of the reader of a suffix. kept_entry reads a source again when its manifest entry names another revision.
-READER_REVISIONS = {suffix: 2 for suffix in (*TABLE_SUFFIXES, TEXT_SUFFIX) if suffix != ".xml"}
+READER_REVISIONS = {suffix: 3 if suffix in (".csv", ".tsv", ".json") else 2
+                    for suffix in (*TABLE_SUFFIXES, TEXT_SUFFIX) if suffix != ".xml"}
 
 
 def reader_state(src, item):
@@ -2086,18 +2113,6 @@ def has_extractions_key(folder):
     return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("extractions") is not None
 
 
-@contextmanager
-def source_list_lock(source_list):
-    """Hold the exclusive lock of the folder of the source list. The lock leaves no file and ends with the process."""
-    import fcntl
-    folder = os.open(Path(source_list).absolute().parent, os.O_RDONLY)
-    try:
-        fcntl.flock(folder, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(folder)
-
-
 def _listed_entries(source_list, ids):
     """The entries of the source list. ValueError for an id of ids that the list does not hold."""
     entries = acquire.read_source_list(source_list)
@@ -2111,7 +2126,7 @@ def record_extractions(source_list, documents, extractions):
     """Copy each DoclingDocument file of documents ({source id: file}) to EXTRACTIONS/<id>.json and write the location
     of the copy into the key extraction of the entry of the source list: the path relative to the folder of the
     source list. The other entries and keys stay: the function reads the list again after the copies, and holds
-    source_list_lock from that read to the write. Returns {source id: location}. ValueError for an id that the
+    acquire.source_list_lock from that read to the write. Returns {source id: location}. ValueError for an id that the
     source list does not hold."""
     _listed_entries(source_list, documents)
     folder = Path(extractions).absolute()
@@ -2131,7 +2146,7 @@ def record_extractions(source_list, documents, extractions):
             raise OSError(f"copy output failed for {source_id} at {target}: {error}") from error
         locations[source_id] = os.path.relpath(target, list_dir)
     try:
-        with source_list_lock(source_list):
+        with acquire.source_list_lock(source_list):
             entries = _listed_entries(source_list, documents)
             for entry in entries:
                 if entry["id"] in locations:
@@ -2290,7 +2305,8 @@ def entry_errors(entry):
     record None is an error of the whole file. A class unsupported gives one error of the whole file with the
     class_reason, else with the suffix. The key metadata_error of an RDF source gives one error of the whole file: no
     syntax parses the file, and no later step reads it (kb/error_document.py failed_files). The key metadata_error of
-    another source gives the record "metadata". Each text of the key source_gaps gives the record "content". A
+    another source gives the record "metadata". Each text of the key source_gaps gives the record "content". Each
+    text of the key unpack_gaps of an archive gives the record "archive". A
     truncated table and a table without a row key of a database source
     (key database_gaps) give the record "table NAME". A table without a row key gives one line only, also when the
     list truncated_tables holds it. A failure of kb/docling_convert.py gives the record "conversion", and each failed
@@ -2306,6 +2322,7 @@ def entry_errors(entry):
         else:
             errors.append(("metadata", "metadata read failed: " + entry["metadata_error"]))
     errors += [("content", gap) for gap in entry.get("source_gaps") or []]
+    errors += [("archive", gap) for gap in entry.get("unpack_gaps") or []]
     conversion = entry.get("conversion") or {}
     if conversion.get("error"):
         errors.append(("conversion", "local PDF conversion failed: " + conversion["error"]))
@@ -2777,7 +2794,7 @@ def main(source_list, out_dir, extractions=None, pdf_route="windows"):
         _recover_replacements(out_dir)
 
 
-LONGEST_OUTPUT_SUFFIX = ".csvw.json"  # longest text that a step of the build adds to a source id in a file name
+LONGEST_OUTPUT_SUFFIX = ".json.spans.json"  # longest text that a step adds to a source id (kb/load_sources.py)
 
 
 def output_name_error(source_id, folder):
@@ -2848,6 +2865,13 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         not_read[source_id] = reason
         log_invalid_source(out_dir, source_id, path, reason, run)
 
+    def add_entry(entry, item):
+        """Add the manifest entry with the present unpack_gaps of the source list entry item (kb/acquire.py)."""
+        entry.pop("unpack_gaps", None)
+        if item.get("unpack_gaps"):
+            entry["unpack_gaps"] = item["unpack_gaps"]
+        files.append(entry)
+
     for item in entries:
         reason = output_name_error(item["id"], out_dir)
         if reason is not None:
@@ -2897,7 +2921,7 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         if entry is None:
             entry = kept_entry(earlier.get(item["id"]), item, src, digest, kind, out_dir, pdf_route)
         if entry is not None:
-            files.append(entry)
+            add_entry(entry, item)
             kept.append(item["id"])
             # A stopped run wrote the DoclingDocument file of a recovered entry and copied it to no folder.
             if extractions is not None and entry.get("docling") and (
@@ -2964,6 +2988,8 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
         elif kind == "unsupported":
             entry["tools"] = {}
         else:
+            if src.suffix.lower() == ".pdf" and (earlier.get(item["id"]) or {}).get("source_sha256"):
+                note_seen_file(out_dir, item["id"], earlier[item["id"]]["source_sha256"])
             try:
                 converted = convert_source(src, item["id"], digest, out_dir, entry, version, run, pdf_route,
                                            item.get("language"), item.get("encoding"))
@@ -2975,7 +3001,7 @@ def _extract_run(source_list, out_dir, extractions=None, pdf_route="windows"):
                 continue
             if converted is not None:
                 documents[item["id"]] = converted
-        files.append(entry)
+        add_entry(entry, item)
         extracted.append(item["id"])
         log_extracted(out_dir, entry, src, run)
     manifest = {"run_date": date.today().isoformat(), "run": run, "extracted": extracted, "kept": kept,
@@ -3023,12 +3049,27 @@ def pdf_folder(out_dir, source_id):
     return Path(out_dir) / PDF_DIR / source_id
 
 
+def state_digest(folder):
+    """The SHA-256 of the PDF of the state folder, or None. A state of an earlier program has source_sha256 null: its
+    key seen_sha256 holds the digest of the PDF of the last run with this state (plan, note_seen_file)."""
+    path = Path(folder) / "plan.json"
+    data = read_json(path) if path.is_file() else {}
+    return data.get("source_sha256") or data.get("seen_sha256")
+
+
+def note_seen_file(out_dir, source_id, digest):
+    """Write the SHA-256 digest of the earlier manifest into the key seen_sha256 of a state without a digest."""
+    path = pdf_folder(out_dir, source_id) / "plan.json"
+    if path.is_file() and state_digest(path.parent) is None:
+        write_json(path, dict(read_json(path), seen_sha256=digest))
+
+
 def keep_state(out_dir, source_id, digest):
-    """Give OUT/pdf/<id> the state of the PDF with the SHA-256 digest. A state whose plan.json names another digest
+    """Give OUT/pdf/<id> the state of the PDF with the SHA-256 digest. A state of another digest (state_digest)
     moves to OUT/pdf-earlier/<id>/<its digest>, and the state of digest moves back when an earlier run left one there.
     Returns the new place of the state that left, relative to OUT, or None. A state without a digest stays."""
     folder, earlier, moved = pdf_folder(out_dir, source_id), Path(out_dir) / EARLIER_PDF_DIR / source_id, None
-    stored = read_json(folder / "plan.json").get("source_sha256") if (folder / "plan.json").is_file() else None
+    stored = state_digest(folder)
     if stored and stored != digest:
         earlier.mkdir(parents=True, exist_ok=True)
         folder.rename(earlier / stored)
@@ -3042,8 +3083,7 @@ def keep_state(out_dir, source_id, digest):
 def state_difference(out_dir, entry):
     """The text for the reader when the page texts of OUT/pdf/<id> come from another PDF than the manifest entry entry,
     else None."""
-    path = pdf_folder(out_dir, entry["id"]) / "plan.json"
-    stored = read_json(path).get("source_sha256") if path.is_file() else None
+    stored = state_digest(pdf_folder(out_dir, entry["id"]))
     if stored and stored != entry["source_sha256"]:
         return (f"the page texts come from the PDF with the SHA-256 {stored}, and the present PDF has the SHA-256 "
                 f"{entry['source_sha256']}; no document of the present PDF exists")
@@ -3093,8 +3133,10 @@ def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES, page_ranges=None):
         # A state of an earlier program names no digest, so the PDF of its page texts stays unknown.
         unknown = (folder / "progress.json").is_file() and not (
             (folder / "plan.json").is_file() and read_json(folder / "plan.json").get("source_sha256"))
+        digest = {"source_sha256": None, "seen_sha256": entry["source_sha256"]} if unknown else {
+            "source_sha256": entry["source_sha256"]}
         write_json(folder / "plan.json",
-                   {"source_id": entry["id"], "source_sha256": None if unknown else entry["source_sha256"],
+                   {"source_id": entry["id"], **digest,
                     "pdf": record["path"], "pages": record["pages"],
                     "short_pdf_pages": short_pdf_pages, "page_ranges": selected,
                     "sequences": parts})
@@ -4049,10 +4091,10 @@ def _review_document(out_dir, source_id, entry, body):
 def assemble(out_dir, source_id, source_list=None, extractions=None):
     """Join the accepted outputs of one PDF, in page order, without the items that stitch dropped, into one
     DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each gap page
-    (gap_pages) that it holds; the extraction items of that page are dropped. The items of another page stay the
-    items of
-    the extraction, and pdf_gaps names each recovery item that starts there (key outside_gap). ValueError when the page
-    texts come from another PDF (state_difference). Code converts the page numbers of each output to the
+    (gap_pages) that it holds; an extraction item whose pages all lie there is dropped. Each other extraction item
+    stays. pdf_gaps names each recovery item without a gap page, which the document leaves out (key outside_gap), and
+    each item that covers a gap page and another page, whose text the document can hold two times (key
+    shared_pages). ValueError when the page texts come from another PDF (state_difference). Code converts the page numbers of each output to the
     pages of the original PDF (read_output, recovery_to_original). The document holds the body tree, texts, tables,
     pictures, the pages with the page sizes of the manifest and the origin with the SHA-256 of the PDF. Each item
     gets the meta key pdf__producer. Validates the document with DoclingDocument.model_validate, writes
@@ -4079,7 +4121,7 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
         if checked and not checked["defects"] else None
     gap = gap_pages(data)
     recovered = {page for kind in ITEM_LISTS for item in (recovery or {}).get(kind, []) for page in item_pages(item)} & gap
-    outside_gap = []
+    outside_gap, shared = [], []
     parts, not_found = [], []
     for window in data["outputs"]:
         output = read_output(window)
@@ -4094,11 +4136,14 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
         for kind, index in ordered_items(output, heights):
             item = output[kind][index]
             page = min(item_pages(item))
-            if index in drop.get(kind, []) or (not from_recovery and page in recovered):
+            pages = set(item_pages(item))
+            if index in drop.get(kind, []) or (not from_recovery and pages <= recovered):
                 continue
-            if from_recovery and page not in gap:
+            if from_recovery and not pages & gap:
                 outside_gap.append({"page": page, "item": f"#/{kind}/{index}", "text": item_key(kind, item)})
                 continue
+            if pages & recovered and pages - recovered:
+                shared.append({"pages": sorted(pages), "text": item_key(kind, item)})
             entries.append((page, len(entries), number, kind, index, item, output["producer"]))
     entries.sort(key=lambda e: e[:2])
     document = DoclingDocument(name=source_id, origin=DocumentOrigin(
@@ -4131,6 +4176,8 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
                                     if not o["resolved"] and not set(o["pages"]) <= recovered]}
     if outside_gap:
         gaps["outside_gap"] = outside_gap
+    if shared:
+        gaps["shared_pages"] = shared
     if read_json(folder / "plan.json").get("source_sha256") is None:
         gaps["unknown_file"] = ("an earlier program read the page texts and recorded no SHA-256 of the PDF; the equality "
                                 "of that PDF and the present PDF is unknown for each page")

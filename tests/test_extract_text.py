@@ -1,6 +1,7 @@
 """Tests of the .txt reader of kb/extract.py (text_document) and of the default folder of the Docling extractions
 (kb_extractions): $PWD/_local/sources/NAME without the key extractions of kb.json and without --extractions."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -146,6 +147,16 @@ class TextEncodingTest(unittest.TestCase):
         texts, gaps, _ = self.read(b"Plain text\n", encoding="no-such-code")
         self.assertEqual(texts, ["Plain text"])
         self.assertIn("'no-such-code'", gaps[0])
+
+    def test_encoding_name_without_a_text_decoder_gives_a_gap_and_the_text(self):
+        source = Path(tempfile.mkdtemp()) / "a.txt"
+        self.addCleanup(shutil.rmtree, source.parent)
+        source.write_text("bore 20", encoding="utf-8")
+        for name in ("undefined", "hex", "cp99"):
+            with self.subTest(name=name):
+                encoding, _, gaps = extract.text_encoding(source, name)
+                self.assertEqual((encoding, len(gaps)), ("utf-8-sig", 1))
+                self.assertIn(f"the encoding {name!r}, and no decoder of this name reads text", gaps[0])
 
     def test_one_wrong_byte_changes_no_other_sign(self):
         texts, gaps, _ = self.read("20 µm ± 5 °C\n".encode() + b"caf\xe9\n")

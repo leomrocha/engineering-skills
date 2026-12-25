@@ -796,7 +796,7 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual([t.text for t in document.texts], ["Scope", "A.", "Page two text", "D."])
 
     def recovered_page_two(self, recovery_items):
-        """Page 2 of 3 fails, and the recovery output holds recovery_items as (text, page of the window file). Returns
+        """Page 2 of 3 fails, and the recovery output holds recovery_items as (text, page or pages of the window file). Returns
         (pdf_gaps, texts of the document, OUT)."""
         out, pdf = self.tmp / "out", self.tmp / "p.pdf"
         make_pdf(pdf, [(612, 792, "Page one"), (612, 792, "Page two"), (612, 792, "Page three")])
@@ -813,9 +813,14 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(extract.next_windows(out, 1), [])
         extract.stitch(out, "p")
         name = extract.window_name(1, 3, "p.pdf")
+
+        def recovery_item(text, pages):
+            pages = pages if isinstance(pages, tuple) else (pages,)
+            item = dict(text_item(text, pages[0]), meta={extract.WINDOW_META: name})
+            return dict(item, prov=[prov for page in pages for prov in text_item(text, page)["prov"]])
         (out / "pdf" / "p" / "recovery.json").write_text(json.dumps(
             {"producer": "model-y", "source_id": "p", "tables": [], "pictures": [], "not_found": [],
-             "texts": [dict(text_item(text, page), meta={extract.WINDOW_META: name}) for text, page in recovery_items]}))
+             "texts": [recovery_item(text, page) for text, page in recovery_items]}))
         self.assertEqual(extract.check_recovery(out, "p"), [])
         gaps = extract.assemble(out, "p")
         document = json.loads((out / "docling" / "p.json").read_text())
@@ -831,6 +836,20 @@ class ExtractTest(unittest.TestCase):
         lines = [json.loads(line) for line in (out / "errors.jsonl").read_text().splitlines()]
         self.assertEqual([line["record"] for line in lines], ["page 3"])
         self.assertIn("the document keeps the accepted text of the page", lines[0]["reason"])
+
+    def test_recovery_item_of_a_gap_page_and_another_page_enters_and_the_report_names_it(self):
+        import build
+        for number, pages in enumerate(((1, 2), (2, 3))):
+            with self.subTest(pages=pages):
+                self.tmp = Path(tempfile.mkdtemp(dir=self.tmp))
+                gaps, texts, out = self.recovered_page_two([("Joint text", pages)])
+                self.assertEqual(texts, ["A.", "Joint text", "D limit 14 kN."])
+                self.assertEqual(gaps["failed_pages"], [])
+                self.assertEqual(gaps["shared_pages"], [{"pages": list(pages), "text": extract.normalize("Joint text")}])
+                build.log_pdf_gaps(out, {"p": gaps})
+                [line] = [json.loads(line) for line in (out / "errors.jsonl").read_text().splitlines()]
+                self.assertEqual(line["record"], f"pages {pages[0]}, {pages[1]}")
+                self.assertIn("a text of these pages can occur two times", line["reason"])
 
     def test_recovery_without_an_item_of_the_gap_leaves_the_gap_and_each_accepted_page(self):
         gaps, texts, _ = self.recovered_page_two([("Page header", 3)])
@@ -917,9 +936,27 @@ class ExtractTest(unittest.TestCase):
         gaps = extract.assemble(out, "p")
         build.log_pdf_gaps(out, {"p": gaps})
         self.assertIn("the equality of that PDF and the present PDF is unknown", (out / "errors.jsonl").read_text())
+        # A later change of the PDF moves the old page texts, and the present PDF gets new windows.
+        manifest, windows = self.pdf_run(listing, out, "99 kN")
+        self.assertEqual(len(windows), 1)
+        self.assertIn("the page texts of the earlier file lie in pdf-earlier/p/", "\n".join(extract.report_lines(manifest)))
+        self.assertEqual(self.finish_pdf(out, windows[0], "99 kN"), ["Maximum load 99 kN"])
+
+    def test_first_run_after_an_earlier_program_with_a_changed_pdf_takes_no_old_text(self):
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        acquire.write_source_list(listing, [dict(id="p", path="p.pdf")])
+        _, windows = self.pdf_run(listing, out, "10 kN")
+        self.finish_pdf(out, windows[0], "10 kN")
+        plan_file = out / "pdf" / "p" / "plan.json"
+        plan_data = extract.read_json(plan_file)
+        del plan_data["source_sha256"]
+        extract.write_json(plan_file, plan_data)
+        _, windows = self.pdf_run(listing, out, "99 kN")
+        self.assertEqual(len(windows), 1)
+        self.assertEqual(self.finish_pdf(out, windows[0], "99 kN"), ["Maximum load 99 kN"])
 
     def test_source_id_without_an_output_name_leaves_the_other_sources(self):
-        for bad in ("a/b", "..", "x" * 260, "é" * 126, 7):
+        for bad in ("a/b", "..", "x" * 260, "x" * 240, "é" * 126, 7):
             with self.subTest(bad=bad):
                 folder = Path(tempfile.mkdtemp(dir=self.tmp))
                 for name in ("g", "h", "bad"):
@@ -932,6 +969,27 @@ class ExtractTest(unittest.TestCase):
                 lines = [json.loads(line) for line in (out / "errors.jsonl").read_text().splitlines()]
                 self.assertEqual([(line["source"], line["record"]) for line in lines], [(bad, None)])
                 self.assertIn(f"source {bad}: not read: {lines[0]['reason']}", extract.report_lines(manifest))
+
+    def test_longest_accepted_source_id_gives_each_later_file_name(self):
+        import load_sources
+        limit = os.pathconf(self.tmp, "PC_NAME_MAX") - len(".json.spans.json")
+        (self.tmp / "g.txt").write_text("text", encoding="utf-8")
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        acquire.write_source_list(listing, [dict(id=name, path="g.txt") for name in ("g", "x" * limit, "y" * (limit + 1))])
+        manifest = extract.main(listing, out)
+        self.assertEqual(list(manifest["not_read"]), ["y" * (limit + 1)])
+        self.assertEqual(sorted(load_sources.write_spans(out)), ["g", "x" * limit])
+
+    def test_unread_archive_members_stand_in_the_error_document(self):
+        import zipfile
+        with zipfile.ZipFile(self.tmp / "a.zip", "w") as bundle:
+            bundle.writestr("a.csv", "a")
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        for gaps in (["member b.csv: bad data. The member gave no file"], None):
+            acquire.write_source_list(listing, [dict(id="A1", path="a.zip", unpack_gaps=gaps)])
+            manifest = extract.main(listing, out)
+            printed = [line for line in extract.report_lines(manifest) if ", archive: " in line]
+            self.assertEqual(printed, [f"source A1, archive: {gap}" for gap in gaps or []])
 
     def test_file_without_a_publisher_leaves_the_publisher_empty_and_the_report_says_it(self):
         base = self.tmp / "src"

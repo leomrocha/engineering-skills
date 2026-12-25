@@ -207,7 +207,7 @@ class ExtractTablesTest(unittest.TestCase):
                                  [("A", "1"), ("B", "2"), ("C", "3"), ("D", "4")])
                 self.assertEqual(rows[1]["desc"], '"3/4 in valve')
                 self.assertEqual(len(gaps), 1)
-                self.assertIn("closing mark is missing (lines: 3)", gaps[0])
+                self.assertIn("no mark closes it by the rules of CSV (lines: 3)", gaps[0])
 
     def test_open_quotation_mark_keeps_the_quoted_cells_of_later_rows(self):
         rows, gaps = self.read("a.csv", 'code,desc,n\nB,"3/4 in, brass,2\nC,"a, b",3\nD,"e\nf",4\n')
@@ -227,6 +227,20 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertEqual([row["code"] for row in rows], ["A", "B", "C"])
         self.assertEqual(rows[0]["desc"], "M10, steel bolt")
         self.assertIn("(lines: 2-4)", gaps[0])
+        self.assertIn("each of these line ranges gives one row: 3-4", gaps[0])
+
+    def test_two_open_marks_and_one_more_separator_keep_both_rows(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nA,x,1\nB,"3/4 in, valve,2\nC,"1/2 in valve,3\nD,z,4\n')
+        self.assertEqual([row["code"] for row in rows], ["A", "B", "C", "D"])
+        self.assertEqual((rows[2]["n"], list(rows[1].values())), ("3", ["B", '"3/4 in', " valve", "2"]))
+        self.assertIn("(lines: 3-4)", gaps[0])
+        self.assertIn("can stand in a wrong column: line 3: 4", gaps[0])
+
+    def test_parts_of_an_open_cell_are_named_with_their_lines(self):
+        rows, gaps = self.read("a.csv", 'code,desc,n\nB,"line one\nline "two" three\nline four",2\nC,y,3\n')
+        self.assertEqual(rows[-1], {"code": "C", "desc": "y", "n": "3"})
+        self.assertIn("they can be parts of the open cell", gaps[0])
+        self.assertTrue(gaps[0].endswith("line 3: 1, line 4: 2"), gaps[0])
 
     def test_correct_cell_of_two_lines_gives_no_gap(self):
         rows, gaps = self.read("a.csv", 'code,desc,n\nB,"a\nb",2\nC,z,3\n')
@@ -262,6 +276,14 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertEqual([row["v"] for row in rows], ["\U0001f600", "\\ud800", "\\ud800"])
         self.assertEqual(len(gaps), 1)
         self.assertIn("(lines: 1)", gaps[0])
+
+    def test_json_integers_keep_the_text_of_the_source(self):
+        large = "9" * 5000
+        rows, gaps = self.read("a.json", '[{"a": -0, "b": 7}, {"a": %s}, {"a": 3}]' % large)
+        self.assertEqual([row["a"] for row in rows], ["-0", large, "3"])
+        self.assertEqual(rows[0]["b"], "7")
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("outside the range of a 64-bit number", gaps[0])
 
     def test_json_numbers_keep_the_text_of_the_source(self):
         rows, gaps = self.read("n.json", '[{"a": 0.12345678901234567890123, "b": 10.50, "c": 1E3, "d": 7, '
