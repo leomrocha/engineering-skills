@@ -113,15 +113,6 @@ def query(db,op,args):
         for hit in hits:
             candidate=get(db,hit['id'],hit['rev'],args.get('snapshot'))
             result=decision(db,candidate,args)
-            covered={name for check in result['comparisons'] for name in check['observations']}
-            if result['rule_proof']:
-                covered.update(result['rule_proof']['primitive_observations'])
-            if result['calculation']:covered.update(result['calculation']['inputs'])
-            unknown=sorted(args.get('facts',{}).keys()-covered)
-            result['unmodeled_constraints']=unknown
-            if unknown and result['outcome']=='PASS':
-                result['outcome']='UNKNOWN'
-                result['next_action']='obtain a criterion for each uncovered constraint'
             comparisons.append(dict(result,match=hit['match'],selected_because={k:v for k,v in filters.items() if k not in ('limit','offset')}))
         return comparisons
     checked_args(args,'id rev snapshot'+(' scope facts as_of' if op=='evaluate' else ''))

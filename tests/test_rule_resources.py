@@ -119,8 +119,8 @@ class PinnedRuleResources(unittest.TestCase):
             for part in ('start is missing.','Rule bridge-start version 1 is withdrawn.'):
                 self.assertIn(part,found['text'])
             # The other candidates and the record stay readable.
-            rows={row['id']:row['outcome'] for row in call('select',kind='reasoning_check',scope='event',goal='review dates',facts=both)}
-            self.assertEqual(rows,{'bridge-start-v1':'UNKNOWN','bridge-start-v2':'UNKNOWN','bridge-dates-v1':'UNKNOWN'})
+            rows={row['id']:row['outcome'] for row in call('select',kind='reasoning_check',scope='event',goal='review dates',facts=dict(both,new_start=True))}
+            self.assertEqual(rows,{'bridge-start-v1':'UNKNOWN','bridge-start-v2':'PASS','bridge-dates-v1':'UNKNOWN'})
             rules={(rule['id'],rule['version']):rule['status'] for rule in call('get',id='bridge-dates-v1')['rule_contract']['rules']}
             self.assertEqual(rules,{('bridge-start',1):'withdrawn',('bridge-dates',1):None})
 

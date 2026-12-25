@@ -266,7 +266,14 @@ class Resources(unittest.TestCase):
         for val,expected in [(7,'PASS'),(20,'FAIL')]:
             self.assertEqual(select('component',{'load':{'value':val,'unit':'N'}})['outcome'],expected)
         self.assertEqual(select('component',{'load':7})['outcome'],'UNKNOWN')
-        self.assertEqual(select('component',{'load':{'value':7,'unit':'N'},'surge_rating':4})['outcome'],'UNKNOWN')
+        for value,expected in ((7,'PASS'),(20,'FAIL')):
+            facts={'load':{'value':value,'unit':'N'},'surge_rating':4}
+            chosen=select('component',facts)
+            single=self.cli('resources',db,'evaluate',data=dict(id='FixtureLoad',scope='fixture',facts=facts))
+            for found in (chosen,single):       # both operations keep the result and name the fact that no check reads
+                self.assertEqual((found['outcome'],found['information'],found['unmodeled_constraints']),(expected,'INCOMPLETE',['surge_rating']))
+                self.assertIn('No check reads the supplied fact surge_rating.',found['text'])
+            self.assertEqual(chosen['next_action'],single['next_action'])
         self.assertEqual(select('material',{'grade':['fixture B','fixture C']})['outcome'],'CONFLICT')
         self.assertEqual(select('tolerance',{'size':{'value':2.5,'unit':'mm'}})['outcome'],'FAIL')
         self.assertEqual(select('tolerance',{'size':{'value':2.5,'unit':'mm'}},'different fixture goal')['outcome'],'PASS')
