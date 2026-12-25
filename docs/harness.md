@@ -922,6 +922,8 @@ Build an isolated native marketplace with `uv run --offline --no-sync python -B 
 
 The project log of `skills/verified-improvement/logbook.py` stays usable after a process stop during a write. Such a stop can leave a `.pending-` file, a payload file or a disposable copy that no record refers to. The store keeps each one, `status` lists it under `leftovers`, and later commands continue. A stop during `init` can leave a folder without `state.json`: each command refuses this folder, and `init` needs another folder. A payload file whose name differs from its content digest, or any other unknown file, stops each command.
 
+The log keeps two functions apart. `compact` joins duplicates, groups equal causes, counts them and keeps the history of each defect with references to the originals. It needs no gzip file. `compress-closed` writes gzip files of the closed segments that `compact` has read, and it joins and counts nothing. `groups` gives one row for each cause, with the highest count first. Each reader (`compaction`, `improvement`, `status`, `sharing`) has its own pointer, and `pointers` shows how many entries wait for it. A stop during `compact` can leave a result file that `status` lists under `leftovers`; the next `compact` repeats the work and counts no entry twice. A damaged segment stops `compact`, and `append` and the other readers continue. Read items 13 to 15 of the section "Project-local log for skill development" in the [verified-improvement skill](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md#project-local-log-for-skill-development).
+
 ## Select questions and assess individual characteristics
 
 For a staged investigation, supply the occurrence, function and interface in

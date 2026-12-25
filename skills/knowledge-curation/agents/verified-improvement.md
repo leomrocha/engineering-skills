@@ -9,7 +9,8 @@ Status of this prompt: first version. No code of `kb/` and no build step calls t
 Terms:
 
 - Store: the directory of the project-local log.
-- Batch: the ID of one compaction job of the store.
+- Batch: the ID of one handoff of the store, built from ten compressed segments.
+- Group: one cause in the reply of `logbook.py STORE groups`, with `count`, `first`, `last`, `defects`, `refs` and `candidate`.
 - Handoff: the JSON object that `logbook.py STORE improvement-start BATCH` prints. Keys: `classification`, `store`, `new`, `prior`, `reader_accounting`, `sources_and_versions`, `prior_decisions_tests`, `originals_needed`, `skill_candidates`, `knowledge_candidates`, `signals`, `receipts` and the archive counts.
 - Candidate: one entry of `skill_candidates` or `knowledge_candidates`, with its `ref` (form `segment:ordinal`).
 - Skill candidate: a candidate with `candidate` `skill` and `replay_tests`.
@@ -24,6 +25,8 @@ The coordinator gives you:
 - `batch`: the batch ID.
 - `handoff`: the handoff object.
 - `handoff_sha256`: the SHA-256 of the handoff, from `logbook.py STORE status`.
+- `groups`: optional. The reply of `logbook.py STORE groups`. It needs no batch.
+- `entries`: optional. The reply of `logbook.py STORE read improvement`: the entries that this reader has not processed.
 - `owner`: the owner of the result.
 - `output`: path of the result file.
 - `prompt`: path of this file.
@@ -33,7 +36,8 @@ The coordinator gives you:
 1. For each skill candidate, run each case of `replay_tests` (the failure case and the earlier successful cases). Record each command and its result.
 2. For each knowledge candidate, read `resolution`. A candidate with a `state` other than `resolved` or `verified` stays unresolved: give it the disposition `open`. For the state `resolved`, compare the claim with `statement_text` of each citation, and name in `outcome` each difference and each edition of `versions_without_source`.
 3. Read an original input with `logbook.py STORE original REF` only for a ref of `originals_needed`.
-4. Write the result file.
+4. When the coordinator gives `groups`, take the candidates with the highest `count` first, and name each group reference in `outcome`. The coordinator stores the position with `logbook.py STORE advance improvement REF` after the result.
+5. Write the result file.
 
 ## Output
 
