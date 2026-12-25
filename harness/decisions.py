@@ -1202,7 +1202,7 @@ def _assess_limit(item, investigation):
     if _repeated_basis(row["claim_ids"], claims):
         gap("independent observation and limit", item["subject"],
             "The same evidence supplies the observation and its acceptance limit.")
-        return row
+        return row, "UNKNOWN", [], sources
     if (None in (observed, limit) or spec["observed"] == spec["limit"] or _unlinked_references(item, claims)
             or not same_quantity or not same_datum or not same_conditions
             or numeric.get("status") != "AVAILABLE"
@@ -1261,7 +1261,7 @@ def _assess_limit(item, investigation):
                 gap("coverage of the full operating range", item["subject"],
                     "Passing samples alone cannot prove compliance throughout the range.")
                 row.update(point_verdict="PASS", action="Verify coverage of the full operating range.")
-                return row
+                return row, "UNKNOWN", absent, sources
             row["claim_ids"].append(coverage_id)
         row.update(verdict="PASS", action=f"Retain the measured {item['subject']}.")
         return row, "PASS", absent, sources

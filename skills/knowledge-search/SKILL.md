@@ -101,6 +101,8 @@ Write the question in `term` as one sentence, or as the words of the subject. Th
 - `exact` finds an identifier or an alias. It finds no answer to a question.
 - `semantic` uses the vectors only.
 
+Leave `vector_models` out by default. Set `vector_models` to `["all"]` when `action` of a source names it, or when the user asks for a search with further vector models. The server then joins the orders of these models with the order of the default model. `further_vectors` of the source state names each model and the reason when it did not answer.
+
 The first page holds the first `page_size` matches of all `page.total` matches. Read further pages in this way:
 
 1. Repeat the call with the same arguments, `offset` from `page.next_offset` and `snapshot` from `page.snapshot`.

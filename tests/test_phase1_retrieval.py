@@ -873,6 +873,36 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual((row["status"], calls, [item["claim"] for item in row["provisions"]]), ("CONFLICT", ["exact", "phrase"], [10, 25]))
         self.assertEqual(row["contradiction_coverage"], "COMPLETE")
 
+    def test_named_investigation_only_skips_word_search_for_the_requested_record(self):
+        synonym = dict(term="project name", pin=dict(id="register", revision=2, locator="section 1"))
+        for key, route, fallback in (
+                ("A", dict(exact_aliases=["alternate"]), "exact"),
+                ("B", dict(synonym=synonym), "exact"),
+                ("C", dict(related_terms=["near term"]), "related")):
+            with self.subTest(record_id=key, route=route):
+                spec = dict(record_id=key, discovery_leads=True, **route)
+                answers = {"exact": {key: 10}, "related": {key: 10}, "phrase": {"other": 25}}
+                row, calls = self.phase_lookup(answers, spec=spec)
+                self.assertEqual(row["status"], "PASS")
+                self.assertEqual(calls, ["exact"] if fallback == "related" else ["exact", "exact"])
+                missing = dict(spec, record_id="absent")
+                row, calls = self.phase_lookup(answers, spec=missing)
+                self.assertEqual((row["status"], calls), ("CONFLICT", ["exact", fallback, "phrase"]))
+                row, calls = self.phase_lookup(dict(answers, phrase=OSError("missing")), spec=missing)
+                self.assertEqual((row["status"], row["contradiction_coverage"]), ("UNKNOWN", "OPEN"))
+                self.assertEqual([p["pin"]["id"] for p in row["provisions"]], [key])
+
+    def test_named_investigation_keeps_bibliography_and_contradictions(self):
+        answers = {"exact": {"A": 10, "source": 25}, "phrase": {}}
+        for required in (False, True):
+            with self.subTest(required=required):
+                spec = dict(record_id="A", discovery_leads=True, bibliography=["source"],
+                            require_bibliography=required)
+                row, calls = self.phase_lookup(answers, spec=spec)
+                self.assertEqual(calls, ["exact", "phrase", "exact"] if required else ["exact", "exact"])
+                self.assertEqual(row["status"], "CONFLICT")
+                self.assertEqual([p["pin"]["id"] for p in row["provisions"]], ["A", "source"])
+
     def test_a_phase_that_did_not_run_has_a_name_and_a_reason(self):
         row, calls = self.phase_lookup({"exact": {"A": 10}}, spec=dict(related_terms=["near term"]))
         self.assertEqual((row["status"], calls, row["contradiction_coverage"]), ("PASS", ["exact", "phrase"], "OPEN"))

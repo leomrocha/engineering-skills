@@ -71,6 +71,6 @@ The knowledge server starts a process when its option is ON. A model loads once.
 
 Versions up to 0.5.41 use the socket `models.sock`. A server that started before an update of its code gets no vectors after the update, and the search names the reason. Start its session again.
 
-A prompt hook waits at most 0.25 seconds and a search waits at most 1 second for each source while its model or its vectors load, and at most 3 seconds for the comparison of loaded vectors; without an answer in time, the word rules and the word search give the result.
+A prompt hook waits at most 0.25 seconds and a search waits at most 1 second for each model of a source while the model or its vectors load, and at most 3 seconds for the comparison of loaded vectors; without an answer in time, the word rules and the word search give the result.
 
 `eng_sk /eng_sk_vectors status` shows the settings, the loaded parts with their load times, and failed loads. `process` is the vector process, and `processes` lists the process of each socket.

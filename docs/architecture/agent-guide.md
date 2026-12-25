@@ -35,8 +35,8 @@ C4Container
     Rel(owner, host, "Requests work")
     Rel(host, launcher, "Requests a prompt route or invokes project commands")
     Rel(launcher, models, "Requests missing classification fields after the word rules run")
-    Rel(kb, models, "Encodes a query for vector search")
-    Rel(kb, vectors, "Reads vectors for the selected collection and model")
+    Rel(kb, models, "Encodes the query with each selected model")
+    Rel(kb, vectors, "Reads vectors for each selected collection and model")
     Rel(host, kb, "Queries configured collections")
     Rel(launcher, memory, "Requests scoped candidates and evidence links")
     Rel(memory, state, "Reads five task-scoped memory roles")
@@ -55,7 +55,7 @@ C4Container
     Rel(launcher, service, "Dispatches only on a permitted route")
 ```
 
-**Figure 1.** The [request classifier](../request-classification.md) fills gaps in classification. The launcher checks permission before each [procedure step](../procedure.md). The launcher records permission checks with intermediate results. If authority changes, it stops dispatch. A new authorized request can reuse earlier steps with matching checks and dependencies. [Vector search](../kb-vector-search.md) reads a separate local index. Both options default to off. The client can retrieve source evidence without starting an operation. The launcher composes request context from explicit conditions and applicable provenance-linked evidence, checks authority, reuses a calculation across decisions only when the procedure can omit the purpose and the inputs and required evidence still match, and evaluates typed goal checks. Associative Memory and Retrieval Module returns scoped references; references grant no authority. During comparison the caller saves the findings and runs the renderer alongside ordinary writing. Each path can finish independently. The renderer selects fields before the optional drafting step. The optional incident log records selected events when the owner enables capture; workflow review reports only captured evidence and matching current-session records.
+**Figure 1.** The [request classifier](../request-classification.md) fills gaps in classification. The launcher checks permission before each [procedure step](../procedure.md). The launcher records permission checks with intermediate results. If authority changes, it stops dispatch. A new authorized request can reuse earlier steps with matching checks and dependencies. [Vector search](../kb-vector-search.md) reads local indexes. By default each collection uses one model. A caller can request additional models with `vector_models`. The reader combines their rankings and reports missing models alongside available results. Classification and vector search default to off. The client can retrieve source evidence without starting an operation. The launcher composes request context from explicit conditions and applicable provenance-linked evidence, checks authority, reuses a calculation across decisions only when the procedure can omit the purpose and the inputs and required evidence still match, and evaluates typed goal checks. Associative Memory and Retrieval Module returns scoped references; references grant no authority. During comparison the caller saves the findings and runs the renderer alongside ordinary writing. Each path can finish independently. The renderer selects fields before the optional drafting step. The optional incident log records selected events when the owner enables capture; workflow review reports only captured evidence and matching current-session records.
 
 ## Trace a task
 

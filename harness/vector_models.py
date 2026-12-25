@@ -2,7 +2,8 @@
 
 kb/vector-models.json is the registry. A project names its own choice in the key `vectors` of the file kb.json beside
 the database: the path of a definition file. A definition file describes one model completely, or it names a model of
-the registry with other sizes. resolve() gives one record for each form, and each program reads the record only:
+the registry with other sizes. The key `further_vectors` lists the models that a search can use beside this choice.
+resolve() gives one record for each form, and each program reads the record only:
 
 - name, definition: the name of the model and the fields of its definition
 - digest: SHA-256 of the fields that change a vector
@@ -20,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / 'kb/vector-models.json'
@@ -76,6 +78,16 @@ def _sizes(value, sizes):
     _need(size in sizes and type(size) is int, f'size {size!r} is not in sizes')
     _need(full is None or type(full) is int and full in sizes and full > size,
           f'full_size {full!r} is not null and no larger size of sizes')
+
+
+def _given_sizes(value, record):
+    """The sizes that a choice gives to a model. An absent size comes from the record of the model."""
+    size, full = value.get('size', record['size']), record['full_size']
+    # The larger size of the model stands only when the size of the choice stays below it.
+    sizes = dict(size=size, full_size=value['full_size'] if 'full_size' in value else (
+        full if full and _whole(size) and full > size else None))
+    _sizes(sizes, record['definition']['sizes'])
+    return sizes
 
 
 def _files(rows):
@@ -156,13 +168,7 @@ def _defined(value, base=None):
         _fields(value, ('version', 'model'), ('size', 'full_size'))
         _need(value['version'] == 1 and type(value['version']) is int, 'version is not 1')
         _need(isinstance(value['model'], str), 'model is no text')
-        spec = _registered(value['model'])
-        sizes = dict(size=value.get('size', spec['size']))
-        full = spec['full_size']
-        # The larger size of the registry stands only when the size of the choice stays below it.
-        sizes['full_size'] = value['full_size'] if 'full_size' in value else (
-            full if full and _whole(sizes['size']) and full > sizes['size'] else None)
-        _sizes(sizes, spec['definition']['sizes'])
+        sizes = _given_sizes(value, _registered(value['model']))
         return _registered(value['model'], own=True, base=base, **sizes)
     check(value)
     files = json.dumps(sorted([row['path'], row['bytes'], row['sha256']] for row in value['files']))
@@ -192,10 +198,8 @@ def missing_files(model):
             if not os.path.isfile(folder / row['path']) or os.path.getsize(folder / row['path']) != row['bytes']]
 
 
-def declared(source):
-    """The record of the choice in kb.json beside a knowledge base file, or None without a choice.
-
-    ValueError gives the fault of a choice. Another model never takes the place of a faulty choice."""
+def _named(source, key):
+    """The path of kb.json beside a knowledge base file and the value of a key for this file, or None without a value."""
     source = Path(source).resolve()
     place = source.with_name('kb.json')
     try:
@@ -204,16 +208,20 @@ def declared(source):
         return None
     except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f'the file {place} has a fault: {error}') from error
-    if not isinstance(value, dict) or 'vectors' not in value:
+    if not isinstance(value, dict) or key not in value:
         return None
-    name = value['vectors']
+    name = value[key]
     if isinstance(name, dict):
-        for key in name:
-            _need(key and '/' not in key and '\\' not in key, f'the key "{key}" of vectors in {place} is no file name')
+        for file in name:
+            _need(file and '/' not in file and '\\' not in file, f'the key "{file}" of {key} in {place} is no file name')
         if source.name not in name:
             return None
         name = name[source.name]
-    _need(isinstance(name, str) and name, f'the key vectors of {place} names no definition file')
+    return place, name
+
+
+def _definition(place, name):
+    """The path of a definition file that kb.json at place names."""
     _need(not Path(name).is_absolute(), f'kb.json names the vector definition {name}, and the path is not relative')
     path = place.parent / name
     try:
@@ -221,4 +229,51 @@ def declared(source):
     except OSError:
         found = True        # resolve() names the fault of a path that the program cannot read
     _need(found, f'kb.json names the vector definition {name}, and this file does not exist')
-    return resolve(path)
+    return path
+
+
+def declared(source):
+    """The record of the choice in kb.json beside a knowledge base file, or None without a choice.
+
+    ValueError gives the fault of a choice. Another model never takes the place of a faulty choice."""
+    found = _named(source, 'vectors')
+    if found is None:
+        return None
+    place, name = found
+    _need(isinstance(name, str) and name, f'the key vectors of {place} names no definition file')
+    return resolve(_definition(place, name))
+
+
+def further(source):
+    """One row for each entry of the key further_vectors in kb.json: the models that a search can use beside the choice.
+
+    A row holds `named`, the text for the option --model of a command. A correct entry adds record, weight and sized: True
+    when the entry or its definition file gives the sizes. A faulty entry adds fault. The function raises no ValueError,
+    so one faulty entry stops no other model."""
+    try:
+        found = _named(source, 'further_vectors')
+        if found is None:
+            return []
+        place, rows = found
+        _need(isinstance(rows, list), f'the key further_vectors of {place} holds no list')
+    except ValueError as error:
+        return [dict(named='further_vectors', fault=str(error))]
+    return [_further(place, f'further_vectors[{number}]', row) for number, row in enumerate(rows)]
+
+
+def _further(place, entry, row):
+    value = row if isinstance(row, dict) else dict(model=row)
+    name = value.get('model')
+    try:
+        _fields(value, ('model',), ('size', 'full_size', 'weight'), entry + '.')
+        _need(isinstance(name, str) and name, f'{entry} names no model')
+        weight = value.get('weight', 1)
+        _need(type(weight) in (int, float) and 0 < weight <= sys.float_info.max, f'{entry}.weight is no finite number above 0')
+        path = _definition(place, name) if name.endswith('.json') else None
+        record = resolve(path or name)
+        sized = 'size' in value or 'full_size' in value
+        if sized:
+            record = dict(record, **_given_sizes(value, record))
+        return dict(named=str(path or name), record=record, weight=weight, sized=sized or path is not None)
+    except ValueError as error:
+        return dict(named=name if isinstance(name, str) and name else entry, fault=f'{entry} of {place}: {error}')

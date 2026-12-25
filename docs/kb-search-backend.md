@@ -59,7 +59,7 @@ Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `
 The `mode` field accepts:
 
 - `auto`: ordered word rules, see "Word rules". A query surrounded by quotes uses phrase matching.
-- `hybrid` and `semantic`: see `docs/kb-vector-search.md`. A query of three words or more without a mode uses `hybrid` when the operator turned vector search on. A source with its own model in `kb.json` uses it for each query without a mode, except for one or two words in quotation marks. `vector_limit` sets the count of the nearest records that the vectors of one source give; the default is 500,000.
+- `hybrid` and `semantic`: see `docs/kb-vector-search.md`. A query of three words or more without a mode uses `hybrid` when the operator turned vector search on. A source with its own model in `kb.json` uses it for each query without a mode, except for one or two words in quotation marks. `vector_limit` sets the count of the nearest records that the vectors of one source give; the default is 500,000. `vector_models` names further vector models for one call, and the server joins their orders.
 - `exact`: match an exact record identifier or authored term alias.
 - `phrase`: match the ordered phrase.
 - `prefix`: match query-token prefixes.

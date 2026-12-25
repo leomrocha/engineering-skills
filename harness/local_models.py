@@ -14,13 +14,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 
-from .vector_models import cache_folder, declared, missing_files, registry, resolve
+from .vector_models import cache_folder, declared, further, missing_files, registry, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {'classifier': False, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
@@ -91,13 +92,103 @@ def user_model(value):
     return dict(record, size=size, full_size=full_size if full_size and full_size > size else None)
 
 
+def named_model(value, name):
+    """The record of a name of the registry. The sizes of the settings stand when the model has them, else its own sizes."""
+    own = resolve(name)
+    record = user_model(dict(value, model=name))
+    sizes = own['definition']['sizes']
+    return record if record['size'] in sizes and record['full_size'] in (None, *sizes) else own
+
+
+def _placed(record, source):
+    return dict(record, model=record['label'], index=str(vector_index_path(source, record['key'])))
+
+
 def vector_model(value, source):
     """The record of the model of one knowledge base file, with index, the path of its vectors.
 
     The choice of the project in kb.json comes first, then the settings of the user, then the default of the registry.
     ValueError gives the fault of a choice. The caller reads the option `vectors` before this call."""
-    record = declared(source) or user_model(value)
-    return dict(record, model=record['label'], index=str(vector_index_path(source, record['key'])))
+    return _placed(declared(source) or user_model(value), source)
+
+
+def declared_models(value, source):
+    """The placed record of each entry of further_vectors, with weight and named, or its fault as a state of a search."""
+    return [dict(model=row['named'], named=row['named'], index='semantic-definition', reason=row['fault']) if 'fault' in row else
+            dict(_placed(row['record'] if row['sized'] else named_model(value, row['named']), source),
+                 named=row['named'], weight=row['weight']) for row in further(source)]
+
+
+def vectors_ready(record, marks=None):
+    """True when a placed record has its model files and the marks of complete vectors for each size of a search.
+
+    marks keeps the marks of each vector file that the calls read."""
+    import sqlite3      # most callers of this module read no vector file
+
+    marks, path = {} if marks is None else marks, record['index']
+    if missing_files(record):
+        return False
+    if path not in marks:
+        try:
+            db = sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=1)
+            try:
+                marks[path] = dict(db.execute("SELECT key,value FROM vector_state WHERE key GLOB 'ready:*' OR key GLOB 'definition:*'"))
+            finally:
+                db.close()
+        except (sqlite3.Error, ValueError):
+            marks[path] = {}        # an absent or unreadable file gives no vectors
+    return marks[path].get(f"definition:{record['key']}", record['digest']) == record['digest'] and all(
+        f"ready:{record['key']}:{size}" in marks[path] for size in (record['size'], record['full_size']) if size)
+
+
+def further_models(value, source, names):
+    """The models that a search uses beside the model of the knowledge base, for the names of the caller.
+
+    The word all selects each entry of further_vectors, and each model of the registry with its files and its vectors.
+    A name is a label or a name of these entries, or a name of the registry. The function compares a name with these texts
+    only and opens no file of this name. A row is a placed record with weight and named, or it holds index and reason
+    for an entry with a fault and for an unknown name. The model of the knowledge base is in no row, and a model with an
+    equal digest counts once. The name of the model of the knowledge base selects another model with this name."""
+    try:
+        default = vector_model(value, source)
+    except ValueError:
+        default = {}
+    entries, known, marks, result = declared_models(value, source), registry()['models'], {}, []
+    registered = lambda name: dict(_placed(named_model(value, name), source), named=name, weight=1)
+    for name in dict.fromkeys(names):
+        if name == 'all':
+            result += entries + [row for row in map(registered, known) if vectors_ready(row, marks)]
+            continue
+        if name == default.get('label'):
+            continue
+        found = [row for row in entries if row.get('label') == name] or [
+            row for row in entries if name in (row.get('name'), row['named'] if 'reason' in row else None)]
+        if not found and name in known:
+            found = [registered(name)]
+        if not found and name == default.get('name'):
+            continue
+        faults = ''.join('. ' + row['reason'] for row in entries if 'reason' in row)
+        result += found or [dict(model=name, named=name, index='semantic-model-unknown', reason=(
+            f'neither further_vectors of kb.json nor the registry names the model {name}{faults}'))]
+    seen, rows = {default.get('digest')}, []
+    for row in result:
+        key = row.get('digest') or (row['model'], row['reason'])
+        if key not in seen:
+            seen.add(key)
+            rows.append(row)
+    return rows
+
+
+def with_model(text, record):
+    """A reason or an instruction with the command that builds the vectors of a further model.
+
+    A command with --db alone names the model of the knowledge base. A further model needs --model and its sizes."""
+    command = 'kb/vector_index.py build --db "$KB_PATH"'
+    if text == 'the source has no vector index':
+        text += f'. Build them: {command}'
+    options = f" --model {shlex.quote(record['named'])}" + ''.join(
+        f' --size {size}' for size in (record['size'], record['full_size']) if size)
+    return text.replace(command, command + options)
 
 
 def code_version():

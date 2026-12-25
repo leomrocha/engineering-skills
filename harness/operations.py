@@ -688,8 +688,14 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
             method, term, exact = phase
             # A successful term does not settle a procedure's other applicable
             # terms. Full text remains a fallback when no exact term matched.
-            if compare_terms and eligible and method == "fts" and not require_bibliography:
-                break
+            if method == "fts" and eligible and not require_bibliography:
+                if compare_terms:
+                    break
+                # A different alias cannot satisfy a named investigation.
+                # Skip only the word search. Check any listed bibliography next.
+                if record_id and spec.get("discovery_leads") and any(
+                        provision["pin"]["id"] == record_id for provision in eligible):
+                    continue
             seen_pages = set()
             if source_gap or method == "related-term" and eligible and not require_bibliography and not compare_terms:
                 not_run.append(dict(method=method, term=term, reason=source_gap or "a direct term found an eligible provision"))

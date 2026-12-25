@@ -107,7 +107,7 @@ CATALOG_TOOLS = {
                    'filters and the passages of the entity give, each with its step, its basis and its limit. A record of recovery is '
                    'no match, and an empty search states nothing about the content of a publication. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit role_text related_limit related_offset recovery_limit recovery_offset', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit vector_models role_text related_limit related_offset recovery_limit recovery_offset', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -170,6 +170,8 @@ FIELD_TYPES.setdefault('evidence_offset', ('integer', int))
 FIELD_TYPES.setdefault('evidence_limit', ('integer', int))
 FIELD_TYPES.setdefault('record_limit', ('integer', int))
 FIELD_TYPES.setdefault('vector_limit', ('integer', int))
+FIELD_TYPES.setdefault('vector_models', ('array', list))
+ARRAY_SHAPES['vector_models'] = {'items': {'type': 'string'}}
 FIELD_TYPES.setdefault('role_text', ('integer', int))
 FIELD_TYPES.setdefault('related_limit', ('integer', int))
 FIELD_TYPES.setdefault('related_offset', ('integer', int))
@@ -200,6 +202,9 @@ ARGUMENTS.update({
                   '"search deadline reached" can have more matches than the reply counts. Example: 120.',
     'vector_limit': 'Count of the nearest records that the vectors of one source give, from 1 with no upper limit. '
                     'Default 500000. The state semantic of the source gives count and total. Example: 2000000.',
+    'vector_models': 'Further vector models beside the model of the knowledge base; the search joins their orders. ["all"] takes each '
+                     'further model of the source, and a name takes this model. Without it the model of the knowledge base answers '
+                     'alone. Example: ["all"].',
     'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}. '
                      'Example: 200.',
     'related_offset': 'Offset in the general rules of the same page; take it from related_rules.page.next_offset. Example: 50.',

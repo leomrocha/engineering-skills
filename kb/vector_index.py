@@ -593,6 +593,25 @@ def describe_file(path):
     return result
 
 
+def record_reason(record):
+    """The reason why the vector file of a placed record gives no search, or None."""
+    path, sizes = Path(record['index']), [size for size in (record['size'], record['full_size']) if size]
+    return not_ready(read_state(path), record, sizes) if path.is_file() else 'the source has no vector index'
+
+
+def further_state(row):
+    """One entry of further_vectors with its files and the state of its vectors."""
+    if 'reason' in row:
+        return dict(model=row['model'], state='fault', reason=row['reason'])
+    result = {key: row[key] for key in ('model', 'weight', 'size', 'full_size', 'folder', 'index')}
+    try:
+        reason = record_reason(row)
+    except sqlite3.Error as error:
+        return dict(result, state='fault', reason=str(error))
+    return dict(result, missing_files=vector_models.missing_files(row), state='missing' if reason else 'ready',
+                reason=reason and local_models.with_model(reason, row))
+
+
 def describe(source, model=None):
     """The choice of a knowledge base, or a model that the caller names, with its files and vector files."""
     source, result = Path(source).resolve(strict=True), {}
@@ -601,13 +620,15 @@ def describe(source, model=None):
         record = chosen_model(value, source, model)
         origin = ('the option --model' if model else 'kb.json' if vector_models.declared(source) else
                   'the settings of the user' if value['model'] else 'the default of the registry')
-        path, sizes = Path(record['index']), [size for size in (record['size'], record['full_size']) if size]
-        reason = not_ready(read_state(path), record, sizes) if path.is_file() else 'the source has no vector index'
+        reason = record_reason(record)
         result.update({key: record[key] for key in ('model', 'key', 'size', 'full_size', 'folder', 'index')}, origin=origin,
                       missing_files=vector_models.missing_files(record), state='missing' if reason else 'ready',
                       reason=reason)
     except (ValueError, sqlite3.Error) as error:
         result.update(state='fault', reason=str(error))
+    further = local_models.declared_models(value, source)
+    if further:
+        result['further'] = [further_state(row) for row in further]
     folder, own = index_path(source).parent, index_path(source).stem
     files = sorted(path for path in folder.glob('*.sqlite3') if VECTOR_FILE.fullmatch(path.name))
     result['files'] = [describe_file(path) for path in files if path.name.startswith(own)]
@@ -664,8 +685,8 @@ def chosen_model(value, source, model=None):
     if model is None:
         return local_models.vector_model(value, source)
     record = vector_models.resolve(model)
-    if not record['key'].startswith('sha256:'):         # the sizes of the settings serve each model of the registry
-        record = local_models.user_model(dict(value, model=model))
+    if not record['key'].startswith('sha256:'):
+        record = local_models.named_model(value, model)
     return dict(record, model=record['label'], index=str(index_path(source, record['key'])))
 
 
