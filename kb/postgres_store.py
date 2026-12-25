@@ -183,6 +183,8 @@ class Session:
     seconds is the time that the client waits for one statement, or None without a limit. statement_timeout works on the
     server only, so it ends no wait on a line that forwards nothing."""
 
+    opening = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
+
     def __init__(self, profile):
         self.profile, self.requests = profile, 0
         # The server stops a statement after statement_seconds. The client waits longer for the message that says so.
@@ -191,7 +193,7 @@ class Session:
         self.db = connect(profile)
         self.line = socket.fromfd(self.db.fileno(), -1, -1)
         try:
-            self.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+            self.run(self.opening)
         except BaseException:
             self.close()
             raise
@@ -292,11 +294,13 @@ class Collection:
 
     layers = ('statements', 'ontology')
 
-    def __init__(self, profile, collection):
+    def __init__(self, profile, collection, staged=None):
+        """staged: the schema of a copy that no reader sees yet. kb/collection_load.py compares it with its file."""
         self.collection, self.profile = collection, profile['name']
         self.session = session = Session(profile)
         try:
-            rows = collection_rows(session, collection)
+            rows = ([dict(usable=True, revision='', title=None, schema_name=staged)] if staged else
+                    collection_rows(session, collection))
             if not rows or not rows[0]['usable']:
                 # One text for both causes: the reply does not tell that a hidden collection exists.
                 if rows and not rows[0]['present']:

@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "bdc97e792a0682df36774b0db1b33d32c1eef57aa7d67d46f3840379dfeb1bdf"
+    "sha256": "da300d9f372f81bc808abc7b9ae3bb187d602769e6520f8d339ee1bb31578605"
   },
   "files": [
     ".env.example",
@@ -299,6 +299,9 @@
     "kb/project_catalog.py",
     "kb/collection_store.py",
     "kb/postgres_store.py",
+    "kb/collection_load.py",
+    "kb/postgres_writer.py",
+    "kb/sqlite_forms.py",
     "kb/provider_live.py",
     "kb/fact_attestations.py",
     "kb/resource_mcp.py",
@@ -2670,6 +2673,8 @@
     "tests/test_file_cache.py",
     "tests/postgres_fixture.py",
     "tests/test_postgres_routing.py",
+    "tests/test_postgres_loading.py",
+    "tests/test_collection_load.py",
     "tests/test_storage_routing.py",
     "tests/test_full_search.py",
     "tests/test_form_tables.py",
