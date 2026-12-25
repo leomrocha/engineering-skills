@@ -1609,13 +1609,17 @@ class BuilderChangeUnitTest(unittest.TestCase):
             return improve.schema_reasons(dict(files=['a.py'], removed={}, added={'a.py': list(lines)}))
         for statement in ('ALTER TABLE t DROP COLUMN c', 'ALTER TABLE t DROP c', 'ALTER TABLE t RENAME COLUMN a TO b',
                           'ALTER TABLE t RENAME a TO b', 'ALTER TABLE t RENAME TO u', 'alter table main."t x" drop c',
-                          'ALTER TABLE [t] DROP c', 'ALTER TABLE `t` RENAME a TO b', 'ALTER TABLE {name} DROP {column}'):
+                          'ALTER TABLE [t] DROP c', 'ALTER TABLE `t` RENAME a TO b',
+                          "ALTER TABLE 't' DROP c", 'ALTER TABLE /*x*/ t DROP c', 'ALTER/**/TABLE t RENAME/* y */a TO b',
+                          'DROP/*x*/TABLE t', 'ALTER TABLE {name} DROP {column}'):
             with self.subTest(statement=statement):
                 [reason] = reasons(f"db.execute('{statement}')")
                 self.assertIn(statement, reason)
         self.assertEqual(reasons('ALTER TABLE "t"', '  RENAME a TO b;'), [
             'a.py: the change adds the statement \'ALTER TABLE "t" RENAME a TO b\' (removal or rename)'])
         self.assertEqual(len(reasons('ALTER TABLE t', 'DROP COLUMN c;')), 1)
+        self.assertEqual(len(reasons('ALTER TABLE t -- the name', 'DROP c;')), 1)
+        self.assertEqual(reasons("ALTER TABLE 't' ADD c TEXT -- DROP c", 'ALTER TABLE /* DROP */ t ADD d TEXT'), [])
         self.assertEqual(reasons('ALTER TABLE t ADD COLUMN c TEXT;', 'ALTER TABLE t', 'ADD c TEXT', 'DROP'), [])
         self.assertEqual(improve.path_errors(['kb/x.py', 'tmp/a.json', '../b', '/c']), [
             'tmp/a.json: a path under tmp/ is no tracked file of a change', '../b: no path relative to the repository '

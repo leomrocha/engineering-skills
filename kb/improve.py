@@ -3061,12 +3061,14 @@ COMMIT_LOCK = threading.RLock()
 HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
 GIT_HEADER = re.compile(r'^diff --git a/(\S+) b/(\S+)$')
 # An added line that removes or renames a table, a column, a view, an index or a trigger.
-SCHEMA_REMOVAL = re.compile(r'\b(DROP\s+(TABLE|COLUMN|VIEW|INDEX|TRIGGER)|RENAME\s+(TO|COLUMN))\b', re.I)
+# SQL_GAP is the space between two words of a statement: white space and comments.
+SQL_GAP = r'(?:\s|/\*[\s\S]*?\*/|--[^\n]*\n)+'
+SCHEMA_REMOVAL = re.compile(rf'\b(DROP{SQL_GAP}(TABLE|COLUMN|VIEW|INDEX|TRIGGER)|RENAME{SQL_GAP}(TO|COLUMN))\b', re.I)
 # A statement ALTER TABLE NAME DROP ... or ALTER TABLE NAME RENAME ... over one line or several lines. NAME can hold a
 # schema prefix, quotation marks, brackets, backticks or a placeholder {name}.
-SQL_NAME = r'(?:\\?"[^"\n]+"|\[[^\]\n]+\]|`[^`\n]+`|\{[^}\n]*\}|\w+)'
-ALTER_REMOVAL = re.compile(rf'\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?{SQL_NAME}(?:\s*\.\s*{SQL_NAME})?\s+(?:DROP|RENAME)\b[^;\n]*',
-                           re.I)
+SQL_NAME = r'(?:\\?"[^"\n]+"|\\?\'[^\'\n]+\'|\[[^\]\n]+\]|`[^`\n]+`|\{[^}\n]*\}|\w+)'
+ALTER_REMOVAL = re.compile(rf'\bALTER{SQL_GAP}TABLE{SQL_GAP}(?:IF{SQL_GAP}EXISTS{SQL_GAP})?{SQL_NAME}'
+                           rf'(?:\s*\.\s*{SQL_NAME})?{SQL_GAP}(?:DROP|RENAME)\b[^;\n]*', re.I)
 # A line of a table definition in any file: a CREATE TABLE text or a column definition NAME TYPE.
 TABLE_LINE = re.compile(r'\bCREATE\s+TABLE\b|^\s*\w+\s+(TEXT|INTEGER|REAL|BLOB|NUMERIC)\b', re.I)
 # A stored key in a line of a .json or .jsonl file.
@@ -5871,8 +5873,7 @@ def round_check(root, rdir, data):
 
 
 def main_round_check(argv, root):
-    """Command round-check: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR [--run-config FILE]
-    [--run-config FILE]."""
+    """Command round-check: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR [--run-config FILE]."""
     parser = argparse.ArgumentParser(prog='improve.py round-check', description='Generalization check of a round '
                                      '(section "Benchmark knowledge base" of kb/IMPROVEMENT-LOOP.md).')
     parser.add_argument('--round-file', type=Path, required=True, metavar='FILE', help='round file')
