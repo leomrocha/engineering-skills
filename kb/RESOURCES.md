@@ -168,7 +168,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    A record that the server cannot hold stands in `kb_refused` with its cause (`nul`, `encoding`, `type`, `check` or `key`). `--error-log FILE` writes each refused record of a new batch as one JSON line. The other records load, and the change of the writer continues. A record without the target of a reference loads, and `broken_references` counts it.
 
-   `not_copied` names each object without a server form. The writer stays the file while a table stands in this list. The reasons for a table are a generated column, a virtual table of another module, a column name that the server uses itself, and two names with the same first 63 bytes. A column with a declared type such as `DECIMAL` or `DATE` gets the type of its stored values: whole numbers, fractions or texts.
+   `not_copied` names each object without a server form. An entry of the kind `table` keeps the file as the writer. Its reasons are a generated column, a column with the name `rowid`, a column name that the server uses itself, and two names with the same first 63 bytes. The rows of an entry of the kind `virtual table` stay in the original file only. A column with a declared type such as `DECIMAL` or `DATE` gets the type of its stored values: whole numbers, fractions or texts.
 
    `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
 
