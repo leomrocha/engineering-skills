@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from harness import decision_memory, decisions, operations, policy, registry, reporting
+from harness import cli, commands, decision_memory, decisions, operations, policy, registry, reporting
 from harness.decisions import weigh
 from harness.state import Store, digest
 import test_goal_execution as goal_fixtures
@@ -322,6 +322,82 @@ class PolicyInputs(unittest.TestCase):
                      "Connectez le VPN si le site n'est pas local.", "Connect the VPN without delay."):
             self.assertIs(policy.vpn_rule(text), True, text)
 
+    def test_the_condition_of_a_vpn_order_stands_before_or_after_it(self):
+        for text, condition in (
+                ("Connect the VPN before each download from the supplier.", "before each download from the supplier"),
+                ("Before you copy the drawings, connect the VPN.", "Before you copy the drawings"),
+                ("Before each upload to the archive connect the VPN.", "Before each upload to the archive"),
+                ("When you read the price list, use the VPN.", "When you read the price list"),
+                ("- The VPN is required for the **supplier portal**.", "for the supplier portal"),
+                ("Remind the author to connect the VPN and obtain confirmation before web access.", "before web access"),
+                ("Use the VPN for downloads, uploads and mail transfers.", "for downloads, uploads and mail transfers"),
+                ("Avant chaque téléchargement, connectez le VPN.", "Avant chaque téléchargement"),
+                ("Utilisez le VPN pour copier les plans du fournisseur.", "pour copier les plans du fournisseur")):
+            self.assertIs(policy.vpn_rule(text), True, text)
+            self.assertEqual(policy.vpn_condition(text), condition, text)
+        for text in ("The VPN is mandatory.", "Always connect the VPN.", "Never browse without the VPN.", "VPN: yes", "Le VPN est obligatoire.",
+                     "Keep the VPN on and ask the owner before a release.", "The VPN must be on, and ask the owner before a release.",
+                     "Before a release ask the owner, and connect the VPN.", "The VPN is mandatory, also for downloads.",
+                     "Connect the VPN before a download; the VPN is mandatory."):
+            self.assertIs(policy.vpn_rule(text), True, text)
+            self.assertIsNone(policy.vpn_condition(text), text)
+
+    def policy_of(self, instructions, **rules):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name).resolve()
+        (home / "project/.engineering-skills").mkdir(parents=True)
+        (home / "project/AGENTS.md").write_text(instructions)
+        if rules:
+            (home / "project/.engineering-skills/policy.json").write_text(json.dumps(rules))
+        with patch.dict(os.environ, XDG_STATE_HOME=str(home / "state")):
+            store = Store(home / "project")
+            state = store.snapshot()
+
+        def asks(scope):
+            try:
+                return policy.require_research(store, state, scope)
+            except ValueError as error:
+                return str(error)
+        return policy.resolve(store, state), asks
+
+    def test_a_named_work_limits_the_vpn_order_to_this_work(self):
+        needed = "confirm VPN for this research scope"
+        for text, inside, outside in (
+                ("Connect the VPN before each download from the supplier.", "supplier catalogue", "bearing loads"),
+                ("The VPN is required for the archive portal.", "drawings of the archives", "pump prices"),
+                ("Avant chaque copie des plans, connectez le VPN.", "plans du pont", "prix de l'acier")):
+            with self.subTest(text=text):
+                found, asks = self.policy_of(text + "\n")
+                row, = found["restrictions"]
+                self.assertEqual((found["vpn"], row["rule"], row["text"], row["applies"]),
+                                 (False, "require_vpn", text, policy.VPN_NAMED_WORK))
+                self.assertIn(row["condition"], text)
+                self.assertEqual(asks(inside), needed)
+                notice, = asks(outside)
+                self.assertIn(row["condition"], notice)
+
+    def test_an_order_without_a_checkable_condition_holds_for_each_scope(self):
+        needed = "confirm VPN for this research scope"
+        limited = "Connect the VPN before each download from the supplier.\n"
+        for text, rules in (
+                ("The VPN is mandatory.\n", {}), ("Connect the VPN before web access.\n", {}),
+                ("Connect the VPN when you are not on site.\n", {}), ("Connect the VPN if it is not connected.\n", {}),
+                ("Use the VPN during office hours.\n", {}), ("Use the VPN for security.\n", {}),
+                ("Connect the VPN before you start the work.\n", {}), ("Use the VPN for downloads and at all other times.\n", {}),
+                ("The VPN is required for hosts not in the list.\n", {}), (limited + "\nThe VPN is mandatory.\n", {}),
+                (limited, dict(require_vpn=True))):
+            with self.subTest(text=text, rules=rules):
+                found, asks = self.policy_of(text, **rules)
+                self.assertTrue(found["vpn"])
+                self.assertEqual(asks("bearing loads"), needed)
+
+    def test_an_order_without_a_condition_adds_no_field_to_the_policy(self):
+        found, _ = self.policy_of("The VPN is mandatory.\n")
+        self.assertEqual([set(row) for row in found["restrictions"]], [{"rule", "source"}])
+        found, _ = self.policy_of("The VPN is mandatory.\n\nConnect the VPN before web access.\n")
+        self.assertEqual([row.get("condition") for row in found["restrictions"]], [None, "before web access"])
+
     def test_other_forms_of_a_vpn_order_set_the_requirement(self):
         for text in ("Turn the VPN on before each download.", "Switch the VPN on first.", "Keep the VPN connected.",
                      "Stay on the VPN during research.", "It is forbidden to search while the VPN is off.", "VPN: yes",
@@ -343,6 +419,7 @@ class PolicyInputs(unittest.TestCase):
         start = time.process_time()
         for part in ("no search if ", "not ", "please ", "before ", "the vpn "):
             policy.vpn_rule(part * 400 + "vpn")
+            policy.vpn_condition("connect the vpn " + part * 400 + "vpn")
         self.assertLess(time.process_time() - start, 5)
 
 
@@ -515,6 +592,19 @@ class Caller(unittest.TestCase):
                          (False, [("not decided", "Conecte la VPN antes de buscar.")]))
         (self.project / "AGENTS.md").write_text("Connect the VPN when you are not on site.\n")
         self.assertTrue(self.cli("control", "/eng_sk_vpn status")["policy"]["vpn"])
+
+    def test_the_status_and_the_off_command_show_the_condition_of_a_vpn_order(self):
+        (self.project / "AGENTS.md").write_text("Connect the VPN before each upload to the archive.\n")
+        shown = dict(condition="before each upload to the archive", text="Connect the VPN before each upload to the archive.",
+                     applies=policy.VPN_NAMED_WORK)
+        for found in (self.cli("inspect")["policy"], self.cli("control", "/eng_sk_status")):
+            row, = found["restrictions"]
+            self.assertEqual({key: row[key] for key in shown}, shown)
+        off = self.cli("control", "/eng_sk_vpn off")
+        self.assertEqual({key: off["policy"]["restrictions"][0][key] for key in shown}, shown)
+        receipt = cli.handoff_receipt(commands.parse("/eng_sk_vpn off"), "project", off)
+        self.assertEqual(receipt["effective"], False)
+        self.assertIn("before each upload to the archive", receipt["policy_reason"])
 
     def test_private_text_stays_in_the_journal_and_the_named_command_shows_it(self):
         secret = "/" + "home/someone/plans/"
