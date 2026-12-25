@@ -559,6 +559,57 @@ class SmallRuntimeSetup(unittest.TestCase):
         self.assertEqual(again['status'], 'UNCHANGED')
         self.assertIn('No interrupted setup', again['message'])
 
+    def test_recovery_keeps_and_names_each_later_edit_of_the_copied_folders(self):
+        (self.project / 'CLAUDE.md').write_bytes(b'# Owner\n')
+        approval = self.stage()
+        skill = '.claude/skills/notes/'
+        saved = self.root / 'saved'
+        shutil.copytree(self.project, saved)
+        stops = 0
+        while b'BEGIN' not in (self.project / 'CLAUDE.md').read_bytes():
+            shutil.rmtree(self.project)
+            shutil.copytree(saved, self.project)
+            run([sys.executable, '-B', '-c', STOP, str(ROOT / 'adapter'), str(stops), str(self.root),
+                 'apply', *map(str, approval)], ok=False)
+            stops += 1
+        journal = self.project / '.engineering-skills/setup-journal.json'
+        runtime = json.loads(journal.read_text())['runtime'] + '/'
+        shutil.rmtree(saved)
+        shutil.copytree(self.project, saved)
+        original = (self.project / skill / 'SKILL.md').read_bytes()
+        edits = {skill + 'SKILL.md': original + b'My line.\n', skill + 'own.md': b'own\n', skill + 'deep/own.md': b'x',
+                 runtime + 'harness/policy.py': b'LIMIT = 9\n'}
+        for case in ('recover', 'apply', 'journal of an earlier adapter', 'journal and stage of an earlier adapter'):
+            with self.subTest(case=case):
+                shutil.rmtree(self.project)
+                shutil.copytree(saved, self.project)
+                for name, data in edits.items():
+                    (self.project / name).parent.mkdir(exist_ok=True)
+                    (self.project / name).write_bytes(data)
+                if 'earlier' in case:
+                    record = json.loads(journal.read_text())
+                    del record['copied']
+                    journal.write_text(json.dumps(record))
+                if 'stage' in case:
+                    shutil.move(self.root / 'stage', self.root / 'moved')
+                if case == 'apply':
+                    reply = self.setup('apply', *approval, ok=False)
+                    self.assertEqual(reply.returncode, 2)
+                    self.assertIn('no writes made', reply.stderr)
+                else:
+                    reply = self.setup('recover', '--project', self.project)
+                    kept = [row['path'] for row in json.loads(reply.stdout)['kept']]
+                    if 'stage' in case:
+                        self.assertLess(set(edits), set(kept))  # No record tells the edits from the copies.
+                    else:
+                        self.assertEqual(sorted(kept), sorted(edits))
+                present = {name: data for name, data in self.content().items() if data is not None}
+                for name, data in edits.items():
+                    self.assertEqual(present[name], data)
+                    self.assertIn(name + ': ', reply.stderr)
+                if 'stage' not in case:
+                    self.assertEqual(present, {'CLAUDE.md': b'# Owner\n', **edits})
+
     def test_a_changed_runtime_file_appears_in_the_next_command(self):
         helper = self.project / '.engineering-skills/run.py'
         binding = self.project / '.engineering-skills/binding.json'
@@ -579,6 +630,15 @@ class SmallRuntimeSetup(unittest.TestCase):
         self.assertIn('2 files of the bound runtime', reply.stderr)
         self.assertIn('harness/policy.py', reply.stderr)
         self.assertIn('skills/notes/SKILL.md (absent)', reply.stderr)
+        # A new file can take the place of a module of the standard library.
+        (runtime / 'kb/os.py').write_text('raise SystemExit("other module")\n')
+        (runtime / 'kb/__pycache__').mkdir()
+        (runtime / 'kb/__pycache__/hello.pyc').write_bytes(b'')
+        reply = run([sys.executable, '-B', str(helper), 'kb/hello.py'], cwd=self.project, ok=False)
+        self.assertIn('3 files of the bound runtime', reply.stderr)
+        self.assertIn('kb/os.py (added)', reply.stderr)
+        self.assertNotIn('__pycache__', reply.stderr)
+        (runtime / 'kb/os.py').unlink()
         # A binding of an earlier installer has no digests: the command runs.
         del record['code_sha256']
         binding.write_text(json.dumps(record))

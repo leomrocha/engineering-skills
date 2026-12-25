@@ -40,7 +40,7 @@ Add `--adopt-installed` to `stage` when the selected skills already exist in the
 
 The reply of `apply` and of `bind_runtime.py` has the key `data`. Its `message` names the knowledge bases that the project can read, the absent files, and the reason when `.engineering-skills/data.json` names no data checkout.
 
-The binding records one SHA-256 for each code file of the runtime in `code_sha256`. The project helper `.engineering-skills/run.py` compares them before each command. It runs the command and names each changed or absent file on standard error. The reply of `scripts/package.py route` repeats this in `runtime_state`, `runtime_changed_files` and `runtime_message`. `runtime_state` is `MODIFIED` when a file differs, and `NOT_RECORDED` when an earlier installer wrote the binding without digests.
+The binding records one SHA-256 for each code file of the runtime in `code_sha256`. The project helper `.engineering-skills/run.py` compares them before each command. It runs the command and names each changed or absent file on standard error. It also names each file that the package does not hold, because a new Python file can take the place of another module. It reads no `__pycache__` folder. The reply of `scripts/package.py route` repeats this in `runtime_state`, `runtime_changed_files` and `runtime_message`. `runtime_state` is `MODIFIED` when a file differs, and `NOT_RECORDED` when an earlier installer wrote the binding without digests.
 
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
 
@@ -52,7 +52,7 @@ Open a fresh client session and start with the engineering task. The installed g
 uv run python installers/multiclient/adapter/project_setup.py recover --project /path/to/project
 ```
 
-The commands `stage`, `stage-disable`, `apply-disable` and those of the upgrade adapter stop while the journal exists. Their message names the plan ID and the `recover` command. `recover` keeps text that a user added to the instruction file after the stop. The key `kept` lists each other file with later edits.
+The commands `stage`, `stage-disable`, `apply-disable` and those of the upgrade adapter stop while the journal exists. Their message names the plan ID and the `recover` command. `recover` keeps text that a user added to the instruction file after the stop. It deletes a copied file of a skill folder or of the runtime only when the file holds the copied bytes. The key `kept` lists each other file with later edits, and each file in these folders that the setup did not write. A second `apply` keeps and names the same files. It then stops before its first write, because the folder exists.
 
 ## Install the project-owned Codex SessionStart hook
 

@@ -169,6 +169,10 @@ def add_command_skill_options(parser):
                         help='omit project command skills for a separate client layout')
 
 
+def installing(path: Path) -> Path:
+    return path.with_name(path.name + '.installing')
+
+
 def copy_skills(runtime: Path, project: Path, skills_rel: Path, selected: list[str]) -> None:
     """Copy each selected skill folder of the runtime into the skill directory of the client."""
     for name in selected:
@@ -177,7 +181,9 @@ def copy_skills(runtime: Path, project: Path, skills_rel: Path, selected: list[s
         if dest.exists() or dest.is_symlink():
             raise ValueError(f'skill collision; no copy made: {dest}')
         dest.parent.mkdir(parents=True, exist_ok=True)
-        copy_tree_checked(runtime / 'skills' / name, dest)
+        # The complete folder gets its name in one step, so a stop leaves no file with a part of its bytes there.
+        copy_tree_checked(runtime / 'skills' / name, installing(dest))
+        os.replace(installing(dest), dest)
 
 
 def lock_entry(runtime: Path, runtime_rel: Path, name: str) -> dict:
@@ -216,12 +222,44 @@ def refuse_interrupted_setup(project: Path) -> None:
                          f"apply with the same plan ID restores them and applies the plan again")
 
 
+def file_digests(folder: Path) -> dict:
+    return {path.relative_to(folder).as_posix(): sha_file(path) for path in sorted(folder.rglob('*')) if path.is_file()}
+
+
+def remove_copy(project: Path, name: str, recorded: dict | None) -> list[dict]:
+    """Delete each file of a copied folder that holds the copied bytes. Return each other file: it stays."""
+    folder, kept = project / checked_relative(name), []
+    ensure_no_symlink_ancestors(project, Path(name))
+    if not folder.exists():
+        return kept
+    for path in sorted([folder, *folder.rglob('*')], reverse=True):  # The content of a folder comes before the folder.
+        if path.is_dir() and not path.is_symlink():
+            with contextlib.suppress(OSError):
+                path.rmdir()  # A folder with other files stays.
+            continue
+        digest = (recorded or {}).get(path.relative_to(folder).as_posix())
+        if digest and path.is_file() and not path.is_symlink() and sha_file(path) == digest:
+            path.unlink()
+            continue
+        reason = ('the file changed after the stop of the setup' if digest else
+                  'no record of the copied bytes exists' if recorded is None else 'the setup did not write this file')
+        kept.append({'path': path.relative_to(project).as_posix(), 'reason': reason + '; it stays as it is'})
+    return kept[::-1]
+
+
 def roll_back(project: Path, journal: dict) -> list[dict]:
     """Restore the state before a setup from its journal. Return each file that holds later edits."""
     kept = []
-    for name in journal['skills']:
-        ensure_no_symlink_ancestors(project, checked_relative(name))
-        shutil.rmtree(project / name, ignore_errors=True)
+    copied = journal.get('copied')
+    if copied is None:  # The journal of an earlier adapter names the folders only. The stage holds the same files.
+        staged = Path(journal['stage_dir']) / 'runtime'
+        sources = {name: staged / 'skills' / Path(name).name for name in journal['skills']}
+        if journal['runtime']:
+            sources[journal['runtime']] = staged
+        copied = {name: file_digests(folder) if folder.is_dir() else None for name, folder in sources.items()}
+    for name, recorded in copied.items():
+        kept += remove_copy(project, name, recorded)
+        shutil.rmtree(installing(project / name), ignore_errors=True)
     for name, row in journal['files'].items():
         rel = checked_relative(name)
         ensure_no_symlink_ancestors(project, rel)
@@ -245,11 +283,6 @@ def roll_back(project: Path, journal: dict) -> list[dict]:
             path.unlink(missing_ok=True)
         else:
             atomic_write(path, old)
-    if journal['runtime']:
-        runtime = project / checked_relative(journal['runtime'])
-        ensure_no_symlink_ancestors(project, runtime.relative_to(project))
-        for folder in (runtime, runtime.with_name(runtime.name + '.installing')):
-            shutil.rmtree(folder, ignore_errors=True)
     temporary(Path(journal['stage_dir']) / 'plan.json').unlink(missing_ok=True)
     (project / JOURNAL).unlink()
     for name in journal['folders']:
@@ -465,8 +498,9 @@ def apply_stage(args) -> None:
             other_skill_dirs = {checked_relative(c['skills_dir']) for c in MAP['clients'].values()} - {skills_rel}
             if any((project / directory / name).exists() for directory in other_skill_dirs):
                 raise ValueError(f'adopted skill now shares a lock entry with another client: {name}')
-        elif dest.exists():
-            raise ValueError(f'skill path changed since plan; no writes made: {dest}')
+        elif dest.exists() or installing(dest).exists():
+            present = dest if dest.exists() else installing(dest)
+            raise ValueError(f'skill path changed since plan; no writes made: {present}')
     if runtime.exists() and tree_hash(runtime) != plan['runtime_tree_sha256']:
         raise ValueError('versioned runtime path collision; no writes made')
     binding_path, helper_path = project / binding_rel, project / helper_rel
@@ -523,13 +557,15 @@ def apply_stage(args) -> None:
             'before': base64.b64encode(path.read_bytes()).decode() if path.is_file() else None,
             'after_sha256': sha_bytes(data)} for path, data in writes.items()},
         'skills': [rel.as_posix() for rel in skill_paths],
+        'copied': {rel.as_posix(): file_digests(source / 'skills' / rel.name) for rel in skill_paths}
+                  | ({plan['runtime_relative']: file_digests(source)} if created_runtime else {}),
         'runtime': plan['runtime_relative'] if created_runtime else None,
         'folders': [rel.as_posix() for rel in sorted(folders, key=lambda rel: len(rel.parts), reverse=True)]}
     atomic_write(project / JOURNAL, json_bytes(journal))
     try:
         if created_runtime:
             runtime.parent.mkdir(parents=True, exist_ok=True)
-            temp = runtime.with_name(runtime.name + '.installing')
+            temp = installing(runtime)
             if temp.is_symlink() or temp.is_file():
                 raise ValueError(f'runtime temporary collision: {temp}')
             if temp.exists():
@@ -551,7 +587,7 @@ def apply_stage(args) -> None:
         (project / JOURNAL).unlink()
     except Exception:
         # Remove only newly created package copies; restore every pre-existing managed file byte-for-byte.
-        roll_back(project, journal)
+        report_kept(roll_back(project, journal))
         raise
     if helper_replaced:
         log_info('runtime helper replaced with the current version')
@@ -582,10 +618,13 @@ def apply_or_resume(args) -> None:
         report_recovery(project, journal, roll_back(project, journal))
     apply_stage(args)
 
-def report_recovery(project: Path, journal: dict, kept: list[dict]) -> None:
-    log_info(f"the setup with plan ID {journal['plan_id']} had stopped; the earlier files of {project} are back")
+def report_kept(kept: list[dict]) -> None:
     for row in kept:
         log_info(f"{row['path']}: {row['reason']}")
+
+def report_recovery(project: Path, journal: dict, kept: list[dict]) -> None:
+    log_info(f"the setup with plan ID {journal['plan_id']} had stopped; the earlier files of {project} are back")
+    report_kept(kept)
 
 def recover(args) -> None:
     project = Path(args.project).resolve()

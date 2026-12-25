@@ -15,6 +15,7 @@ HELPER = 'installers/multiclient/adapter/run.py'
 CODE_FOLDERS = {'contracts', 'harness', 'installers', 'profiles', 'scripts', 'skills', 'tools'}
 CODE_SUFFIXES = {'.json', '.md', '.py', '.sql'}
 CATALOG = 'kb/mcp-catalog.json'
+SQLITE_HEADER = b'SQLite format 3\0'
 
 
 class BindError(ValueError):
@@ -55,6 +56,14 @@ def code_digests(runtime, files):
             or (rel.parts[0] == 'kb' and len(rel.parts) == 2 and rel.suffix in CODE_SUFFIXES)}
 
 
+def is_database(path):
+    try:
+        with path.open('rb') as handle:
+            return handle.read(16) == SQLITE_HEADER
+    except OSError:
+        return False
+
+
 def data_root_state(project, runtime):
     """Report which knowledge bases of the package this project can read, with a sentence for the user."""
     owner_file = project / '.engineering-skills/data.json'
@@ -84,12 +93,15 @@ def data_root_state(project, runtime):
             raise ValueError(f'the folder of data_root is no Git checkout: {root}')
     except (OSError, ValueError) as error:
         return dict(result, state='invalid', message=f'{name} names no usable data checkout: {error}.' + affected + form)
-    readable = sorted(alias for alias, path in files.items() if (root / path).is_file())
-    absent = sorted(set(files) - set(readable))
+    absent = sorted(alias for alias, path in files.items() if not (root / path).is_file())
+    other = sorted(alias for alias in set(files) - set(absent) if not is_database(root / files[alias]))
+    readable = sorted(set(files) - set(absent) - set(other))
     message = f"The data checkout {root} holds these knowledge bases: {', '.join(readable) or 'none'}."
-    if absent:
-        message += ' These files are absent: ' + ', '.join(f'{files[alias]} ({alias})' for alias in absent) + '.'
-    return dict(state='designated', data_root=str(root), readable=readable, unreadable=absent, message=message)
+    for aliases, text in ((absent, 'are absent'), (other, 'hold no SQLite database that this command can read')):
+        if aliases:
+            message += f' These files {text}: ' + ', '.join(f'{files[alias]} ({alias})' for alias in aliases) + '.'
+    return dict(state='designated', data_root=str(root), readable=readable, unreadable=sorted(absent + other),
+                message=message)
 
 
 def other_runtime(project, existing, binding, source):
@@ -140,7 +152,7 @@ def read_manifest(source):
         if path.resolve() != path.absolute() or not path.is_file():
             raise BindError(f'manifest file missing or not a regular direct file: {rel}')
         with path.open('rb') as handle:
-            if handle.read(16) == b'SQLite format 3\0':
+            if handle.read(16) == SQLITE_HEADER:
                 raise BindError(f'unexpected SQLite file in code manifest: {rel}')
         code.append(rel)
     return version, code
@@ -155,7 +167,7 @@ def stage_runtime(source, files, stage):
         dst.parent.mkdir(parents=True, exist_ok=True)
         with src.open('rb') as reader:
             header = reader.read(16)
-            if header == b'SQLite format 3\0':
+            if header == SQLITE_HEADER:
                 raise BindError(f'unexpected SQLite file in code manifest: {rel}')
             with dst.open('xb') as writer:
                 writer.write(header)

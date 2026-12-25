@@ -120,7 +120,7 @@ class BindRuntime(unittest.TestCase):
         owner = self.project / '.engineering-skills/data.json'
         checkout = self.work / 'checkout'
         (checkout / 'kb').mkdir(parents=True)
-        (checkout / 'kb/first.sqlite3').write_bytes(b'fixture')
+        (checkout / 'kb/first.sqlite3').write_bytes(b'SQLite format 3\0fixture')
         for text, reason in (('{"catalog": "mine.json"}', 'has no key data_root'),
                              ('{broken', 'names no usable data checkout'),
                              ('[]', 'it holds no JSON object'),
@@ -143,6 +143,14 @@ class BindRuntime(unittest.TestCase):
             self.assertEqual((data['state'], data['readable'], data['unreadable']), ('designated', ['first'], ['second']))
             self.assertIn('holds these knowledge bases: first. These files are absent: kb/second.sqlite3 (second).',
                           reply.stderr)
+        for content in (b'junk', b''):
+            (checkout / 'kb/second.sqlite3').write_bytes(content)
+            reply = self.bind('--runtime', self.package)
+            data = json.loads(reply.stdout)['data']
+            self.assertEqual((data['readable'], data['unreadable']), (['first'], ['second']))
+            self.assertIn('first. These files hold no SQLite database that this command can read: '
+                          'kb/second.sqlite3 (second).', reply.stderr)
+            self.assertNotIn('absent', reply.stderr)
 
     def test_missing_manifest_file_writes_nothing(self):
         (self.package / 'kb/hello.py').unlink()
