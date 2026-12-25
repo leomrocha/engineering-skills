@@ -104,7 +104,7 @@ class TerminologyReview(unittest.TestCase):
         self.assertEqual(result(6), result(5)[:1])
         self.assertEqual(result(7), result(5)[1:])
         self.assertEqual(result(8), [])
-        self.assertTrue(replies[9]['isError'])
+        self.assertEqual(result(9), result(5))      # limit 0 gives every row
         self.assertEqual(result(10)['locator'], item['source_locator'])
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(), before)
 
