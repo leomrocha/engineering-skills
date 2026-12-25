@@ -11,6 +11,8 @@ import unittest
 
 from test_multiclient import ROOT, RUNTIME, project_modules
 
+# The temporary folder can stand behind a symbolic link. BASELINE and RUNTIME then need one form of the path.
+RUNTIME = RUNTIME.resolve()
 
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
 BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
