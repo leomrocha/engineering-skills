@@ -5,6 +5,7 @@ present search (catalog_search.search_bounded) with other arguments. The module 
 recovered record is no match of the request: it has the step that found it, the stored form or link, and its limit.
 """
 from contextlib import contextmanager
+from itertools import chain
 import json
 import re
 import shlex
@@ -20,7 +21,8 @@ from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 RECOVERY = 1_000        # records, and documents of each cause, in one reply
-STEPS = ('written forms', 'linked concepts', 'other filters', 'original passages')
+# The order of the steps. A concept can have many links, so the step `linked concepts` runs last.
+STEPS = ('written forms', 'other filters', 'original passages', 'linked concepts')
 # The links that one stored fact gives between two concepts, the closest first.
 LINKS = ('owl:sameAs', 'skos:exactMatch', 'owl:equivalentClass', 'skos:closeMatch', 'skos:broader', 'rdfs:subClassOf',
          'skos:broadMatch', 'skos:narrower', 'skos:narrowMatch', 'skos:related', 'skos:relatedMatch')
@@ -35,6 +37,8 @@ UNSUPPORTED = {'kind-unsupported', 'unsupported-mode', 'discovery-unavailable', 
 WITHOUT_TEXT = ('metadata_only', 'no_native_text', 'ocr_pending', 'ocr_failed', 'damaged')
 NO_MATCH = 'The record is no match of the request. Open it and compare it with the question.'
 LINKED = 'The record is about the linked concept. No stored record extends it to the concept of the request.'
+SHORTENED = ('The size limit of this reply leaves out a part of recovery. The argument reply_bytes gives the limit, and '
+             'reply_bytes 0 sets no limit.')
 LONG_TERM = 4096        # characters, as MAX_HOOK_BYTES of harness/operations.py
 
 
@@ -50,10 +54,27 @@ def page_of(args):
     return limit, offset
 
 
-def needed(term, matches, total):
-    """True for a search text without a match, and when every match of the request is a link between two concepts."""
-    return bool(isinstance(term, str) and term.strip()) and (not total or total == len(matches) and all(
-        row['kind'] == 'fact' and row['record'].get('predicate') in LINKS for row in matches))
+def needed(term, matches, total, only_links=lambda: False):
+    """True for a search text without a match, and when every match of the request is a link between two concepts.
+
+    matches holds one page. only_links() reads the matches of the other pages, when this page has nothing else than links."""
+    if not (isinstance(term, str) and term.strip()):
+        return False
+    if not all(row['kind'] == 'fact' and row['record'].get('predicate') in LINKS for row in matches):
+        return False
+    return not total or total == len(matches) or only_links()
+
+
+def all_links(databases, identities):
+    """True when each of these identities is a stored link between two concepts."""
+    facts = {}
+    for alias, kind, ident, _ in identities:
+        if kind != 'fact':
+            return False
+        facts.setdefault(alias, set()).add(ident)
+    return all(databases[alias].execute(
+        'SELECT count(*) FROM kb_fact WHERE fact_id IN (SELECT value FROM json_each(?)) AND predicate IN (SELECT value FROM json_each(?))',
+        (json.dumps(sorted(ids)), json.dumps(LINKS))).fetchone()[0] == len(ids) for alias, ids in facts.items())
 
 
 def supported_kinds(info):
@@ -226,10 +247,10 @@ def _documents(db, alias, args, tables):
 class _Search:
     """The steps for the sources of one request."""
 
-    def __init__(self, databases, catalog, args, run, read, deadline, stopped, matches):
+    def __init__(self, databases, catalog, args, run, read, deadline, stopped, known):
         self.databases, self.catalog, self.args, self.run, self.read = databases, catalog, args, run, read
         self.deadline, self.cancelled = deadline, stopped
-        self.known = {(row['kb'], row['kind'], row['id'], row.get('revision')) for row in matches}
+        self.known = set(known)
         self.steps, self.records = [], []
 
     def stopped(self):
@@ -273,99 +294,149 @@ class _Search:
             text = json.dumps(record, ensure_ascii=False, default=str)
         return re.search(rf'(?<![^\W_]){re.escape(form)}(?![^\W_])', text) is not None
 
-    def step(self, alias, name, terms, rows, reason=''):
-        """Add the records of one step. rows is an iterable of (identity, basis, limit, further fields)."""
-        total = also = 0
+    @contextmanager
+    def part(self):
+        """Half of the time that is left, so that no step takes the time of the later steps."""
+        end = self.deadline
+        self.deadline = min(end, time.monotonic() + max(0, end - time.monotonic()) / 2)
+        try:
+            yield
+        finally:
+            self.deadline = end
+
+    def step(self, alias, name, terms, rows, reasons=(), forms=()):
+        """Add the records of one step. rows is an iterable of (identity, basis, limit, further fields).
+
+        rows can add to the lists terms and reasons while the step reads it. forms holds the forms that the step has to search,
+        so that a step that stopped gives their count."""
+        own, earlier, faults = set(), set(), []
         try:
             for key, basis, limit, more in rows:
+                if key in own:
+                    continue
                 if key in self.known:
-                    also += 1
+                    earlier.add(key)
                     continue
                 self.known.add(key)
-                total += 1
+                own.add(key)
                 self.records.append((STEPS.index(name), dict(kb=key[0], kind=key[1], id=key[2], step=name, basis=basis, limit=limit, **more), key))
         except ERRORS as error:
-            reason = self.fault(error)
-        self.steps.append(dict(kb=alias, step=name, terms=list(dict.fromkeys(terms)), total=total, **(dict(already_found=also) if also else {}),
-                               **(dict(reason=reason) if reason else {})))
+            faults = [self.fault(error)]
+        reason = '; '.join(dict.fromkeys([*filter(None, reasons), *faults]))
+        terms, texts = list(dict.fromkeys(terms)), len({_words(row[0]) for row in forms}) + (name == 'other filters')
+        self.steps.append(dict(kb=alias, step=name, terms=terms, **(dict(terms_total=texts) if forms and len(terms) < texts else {}), total=len(own),
+                               **(dict(already_found=len(earlier)) if earlier else {}), **(dict(reason=reason) if reason else {})))
 
-    def by_forms(self, alias, name, forms, filters):
-        """One step that searches each form. forms holds (form, entity IDs, basis, limit, further fields)."""
-        reasons, terms = [], []
+    def by_forms(self, alias, forms, filters, note, terms, reasons):
+        """The rows of a search for each form. forms holds (form, entity IDs, basis, limit, further fields).
 
-        def rows():
-            searched = set()
-            for form, entities, basis, limit, more in forms:
-                if self.stopped():
-                    raise sqlite3.OperationalError('interrupted')
-                if _words(form) in searched:
-                    continue
-                searched.add(_words(form))
-                terms.append(form)
-                # A text without spaces has no word that is equal to the form.
-                keys, reason = self.find(alias, form, 'substring' if UNSPACED_SCRIPT.search(form) and len(form) > 1 else 'phrase', filters)
-                reasons.extend([reason] if reason else [])
-                for key in keys:
-                    if not _uppercase_form(form) or self.holds(key, form, entities):
-                        yield key, basis, limit, more
+        note tells in the basis which filters the search leaves out. The rows add to terms and reasons."""
+        searched = set()
+        for form, entities, basis, limit, more in forms:
+            if self.stopped():
+                raise sqlite3.OperationalError('interrupted')
+            if _words(form) in searched:
+                continue
+            searched.add(_words(form))
+            terms.append(form)
+            # A text without spaces has no word that is equal to the form.
+            keys, reason = self.find(alias, form, 'substring' if UNSPACED_SCRIPT.search(form) and len(form) > 1 else 'phrase', filters)
+            reasons.extend([reason] if reason else [])
+            for key in keys:
+                if not _uppercase_form(form) or self.holds(key, form, entities):
+                    yield key, basis + note, limit, more
 
-        step = lambda: self.step(alias, name, terms, rows())
-        step()
-        # The generator fills terms and reasons while the step runs.
-        self.steps[-1]['terms'] = terms
-        if reasons and 'reason' not in self.steps[-1]:
-            self.steps[-1]['reason'] = '; '.join(dict.fromkeys(reasons))
+    def typed(self, alias, basis, reasons):
+        """The rows of a search for the typed text without a filter."""
+        try:
+            keys, reason = self.find(alias, self.args['term'], 'auto', {})
+        except ERRORS as error:
+            keys, reason = [], self.fault(error)
+        reasons.extend([reason] if reason else [])
+        for key in keys:
+            yield key, basis, NO_MATCH, {}
 
     def source(self, alias, dropped, filters, tool):
-        """Run the four steps for one source. dropped names the filters that the step `other filters` leaves out."""
+        """Run the steps for one source, and return the causes that its document states give.
+
+        dropped names the filters that the step `other filters` leaves out. This step and `linked concepts` search each form
+        without the filters too: a record can stand behind another form and a filter."""
         db, info, term = self.databases[alias], self.catalog.get(alias, {}), self.args['term']
         kinds, supported = filters.get('kinds'), supported_kinds(info)
-        kept = dict(filters)
+        kept, note = dict(filters), ''
         if kinds:
             kept['kinds'] = [kind for kind in kinds if kind in supported]
             if not kept['kinds']:       # the source holds no such record, so each kind counts
                 del kept['kinds']
-        concepts, links, fault = None, [], None
+                note = ', found without kinds of the request'
+        without = ', found in every record kind' if tool else ', found without ' + ', '.join(name for name in dropped if name != 'mode') + ' of the request'
+        concepts, fault, own = None, None, []
         try:
-            with self.limited(db):
+            with self.part(), self.limited(db):
                 concepts = _Concepts(db, term)
         except ERRORS as error:
             fault = self.fault(error)
         if concepts is None:
-            self.steps += [dict(kb=alias, step=name, terms=[], total=0, reason=fault) for name in STEPS[:2]]
+            self.step(alias, STEPS[0], [], (), [fault])
         else:
-            self.by_forms(alias, STEPS[0], [
-                (form, {entity}, f'"{form}" is ' + (f'another written form of "{typed}" ({entity})' if entity else f'another alias of "{typed}"'), NO_MATCH, {})
-                for form, typed, entity in concepts.forms], kept)
-            try:
-                with self.limited(db):
-                    links = _links(db, concepts)
-            except ERRORS as error:
-                self.steps.append(dict(kb=alias, step=STEPS[1], terms=[], total=0, reason=self.fault(error)))
-            else:
-                self.by_forms(alias, STEPS[1], [
-                    (form, {other}, f"\"{form}\" is a written form of {other}, and the stored fact {link['subject']} {link['predicate']} "
-                                    f"{link['object']} connects it with the concept of the request", LINKED, dict(link=link))
-                    for link, other, forms in links for form in forms], kept)
+            own = [(form, {entity}, f'"{form}" is ' + (f'another written form of "{typed}" ({entity})' if entity else f'another alias of "{typed}"'),
+                    NO_MATCH, {}) for form, typed, entity in concepts.forms]
+            terms, reasons = [], []
+            with self.part():
+                self.step(alias, STEPS[0], terms, self.by_forms(alias, own, kept, note, terms, reasons), reasons, own)
         if dropped:
-            try:
-                keys, reason = self.find(alias, term, 'auto', {})
-            except ERRORS as error:
-                keys, reason = [], self.fault(error)
             basis = (f'the words of the typed text in every record kind; {tool} compares the whole text' if tool else
                      'the typed text without ' + ', '.join(dropped) + ' of the request')
-            self.step(alias, STEPS[2], [shown_text(term)], ((key, basis, NO_MATCH, {}) for key in keys), reason)
-        if concepts is None:
-            self.steps.append(dict(kb=alias, step=STEPS[3], terms=[], total=0, reason=fault))
-            return
-        rows, reason = [], ''
-        if 'passage' in supported:
+            terms, reasons = [shown_text(term)], []
+            with self.part():
+                self.step(alias, STEPS[1], terms, chain(
+                    self.typed(alias, basis, reasons), self.by_forms(alias, own if kept else [], {}, without, terms, reasons)), reasons, own if kept else [])
+        rows, reasons = [], [fault]
+        if concepts is not None and 'passage' in supported:
             try:
-                with self.limited(db):
+                with self.part(), self.limited(db):
                     rows = _passages(db, concepts)
             except ERRORS as error:
-                reason = self.fault(error)
-        self.step(alias, STEPS[3], concepts.runs.values(), (((alias, 'passage', passage, None), basis, NO_MATCH, {}) for passage, basis in rows), reason)
+                reasons = [self.fault(error)]
+        self.step(alias, STEPS[2], concepts.runs.values() if concepts else [], (
+            ((alias, 'passage', passage, None), basis, NO_MATCH, {}) for passage, basis in rows), reasons)
+        with self.part():
+            causes = self.documents(alias)
+        links, reasons = [], [fault]
+        if concepts is not None:
+            try:
+                with self.part(), self.limited(db):
+                    links = _links(db, concepts)
+            except ERRORS as error:
+                reasons = [self.fault(error)]
+        forms = [(form, {other}, f"\"{form}\" is a written form of {other}, and the stored fact {link['subject']} {link['predicate']} "
+                                 f"{link['object']} connects it with the concept of the request", LINKED, dict(link=link))
+                 for link, other, written in links for form in written]
+        terms = []
+        self.step(alias, STEPS[3], terms, chain(self.by_forms(alias, forms, kept, note, terms, reasons),
+                                                self.by_forms(alias, forms if kept else [], {}, without, terms, reasons)), reasons, forms)
+        return causes
+
+    def documents(self, alias):
+        """The causes that the passages and the document states of one source give."""
+        causes, db = [], self.databases[alias]
+        try:
+            with self.limited(db):
+                tables = _tables(db)
+                if 'src_source_passage' in tables:
+                    empty, total = db.execute("SELECT sum(trim(coalesce(summary,''))=''),count(*) FROM src_source_passage").fetchone()
+                    if empty:
+                        causes.append(dict(kb=alias, cause='indexing-incomplete', count=empty,
+                                           reason=f'{empty} of {total} passages hold no text, so the search reads their locator only'))
+                for cause, reason, documents in zip(('original-absent', 'extraction-failed'), (
+                        'the source names documents without an original file, so the search reads no text of them',
+                        'the source holds the original of documents, and the text of the document or of some pages is absent'),
+                        _documents(db, alias, self.args, tables)):
+                    if documents:
+                        causes.append(dict(kb=alias, cause=cause, reason=reason, total=len(documents), documents=documents))
+        except ERRORS as error:
+            causes.append(dict(kb=alias, cause='indexing-incomplete', reason='the read of the document states: ' + self.fault(error)))
+        return causes
 
 
 def _expand(databases, row, key):
@@ -378,12 +449,12 @@ def _expand(databases, row, key):
     return dict(row, expand=reference_row(dict(kb=row['kb'], kind=row['kind'], id=row['id'], revision=key[3], record=record))['expand'])
 
 
-def recover(databases, catalog, args, states, matches, run, read, *, seconds, cancelled=lambda: False, tool=None):
+def recover(databases, catalog, args, states, known, run, read, *, seconds, cancelled=lambda: False, tool=None):
     """The key recovery of a reply without a match.
 
-    args holds term and the arguments of the request, states the state of each source, and matches the link facts that the
-    request found. run(args) gives the identities of a search, and read(key) one record. tool names a list tool: it
-    compares a literal text, so the step `other filters` searches the words of the text in every record kind.
+    args holds term and the arguments of the request, states the state of each source, and known the identities of the link
+    facts that the request found. run(args) gives the identities of a search, and read(key) one record. tool names a list
+    tool: it compares a literal text, so the step `other filters` searches the words of the text in every record kind.
     """
     limit, offset = page_of(args)
     dropped = [name for name in FILTERS if args.get(name)]
@@ -393,7 +464,7 @@ def recover(databases, catalog, args, states, matches, run, read, *, seconds, ca
     if filters.get('kind') and not filters.get('kinds'):
         filters['kinds'] = [filters['kind']]
     filters.pop('kind', None)
-    search = _Search(databases, catalog, args, run, read, time.monotonic() + seconds, cancelled, matches)
+    search = _Search(databases, catalog, args, run, read, time.monotonic() + seconds, cancelled, known)
     if tool:
         dropped, filters = [tool], {name: value for name, value in filters.items() if name == 'kinds'}
     causes, end = [], search.deadline
@@ -406,11 +477,11 @@ def recover(databases, catalog, args, states, matches, run, read, *, seconds, ca
             if not own and alias in PROVIDERS:
                 causes.append(dict(kb=alias, cause='insufficient-evidence', reason='the local edition holds no record with the text'))
             continue
-        db, first, count = databases[alias], len(search.steps), len(search.records)
+        first, count = len(search.steps), len(search.records)
         absent_kinds = sorted(set(filters.get('kinds', ())) - supported_kinds(catalog.get(alias, {})))
         if absent_kinds and not any(row['cause'] == 'unsupported-argument' for row in own):
             causes.append(dict(kb=alias, cause='unsupported-argument', reason='the source holds no records of the kinds ' + ', '.join(absent_kinds)))
-        search.source(alias, dropped, filters, tool)
+        stated = search.source(alias, dropped, filters, tool)
         steps = search.steps[first:]
         if len(search.records) > count or any(step.get('already_found') for step in steps):
             found = '; '.join(f"{step['step']}: {step['total']}" for step in steps if step['total'])
@@ -419,22 +490,7 @@ def recover(databases, catalog, args, states, matches, run, read, *, seconds, ca
         late = list(dict.fromkeys(step['reason'] for step in steps if step.get('reason')))
         if late:
             causes.append(dict(kb=alias, cause='indexing-incomplete', reason='; '.join(late)))
-        try:
-            with search.limited(db):
-                tables = _tables(db)
-                if 'src_source_passage' in tables:
-                    empty, total = db.execute("SELECT sum(trim(coalesce(summary,''))=''),count(*) FROM src_source_passage").fetchone()
-                    if empty:
-                        causes.append(dict(kb=alias, cause='indexing-incomplete', count=empty,
-                                           reason=f'{empty} of {total} passages hold no text, so the search reads their locator only'))
-                for cause, reason, documents in zip(('original-absent', 'extraction-failed'), (
-                        'the source names documents without an original file, so the search reads no text of them',
-                        'the source holds the original of documents, and the text of the document or of some pages is absent'),
-                        _documents(db, alias, args, tables)):
-                    if documents:
-                        causes.append(dict(kb=alias, cause=cause, reason=reason, total=len(documents), documents=documents))
-        except ERRORS as error:
-            causes.append(dict(kb=alias, cause='indexing-incomplete', reason='the read of the document states: ' + search.fault(error)))
+        causes += stated
         if not any(row['kb'] == alias for row in causes):
             causes.append(dict(kb=alias, cause='insufficient-evidence', reason='each step read this source completely and found no record'))
     rows = sorted(search.records, key=lambda row: row[0])       # the sort keeps the order of each step
@@ -450,16 +506,18 @@ def recover(databases, catalog, args, states, matches, run, read, *, seconds, ca
                       '- --source tasks --source documents' if shown_text(term) != term or '\0' in term else
                       f'--source tasks --source documents -- {shlex.quote(term)}' if term.startswith('-') else
                       f'{shlex.quote(term)} --source tasks --source documents'),
-                  page=dict(total=len(rows), offset=offset, limit=limit or 0), links_only=bool(matches))
+                  page=dict(total=len(rows), offset=offset, limit=limit or 0), links_only=bool(known))
     return recovery_page(result, None)
 
 
 def recovery_page(recovery, count):
-    """The recovery with its counts, its text and at most count records and count documents of each cause (None: all of the page)."""
+    """The recovery with its counts, its text and at most count records, documents of each cause and texts of each step.
+
+    None gives all of the page. A list without a place has no next offset: the same request would repeat this reply."""
     state = recovery['page']
     offset, limit, total = state['offset'], state['limit'], state['total']
     links_only = recovery.pop('links_only', None)
-    causes = []
+    causes, left_out = [], False
     for row in recovery['causes']:
         if 'documents' in row:
             # The rows of an earlier call of this function are one page already.
@@ -467,8 +525,14 @@ def recovery_page(recovery, count):
             rows = rows[:count]
             following = offset + len(rows)
             row = {**{name: value for name, value in row.items() if name != 'next_offset'}, 'documents': rows, 'documents_offset': offset,
-                   **(dict(next_offset=following) if following < row['total'] else {})}
+                   **(dict(next_offset=following) if rows and following < row['total'] else {})}
+            left_out |= not rows and following < row['total']
         causes.append(row)
+    steps = []
+    for row in recovery['steps']:
+        if len(row['terms'][:count]) < len(row['terms']):
+            row, left_out = dict(row, terms=row['terms'][:count], terms_total=row.get('terms_total', len(row['terms']))), True
+        steps.append(row)
     records = recovery['records'][:count]
     more = offset + len(records) < total
     text = recovery.get('text')
@@ -478,19 +542,32 @@ def recovery_page(recovery, count):
                 + 'causes names what each source lacks. A search without a match gives information on the stored records only: it states nothing '
                   'about the content of a publication.')
     incomplete = any(row['cause'] not in ('ranking-miss', 'insufficient-evidence') for row in causes)
-    return dict(recovery, text=text, causes=causes, records=records, information='INCOMPLETE' if incomplete else 'COMPLETE',
-                page=dict(total=total, offset=offset, limit=limit, has_more=more, next_offset=offset + len(records) if more else None))
+    return dict(recovery, text=text, causes=causes, steps=steps, records=records, information='INCOMPLETE' if incomplete else 'COMPLETE',
+                **(dict(shortened=SHORTENED) if left_out or more and not records else {}),
+                page=dict(total=total, offset=offset, limit=limit, has_more=more, next_offset=offset + len(records) if more and records else None))
+
+
+def short_forms(recovery):
+    """The recovery for a reply without a place for its texts, the longest form first: the counts of the causes and of the records."""
+    page = recovery_page(recovery, 0)
+    counts = dict(shortened=SHORTENED, information=page['information'], page=page['page'])
+    causes = [{name: row[name] for name in ('kb', 'cause', 'count', 'total') if name in row} for row in page['causes']]
+    return [dict(counts, text='An empty search states nothing about the content of a publication.', causes=causes), counts,
+            dict(shortened='reply_bytes 0 gives recovery')]
 
 
 def largest(recovery):
     """The count of the longest list of a recovery page."""
-    return max([len(recovery['records']), *(len(row.get('documents', ())) for row in recovery['causes'])])
+    return max([len(recovery['records']), *(len(row['terms']) for row in recovery['steps']), *(len(row.get('documents', ())) for row in recovery['causes'])])
 
 
 def with_live_states(recovery, states):
     """The recovery after a call to live providers. states holds the states of these providers."""
+    if 'causes' not in recovery:        # the size limit left the counts only
+        return recovery
     names = {state['kb'] for state in states}
     causes = [row for row in recovery['causes'] if row['kb'] not in names]
     for state in states:
         causes += state_causes(state) or [dict(kb=state['kb'], cause='insufficient-evidence', reason='the provider gave no record')]
-    return recovery_page(dict(recovery, causes=causes), None)
+    recovery = dict(recovery, causes=causes)
+    return recovery_page(recovery, None) if 'steps' in recovery else recovery

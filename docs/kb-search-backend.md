@@ -118,7 +118,7 @@ A shared word shows that both texts name one subject. It does not show that the 
 
 ## Result without a match
 
-A request without a match shows that the stored records do not hold the typed text. It does not show what a publication contains. `search_kbs`, `statements`, `passages`, `facts`, `meanings` and `eng_sk recall` with the source `knowledge` then hold the key `recovery`. `search_kbs` and `eng_sk recall` hold it also when each match is a link between two concepts, because such a match gives no record about the term. `kb/search_recovery.py` holds the code. A request with another match has no key `recovery`.
+A request without a match shows that the stored records do not hold the typed text. It does not show what a publication contains. `search_kbs`, `statements`, `passages`, `facts`, `meanings` and `eng_sk recall` with the source `knowledge` then hold the key `recovery`. `search_kbs` and `eng_sk recall` hold it also when each match is a link between two concepts, because such a match gives no record about the term. The comparison reads the matches of every page, so each page of such a request holds the key. `kb/search_recovery.py` holds the code. A request with another match has no key `recovery`.
 
 `recovery.causes` gives each cause with its source in `kb` and its `reason`:
 
@@ -128,20 +128,24 @@ A request without a match shows that the stored records do not hold the typed te
 - `indexing-incomplete`: a time limit, a cancellation, an absent part of an index, or passages without a stored text, with their `count`.
 - `original-absent`: the source names a failed document without a file digest.
 - `extraction-failed`: the source has the original, and the text of the document or of some pages is absent. `pages_without_text` counts these pages.
-- `insufficient-evidence`: each step completed and found no record, and the source has no other cause.
+- `insufficient-evidence`: each step completed and found no record, with the filters of the request and without them, and the source has no other cause.
 
 `original-absent` and `extraction-failed` list the `documents` with their states and the call of `discovery_record`, and `total` counts them. The server reads the recorded states. It opens no original file.
 
 `recovery.steps` gives each step with its search texts and its count of records. `already_found` counts the records that an earlier step or the request found:
 
 1. `written forms`: the other stored forms of the entity of the term, or of a run of its words, and the other aliases of the same statement.
-2. `linked concepts`: the forms of each entity that one stored fact connects with an entity of the term. The links are `skos:broader`, `skos:narrower`, `skos:related`, the `skos` matches, `rdfs:subClassOf`, `owl:equivalentClass` and `owl:sameAs`. The step follows one link and no chain.
-3. `other filters`: the typed text without the filters and the mode of the request. A list tool compares the whole text, so this step searches the words of the text in every record kind.
-4. `original passages`: the passages of the stored occurrences and of the definitions of the entity.
+2. `other filters`: the typed text without the filters and the mode of the request, and then each form of the step `written forms` without the filters. A list tool compares the whole text, so this step searches the words of the text, and each form, in every record kind.
+3. `original passages`: the passages of the stored occurrences and of the definitions of the entity.
+4. `linked concepts`: the forms of each entity that one stored fact connects with an entity of the term, with the filters and then without them. The links are `skos:broader`, `skos:narrower`, `skos:related`, the `skos` matches, `rdfs:subClassOf`, `owl:equivalentClass` and `owl:sameAs`. The step follows one link and no chain.
+
+A record that only a search without the filters finds names the form and the removed filters in `basis`. Read the record before you use it: its language, kind or source differs from the request, or the file does not state it.
 
 `recovery.records` gives each found record one time, with `step`, `basis` (the form or the link), `limit` and `expand`. A recovered record is no match, and `matches` and `page.total` do not count it. A record of a linked concept has `link` with the stored fact and its known dates. `limit` then says that no stored record extends the record to the asked concept.
 
-`recovery_limit` sets the count of the records and of the documents of each cause. The default is 1000, and 0 gives each one. `recovery.page.next_offset` and `next_offset` of a cause give the value for `recovery_offset`. The recovery uses the time that the request has left, at most 10 seconds without `time_limit`. When this time ends, the step has a `reason` and `information` is `INCOMPLETE`. The request with one source and `time_limit` 0 has no time limit. `earlier_work` gives the command that searches the earlier tasks and the documents of the project. For a text of more than 4096 characters the command is `eng_sk recall -`: supply the text on the standard input.
+`recovery_limit` sets the count of the records and of the documents of each cause. The default is 1000, and 0 gives each one. `recovery.page.next_offset` and `next_offset` of a cause give the value for `recovery_offset`. The recovery uses the time that the request has left, at most 10 seconds without `time_limit`. Each step takes at most half of the time that is left, and `linked concepts` runs last with the rest. When its time ends, the step has a `reason`, `terms_total` counts all of its search texts, and `information` is `INCOMPLETE`. The request with one source and `time_limit` 0 has no time limit. `earlier_work` gives the command that searches the earlier tasks and the documents of the project. For a text of more than 4096 characters the command is `eng_sk recall -`: supply the text on the standard input.
+
+A compact reply (`detail: "references"`) keeps the size limit of `reply_bytes`. It shows as many records, documents and search texts as the limit leaves place for, and `terms_total` counts the texts of a shortened step. A smaller limit leaves the causes with their counts and without `reason` and `steps`, then the counts of the records only, and then the text of `shortened` only. `shortened` names the argument `reply_bytes`. When the limit has no place for this text, the reply has no key `recovery`. A list without a place for one row has no `next_offset`: set a larger `reply_bytes`.
 
 A source that holds none of the requested record kinds has the state `kind-unsupported` with `kinds_not_supported`, and its outcome is `incomplete`.
 
