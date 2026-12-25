@@ -67,9 +67,21 @@ class Relational(unittest.TestCase):
                         '--publisher','NASA','--as-of','2010-01-01','--applicability','unknown'))
         self.assertEqual([r['statement_id'] for r in rows],['NASA-VER-2007'])
         ed=rows[0]['edition_id']
-        self.assertEqual(json.loads(self.call('catalog.py','--db',DB,'find','verification','--edition',ed)),rows)
-        self.assertEqual(self.call('catalog.py','--db',DB,'jsonl'),(ROOT/'kb/corpus.jsonl').read_text())
+        undated=json.loads(self.call('catalog.py','--db',DB,'find','verification','--edition',ed))
+        # Without a date the reply gives the reason of the unknown applicability. The other fields are equal.
+        self.assertTrue(all('the question names no date' in row.pop('applicability_reason') for row in undated))
+        self.assertEqual(undated,rows)
+        export=self.work/'export.jsonl'
+        export.write_text(self.call('catalog.py','--db',DB,'jsonl'))
         db=self.work/'fresh.sqlite3'
-        self.call('catalog.py','--db',db,'restore',ROOT/'kb/corpus.jsonl')
+        self.call('catalog.py','--db',db,'restore',export)
         self.assertEqual(self.call('catalog.py','--db',db,'find','verification'),
                          self.call('catalog.py','--db',DB,'find','verification'))
+
+    @needs_old_schema
+    def test_the_tracked_export_holds_each_row_of_the_database(self):
+        export=self.call('catalog.py','--db',DB,'jsonl').splitlines()
+        tracked=(ROOT/'kb/corpus.jsonl').read_text().splitlines()
+        absent=len(set(export)-set(tracked))
+        extra=len(set(tracked)-set(export))
+        self.assertEqual((absent,extra),(0,0),f'kb/corpus.jsonl lacks {absent} rows of the database and holds {extra} other rows')

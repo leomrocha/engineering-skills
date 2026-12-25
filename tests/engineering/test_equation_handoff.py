@@ -31,7 +31,11 @@ class EquationHandoff(unittest.TestCase):
         result=self.calc(availability,facts)
         self.assertEqual((result['calculation']['value'],result['calculation']['unit']),(.75,'1'))
         self.assertIn('2.4.12',result['source']['locator'])
-        for mttr in [None,dict(value=10,unit='min')]:
+        converted=self.calc(availability,dict(facts,mttr=dict(value=10,unit='min')))
+        self.assertEqual(converted['outcome'],'PASS')
+        self.assertAlmostEqual(converted['calculation']['value'],30/(30+10/60),places=12)
+        self.assertTrue(converted['conversions'])
+        for mttr in [None,dict(value=10,unit='m')]:
             self.assertEqual(self.calc(availability,dict(facts,mttr=mttr))['outcome'],'UNKNOWN')
         cyclo=self.get('R-ESA-AD-ITEMS-CYCLOMATIC')
         result=self.calc(cyclo,dict(formula_basis='stated prose',connected_single_component=True,

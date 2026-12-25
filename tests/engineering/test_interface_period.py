@@ -28,8 +28,12 @@ class InterfacePeriod(unittest.TestCase):
         for scope,facts,result in [
             (r['scope'],{'report_period':{'unit':'s','value':15}},'PASS'),
             (r['scope'],{'report_period':{'unit':'s','value':16}},'FAIL'),
-            (r['scope'],{'report_period':{'unit':'min','value':15}},'UNKNOWN'),
+            # 15 min are 900 s, above the 15 s of the source. A length is no period.
+            (r['scope'],{'report_period':{'unit':'min','value':15}},'FAIL'),
+            (r['scope'],{'report_period':{'unit':'min','value':0.25}},'PASS'),
+            (r['scope'],{'report_period':{'unit':'m','value':15}},'UNKNOWN'),
             (r['scope'],{},'UNKNOWN'),
             ('another project',{'report_period':{'unit':'s','value':15}},'NOT_APPLICABLE')]:
             response=call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=scope,facts=facts))
             self.assertEqual(response['outcome'],result)
+            if facts.get('report_period',{}).get('unit')=='min':self.assertTrue(response['conversions'])
