@@ -519,7 +519,7 @@ class Coverage(Case):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 read(evidence_offset=value)
         for name in ('limit', 'evidence_limit', 'record_limit'):
-            for value in (0, -1, True, 2.5):
+            for value in (-1, True, 2.5):
                 with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                     read(**{name: value})
         self.assertNotIn('metadata_truncated', read(limit=2000))

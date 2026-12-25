@@ -62,7 +62,7 @@ class Forms(Case):
         self.assertEqual(len(set(names(first) + names(rest))), 1200)
         whole = self.call('indexed', 'pump', page_size=0)
         self.assertEqual((len(whole['matches']), whole['page']['total'], whole['page']['has_more']), (1200, 1200, False))
-        compact = self.call('indexed', 'pump', detail='references')
+        compact = self.call('indexed', 'pump', detail='references', reply_bytes=0)
         self.assertEqual((len(compact['matches']), compact['page']['total'], compact['page']['next_offset']), (100, 1200, 100))
         blind = self.call('indexed', 'pump', offset=1000)
         self.assertEqual((len(blind['matches']), blind['page']['order']), (200, 'not checked'))

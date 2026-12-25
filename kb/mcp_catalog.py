@@ -18,10 +18,11 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
 from file_cache import file_value
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, case_query, case_tables, serve,
+from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
 import rule_search
+from search_index import _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
 STATEMENTS = """
@@ -49,7 +50,7 @@ subject IN (
     SELECT m.entity_id FROM kb_meaning m
     JOIN kb_meaning_form mf USING(meaning_id)
     JOIN kb_lexical_form lf USING(form_id)
-    WHERE instr(lower(lf.written_form),lower(?))>0
+    WHERE instr(normalized(lf.written_form),?)>0
 )"""
 
 FACT_OBJECT_FORM = """
@@ -57,7 +58,7 @@ object_kind='entity' AND object IN (
     SELECT m.entity_id FROM kb_meaning m
     JOIN kb_meaning_form mf USING(meaning_id)
     JOIN kb_lexical_form lf USING(form_id)
-    WHERE instr(lower(lf.written_form),lower(?))>0
+    WHERE instr(normalized(lf.written_form),?)>0
 )"""
 
 SUBJECT_FORM_COLUMNS = {
@@ -123,7 +124,7 @@ CATALOG_TOOLS = {
                              'kb id revision source_revision', 'kb id revision'),
     'private_records': ('Return the project-authorized private records that contain term, with their stored resource '
                         'links. Call it on a private alias of list_kbs. Call get for a linked common resource.',
-                        'kb term', 'kb'),
+                        'kb term limit offset', 'kb'),
     'media_record': ('Return one reference-only media record with its provenance and text segments. Call it with a '
                      'media ID from search_kbs. Call statement_source or passage_source for a linked source.',
                      'kb id source_revision', 'kb id'),
@@ -164,7 +165,8 @@ ARGUMENTS.update({
               'Example: "references".',
     'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection. '
                'Example: ["engineering"].',
-    'source_revision': 'Current catalog source SHA-256 pin returned with a compact reference. '
+    'source_revision': 'Token of the file state of the source (device, inode, size and times), returned with a compact '
+                       'reference. It is no digest of the content; record_sha256 of a reply is the digest of the record. '
                        'Example: "c606f9db31175aedbe82e3e6e443a11c69f937e5d15e5a840129de545a2a9596".',
     'record_id': 'Discovery record ID from a search_kbs discovery match, exact match. '
                  'Example: "disc:000077ee7021dc3bb3a6a8f31f9a044e385f9999fecc0fb292d8441c757e58e9".',
@@ -199,6 +201,10 @@ ARGUMENTS.update({
     'relations': 'Link names to follow. Example: ["uses", "depends_on"].',
     'depth': 'Maximum count of link levels, from 1. Example: 2.',
 })
+LIST_ARGUMENTS = {
+    'limit': 'Count of rows per page. Without it, or with 0, the reply holds every row. page.total counts all. Example: 200.',
+    'offset': 'Row offset of the page; take it from page.next_offset. Example: 200.',
+}
 TOOL_ARGUMENTS.update({
     'find_rules': rule_search.ARGUMENTS,
     'search_kbs': {
@@ -220,26 +226,30 @@ TOOL_ARGUMENTS.update({
                     'Example: the page.snapshot value of the first page.',
     },
     'statements': {'term': 'Literal substring of the statement ID or text, or exact term alias of the statement, '
-                           'case ignored. Example: "modularity".'},
-    'passages': {'term': 'Literal substring of the passage ID, summary or locator. Example: "OC-S024".'},
-    'facts': {'term': 'Literal substring of the fact ID, subject, predicate, object, subject form or object form. '
-                      'Example: "bearing".'},
-    'meanings': {'term': 'Exact written form, case ignored. Example: "ontology".'},
-    'private_records': {'term': 'Literal substring of the record ID or content. Example: "pump".'},
+                           'case and accents ignored. Example: "modularity".', **LIST_ARGUMENTS},
+    'passages': {'term': 'Literal substring of the passage ID, summary or locator, case and accents ignored. '
+                         'Example: "OC-S024".', **LIST_ARGUMENTS},
+    'facts': {'term': 'Literal substring of the fact ID, subject, predicate, object, subject form or object form, '
+                      'case and accents ignored. Example: "bearing".', **LIST_ARGUMENTS},
+    'meanings': {'term': 'Exact written form, case and accents ignored. Example: "ontology".', **LIST_ARGUMENTS,
+                 'limit': 'Count of meanings per page; 0 gives every one. Default 1000. page.total counts all. Example: 20.'},
+    'private_records': {'term': 'Literal substring of the record ID or content, case and accents ignored. '
+                                'Example: "pump".', **LIST_ARGUMENTS},
     'media_record': {'id': 'Media reference ID. Example: the id value of a search_kbs match with kind media.'},
     'statement_source': {'id': 'Statement ID. Example: "ESA-AD-DETAIL-MODULARITY-IMPACT".'},
     'passage_source': {'id': 'Passage ID. Example: "psg:OC-S024:layout-239-249".'},
-    'discovery_record': {'limit': 'Count of characters of each text and of each short evidence text. Default 1000, '
-                                  'no upper limit. Example: 5000.',
+    'discovery_record': {'limit': 'Count of characters of each text and of each short evidence text; 0 gives the complete '
+                                  'text. Default 1000, and 10000 for the text of a page or of one record. content_length '
+                                  'counts the complete text. Example: 5000.',
                          'offset': 'Record offset; take it from next_offset. Example: 100.',
                          'text_offset': 'Character offset in the text of each record; take it from next_text_offset. '
                                         'Example: 1000.',
                          'evidence_offset': 'Character offset in the stored JSON text of the evidence and of the source '
                                             'metadata; take it from next_evidence_offset or next_metadata_offset. '
                                             'Example: 0.',
-                         'evidence_limit': 'Count of characters of one evidence or metadata part. Default 160000, no '
-                                           'upper limit. Example: 500000.',
-                         'record_limit': 'Count of records per page. Default 1000, no upper limit. Example: 20.'},
+                         'evidence_limit': 'Count of characters of one evidence or metadata part. Default 160000; 0 '
+                                           'gives all. Example: 500000.',
+                         'record_limit': 'Count of records per page. Default 1000; 0 gives all. Example: 20.'},
     'impact': {
         'kind': 'Record kind: statement, passage, fact, resource or media. Example: "resource".',
         'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
@@ -392,14 +402,20 @@ def fact_object_forms(db, entity_ids):
     for offset in range(0,len(ids),500):
         chunk=ids[offset:offset+500]
         placeholders=','.join('?' for _ in chunk)
-        citation=("LEFT JOIN src_source_passage p ON p.passage_id=COALESCE(mf.passage_id,m.passage_id) "
+        citation=("LEFT JOIN src_source_passage p ON p.passage_id=mf.passage_id "
                   "LEFT JOIN document_section s USING(section_id) LEFT JOIN document_edition e USING(edition_id) "
                   "LEFT JOIN source_document d USING(document_id)" if evidence_available else "")
         evidence=("p.passage_id,p.locator,s.locator AS section_locator,e.edition_id,e.revision,e.url,"
                   "d.document_id,d.issuer,d.title" if evidence_available else
                   "NULL AS passage_id,NULL AS locator,NULL AS section_locator,NULL AS edition_id,NULL AS revision,"
                   "NULL AS url,NULL AS document_id,NULL AS issuer,NULL AS title")
-        query=f"""SELECT m.entity_id,m.meaning_id,m.authority,m.reference_title,m.reference_uri,
+        meaning_evidence=("(SELECT json_object('source_type','passage','passage_id',p.passage_id,'locator',p.locator,"
+                          "'section_locator',s.locator,'edition_id',e.edition_id,'revision',e.revision,'url',e.url,"
+                          "'document_id',d.document_id,'issuer',d.issuer,'title',d.title) FROM src_source_passage p "
+                          "LEFT JOIN document_section s USING(section_id) LEFT JOIN document_edition e USING(edition_id) "
+                          "LEFT JOIN source_document d USING(document_id) WHERE p.passage_id=m.passage_id)"
+                          if evidence_available else "NULL")
+        query=f"""SELECT m.entity_id,m.meaning_id,{meaning_evidence} AS meaning_evidence,m.authority,m.reference_title,m.reference_uri,
                          m.reference_edition,m.reference_locator,mf.form_type,lf.written_form,lf.language,
                          {evidence}
                   FROM kb_meaning m CROSS JOIN kb_meaning_form mf USING(meaning_id)
@@ -421,6 +437,10 @@ def fact_object_forms(db, entity_ids):
                 form['evidence']={'source_type':'reference','authority':row['authority'],
                     'title':row['reference_title'],'url':row['reference_uri'],
                     'edition':row['reference_edition'],'locator':row['reference_locator']}
+            if not passage_id and row['meaning_evidence']:
+                # The form names no passage. The passage of its meaning can hold another written form.
+                form['meaning_evidence']={key:value for key,value in json.loads(row['meaning_evidence']).items()
+                                          if value is not None}
             forms.append(form)
     return {entity_id:{'entity_id':entity_id,
             'canonical_forms':[form for form in forms if form['form_type']=='canonical'],
@@ -453,19 +473,36 @@ def statements_with_meanings(db, rows):
     return rows
 
 
-def meanings(db, args, *, probe=False):
-    """One result per meaning, including historical records unless the caller supplies a date."""
+def list_page(args, rows, count, default=None):
+    """The place of the rows in the complete list, and the offset of the rest. count() gives the number of all rows."""
+    offset, limit = args.get('offset', 0), settings.count_limit(args.get('limit'), default)
+    total = len(rows) if not offset and (limit is None or len(rows) < limit) else count()
+    shown = max(0, total - offset) if limit is None else max(0, min(limit, total - offset))
+    more = offset + shown < total
+    return dict(offset=offset, limit=limit or 0, total=total, has_more=more, next_offset=offset + shown if more else None)
+
+
+def list_range(args, default=None):
+    """The SQL values of LIMIT and OFFSET. -1 reads every row."""
+    limit, offset = settings.count_limit(args.get('limit'), default), args.get('offset', 0)
+    if limit is not None and limit >= 2**63 or type(offset) is not int or not 0 <= offset < 2**63:
+        raise ValueError('expected a limit below 2**63 and a nonnegative offset below 2**63')
+    return -1 if limit is None else limit, offset
+
+
+def meanings(db, args, *, probe=False, count=False):
+    """One result per meaning, including historical records unless the caller supplies a date. count=True gives their number."""
     term = args['term'].strip()
     if not term:
         raise ValueError('meanings requires a nonempty written form')
-    limit, offset = args.get('limit', 20), args.get('offset', 0)
-    if not 1 <= limit < 2**63 or not 0 <= offset < 2**63:
-        raise ValueError('expected a positive limit and a nonnegative offset')
-    filters = ['f.written_form = ? COLLATE NOCASE']
-    params = [term]
+    limit, offset = list_range(args, CASE_LIMIT)
+    register_normalized(db)
+    filters = ['normalized(f.written_form) = ?']
+    params = [_normalize(term)]
     if 'language' in args:
-        filters.append('f.language = ? COLLATE NOCASE')
-        params.append(args['language'])
+        condition, values = language_condition('f.language', args['language'])
+        filters.append(condition)
+        params.extend(values)
     if 'as_of' in args:
         from passages import current_filter
         condition, dates = current_filter(db, args['as_of'])
@@ -487,6 +524,8 @@ def meanings(db, args, *, probe=False):
     forms = """SELECT f.written_form,f.language,mf.form_type FROM kb_meaning_form mf
                JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?
                ORDER BY f.language,f.written_form,mf.form_type"""
+    if count:
+        return db.execute('SELECT count(*) FROM (' + query + ')', (*params, -1, 0)).fetchone()[0]
     if probe:
         db.execute(query, (*params, 0, 0))
         db.execute(forms + ' LIMIT 0', ('',))
@@ -500,7 +539,8 @@ def meanings(db, args, *, probe=False):
     return results
 
 
-def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None):
+def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False):
+    """The records of a list tool, or one record of a source tool. count=True gives the number of records of the list."""
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
     fact_annotations_available = False
@@ -511,38 +551,38 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
             sql = FACTS_WITH_ANNOTATIONS
     if name in SOURCES:
         row = db.execute(sql + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
+        earlier = row is None and search == 'passages' and 'source_passage' in table_names(db)
+        if earlier:
+            # The rules of an earlier builder cite this table. Both tables have the same columns.
+            row = db.execute(sql.replace('src_source_passage', 'source_passage') + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
         if row is None:
             raise ValueError('unknown source ID')
-        result = dict(row)
+        result = dict(row, stored_in='source_passage') if earlier else dict(row)
         if search == 'passages':
             return passage_with_evidence(db, result)
         return statements_with_meanings(db, [result])[0]
-    limit = args.get('limit')
-    offset = args.get('offset', 0)
-    if ((limit is not None and not 1 <= limit <= 2**63-1) or not 0 <= offset <= 2**63-1):
-        raise ValueError('expected a positive SQLite limit and a nonnegative offset')
+    limits = list_range(args)
     term = args.get('term', '')
     params, filters = [], []
     if exact_id is not None:
         filters.append(key + '=?')
         params.append(exact_id)
     if term:
-        matches = [f'instr(lower({field}),lower(?))>0' for field in fields]
+        register_normalized(db)
+        matches = [f'instr(normalized({field}),?)>0' for field in fields]
         if search == 'facts' and has_subject_forms(db):
             matches.append(FACT_SUBJECT_FORM)
             matches.append(FACT_OBJECT_FORM)
         if search == 'statements' and 'term_alias' in table_names(db):
             matches.append('EXISTS (SELECT 1 FROM term_alias a WHERE a.statement_id=t.statement_id '
-                           'AND a.label=? COLLATE NOCASE)')
+                           'AND normalized(a.label)=?)')
         filters.append('(' + ' OR '.join(matches) + ')')
-        params.extend([term] * len(matches))
+        params.extend([_normalize(term)] * len(matches))
     if filters:
         sql += ' WHERE ' + ' AND '.join(filters)
-    tail = ''
-    if limit is not None or offset:
-        tail = ' LIMIT ? OFFSET ?'
-        params.extend([limit if limit is not None else -1, offset])
-    rows = db.execute(sql + ' ORDER BY ' + key + tail, params)
+    if count:
+        return db.execute('SELECT count(*) FROM (' + sql + ')', params).fetchone()[0]
+    rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, *limits))
     result = [dict(row) for row in rows]
     if search == 'passages':
         return [passage_with_evidence(db, row) for row in result]
@@ -925,11 +965,15 @@ def launch_paths(config, data_root):
     return config or (settings.path('MCP_CATALOG', setting) if setting else None), data_root or settings.ROOT
 
 
-def private_records(db, term):
-    rows = db.execute(
-        'SELECT record_id,revision,access_scope,kind,content FROM private_record '
-        'WHERE instr(lower(record_id),lower(?))>0 OR instr(lower(content),lower(?))>0 '
-        'ORDER BY record_id,revision',(term,term))
+PRIVATE_TERM = ' FROM private_record WHERE instr(normalized(record_id),?)>0 OR instr(normalized(content),?)>0 '
+
+
+def private_records(db, args):
+    """The private records that hold the term, with their stored references."""
+    term = _normalize(args.get('term', ''))
+    register_normalized(db)
+    rows = db.execute('SELECT record_id,revision,access_scope,kind,content' + PRIVATE_TERM +
+                      'ORDER BY record_id,revision LIMIT ? OFFSET ?', (term, term, *list_range(args)))
     results = []
     for row in rows:
         result = dict(row)
@@ -943,11 +987,21 @@ def private_records(db, term):
 
 def private_candidates(db, term, limit):
     """Return bounded private-record identities without hydrating stored references."""
-    rows = db.execute(
-        'SELECT record_id,revision,kind FROM private_record '
-        'WHERE instr(lower(record_id),lower(?))>0 OR instr(lower(content),lower(?))>0 '
-        'ORDER BY record_id,revision LIMIT ?', (term, term, limit))
+    term = _normalize(term)
+    register_normalized(db)
+    rows = db.execute('SELECT record_id,revision,kind' + PRIVATE_TERM + 'ORDER BY record_id,revision LIMIT ?', (term, term, limit))
     return [dict(row) for row in rows]
+
+
+def exact_record(tool, args, result):
+    """The kind, the ID and the revision of the record that an exact read returns, or None for another call."""
+    if tool == 'get' and isinstance(result, dict) and type(result.get('rev')) is int:
+        return 'resource', args['id'], result['rev']
+    if tool == 'discovery_record':
+        return ('discovery', args['record_id'], None) if 'record_id' in args else None
+    kinds = dict(statement_source='statement', passage_source='passage', fact_record='fact', media_record='media',
+                 private_record_exact='private')
+    return (kinds[tool], args['id'], args.get('revision')) if tool in kinds else None
 
 
 def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None):
@@ -978,7 +1032,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             raise ValueError('unsupported inventory detail')
         pin = args.get('source_revision')
         if pin is not None:
-            from catalog_search import catalog_revision
+            from catalog_search import catalog_revision, record_digest
             alias = args['kb']
             if (not re.fullmatch(r'[0-9a-f]{64}', pin) or alias not in databases
                     or catalog_revision(databases[alias], catalog[alias])[0] != pin):
@@ -986,7 +1040,11 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             result = execute(databases, name, {key: value for key, value in args.items() if key != 'source_revision'})
             if catalog_revision(databases[alias], catalog[alias])[0] != pin:
                 raise ValueError('source revision changed during expansion, repeat the exact lookup')
-            return dict(result, source_revision=pin)
+            reply = dict(result, source_revision=pin)
+            record = exact_record(name, args, result.get('result'))
+            if record:
+                reply['record_sha256'] = record_digest(databases[alias], *record)
+            return reply
         return execute(databases, name, args)
 
     def execute(databases, name, args):
@@ -1061,14 +1119,16 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError('exact fact identity unavailable or ambiguous')
             return {'kb': alias, 'result': found[0]}
         if name == 'meanings':
-            return {'kb': alias, 'result': meanings(db, params)}
+            result = meanings(db, params)
+            return {'kb': alias, 'result': result,
+                    'page': list_page(params, result, lambda: meanings(db, params, count=True), CASE_LIMIT)}
         if name == 'media_record':
             from catalog_search import media_record
             return {'kb':alias,'result':media_record(db,params['id'])}
         if name == 'discovery_record':
-            from discovery import EVIDENCE_PART, RECORD_PAGE, RECORD_TEXT, get_discovery
+            from discovery import EVIDENCE_PART, RECORD_PAGE, get_discovery
             result = get_discovery(db, params['source_id'], params.get('edition_id'), params.get('page'),
-                                   params.get('limit', RECORD_TEXT), params.get('offset', 0), params.get('record_id'),
+                                   params.get('limit'), params.get('offset', 0), params.get('record_id'),
                                    params.get('text_offset', 0), params.get('evidence_offset'),
                                    params.get('evidence_limit', EVIDENCE_PART), params.get('record_limit', RECORD_PAGE))
             if 'record_id' in params and len(result['records']) != 1:
@@ -1083,8 +1143,10 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 permitted = False
             if not permitted:
                 raise ValueError('private source access has changed')
-            result = private_records(db, params.get('term',''))
-            return {'kb':alias,'result':result}
+            term = _normalize(params.get('term',''))
+            result = private_records(db, params)
+            return {'kb':alias,'result':result,'page':list_page(params, result, lambda: db.execute(
+                'SELECT count(*)' + PRIVATE_TERM, (term, term)).fetchone()[0])}
         if name == 'private_candidates':
             project,path,identity = access[alias]
             try:
@@ -1124,12 +1186,17 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             from catalog_search import catalog_revision
             revision, _ = catalog_revision(db, info)
             result = read_records(db, name, params, alias=alias)
+            page = {} if name in SOURCES else {'page': list_page(
+                params, result, lambda: read_records(db, name, params, alias=alias, count=True))}
             if catalog_revision(db, info)[0] != revision:
                 raise ValueError('catalog changed during query, retry the same operation')
-            return {'kb': alias, 'result': result, 'revision': revision, 'cache_identity': None,
+            return {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
                     'query': {'tool': name, **{k:v for k,v in args.items() if not k.startswith('_')}}}
         result = resource_query(db, name, params) if name in SCHEMAS else read_records(db, name, params, alias=alias)
-        return {'kb': alias, 'result': result}
+        reply = {'kb': alias, 'result': result}
+        if name in SEARCH:
+            reply['page'] = list_page(params, result, lambda: read_records(db, name, params, alias=alias, count=True))
+        return reply
     return dispatch
 
 

@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
 from file_cache import file_value  # noqa: E402
+from settings import count_limit  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
 SCHEMA_VERSION = 1
@@ -92,7 +93,8 @@ def _bounded_json(value, limit=EXCERPT_LIMIT, depth=0):
 
 
 EVIDENCE_PART = 160_000
-RECORD_TEXT = 1000
+RECORD_TEXT = 1000              # characters of each text in a list of the records of a source
+ONE_RECORD_TEXT = 10_000        # characters of the text when the request names a page or a record
 RECORD_PAGE = 1000
 
 
@@ -2333,22 +2335,24 @@ def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     return output or [], state
 
 
-def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, offset=0, record_id=None, text_offset=0,
+def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=0, record_id=None, text_offset=0,
                   evidence_offset=None, evidence_limit=EVIDENCE_PART, record_limit=RECORD_PAGE):
     """Return source metadata and one page of ``record_limit`` records, with ``limit`` characters of the text of each one.
 
     offset counts records and text_offset counts characters. total and next_offset lead to the other records, and
     next_text_offset of a record leads to the rest of its text. evidence and metadata are short forms. When one leaves
     something out, evidence_offset=0 gives the stored JSON text in parts of evidence_limit characters, and
-    next_evidence_offset or next_metadata_offset leads to the next part. The limits have no upper bound.
+    next_evidence_offset or next_metadata_offset leads to the next part. The limits have no upper bound, and 0 means no
+    limit. content_length counts the characters of the complete text.
     """
     for name, value in (('offset', offset), ('text_offset', text_offset),
                         ('evidence_offset', 0 if evidence_offset is None else evidence_offset)):
         if type(value) is not int or value < 0:
             raise ValueError(name + ' must be a nonnegative integer')
-    for name, value in (('limit', limit), ('evidence_limit', evidence_limit), ('record_limit', record_limit)):
-        if type(value) is not int or value < 1:
-            raise ValueError(name + ' must be a positive integer')
+    complete = 2**62
+    excerpt = count_limit(limit, RECORD_TEXT) or complete
+    limit = count_limit(limit, RECORD_TEXT if page is None and record_id is None else ONE_RECORD_TEXT) or complete
+    evidence_limit, record_limit = (count_limit(value) or complete for value in (evidence_limit, record_limit))
     where, params = ['source_id=?'], [source_id]
     if edition_id is not None:
         where.append('edition_id=?')
@@ -2376,7 +2380,7 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, 
     def shorten(row, name):
         """Replace the stored JSON of a field with its short form. Return the fields that lead to the complete text."""
         stored, fields = row.pop(name + '_json'), {}
-        row[name], shortened = _shortened(json.loads(stored), limit)
+        row[name], shortened = _shortened(json.loads(stored), excerpt)
         if shortened:
             fields = {name + '_truncated': True, f'next_{name}_offset': 0}
         if evidence_offset is not None:
@@ -2386,13 +2390,14 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=RECORD_TEXT, 
 
     for row in db.execute('SELECT * FROM discovery_record WHERE ' + ' AND '.join(record_where) +
                            ' ORDER BY page_number,locator,discovery_id LIMIT ? OFFSET ?',
-                          (*record_params, min(record_limit, 2**62), min(offset, 2**62))):
+                          (*record_params, min(record_limit, complete), min(offset, complete))):
         value = dict(row)
         shorten(value, 'evidence')
         value.pop('ngram_text', None)
         value.pop('metadata_text', None)
         content = value.get('content', '')
         end = text_offset + limit
+        value['content_length'] = len(content)
         value['content_truncated'] = len(content) > end
         if len(content) > end:
             value['next_text_offset'] = end

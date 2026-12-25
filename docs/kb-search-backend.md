@@ -99,9 +99,17 @@ The step that reads the source text uses at most half of the time that remains f
 
 A term has no length limit. In a knowledge base of 1.1 GB, a text of 4,000 characters took 9 seconds. A text of 40,000 characters took the 30 seconds of the deadline and 1.4 GB of memory, and gave no match. The state then says `search deadline reached`. Search a long text in parts.
 
+## List tools and exact reads
+
+The tools `statements`, `passages`, `facts`, `meanings` and `private_records` give `page` beside `result`: `offset`, `limit`, `total`, `has_more` and `next_offset`. Without `limit`, or with 0, a reply holds every row; `meanings` holds 1,000 by default. The tools and the media search compare texts in the form of the search index, so case and accents make no difference.
+
+`record_sha256` stands in each search match, in each compact reference and in each exact read that names `source_revision`. It is the digest of the stored content of the record with its section and edition. A copy of the file, another file time and a change of another record leave it equal. `source_revision` is a token of the file state and changes with each of them.
+
+`passage_source` reads the table `source_passage` for an ID that `src_source_passage` does not hold, and names it in `stored_in`. The rules of an earlier builder cite this table. In the forms of an entity object, `evidence` is null for a form without a source of its own. `meaning_evidence` then gives the passage of the meaning, which can hold another written form.
+
 ## Deadlines and record expansion
 
-Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires or a browser cancels a bounded `search_kbs` request. The server records the canceled request and reports its source as incomplete; a separate request has its own cancellation event. The server orders the matches by key and reads the full records of the requested page only. It follows links for the results of the page, level by level, and returns 200 links in each reply. `link_page.next_offset` is the value of `link_offset` for the next links of the same page. The link expansion stops when the request deadline expires or cancellation arrives, reports an incomplete link outcome and keeps `link_page.next_offset`. The next page starts at the link that the stop interrupted.
+Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires or a browser cancels a bounded `search_kbs` request. The server records the canceled request and reports its source as incomplete; a separate request has its own cancellation event. The server orders the matches by key and reads the full records of the requested page only. It follows links for the results of the page, level by level. A request with `page_size` gets 200 links in each reply, and a request without it, or with 0, gets all links. `link_page.next_offset` is the value of `link_offset` for the next links of the same page. The link expansion stops when the request deadline expires or cancellation arrives, reports an incomplete link outcome and keeps `link_page.next_offset`. The next page starts at the link that the stop interrupted.
 
 ## Writer concurrency and SQLite journal modes
 

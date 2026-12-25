@@ -89,7 +89,7 @@ class MultiSourceTests(unittest.TestCase):
                 if name=='private_candidates':
                     return {'result':private_candidates(private,args['term'],args['limit'])}
                 if name=='private_record_exact':
-                    return {'result':private_records(private,args['id'])[0]}
+                    return {'result':private_records(private,{'term':args['id']})[0]}
                 if name in ('get','discover'):
                     return {'result':query(resources,name,{k:v for k,v in args.items() if k!='kb'})}
                 return {'result':records(resources,name,{'id':args['id']})}

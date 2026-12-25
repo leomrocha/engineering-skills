@@ -29,8 +29,20 @@ ANNOTATION_STATUSES = {'source_reported','measured','calculated','assumed','veri
 
 
 def _normalize(value: str) -> str:
+    if value and value.isascii():
+        return " ".join(value.lower().split())
     value = unicodedata.normalize("NFKD", value or "").casefold()
     return " ".join("".join(c for c in value if not unicodedata.combining(c)).split())
+
+
+def register_normalized(db):
+    """Give the SQL function normalized(), the form in which the search index compares texts. NULL stays NULL."""
+    try:
+        db.execute("SELECT normalized('')")
+        return          # SQLite refuses a new registration while a statement reads rows.
+    except sqlite3.OperationalError:
+        pass
+    db.create_function("normalized", 1, lambda value: None if value is None else _normalize(str(value)), deterministic=True)
 
 
 WORD = re.compile(r"[^\W_]+")

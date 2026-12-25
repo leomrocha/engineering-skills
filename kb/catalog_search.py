@@ -19,8 +19,10 @@ import unicodedata
 
 from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
 from external_sources import PROVIDERS, query_edition
+from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
+from search_index import _normalize, language_condition, register_normalized
 from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -266,7 +268,7 @@ def reference_row(hit, versions=None):
         reference['metadata'] = metadata
     if versions is not None:
         reference['source_revision'] = versions.get(hit['kb'])
-    for name in ('bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
+    for name in ('record_sha256', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
                  'path_incomplete', 'valid_until_passed'):
         if name in hit:
             reference[name] = hit[name]
@@ -280,7 +282,7 @@ def reference_row(hit, versions=None):
             arguments['edition_id'] = metadata['edition_id']
         if type(metadata.get('page_number')) is int and metadata['page_number'] > 0:
             arguments['page'] = metadata['page_number']
-        arguments.update(record_id=hit['id'], limit=1000)
+        arguments.update(record_id=hit['id'])
     if kind in {'resource', 'private'} and hit['revision'] is not None:
         arguments['rev' if kind == 'resource' else 'revision'] = hit['revision']
     if reference.get('source_revision'):
@@ -448,6 +450,7 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     notes = [explain(dict(kind='rule'), wanted, [rule['condition'], rule['action']])[1] for _, _, rule in ranked[offset:offset + size]]
     matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
                            {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source')}),
+                    record_sha256=record_digest(databases[alias], 'rule', rule['rule_id'], rule['version']),
                     rank_score=1.0 / (RANK_BASE + place),
                     match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
                                            method='reading order of the text rules', source_rank=place, **note))
@@ -539,12 +542,65 @@ def provider_matches(alias, item, args, observe, stopped):
     return dict(state, _repeatable=state['outcome'].startswith('complete')), matches
 
 
+# The fields of a record that its digest covers, as (table, key column, columns). A date of a row and a derived field stay out.
+DIGEST_FIELDS = {
+    'statement': ('source_statement', 'statement_id', 'statement_kind statement_text scope limits status section_id'),
+    'passage': ('src_source_passage', 'passage_id', 'statement_id locator summary span_sha256 section_id'),
+    'fact': ('kb_fact', 'fact_id', 'subject predicate object object_kind datatype language origin passage_id valid_from '
+                                   'valid_until annotations'),
+    'media': ('media_reference', 'media_reference_id', 'provider record_id revision canonical_uri media_uri source_page_uri '
+              'media_type mime_type title language duration_ms creator license_name license_uri attribution observed_at '
+              'source_statement_id passage_id local_path locator_json metadata_json'),
+    'discovery': ('discovery_record', 'discovery_id', 'source_id edition_id source_sha256 title content locator page_number'),
+    'private': ('private_record', 'record_id', 'access_scope kind content'),
+    'rule': ('kb_inference_rule', 'rule_id', 'kind condition action passage_id status valid_from valid_until'),
+}
+
+
+def record_digest(db, kind, ident, revision=None):
+    """The SHA-256 of the stored content of one record, or None for an absent record.
+
+    A copy of the file, a change of another record and another query leave it equal."""
+    def rows(table, key, columns, value, version=None):
+        known = file_value(db, 'columns of ' + table, lambda source: frozenset(
+            row[1] for row in source.execute(f'PRAGMA table_info({table})')))
+        if key not in known:
+            return []
+        # A column that an earlier database does not have counts as empty.
+        fields = ','.join(name if name in known else 'NULL' for name in columns.split())
+        sql, params = f'SELECT {fields} FROM {table} WHERE {key}=?', [value]
+        if version is not None:
+            sql, params = sql + ' AND ' + version[0] + '=?', [*params, version[1]]
+        return [dict(zip(columns.split(), row)) for row in db.execute(sql, params)]
+
+    if kind == 'resource':
+        found = rows('resource_revision', 'resource_id', 'content_sha256', ident, ('revision', revision))
+        return found[0]['content_sha256'] if found else None
+    table, key, columns = DIGEST_FIELDS[kind]
+    version = {'private': ('revision', revision), 'rule': ('version', revision)}.get(kind)
+    found = rows(table, key, columns, ident, version)
+    if not found and kind == 'passage':
+        found = rows('source_passage', key, columns, ident)
+    if not found:
+        return None
+    content = [kind, found[0]]
+    if found[0].get('section_id'):
+        for section in rows('document_section', 'section_id', 'locator edition_id', found[0].pop('section_id')):
+            content += [section, *rows('document_edition', 'edition_id', 'document_id revision url', section['edition_id'])]
+    if kind == 'media':
+        content.append(sorted(map(_token, rows('media_segment', 'media_reference_id', 'segment_type language start_ms end_ms '
+                                               'page_number region_json text source_locator attribution', ident))))
+    if kind == 'private':
+        content.append(sorted(map(_token, rows('private_reference', 'record_id', 'resource_id resource_revision snapshot',
+                                               ident, version))))
+    return _token(content)
+
+
 def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
     """Return the media records that hold a text, in the order of the title. limit=None gives all of them."""
     if not isinstance(term,str):
         raise ValueError('term must be a string')
-    if limit is not None and (type(limit) is not int or not 1<=limit<=100):
-        raise ValueError('media result limit must be from 1 to 100')
+    limit=count_limit(limit)
     if type(offset) is not int or offset<0:
         raise ValueError('media result offset must be a nonnegative integer')
     if media_types is not None and (not isinstance(media_types,list) or any(t not in
@@ -557,16 +613,19 @@ def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
     if media_types:
         filters.append('m.media_type IN ('+','.join('?' for _ in media_types)+')');params.extend(media_types)
     if language:
-        filters.append('(m.language=? OR EXISTS (SELECT 1 FROM media_segment s WHERE s.media_reference_id=m.media_reference_id AND s.language=?))')
-        params.extend([language,language])
+        spoken,values=language_condition('m.language',language)
+        segment,more=language_condition('s.language',language)
+        filters.append(f'({spoken} OR EXISTS (SELECT 1 FROM media_segment s WHERE s.media_reference_id=m.media_reference_id AND {segment}))')
+        params+=[*values,*more]
     if term:
         fields=('m.title','m.provider','m.record_id','m.revision','m.canonical_uri','m.media_uri',
                 'm.source_page_uri','m.mime_type','m.language','m.creator','m.license_name','m.license_uri',
                 'm.attribution','m.locator_json','m.metadata_json')
-        matches=' OR '.join('instr(lower('+field+'),lower(?))>0' for field in fields)
+        register_normalized(db)
+        matches=' OR '.join('instr(normalized('+field+'),?)>0' for field in fields)
         filters.append('('+matches+' OR EXISTS (SELECT 1 FROM media_segment s '
-          'WHERE s.media_reference_id=m.media_reference_id AND instr(lower(s.text),lower(?))>0))')
-        params.extend([term]*(len(fields)+1))
+          'WHERE s.media_reference_id=m.media_reference_id AND instr(normalized(s.text),?)>0))')
+        params.extend([_normalize(term)]*(len(fields)+1))
     where=' WHERE '+' AND '.join(filters) if filters else ''
     params.extend([-1 if limit is None else limit,offset])
     return [dict(row) for row in db.execute('SELECT m.* FROM media_reference m'+where+
@@ -1331,6 +1390,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 item['match_explanation'].update(notes or {})
                 if kind=='discovery' and record.get('added_forms'):
                     item['match_explanation']['added_forms']=record['added_forms']
+                item['record_sha256']=record_digest(databases[alias],kind,ident,revision)
                 matches.append(item);known[key]=record
             except ERRORS as exc:
                 hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))
