@@ -330,6 +330,13 @@ class Refresh(OutageCase):
         self.assertEqual(self.receipt()['sha256'], hashlib.sha256(self.copy.read_bytes()).hexdigest())
         self.assertNotIn('earlier', self.receipt())
 
+    def test_a_repeated_switch_that_gives_a_right_leaves_the_route(self):
+        setting = json.loads(self.project.settings.read_text())
+        self.switch('--grant', self.reader)
+        self.assertEqual(json.loads(self.project.settings.read_text()), setting)
+        self.switch('--route', 'postgresql')
+        self.assertEqual(json.loads(self.project.settings.read_text())['collections'][KB]['route'], 'postgresql')
+
     def test_a_row_rule_keeps_the_data_online(self):
         self.switch('--grant-offline', self.reader)
         before = self.copy.read_bytes()
